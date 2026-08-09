@@ -5,27 +5,32 @@
 #   winsteam-selfupdate.sh check     exit 0 up to date, 10 update available
 #   winsteam-selfupdate.sh install   download and unpack the newest release
 #   winsteam-selfupdate.sh version   print the installed version
+#   winsteam-selfupdate.sh releases  print the releases page URL
 #
-# WHY RELEASES AND NOT A GIT CHECKOUT
-# ----------------------------------
-# Updating by pulling a branch means every user tracks whatever happens to be
-# on it, including half-finished work, and a local edit turns into a merge
-# conflict during an update. Releases are fixed, reviewed points. So this tree
-# deliberately is NOT a git repository: there is no .git directory to make
-# `git pull` look like the supported route, and this script never creates one.
+# Updates come from published releases rather than a branch, so a user is never
+# tracking half-finished work and a local edit does not become a merge conflict.
 #
-# STATUS: the release feed is a stub. No release has been published yet, so
-# `check` reports "up to date" rather than inventing an update. Everything
-# around it -- version comparison, download, atomic swap, rollback -- is real,
-# so publishing a release is all that is needed to make it live.
+# An installation owned by a package manager is never overwritten here. Files
+# under /usr belong to pacman, and replacing them behind its back leaves the
+# package database describing files that no longer exist. In that case this
+# reports what is available and points at the releases page instead.
 set -u
 
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 . "$WINSTEAM_HOME_GUESS/winsteam-env.sh"
 
-# Where releases would be published. Overridable so a fork can point elsewhere.
-: "${WINSTEAM_SELF_REPO:=}"
+# Where releases are published. Overridable so a fork can point elsewhere.
+: "${WINSTEAM_SELF_REPO:=anishgoyal1108/winsteam}"
+RELEASES_URL="https://github.com/$WINSTEAM_SELF_REPO/releases"
 VERSION_FILE="$WINSTEAM_HOME/VERSION"
+
+# True when these files came from a package rather than a checkout.
+package_managed() {
+    case "$WINSTEAM_HOME" in
+        /usr/*|/opt/*) return 0 ;;
+    esac
+    have pacman && pacman -Qo "$WINSTEAM_HOME/winsteam-launcher.py" >/dev/null 2>&1
+}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -54,12 +59,19 @@ cmd_check() {
     _cur=$(installed_version)
     _new=$(latest_release || true)
     if [ -z "$_new" ]; then
-        echo "WinSteam $_cur is installed. No release feed is configured yet."
+        echo "WinSteam $_cur is installed."
+        echo "Could not reach the release feed at $RELEASES_URL"
         return 0
     fi
     if version_gt "${_new#v}" "$_cur"; then
         echo "Installed: $_cur"
         echo "Available: $_new"
+        if package_managed; then
+            echo
+            echo "This copy was installed as a package, so update it with pacman"
+            echo "rather than from here. Download the package from:"
+            echo "  $RELEASES_URL"
+        fi
         return 10
     fi
     echo "WinSteam $_cur is up to date."
@@ -68,19 +80,29 @@ cmd_check() {
 
 cmd_install() {
     _new=$(latest_release || true)
-    [ -n "$_new" ] || die "no release feed is configured yet"
+    [ -n "$_new" ] || die "could not reach the release feed at $RELEASES_URL"
     have curl || die "curl is required"
     have tar || die "tar is required"
 
+    if package_managed; then
+        echo "$WINSTEAM_HOME belongs to a package, so it is not replaced here."
+        echo "Install $_new with pacman instead. The package is attached to:"
+        echo "  $RELEASES_URL/tag/$_new"
+        exit 3
+    fi
+
     _tmp="$WINSTEAM_CACHE/selfupdate"
     rm -rf "$_tmp"; mkdir -p "$_tmp" || die "cannot create $_tmp"
-    _url="https://github.com/$WINSTEAM_SELF_REPO/releases/download/$_new/winsteam-$_new.tar.gz"
+    _url="https://github.com/$WINSTEAM_SELF_REPO/archive/refs/tags/$_new.tar.gz"
     echo "downloading $_url"
     curl -fL -m 300 -o "$_tmp/pkg.tar.gz" "$_url" || die "download failed"
     tar -xzf "$_tmp/pkg.tar.gz" -C "$_tmp" || die "could not unpack the release"
 
+    # The tag archive unpacks into a single directory named for the tag.
     _src=$_tmp
-    [ -d "$_tmp/winsteam" ] && _src="$_tmp/winsteam"
+    for _d in "$_tmp"/*/; do
+        [ -f "$_d/winsteam-launcher.py" ] && { _src=${_d%/}; break; }
+    done
     [ -f "$_src/winsteam-launcher.py" ] || die "release does not look like WinSteam"
 
     # Keep the previous tree so a bad release can be rolled back by hand, and
@@ -102,5 +124,6 @@ case "${1:-check}" in
     check)   cmd_check ;;
     install) cmd_install ;;
     version) installed_version; echo ;;
+    releases) echo "$RELEASES_URL" ;;
     *) sed -n '2,8p' "$0"; exit 2 ;;
 esac
