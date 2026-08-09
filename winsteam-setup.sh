@@ -1,0 +1,607 @@
+#!/bin/sh
+# winsteam-setup.sh: first-time deployment of Windows Steam under a patched
+# proton-cachyos-wineland build.
+#
+#   winsteam-setup.sh preflight     check dependencies only, change nothing
+#   winsteam-setup.sh run           do the setup
+#   winsteam-setup.sh run --beta    ... and opt the client into the Steam beta
+#
+# Every stage is idempotent: re-running skips work that is already done, so a
+# failed run can simply be repeated rather than unpicked.
+#
+# PROGRESS PROTOCOL
+# For the GUI wizard, machine-readable markers go to stdout interleaved with the
+# human log, all prefixed with @@ so they can be filtered:
+#
+#   @@STEP <n> <total> <short title>
+#   @@PCT  <0-100>
+#   @@DONE <ok|fail> <message>
+#
+# Anything not prefixed with @@ is ordinary log output meant to be shown live.
+set -u
+
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
+
+STEP=0
+SETUP_LOG="$WINSTEAM_LOG_DIR/setup.log"
+
+# Every stage is opt-out (--no-<stage>); the two that touch things outside this
+# tool are opt-IN, because replacing a user's application-menu entries or
+# changing their client branch should never be assumed.
+DO_TOOL=1 DO_PATCHES=1 DO_PREFIX=1 DO_CLIENT=1 DO_GRAPHICS=1 DO_DESKTOP=1
+DO_LIBRARY=1
+# Migration and takeover stages. All default OFF: they touch data and desktop
+# integration the user already has, and a first run should never assume consent
+# to rearrange someone's application menu or move their saves.
+DO_MIG_LAUNCHOPTS=0 DO_MIG_SAVES=0 DO_MIG_CONTROLLERS=0 DO_MIG_NONSTEAM=0
+DO_REPLACE_ENTRIES=0 DO_MIME=0
+MIME_SET=0
+# Where to migrate from. Empty means "use the auto-detected Linux Steam".
+MIGRATE_FROM=""
+# Which wineland release to install. Empty means "whatever is newest", which is
+# what the updater already does on its own.
+TOOL_TAG=""
+DO_BETA=0 DO_SHORTCUTS=0
+# Distinguish "the user chose stable" from "the user said nothing". Without
+# this, a run that never mentions the branch would silently move someone who
+# had opted into the beta by hand back onto stable.
+BETA_SET=0
+for a in "$@"; do
+    case "$a" in
+        # Both forms for every stage: the help advertises --[no-]x, so --x has
+        # to exist even where the default is already on.
+        --tool) DO_TOOL=1 ;;           --no-tool) DO_TOOL=0 ;;
+        --patches) DO_PATCHES=1 ;;     --no-patches) DO_PATCHES=0 ;;
+        --prefix) DO_PREFIX=1 ;;       --no-prefix) DO_PREFIX=0 ;;
+        --client) DO_CLIENT=1 ;;       --no-client) DO_CLIENT=0 ;;
+        --graphics) DO_GRAPHICS=1 ;;   --no-graphics) DO_GRAPHICS=0 ;;
+        --desktop) DO_DESKTOP=1 ;;     --no-desktop) DO_DESKTOP=0 ;;
+        --library) DO_LIBRARY=1 ;; --no-library) DO_LIBRARY=0 ;;
+        --migrate-launchopts) DO_MIG_LAUNCHOPTS=1 ;;
+        --no-migrate-launchopts) DO_MIG_LAUNCHOPTS=0 ;;
+        --migrate-saves) DO_MIG_SAVES=1 ;;
+        --no-migrate-saves) DO_MIG_SAVES=0 ;;
+        --migrate-controllers) DO_MIG_CONTROLLERS=1 ;;
+        --no-migrate-controllers) DO_MIG_CONTROLLERS=0 ;;
+        --migrate-nonsteam) DO_MIG_NONSTEAM=1 ;;
+        --no-migrate-nonsteam) DO_MIG_NONSTEAM=0 ;;
+        --replace-entries) DO_REPLACE_ENTRIES=1 ;;
+        --no-replace-entries) DO_REPLACE_ENTRIES=0 ;;
+        --mime) DO_MIME=1; MIME_SET=1 ;;
+        --no-mime) DO_MIME=0; MIME_SET=1 ;;
+        --migrate-from=*) MIGRATE_FROM=${a#--migrate-from=} ;;
+        --tool-tag=*) TOOL_TAG=${a#--tool-tag=} ;;
+        --beta|--yes-beta) DO_BETA=1; BETA_SET=1 ;;
+        --no-beta) DO_BETA=0; BETA_SET=1 ;;
+        --shortcuts) DO_SHORTCUTS=1 ;; --no-shortcuts) DO_SHORTCUTS=0 ;;
+        # The subcommand itself is in "$@" too; it is dispatched separately.
+        run|preflight|verify) ;;
+        # Refuse rather than ignore. A typo used to fall through this case and
+        # run every stage with defaults, which looks identical to a deliberate
+        # full run right up until it has changed something the user meant to
+        # decline.
+        *) printf 'unknown option: %s\n\n' "$a" >&2
+           printf 'install : --[no-]tool --[no-]patches --[no-]prefix --[no-]client\n' >&2
+           printf '          --[no-]library --[no-]graphics --[no-]desktop\n' >&2
+           printf 'migrate : --[no-]migrate-launchopts --[no-]migrate-saves\n' >&2
+           printf '          --[no-]migrate-controllers --[no-]migrate-nonsteam\n' >&2
+           printf '          --migrate-from=PATH\n' >&2
+           printf 'build   : --tool-tag=TAG\n' >&2
+           printf 'choices : --beta/--no-beta --shortcuts/--no-shortcuts\n' >&2
+           printf '          --replace-entries/--no-replace-entries\n' >&2
+           printf '          --mime/--no-mime\n' >&2
+           exit 2 ;;
+    esac
+done
+# Progress is scaled to what was actually selected, so the bar is honest.
+TOTAL=$((1 + DO_TOOL + DO_PATCHES + DO_PREFIX + DO_CLIENT + DO_LIBRARY \
+         + DO_MIG_LAUNCHOPTS + DO_MIG_SAVES + DO_MIG_CONTROLLERS \
+         + DO_MIG_NONSTEAM + DO_GRAPHICS + DO_DESKTOP + DO_SHORTCUTS \
+         + DO_REPLACE_ENTRIES + MIME_SET + 1))
+
+# A user-picked Steam directory overrides detection everywhere downstream.
+# The folder the user picked is the library to adopt and migrate from. It is
+# NOT automatically the Steam installation that runs things: those are separate
+# roles, and a library folder on a second disk has no compatibilitytools.d or
+# Steam Linux Runtime in it.
+#
+# Repointing WINSTEAM_STEAM_ROOT here would also be too late to work properly --
+# winsteam-env.sh derived COMPAT_DIR, TOOL_DIR and the runtime entry point from
+# it further up, and those do not recompute. So only adopt the override when
+# the folder really is a full installation, and re-derive what depends on it.
+ADOPT_LIB="${WINSTEAM_STEAM_ROOT:-}"
+if [ -n "$MIGRATE_FROM" ]; then
+    export WINSTEAM_MIGRATE_FROM="$MIGRATE_FROM"
+    ADOPT_LIB="$MIGRATE_FROM"
+    if python3 "$WINSTEAM_HOME/winsteam-detect.py" --check "$MIGRATE_FROM" --json \
+         2>/dev/null | grep -q '"full_install": true'; then
+        export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
+        WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
+        WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
+        export WINSTEAM_COMPAT_DIR WINSTEAM_TOOL_DIR
+    fi
+fi
+export ADOPT_LIB
+
+mkdir -p "$WINSTEAM_LOG_DIR" "$WINSTEAM_STATE" "$WINSTEAM_CACHE"
+
+# Needed by both install_desktop and the shortcut backup, which can run
+# independently of each other.
+_apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+# SteamSetup.exe writes "Steam.exe"; other paths produce "steam.exe". Wine is
+# case-insensitive so the client works either way, but every check on the Linux
+# side is case-sensitive and would report a perfectly good install as missing.
+client_exe() {
+    for _c in "$WINSTEAM_STEAM_DIR/steam.exe" "$WINSTEAM_STEAM_DIR/Steam.exe"; do
+        [ -f "$_c" ] && { printf '%s' "$_c"; return 0; }
+    done
+    return 1
+}
+
+say()  { printf '%s\n' "$*"; printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$SETUP_LOG" 2>/dev/null; }
+step() { STEP=$((STEP + 1)); printf '@@STEP %d %d %s\n' "$STEP" "$TOTAL" "$1"; say "== $1"; }
+pct()  { printf '@@PCT %s\n' "$1"; }
+die()  { printf '@@DONE fail %s\n' "$*"; say "FAILED: $*"; exit 1; }
+ok()   { printf '@@DONE ok %s\n' "$*"; say "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------------------
+# 0. preflight, report everything missing at once rather than one per run
+# ---------------------------------------------------------------------------
+preflight() {
+    _miss=""
+    for c in curl tar python3; do
+        have "$c" || _miss="$_miss $c"
+    done
+    python3 -c "import pefile" 2>/dev/null || _miss="$_miss python-pefile"
+    [ -n "$WINSTEAM_STEAM_ROOT" ] || _miss="$_miss steam-library"
+    # Flatpak is only a dependency when Steam IS a Flatpak. Requiring it
+    # unconditionally made setup refuse to run on a native install, which is
+    # the one case that has no sandbox to talk to in the first place.
+    if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+        have flatpak || _miss="$_miss flatpak"
+        flatpak info "$WINSTEAM_FLATPAK_APP" >/dev/null 2>&1 \
+            || _miss="$_miss flatpak:$WINSTEAM_FLATPAK_APP"
+    fi
+
+    if [ -n "$_miss" ]; then
+        say "missing:$_miss"
+        printf '@@DONE fail missing:%s\n' "$_miss"
+        return 1
+    fi
+    say "all dependencies present"
+    say "  steam install : $WINSTEAM_STEAM_ROOT"
+    say "  steam backend : $([ "${WINSTEAM_FLATPAK:-0}" = 1 ] && echo flatpak || echo native)"
+    say "  library to use: $ADOPT_LIB"
+    say "  compat tools  : $WINSTEAM_COMPAT_DIR"
+    say "  prefix        : $WINSTEAM_PREFIX_ROOT"
+    printf '@@DONE ok preflight passed\n'
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+run_setup() {
+    say "=== winsteam setup started ==="
+    pct 0
+
+    step "Checking dependencies"
+    preflight >/dev/null 2>&1 || { preflight; die "dependencies missing"; }
+    pct 8
+
+    # -- 1. the compatibility tool ------------------------------------------
+    if [ "$DO_TOOL" = 1 ]; then
+    step "Installing proton-cachyos-wineland"
+    _have=$(cat "$WINSTEAM_TOOL_DIR/version" 2>/dev/null | awk '{print $2}')
+    if [ -f "$WINSTEAM_TOOL_DIR/proton" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ] \
+       && { [ -z "$TOOL_TAG" ] || [ "$_have" = "$TOOL_TAG" ]; }; then
+        say "already installed: $(cat "$WINSTEAM_TOOL_DIR/version" 2>/dev/null)"
+    else
+        # A chosen tag that differs from what is installed is a deliberate
+        # switch, so it overrides the "already installed" shortcut above.
+        [ -n "$TOOL_TAG" ] && say "installing requested release: $TOOL_TAG"
+        "$WINSTEAM_HOME/winsteam-update.sh" update $TOOL_TAG \
+            || die "could not install the compat tool"
+    fi
+    fi
+    pct 30
+
+    # -- 2. patches ----------------------------------------------------------
+    # Both patch sets live inside the tool tree, so they must be re-applied
+    # after any install or upgrade or they are silently lost.
+    if [ "$DO_PATCHES" = 1 ]; then
+        step "Applying Proton and DXVK overlay patches"
+        "$WINSTEAM_HOME/reapply-wineland-patches.sh" "$WINSTEAM_TOOL_DIR" \
+            || die "patching failed"
+    else
+        say "SKIPPED: patches (the client will be destroyed on launch without them)"
+    fi
+    pct 40
+
+    # -- 3. the prefix -------------------------------------------------------
+    # Proton runs inside the Steam flatpak sandbox, so the prefix has to be
+    # visible from in there. The default location (~/.local/state) is NOT in
+    # the sandbox's filesystem list, so without this a fresh install fails in a
+    # way that looks like "the installer did nothing": every command runs, and
+    # every file it writes lands somewhere the sandbox cannot see.
+    if [ "$DO_PREFIX" = 1 ] && [ "$WINSTEAM_FLATPAK" = 1 ]; then
+        mkdir -p "$WINSTEAM_PREFIX_ROOT" 2>/dev/null
+        if ! flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" \
+               -c '[ -e "$1" ]' _ "$WINSTEAM_PREFIX_ROOT" 2>/dev/null; then
+            say "granting the Steam sandbox access to $WINSTEAM_PREFIX_ROOT"
+            flatpak override --user \
+                --filesystem="$WINSTEAM_PREFIX_ROOT" "$WINSTEAM_FLATPAK_APP" \
+                2>>"$SETUP_LOG" \
+                && say "  (undo with: flatpak override --user --nofilesystem=$WINSTEAM_PREFIX_ROOT $WINSTEAM_FLATPAK_APP)" \
+                || say "WARNING: could not grant sandbox access; install may fail"
+        fi
+    fi
+
+    if [ "$DO_PREFIX" = 1 ]; then
+    step "Creating the wine prefix"
+    if [ -d "$WINSTEAM_PREFIX/drive_c" ]; then
+        say "prefix already exists at $WINSTEAM_PREFIX"
+    else
+        mkdir -p "$WINSTEAM_PREFIX_ROOT" || die "cannot create $WINSTEAM_PREFIX_ROOT"
+        say "running wineboot (first run takes a minute)"
+        # Through proton so the prefix matches what the client will run under.
+        WINSTEAM_ALLOW_CREATE=1 \
+        "$WINSTEAM_HOME/winsteam-run-in-prefix.sh" wineboot -u >>"$SETUP_LOG" 2>&1 \
+            || die "wineboot failed (see $SETUP_LOG)"
+    fi
+    if [ ! -d "$WINSTEAM_PREFIX/drive_c" ]; then
+        # Under Flatpak the usual cause is that the sandbox cannot write here,
+        # so Proton created the prefix inside its own private home where the
+        # host cannot see it. wineboot reports success either way, which is why
+        # this looks like a mystery unless it is spelled out.
+        if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+            say "the prefix was not created on disk."
+            say "The Steam Flatpak sandbox almost certainly cannot write to:"
+            say "    $WINSTEAM_PREFIX_ROOT"
+            say "Grant it and run setup again:"
+            say "    flatpak override --user --filesystem=$WINSTEAM_PREFIX_ROOT $WINSTEAM_FLATPAK_APP"
+            die "prefix was not created (sandbox cannot write to $WINSTEAM_PREFIX_ROOT)"
+        fi
+        die "prefix was not created (see $SETUP_LOG)"
+    fi
+    fi
+    pct 55
+
+    # -- 4. Windows Steam ----------------------------------------------------
+    if [ "$DO_CLIENT" = 1 ]; then
+    step "Installing the Windows Steam client"
+    if client_exe >/dev/null; then
+        say "the client is already present"
+    else
+        _ss="$WINSTEAM_CACHE/SteamSetup.exe"
+        [ -f "$WINSTEAM_HOME/SteamSetup.exe" ] && cp "$WINSTEAM_HOME/SteamSetup.exe" "$_ss"
+        if [ ! -f "$_ss" ]; then
+            say "downloading SteamSetup.exe"
+            curl -fL --retry 3 -o "$_ss" \
+                 "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe" \
+                 || die "could not download SteamSetup.exe"
+        fi
+        # Run it from inside drive_c. $WINSTEAM_CACHE is on the host and is
+        # not part of the sandbox's filesystem list, so passing that path
+        # produced an installer that started, found nothing, and exited 0.
+        cp "$_ss" "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe" \
+            || die "cannot stage the installer into the prefix"
+        say "running the installer silently"
+        "$WINSTEAM_HOME/winsteam-run-in-prefix.sh" 'C:\SteamSetup.exe' /S \
+            >>"$SETUP_LOG" 2>&1 || true
+        # /S returns before it has finished writing; wait for the artefact.
+        _n=0
+        while [ $_n -lt 60 ] && ! client_exe >/dev/null; do
+            _n=$((_n + 1)); sleep 2
+        done
+        rm -f "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe"
+        client_exe >/dev/null || die "Steam did not install (see $SETUP_LOG)"
+    fi
+    fi
+    pct 70
+
+    # -- 5. mount the Steam libraries ----------------------------------------
+    # Without this a fresh prefix produces a client that sees no games at all:
+    # wineboot creates only c: and z:, so an existing library is not reachable
+    # from inside the prefix and every installed title looks uninstalled.
+    #
+    # Each library needs two things. A drive mapping, so it has a Windows path
+    # at all -- the PARENT is mapped, so a library at <parent>/Steam appears as
+    # D:\Steam. And an entry in the client's libraryfolders.vdf, because Steam
+    # only scans folders it has been told about. Games are not copied: a Proton
+    # title on Linux already holds the Windows depots, which is why the same
+    # files serve both clients.
+    #
+    # Several libraries are supported, each taking the next free drive letter.
+    if [ "$DO_LIBRARY" = 1 ]; then
+    step "Mounting the Steam libraries"
+    _dos="$WINSTEAM_PREFIX/dosdevices"
+    mkdir -p "$_dos" 2>/dev/null
+    mkdir -p "$WINSTEAM_STEAM_DIR/steamapps" 2>/dev/null
+    _lf="$WINSTEAM_STEAM_DIR/steamapps/libraryfolders.vdf"
+    _any=0
+
+    # Next drive letter that is not already taken by something we did not make.
+    next_letter() {
+        for _c in d e f g h i j k l m n o p q r s t u v w x y; do
+            # Free means nothing is there at all. -e follows symlinks, so a
+            # dangling one needs -L as well. An earlier version treated any
+            # symlink as free, which handed the same letter to every library
+            # and silently unmounted the previous one.
+            if [ ! -e "$_dos/$_c:" ] && [ ! -L "$_dos/$_c:" ]; then
+                printf '%s' "$_c"; return 0
+            fi
+        done
+        return 1
+    }
+    # A library already mounted keeps its letter, so re-running does not
+    # shuffle drives underneath an installed game's stored paths.
+    letter_for() {
+        _target=$1
+        for _l in "$_dos"/?:; do
+            [ -L "$_l" ] || continue
+            case "$(basename "$_l")" in c:|z:) continue ;; esac
+            if [ "$(readlink -f "$_l")" = "$(readlink -f "$_target")" ]; then
+                basename "$_l" | cut -c1; return 0
+            fi
+        done
+        return 1
+    }
+
+    winsteam_library_list | while IFS= read -r _lib; do
+        [ -d "$_lib" ] || { say "skipping missing library: $_lib"; continue; }
+        _libparent=$(dirname "$_lib")
+        _libname=$(basename "$_lib")
+        _let=$(letter_for "$_libparent") || _let=$(next_letter) || {
+            say "WARNING: no free drive letter for $_lib"; continue; }
+        ln -sfn "$_libparent" "$_dos/$_let:" || {
+            say "WARNING: cannot map $_let: -> $_libparent"; continue; }
+        _up=$(printf '%s' "$_let" | tr 'a-z' 'A-Z')
+        _winpath="$_up:\\$_libname"
+        _winpath_esc="$_up:\\\\$_libname"
+        say "mapped $_let: -> $_libparent   ($_winpath)"
+
+        # The file stores the path escaped ("D:\\Steam"), so search for that
+        # form; grepping the unescaped one never matches and made every run
+        # report "registered" even when it had changed nothing.
+        if grep -qF "$_winpath_esc" "$_lf" 2>/dev/null; then
+            say "  already registered as $_winpath"
+        elif pgrep -x steam.exe >/dev/null 2>&1; then
+            # The client rewrites this file on exit, so an edit now is lost.
+            say "  WARNING: steam.exe is running; not editing libraryfolders.vdf"
+        else
+            "$WINSTEAM_HOME/winsteam-library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
+                && say "  registered $_winpath" \
+                || say "  WARNING: could not register $_winpath (see $SETUP_LOG)"
+        fi
+        _n=$(ls "$_lib/steamapps/common" 2>/dev/null | wc -l)
+        say "  $_n game directories reachable as $_winpath"
+    done
+    fi
+    pct 74
+
+    # -- 6. migration from the Linux install ---------------------------------
+    # Each of these is separately opt-in. They move data the user already has,
+    # so consenting to "install Windows Steam" is not consent to rearrange
+    # saves or launch options.
+    _mig="$WINSTEAM_HOME/winsteam-migrate.py"
+    if [ "$DO_MIG_LAUNCHOPTS" = 1 ]; then
+    step "Migrating launch options"
+    python3 "$_mig" launchopts --apply 2>&1 | tee -a "$SETUP_LOG"
+    say "note: anything using %command% or a wrapper cannot be represented by"
+    say "      Windows Steam and was reported above rather than dropped"
+    fi
+    pct 76
+
+    if [ "$DO_MIG_SAVES" = 1 ]; then
+    step "Migrating saves and compatdata"
+    python3 "$_mig" saves --apply 2>&1 | tee -a "$SETUP_LOG"
+    fi
+    pct 78
+
+    if [ "$DO_MIG_CONTROLLERS" = 1 ]; then
+    step "Migrating controller layouts"
+    python3 "$_mig" controllers --apply 2>&1 | tee -a "$SETUP_LOG"
+    fi
+    pct 80
+
+    if [ "$DO_MIG_NONSTEAM" = 1 ]; then
+    step "Migrating non-Steam games"
+    python3 "$_mig" nonsteam --apply 2>&1 | tee -a "$SETUP_LOG"
+    fi
+    pct 82
+
+    # -- 7. beta opt-in ------------------------------------------------------
+    if [ "$BETA_SET" = 1 ]; then
+    step "Selecting the client branch"
+    _pkg="$WINSTEAM_STEAM_DIR/package"
+    mkdir -p "$_pkg" 2>/dev/null
+    if [ "$DO_BETA" = "1" ]; then
+        # Steam reads this file at startup and self-updates onto that branch.
+        printf 'publicbeta\n' > "$_pkg/beta" || die "cannot write $_pkg/beta"
+        say "opted into publicbeta: the client will update itself on first run"
+    else
+        rm -f "$_pkg/beta"
+        say "using the stable branch"
+    fi
+    else
+        say "client branch left as-is (no --beta/--no-beta given)"
+    fi
+    pct 78
+
+    # -- 8. graphics ---------------------------------------------------------
+    # Without this the prefix renders through wined3d: no DXVK_HDR, no
+    # VKD3D_FRAME_RATE, and poor DX11/12 performance.
+    if [ "$DO_GRAPHICS" = 1 ]; then
+    step "Making DXVK / vkd3d authoritative in the prefix"
+    if [ -x "$WINSTEAM_HOME/install-prefix-graphics.sh" ]; then
+        "$WINSTEAM_HOME/install-prefix-graphics.sh" >>"$SETUP_LOG" 2>&1 \
+            || say "WARNING: graphics install reported an error (see $SETUP_LOG)"
+    else
+        say "WARNING: install-prefix-graphics.sh missing; prefix may use wined3d"
+    fi
+    fi
+    pct 88
+
+    # -- 9. desktop integration ----------------------------------------------
+    # Adding entries is additive and safe. Becoming the *default* steam://
+    # handler, and removing the Linux Steam entries, are separate decisions
+    # with visible consequences, so they are separate prompts.
+    if [ "$DO_DESKTOP" = 1 ]; then
+        step "Adding desktop entries"
+        install_desktop
+    else
+        say "SKIPPED: desktop entries"
+    fi
+    pct 90
+
+    # -- 10. per-game Windows Steam entries ----------------------------------
+    # Purely additive: writes winsteam-* entries and touches nothing existing.
+    if [ "$DO_SHORTCUTS" = 1 ]; then
+    step "Adding per-game Windows Steam entries"
+    if [ -x "$WINSTEAM_HOME/gen-game-shortcuts.sh" ]; then
+        "$WINSTEAM_HOME/gen-game-shortcuts.sh" >>"$SETUP_LOG" 2>&1 \
+            && say "wrote per-game entries" \
+            || say "WARNING: shortcut generation reported an error"
+    else
+        say "WARNING: gen-game-shortcuts.sh missing"
+    fi
+    fi
+    pct 92
+
+    # -- 11. replace the Linux Steam application entries ----------------------
+    if [ "$DO_REPLACE_ENTRIES" = 1 ]; then
+    step "Replacing Linux Steam application entries"
+    _bk="$WINSTEAM_STATE/desktop-backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$_bk"
+    _n=0
+    for _f in "$_apps"/*.desktop; do
+        [ -f "$_f" ] || continue
+        case "$(basename "$_f")" in winsteam-*) continue ;; esac
+        # Only entries that actually launch Linux Steam. Matching on the Exec
+        # line rather than the filename avoids touching unrelated entries that
+        # merely mention Steam in a comment.
+        if grep -qE '^Exec=.*(com\.valvesoftware\.Steam|/steam(\.sh)?( |$)|steam://)' "$_f" 2>/dev/null; then
+            cp -p "$_f" "$_bk/" 2>/dev/null
+            # Hidden rather than deleted: reversible, and the package manager
+            # will not fight a user-level override the way it would a deletion.
+            printf 'Hidden=true\n' >> "$_f"
+            _n=$((_n + 1))
+        fi
+    done
+    say "hid $_n Linux Steam entries (backed up to $_bk)"
+    say "to undo: restore the .desktop files from that directory"
+    if [ "$DO_SHORTCUTS" != 1 ] && [ -x "$WINSTEAM_HOME/gen-game-shortcuts.sh" ]; then
+        # Otherwise hiding the Linux entries would leave no way to start games.
+        "$WINSTEAM_HOME/gen-game-shortcuts.sh" >>"$SETUP_LOG" 2>&1 \
+            && say "wrote Windows Steam entries for installed games" \
+            || say "WARNING: shortcut generation reported an error"
+    fi
+    have update-desktop-database && update-desktop-database "$_apps" 2>/dev/null
+    fi
+    pct 94
+
+    # -- 12. default steam:// handler -----------------------------------------
+    if [ "$MIME_SET" = 1 ]; then
+    step "Choosing the default steam:// handler"
+    if [ "$DO_MIME" = 1 ]; then
+        if have xdg-mime; then
+            xdg-mime default winsteam-url-handler.desktop x-scheme-handler/steam 2>/dev/null
+            xdg-mime default winsteam-url-handler.desktop x-scheme-handler/steamlink 2>/dev/null
+            say "steam:// links now open in Windows Steam"
+        else
+            say "WARNING: xdg-mime not available; handler unchanged"
+        fi
+    else
+        say "steam:// links left with the existing handler (Linux Steam)"
+    fi
+    else
+        say "steam:// handler left as-is (no --mime/--no-mime given)"
+    fi
+    pct 96
+
+    # -- 13. verify ----------------------------------------------------------
+    step "Verifying"
+    verify_install || die "verification failed"
+    pct 100
+    ok "setup complete"
+}
+
+install_desktop() {
+    mkdir -p "$_apps"
+    # The icon must be installed BEFORE the entries reference it, or the first
+    # thing that reads them finds Icon=winsteam with nothing behind it and
+    # caches the miss. It was Icon=winsteam, which made WinSteam
+    # look exactly like Linux Steam in the application menu -- the one place
+    # the two most need telling apart.
+    if [ -f "$WINSTEAM_HOME/winsteam-icon.py" ]; then
+        python3 "$WINSTEAM_HOME/winsteam-icon.py" 2>&1 | while IFS= read -r _l; do
+            say "$_l"
+        done
+    else
+        say "WARNING: winsteam-icon.py is missing; entries will have no icon"
+    fi
+    cat > "$_apps/winsteam-url-handler.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=WinSteam URL Handler
+GenericName=Steam Link Handler
+Comment=Routes steam:// links to the Windows Steam client
+Exec=$WINSTEAM_HOME/winsteam-url-handler.sh %u
+Icon=winsteam
+Terminal=false
+NoDisplay=true
+StartupNotify=false
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+Categories=Network;
+EOF
+    cat > "$_apps/winsteam-launcher.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=WinSteam
+GenericName=Windows Steam Launcher
+Comment=Per-game settings and launcher for the Windows Steam client
+Exec=python3 $WINSTEAM_HOME/winsteam-launcher.py
+Icon=winsteam
+Terminal=false
+StartupNotify=true
+StartupWMClass=WinSteam
+Categories=Game;
+Keywords=steam;proton;wine;windows;overlay;wayland;gaming;
+EOF
+    have update-desktop-database && update-desktop-database "$_apps" 2>/dev/null
+    # Deliberately NOT calling `xdg-mime default` here. Advertising that this
+    # entry *can* handle steam:// is additive; becoming the default handler
+    # takes the association away from Linux Steam, which is the user's call
+    # and is asked separately.
+    say "desktop entries written to $_apps"
+}
+
+verify_install() {
+    _rc=0
+    _chk() { printf '  %-42s %s\n' "$1" "$2"; [ "$2" = "OK" ] || _rc=1; }
+    [ -f "$WINSTEAM_TOOL_DIR/proton" ] && _chk "compat tool installed" OK || _chk "compat tool installed" MISSING
+    # Accept both wordings: the local patch says "bypassing builtin", the
+    # version submitted upstream says "bypassing the builtin".
+    grep -qE 'bypassing (the )?builtin steam\.exe stub' "$WINSTEAM_TOOL_DIR/proton" 2>/dev/null \
+        && _chk "proton PROTON_NATIVE_STEAM patches" OK || _chk "proton PROTON_NATIVE_STEAM patches" MISSING
+    _d="$WINSTEAM_TOOL_DIR/files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+    if [ -f "$_d" ]; then
+        python3 "$WINSTEAM_HOME/steam-overlay-hookfix.py" --check "$_d" 2>/dev/null \
+            | grep -q "to patch: 0" && _chk "DXVK overlay hookfix" OK || _chk "DXVK overlay hookfix" MISSING
+    else
+        _chk "DXVK overlay hookfix" "NO DXGI"
+    fi
+    client_exe >/dev/null && _chk "Windows Steam client" OK || _chk "Windows Steam client" MISSING
+    [ -d "$WINSTEAM_PREFIX/drive_c" ] && _chk "wine prefix" OK || _chk "wine prefix" MISSING
+    _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
+    [ "$_h" = "winsteam-url-handler.desktop" ] && _chk "steam:// handler" OK || _chk "steam:// handler" "$_h"
+    return $_rc
+}
+
+case "${1:-run}" in
+    preflight) preflight ;;
+    verify)    verify_install ;;
+    run)       run_setup ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
+esac
