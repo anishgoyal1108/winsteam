@@ -1,0 +1,196 @@
+"""Reader for Steam's appcache/appinfo.vdf, so the launcher can name every game
+in the signed-in library rather than only the installed ones.
+
+WHY THIS FILE EXISTS
+--------------------
+Installed games are easy: each has an appmanifest_<id>.acf carrying its name.
+Everything else the account owns has no manifest, so a library listing built
+from manifests alone shows only what happens to be installed.
+
+The Steam client already holds the answer locally. appinfo.vdf is its metadata
+cache for every app it knows about, and it is written whether or not the game
+is installed, so nothing has to be fetched and no API key is involved.
+
+THE FORMAT
+----------
+Binary VDF with a container header. Version 0x07564429 ("v29") moved every key
+into a deduplicated string table at the end of the file and replaced the inline
+key strings with u32 indices into it, which is why scanning for a literal
+"name\\0" finds nothing in a modern file.
+
+  header        u32 magic, u32 universe, i64 string-table offset  (v29+)
+  string table  u32 count, then `count` NUL-terminated UTF-8 strings
+  app sections  repeated until an appid of 0:
+                  u32 appid, u32 size, u32 info_state, u32 last_updated,
+                  u64 pics_token, 20-byte text sha1, u32 change_number,
+                  20-byte binary sha1 (v28+), then `size`-remainder of
+                  binary VDF for that app
+
+  binary VDF    0x00 nested table, 0x01 string, 0x02 int32, 0x03 float,
+                0x06 colour, 0x07 uint64, 0x08 end of table, 0x0a int64
+                Keys are u32 string-table indices from v29 onward.
+
+Only the common/name and common/type fields are pulled out; walking the rest of
+each app's tree would cost time for data nothing here uses.
+"""
+import struct
+from pathlib import Path
+
+MAGIC_V27 = 0x07564427
+MAGIC_V28 = 0x07564428
+MAGIC_V29 = 0x07564429
+
+BIN_NONE = 0x00
+BIN_STRING = 0x01
+BIN_INT32 = 0x02
+BIN_FLOAT32 = 0x03
+BIN_POINTER = 0x04
+BIN_WIDESTRING = 0x05
+BIN_COLOR = 0x06
+BIN_UINT64 = 0x07
+BIN_END = 0x08
+BIN_INT64 = 0x0A
+BIN_END_ALT = 0x0B
+
+
+class AppInfo:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.magic = None
+        self.strings = []
+        self.apps = {}
+
+    # -- primitives ---------------------------------------------------------
+    @staticmethod
+    def _cstr(b, i):
+        j = b.index(b"\x00", i)
+        return b[i:j].decode("utf-8", "replace"), j + 1
+
+    def _key(self, b, i):
+        """Key of a node: a string-table index from v29, inline text before."""
+        if self.magic == MAGIC_V29:
+            idx = struct.unpack_from("<I", b, i)[0]
+            name = self.strings[idx] if idx < len(self.strings) else ""
+            return name, i + 4
+        return self._cstr(b, i)
+
+    # -- one app's binary VDF ----------------------------------------------
+    def _walk(self, b, i, end, want, path=()):
+        """Collect the values named in `want`, given as tuples of keys.
+
+        Returns (found, next_index). Stops descending once everything asked for
+        has been seen, because these trees are large and the caller wants two
+        fields out of them.
+        """
+        found = {}
+        while i < end:
+            t = b[i]
+            i += 1
+            if t in (BIN_END, BIN_END_ALT):
+                return found, i
+            name, i = self._key(b, i)
+            here = path + (name.lower(),)
+            # Each app's payload is wrapped in a root "appinfo" table, so the
+            # full path is appinfo/common/name. Match on the tail so the
+            # wrapper (and any future one) does not have to be spelled out.
+            tail = here[-2:]
+            if t == BIN_NONE:
+                sub, i = self._walk(b, i, end, want, here)
+                found.update(sub)
+            elif t == BIN_STRING:
+                val, i = self._cstr(b, i)
+                if tail in want:
+                    found[tail] = val
+            elif t == BIN_WIDESTRING:
+                j = b.index(b"\x00\x00", i)
+                i = j + 2
+            elif t in (BIN_INT32, BIN_FLOAT32, BIN_POINTER, BIN_COLOR):
+                if tail in want:
+                    found[tail] = struct.unpack_from("<i", b, i)[0]
+                i += 4
+            elif t in (BIN_UINT64, BIN_INT64):
+                if tail in want:
+                    found[tail] = struct.unpack_from("<q", b, i)[0]
+                i += 8
+            else:
+                # Unknown node type: the rest of this app cannot be trusted,
+                # so give up on it rather than walking into nonsense.
+                raise ValueError(f"unknown binary vdf type 0x{t:02x}")
+        return found, i
+
+    # -- the container ------------------------------------------------------
+    def load(self):
+        b = self.path.read_bytes()
+        self.magic, _universe = struct.unpack_from("<II", b, 0)
+        if self.magic not in (MAGIC_V27, MAGIC_V28, MAGIC_V29):
+            raise ValueError(f"unsupported appinfo magic 0x{self.magic:08x}")
+        i = 8
+        if self.magic == MAGIC_V29:
+            table_off = struct.unpack_from("<q", b, i)[0]
+            i += 8
+            count = struct.unpack_from("<I", b, table_off)[0]
+            pos = table_off + 4
+            self.strings = []
+            for _ in range(count):
+                sv, pos = self._cstr(b, pos)
+                self.strings.append(sv)
+
+        want = {("common", "name"), ("common", "type")}
+        while i + 8 <= len(b):
+            appid, size = struct.unpack_from("<II", b, i)
+            if appid == 0:
+                break
+            body = i + 8
+            end = body + size
+            if end > len(b):
+                break
+            # fixed per-app header, then the binary VDF payload
+            off = body + 4 + 4 + 8 + 20 + 4
+            if self.magic >= MAGIC_V28:
+                off += 20
+            try:
+                found, _ = self._walk(b, off, end, want)
+                nm = found.get(("common", "name"))
+                if nm:
+                    self.apps[str(appid)] = {
+                        "name": nm,
+                        "type": (found.get(("common", "type")) or "").lower(),
+                    }
+            except Exception:
+                pass                      # one bad app must not lose the rest
+            i = end
+        return self
+
+    # -- convenience --------------------------------------------------------
+    def names(self, types=("game",)):
+        """{appid: name} filtered by app type. Steam marks DLC, demos, tools,
+        soundtracks and videos distinctly, and a games list should not be
+        padded with them."""
+        return {a: v["name"] for a, v in self.apps.items()
+                if not types or v["type"] in types}
+
+
+def load_appinfo(steam_root):
+    """Parse the appinfo.vdf under a Steam installation, or None."""
+    p = Path(steam_root) / "appcache" / "appinfo.vdf"
+    if not p.is_file():
+        return None
+    try:
+        return AppInfo(p).load()
+    except Exception:
+        return None
+
+
+if __name__ == "__main__":
+    import os
+    import sys
+    root = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("WINSTEAM_STEAM_ROOT", "")
+    ai = load_appinfo(root)
+    if ai is None:
+        print("could not read appinfo.vdf under", root)
+        raise SystemExit(1)
+    games = ai.names()
+    print(f"  magic=0x{ai.magic:08x} strings={len(ai.strings)} "
+          f"apps={len(ai.apps)} games={len(games)}")
+    for a, n in list(sorted(games.items(), key=lambda kv: kv[1]))[:10]:
+        print(f"   {a:<10} {n}")

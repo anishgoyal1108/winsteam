@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""
+winsteam-library.py: register a library folder with the Windows Steam client.
+
+WHY
+---
+A freshly created wine prefix has only c: and z:, so the Steam library that
+already exists on the Linux side is not reachable from inside it and every
+installed game looks uninstalled. Mapping a drive fixes the path; this fixes
+the other half, because Steam only scans folders listed in
+
+    <Steam>/steamapps/libraryfolders.vdf
+
+The games are not copied. A title installed under Proton on Linux already holds
+the Windows depots, so both clients read the same files.
+
+IMPORTANT: the client rewrites this file when it exits, so an edit made while
+it is running is lost. This refuses to write in that case.
+
+A registered folder needs TWO things that must agree, and writing only one of
+them is why an earlier version of this silently failed:
+
+  <library>/libraryfolder.vdf        a marker inside the folder, carrying a
+                                     contentid (note: singular file name)
+  libraryfolders.vdf entry           must repeat that same contentid
+
+Steam validates the entry against the marker and prunes any entry it cannot
+reconcile -- it does NOT fill in a missing contentid for you. An entry with
+only "path" therefore survives exactly until the client next exits, which
+looks like the library was never added at all.
+
+Usage:
+    winsteam-library.py list
+    winsteam-library.py add "D:\\Steam"
+"""
+import hashlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from winsteam_env import env
+
+VDF = env.steam_dir / "steamapps" / "libraryfolders.vdf"
+
+EMPTY = '"libraryfolders"\n{\n}\n'
+
+
+def win_to_host(winpath):
+    """Resolve a Windows path inside the prefix back to a host directory, via
+    the prefix's dosdevices links."""
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", winpath.replace("\\\\", "\\"))
+    if not m:
+        return None
+    drive = env.prefix / "dosdevices" / (m.group(1).lower() + ":")
+    rest = m.group(2).replace("\\", "/")
+    try:
+        base = drive.resolve()
+    except OSError:
+        return None
+    return base / rest if rest else base
+
+
+def _recorded_contentid(host_dir: Path):
+    """The contentid the owning Steam has already given this folder, if any.
+
+    Inventing a different one makes the owning client disagree with its own
+    marker, and it then prunes the library on exit: adopting a library would
+    break the Steam it was adopted from.
+    """
+    want = str(host_dir).rstrip("/").lower()
+    candidates = [host_dir / "steamapps" / "libraryfolders.vdf",
+                  host_dir / "config" / "libraryfolders.vdf"]
+    src = getattr(env, "source_steam_dir", None) or getattr(env, "linux_steam_dir", None)
+    if src:
+        candidates += [Path(src) / "steamapps" / "libraryfolders.vdf",
+                       Path(src) / "config" / "libraryfolders.vdf"]
+    for vdf in candidates:
+        try:
+            text = vdf.read_text(errors="replace")
+        except OSError:
+            continue
+        # Walk path/contentid pairs in order; they belong to the same block.
+        path_now = None
+        for m in re.finditer(r'"(path|contentid)"\s+"([^"]*)"', text):
+            key, val = m.group(1), m.group(2)
+            if key == "path":
+                path_now = val.replace("\\\\", "\\").rstrip("\\/").lower()
+            elif path_now == want:
+                return val
+    return None
+
+
+def marker_contentid(host_dir: Path, label=""):
+    """The folder's contentid, and whether a marker had to be created.
+
+    Order matters: an existing marker is authoritative and is never rewritten,
+    then whatever the owning client already recorded, and only then a derived
+    value. Overwriting an existing marker is what corrupted a native library.
+
+    The label defaults to empty on purpose. This file may live inside the
+    user's own native Steam library, and a label is what that client displays
+    as the folder's name -- adopting a library should not rename it.
+    """
+    f = host_dir / "libraryfolder.vdf"
+    try:
+        m = re.search(r'"contentid"\s+"(\d+)"', f.read_text(errors="replace"))
+        if m:
+            return m.group(1), False
+    except OSError:
+        pass
+
+    cid = _recorded_contentid(host_dir)
+    derived = cid is None
+    if derived:
+        # Derive from the path so a re-run produces the same id.
+        cid = str(int(hashlib.sha256(str(host_dir).encode()).hexdigest()[:15], 16))
+    try:
+        f.write_text('"libraryfolder"\n{\n'
+                     f'\t"contentid"\t\t"{cid}"\n'
+                     f'\t"label"\t\t"{label}"\n'
+                     "}\n")
+    except OSError as e:
+        print(f"warning: could not write {f}: {e.strerror}", file=sys.stderr)
+    if not derived:
+        print(f"reusing the contentid this folder already has: {cid}")
+    return cid, True
+
+
+def client_running():
+    return subprocess.run(["pgrep", "-x", "steam.exe"],
+                          capture_output=True).returncode == 0
+
+
+def read():
+    try:
+        return VDF.read_text(errors="replace")
+    except OSError:
+        return EMPTY
+
+
+def entries(text):
+    """[(index, path)] for every library folder already listed."""
+    out = []
+    idx = None
+    for line in text.splitlines():
+        m = re.match(r'^\s*"(\d+)"\s*$', line)
+        if m:
+            idx = m.group(1)
+            continue
+        m = re.match(r'^\s*"path"\s+"(.*)"\s*$', line)
+        if m and idx is not None:
+            out.append((idx, m.group(1)))
+            idx = None
+    return out
+
+
+def used_labels(text):
+    """Labels already spoken for, so a new one can avoid colliding."""
+    return {m.group(1) for m in re.finditer(r'"label"\s+"([^"]*)"', text)
+            if m.group(1)}
+
+
+def entry_label(host_dir: Path, text):
+    """A name for this library that tells it apart from the others.
+
+    Only this entry's label is set, never the marker inside the folder: that
+    marker is shared with whatever client owns the folder, and writing a label
+    there renames the library in the user's own Steam. Names collide because
+    the conventional name for a second library is "SteamLibrary" on every
+    drive, so a taken name is qualified by its parent folder, then a counter.
+    """
+    taken = used_labels(text)
+    base = host_dir.name or "Library"
+    if base not in taken:
+        return base
+    parent = host_dir.parent.name
+    if parent:
+        cand = f"{base} ({parent})"
+        if cand not in taken:
+            return cand
+    n = 2
+    while f"{base} ({n})" in taken:
+        n += 1
+    return f"{base} ({n})"
+
+
+def entry_block(index, win_path, cid, total, label=""):
+    """One libraryfolders.vdf record. VDF escapes the path separators."""
+    esc = win_path.replace("\\", "\\\\")
+    return (f'\t"{index}"\n'
+            f'\t{{\n'
+            f'\t\t"path"\t\t"{esc}"\n'
+            f'\t\t"label"\t\t"{label}"\n'
+            f'\t\t"contentid"\t\t"{cid}"\n'
+            f'\t\t"totalsize"\t\t"{total}"\n'
+            f'\t}}\n')
+
+
+def add(path):
+    text = read()
+    existing = entries(text)
+    # VDF stores a Windows path with escaped separators; compare normalised.
+    def norm(p):
+        return p.replace("\\\\", "\\").rstrip("\\").lower()
+
+    if any(norm(p) == norm(path) for _, p in existing):
+        print(f"already registered: {path}")
+        return 0
+
+    # Slot 0 is the client's own installation. Steam rewrites that slot to
+    # point at itself on first run, keeping whatever contentid was there, so an
+    # adopted library written into slot 0 is silently turned into an entry for
+    # the client's own directory rather than dropped. Adopted entries start at 1.
+    used = {i for i, _ in existing}
+    nxt = 1
+    while str(nxt) in used:
+        nxt += 1
+
+    # The entry must carry the same contentid as the folder's own marker, or
+    # the client drops it the next time it writes this file.
+    host = win_to_host(path)
+    if host is None or not host.is_dir():
+        print(f"cannot resolve {path} to a directory inside the prefix "
+              f"(is the drive mapped?)", file=sys.stderr)
+        return 1
+    cid, created = marker_contentid(host)
+    if created:
+        print(f"wrote marker {host}/libraryfolder.vdf (contentid {cid})")
+    try:
+        total = shutil.disk_usage(host).total
+    except OSError:
+        total = 0
+
+    block = entry_block(nxt, path, cid, total, entry_label(host, text))
+
+    # Seed slot 0 with the client's own install when nothing holds it yet, so
+    # the client has no reason to reclaim the slot from someone else.
+    blocks = []
+    if "0" not in used:
+        self_win = "C:\\Program Files (x86)\\Steam"
+        self_host = win_to_host(self_win)
+        if self_host is not None and self_host.is_dir():
+            scid, _ = marker_contentid(self_host, label="")
+            try:
+                stotal = shutil.disk_usage(self_host).total
+            except OSError:
+                stotal = 0
+            blocks.append(entry_block("0", self_win, scid, stotal))
+            print("seeded index 0 with the client's own install")
+    blocks.append(block)
+    block = "".join(blocks)
+
+    lines = text.splitlines(keepends=True)
+    # Insert before the final closing brace of the root block.
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip() == "}":
+            lines.insert(i, block)
+            break
+    else:
+        print("libraryfolders.vdf has no closing brace; refusing to guess",
+              file=sys.stderr)
+        return 1
+
+    VDF.parent.mkdir(parents=True, exist_ok=True)
+    if VDF.exists():
+        try:
+            shutil.copy2(VDF, str(VDF) + ".bak")
+        except OSError as e:
+            print(f"note: could not back up ({e.strerror}); continuing",
+                  file=sys.stderr)
+    VDF.write_text("".join(lines))
+    print(f"registered as index {nxt}: {path}")
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    cmd = sys.argv[1]
+    if cmd == "list":
+        for i, p in entries(read()):
+            print(f"  {i}: {p}")
+        return 0
+    if cmd == "add":
+        if len(sys.argv) < 3:
+            print(__doc__)
+            return 2
+        if client_running():
+            print("steam.exe is running: it rewrites libraryfolders.vdf on "
+                  "exit, so this edit would be lost. Stop the client first.",
+                  file=sys.stderr)
+            return 1
+        return add(sys.argv[2])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
