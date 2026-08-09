@@ -1,0 +1,35 @@
+# This working directory also holds wine prefixes, migration backups and run
+# logs that together come to several gigabytes. Rather than listing every kind
+# of debris and hoping the list keeps up, everything is ignored by default and
+# the project files are named explicitly. Adding a new source file means adding
+# it here too, which is the intended trade: nothing gets committed by accident.
+
+*
+
+!.gitignore
+!LICENSE
+!README.md
+!PKGBUILD
+!VERSION
+
+!*.py
+!*.sh
+!*.patch
+!*.svg
+
+!icons/
+!icons/*.svg
+
+# Screenshots used by the README.
+!assets/
+!assets/*.png
+
+!.github/
+!.github/**
+
+# Build output from makepkg, which lands beside the sources.
+pkg/
+src/
+*.pkg.tar.*
+*.log
+__pycache__/

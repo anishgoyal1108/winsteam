@@ -1,0 +1,221 @@
+#!/bin/sh
+# winsteam-env.sh: resolve every machine-specific path once, for all the
+# Windows-Steam tooling. Source it; do not execute it.
+#
+#   . "$(dirname "$0")/winsteam-env.sh"
+#
+# Nothing here is hardcoded to one user or one install. Each value is taken
+# from, in order: an existing environment variable, the config file, then an
+# auto-detected default. That means the same scripts work for another user, a
+# native (non-Flatpak) Steam, a different prefix location, or a differently
+# named compatibility tool, without editing any script.
+#
+# Config file (optional), simple KEY=VALUE lines:
+#   ${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config
+
+# --- where the tooling itself lives -----------------------------------------
+# Resolved from this file's own location, so the tree can be moved anywhere.
+if [ -z "${WINSTEAM_HOME:-}" ]; then
+    _src=$0
+    # When sourced, $0 is the *caller*; prefer that caller's directory.
+    WINSTEAM_HOME=$(CDPATH= cd -- "$(dirname -- "$_src")" && pwd -P)
+fi
+export WINSTEAM_HOME
+
+WINSTEAM_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam"
+WINSTEAM_CONFIG="${WINSTEAM_CONFIG:-$WINSTEAM_CONFIG_DIR/config}"
+if [ -r "$WINSTEAM_CONFIG" ]; then
+    # Only KEY=VALUE lines; ignore comments and anything exotic.
+    while IFS='=' read -r _k _v; do
+        case "$_k" in
+            ''|\#*) continue ;;
+            WINSTEAM_*) [ -z "$(eval "printf '%s' \"\${$_k:-}\"")" ] && export "$_k=$_v" ;;
+        esac
+    done < "$WINSTEAM_CONFIG"
+fi
+
+# --- state, logs, cache ------------------------------------------------------
+: "${WINSTEAM_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/winsteam}"
+: "${WINSTEAM_LOG_DIR:=$WINSTEAM_STATE/logs}"
+: "${WINSTEAM_CACHE:=${XDG_CACHE_HOME:-$HOME/.cache}/winsteam}"
+export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
+
+# --- the Steam library root --------------------------------------------------
+# Chosen by installed-game count, not by preferring one packaging over the
+# other: a leftover Flatpak used to win over a real native install. An explicit
+# WINSTEAM_STEAM_ROOT always wins; the fixed order only breaks ties. Kept
+# equivalent to _pick_steam_root() in winsteam_env.py, because the shell and
+# Python disagreeing here would make every derived path disagree too.
+if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
+    _ws_best=""; _ws_best_n=-1
+    for _c in \
+        "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
+        "$HOME/.var/app/com.valvesoftware.Steam/data/Steam" \
+        "$HOME/.local/share/Steam" \
+        "$HOME/.steam/steam"
+    do
+        [ -d "$_c/steamapps" ] || continue
+        _ws_n=$(ls -1 "$_c/steamapps"/*.acf 2>/dev/null | wc -l)
+        if [ "$_ws_n" -gt "$_ws_best_n" ]; then
+            _ws_best=$_c; _ws_best_n=$_ws_n
+        fi
+    done
+    [ -n "$_ws_best" ] && WINSTEAM_STEAM_ROOT=$_ws_best
+    unset _ws_best _ws_best_n _ws_n
+fi
+export WINSTEAM_STEAM_ROOT
+
+# Is Steam a Flatpak? Everything that must run *inside* the sandbox keys on this.
+if [ -z "${WINSTEAM_FLATPAK:-}" ]; then
+    # Any path inside a Flatpak's per-app data directory means the sandbox.
+    # Matched on /.var/app/ rather than on one app id under $HOME, so a Steam
+    # installed under a different id, or a home directory somewhere unusual,
+    # is still recognised -- and so this agrees with winsteam_env.py, which
+    # applies the same rule.
+    case "$WINSTEAM_STEAM_ROOT" in
+        */.var/app/*) WINSTEAM_FLATPAK=1 ;;
+        *) WINSTEAM_FLATPAK=0 ;;
+    esac
+fi
+: "${WINSTEAM_FLATPAK_APP:=com.valvesoftware.Steam}"
+export WINSTEAM_FLATPAK WINSTEAM_FLATPAK_APP
+
+: "${WINSTEAM_COMPAT_DIR:=$WINSTEAM_STEAM_ROOT/compatibilitytools.d}"
+export WINSTEAM_COMPAT_DIR
+
+# --- the compatibility tool (the wineland build) -----------------------------
+# Default to the newest install that looks like a wineland build, so a fresh
+# machine works before anything is configured.
+# Prefer a build that has been patched for WinSteam. Any proton script will
+# start, but only a patched one bypasses the steam.exe stub, so picking the
+# newest directory that merely looks like a compat tool can silently select a
+# stock build that cannot run the Windows client at all.
+if [ -z "${WINSTEAM_TOOL:-}" ]; then
+    WINSTEAM_TOOL=$(ls -1t "$WINSTEAM_COMPAT_DIR" 2>/dev/null \
+        | while read -r _d; do
+              _p="$WINSTEAM_COMPAT_DIR/$_d/proton"
+              [ -f "$_p" ] || continue
+              grep -q "PROTON_NATIVE_STEAM" "$_p" 2>/dev/null \
+                  && { printf '%s\n' "$_d"; break; }
+          done)
+fi
+# Nothing patched: fall back to any compat tool, so the tooling can still
+# report what is wrong instead of pointing at a directory that does not exist.
+if [ -z "${WINSTEAM_TOOL:-}" ]; then
+    WINSTEAM_TOOL=$(ls -1t "$WINSTEAM_COMPAT_DIR" 2>/dev/null \
+        | while read -r _d; do
+              [ -f "$WINSTEAM_COMPAT_DIR/$_d/proton" ] && { printf '%s\n' "$_d"; break; }
+          done)
+fi
+export WINSTEAM_TOOL
+WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
+export WINSTEAM_TOOL_DIR
+
+# --- the wine prefix ---------------------------------------------------------
+# The directory name must contain digits or protonfixes raises IndexError when
+# it tries to read an app id out of the path, hence the numeric suffix.
+: "${WINSTEAM_APPID:=9999998}"
+: "${WINSTEAM_PREFIX_ROOT:=$WINSTEAM_STATE/prefix-$WINSTEAM_APPID}"
+export WINSTEAM_APPID WINSTEAM_PREFIX_ROOT
+WINSTEAM_PREFIX="$WINSTEAM_PREFIX_ROOT/pfx"
+WINSTEAM_STEAM_DIR="$WINSTEAM_PREFIX/drive_c/Program Files (x86)/Steam"
+export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
+
+# --- user-settable global behaviour ------------------------------------------
+# These used to be hardcoded in run-winsteam-safe.sh, which made them true for
+# exactly one machine. They now come from the same config chain as everything
+# else, so another user can set their own without editing a script.
+#
+#   WINSTEAM_HIDRAW      what PROTON_ENABLE_HIDRAW is set to for the session.
+#                        A VID/PID list like 0x28DE/0x1304, several separated by
+#                        commas, "1" for every HID device, or empty to leave it
+#                        unset. NOT defaulted to a specific controller: that is
+#                        this machine's Steam Controller puck, not everyone's.
+#                        "1" is deliberately not the default either -- it turns
+#                        every HID device into raw HID, and a game that
+#                        enumerates HID at startup then has to walk all of them
+#                        (No Man's Sky hung for 26s and wrote a watchdog dump).
+#   WINSTEAM_WAYLAND     1 for native Wayland (winewayland.drv), 0 for XWayland.
+#   WINSTEAM_GLOBAL_ENV  space-separated VAR=VALUE applied to every session,
+#                        e.g. "MANGOHUD=1 PROTON_LOG=1". Per-game ENV= wins.
+: "${WINSTEAM_HIDRAW:=}"
+: "${WINSTEAM_WAYLAND:=1}"
+: "${WINSTEAM_GLOBAL_ENV:=}"
+export WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
+
+# --- running things in Steam's runtime ----------------------------------------
+# Steam is a Flatpak on some machines and a native package on others, and the
+# tooling has to work either way. Everything that needs to run "where Steam
+# runs" goes through these, instead of each script spelling out `flatpak run`
+# and failing on a native install.
+#
+# The script text is passed to sh either inside the sandbox or directly, with
+# the same positional arguments in both cases, so callers do not branch.
+winsteam_run_shell() {
+    _ws_script=$1; shift
+    if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+        flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" -c "$_ws_script" _ "$@"
+    else
+        sh -c "$_ws_script" _ "$@"
+    fi
+}
+
+winsteam_exec_shell() {
+    _ws_script=$1; shift
+    if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+        exec flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" -c "$_ws_script" _ "$@"
+    else
+        exec sh -c "$_ws_script" _ "$@"
+    fi
+}
+
+# Per-game settings. Not beside the code: an installed copy lives under a
+# read-only prefix. A file already next to the scripts still wins, so a working
+# copy run from a checkout keeps using it.
+if [ -z "${WINSTEAM_GAMES_CONF:-}" ]; then
+    _ws_xdg="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/games.conf"
+    if [ ! -f "$_ws_xdg" ] && [ -f "$WINSTEAM_HOME/winsteam-games.conf" ]; then
+        WINSTEAM_GAMES_CONF="$WINSTEAM_HOME/winsteam-games.conf"
+    else
+        WINSTEAM_GAMES_CONF="$_ws_xdg"
+    fi
+    unset _ws_xdg
+fi
+export WINSTEAM_GAMES_CONF
+
+# --- extra Steam library folders ---------------------------------------------
+# Colon-separated host paths, like PATH. Each becomes its own drive letter
+# inside the prefix so the Windows client can see games that live outside it.
+# Empty means "just the detected Steam install".
+: "${WINSTEAM_LIBRARIES:=}"
+export WINSTEAM_LIBRARIES
+
+# Every library to mount, one per line: the detected install first (it is the
+# one that holds compatibilitytools.d), then any the user added.
+winsteam_library_list() {
+    [ -n "${WINSTEAM_STEAM_ROOT:-}" ] && printf '%s\n' "$WINSTEAM_STEAM_ROOT"
+    [ -n "$WINSTEAM_LIBRARIES" ] || return 0
+    # Trailing newline matters: without it `read` returns non-zero on the last
+    # field and the loop exits before handling it, silently dropping one entry.
+    printf '%s\n' "$WINSTEAM_LIBRARIES" | tr ':' '\n' | while IFS= read -r _l; do
+        [ -n "$_l" ] || continue
+        [ "$_l" = "${WINSTEAM_STEAM_ROOT:-}" ] && continue
+        printf '%s\n' "$_l"
+    done
+}
+
+# --- upstream ----------------------------------------------------------------
+: "${WINSTEAM_REPO:=nanomatters/proton-cachyos}"
+export WINSTEAM_REPO
+
+winsteam_env_dump() {
+    for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \
+              WINSTEAM_CACHE WINSTEAM_STEAM_ROOT WINSTEAM_FLATPAK \
+              WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
+              WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
+              WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
+              WINSTEAM_LIBRARIES; do
+        eval "printf '  %-22s %s\n' \"\$_v\" \"\$$_v\""
+    done
+}
+

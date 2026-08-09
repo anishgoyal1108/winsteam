@@ -1,0 +1,247 @@
+"""Path resolution for the Windows-Steam tooling: the Python half of
+winsteam-env.sh.
+
+Import it instead of hardcoding anything:
+
+    from winsteam_env import env
+    env.prefix, env.steam_dir, env.tool_dir, ...
+
+Resolution order for every value is the same as the shell version: an existing
+environment variable, then ~/.config/winsteam/config, then auto-detection. The
+two implementations must agree, so both read the same variable names and the
+same config file.
+"""
+import os
+from pathlib import Path
+
+
+def _config_file() -> Path:
+    cfg = os.environ.get("WINSTEAM_CONFIG")
+    if cfg:
+        return Path(cfg)
+    base = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
+    return Path(base) / "winsteam" / "config"
+
+
+def _load_config() -> dict:
+    out = {}
+    f = _config_file()
+    try:
+        for line in f.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            if k.startswith("WINSTEAM_"):
+                out[k] = v
+    except OSError:
+        pass
+    return out
+
+
+# Candidate Steam installations, in the order used to break ties. Flatpak
+# first only because something has to be first; it is no longer a preference.
+STEAM_ROOT_CANDIDATES = (
+    ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    ".var/app/com.valvesoftware.Steam/data/Steam",
+    ".local/share/Steam",
+    ".steam/steam",
+)
+
+
+def _pick_steam_root(home: Path):
+    """Which Steam installation to use, chosen by installed-game count.
+
+    Preferring Flatpak outright was wrong for anyone whose Flatpak Steam is a
+    leftover. Game count is used rather than most-recently-used because the
+    latter would flip the whole configuration the first time the other client
+    was opened. Must stay equivalent to the same selection in winsteam-env.sh.
+    """
+    best, best_n = None, -1
+    for rel in STEAM_ROOT_CANDIDATES:
+        c = home / rel
+        if not (c / "steamapps").is_dir():
+            continue
+        try:
+            n = len(list((c / "steamapps").glob("*.acf")))
+        except OSError:
+            n = 0
+        if n > best_n:
+            best, best_n = str(c), n
+    return best
+
+
+class Env:
+    def __init__(self):
+        cfg = _load_config()
+
+        def get(name, default=None):
+            # environment beats config beats default, matching winsteam-env.sh
+            return os.environ.get(name) or cfg.get(name) or default
+
+        home = Path.home()
+        # Where the tooling lives: this file's own directory unless told
+        # otherwise, so the tree can be relocated without edits.
+        self.home = Path(get("WINSTEAM_HOME", str(Path(__file__).resolve().parent)))
+
+        state = get("WINSTEAM_STATE") or str(
+            Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "winsteam")
+        self.state = Path(state)
+        self.log_dir = Path(get("WINSTEAM_LOG_DIR", str(self.state / "logs")))
+        self.cache = Path(get("WINSTEAM_CACHE") or str(
+            Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "winsteam"))
+
+        root = get("WINSTEAM_STEAM_ROOT") or _pick_steam_root(home)
+        self.steam_root = Path(root) if root else None
+
+        self.flatpak_app = get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
+        fp = get("WINSTEAM_FLATPAK")
+        if fp is None:
+            # Same rule as winsteam-env.sh: any path inside a Flatpak's
+            # per-app data directory is a sandboxed install.
+            fp = "1" if self.steam_root and "/.var/app/" in str(self.steam_root) else "0"
+        self.flatpak = fp == "1"
+
+        self.compat_dir = Path(get(
+            "WINSTEAM_COMPAT_DIR",
+            str(self.steam_root / "compatibilitytools.d") if self.steam_root else ""))
+
+        # Compat tool: named, or the most recent thing that looks like one.
+        tool = get("WINSTEAM_TOOL")
+        if not tool and self.compat_dir.is_dir():
+            cands = [d for d in self.compat_dir.iterdir()
+                     if (d / "proton").is_file()]
+            cands.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+            # A patched build first: a stock proton starts but cannot run the
+            # Windows client, so choosing one silently produces a broken setup.
+            def patched(d):
+                try:
+                    return "PROTON_NATIVE_STEAM" in (d / "proton").read_text(
+                        errors="replace")
+                except OSError:
+                    return False
+            tool = next((d.name for d in cands if patched(d)),
+                        cands[0].name if cands else "")
+        self.tool = tool or ""
+        self.tool_dir = self.compat_dir / self.tool
+
+        # The prefix directory name must contain digits or protonfixes raises
+        # IndexError parsing an app id out of the path.
+        self.appid = get("WINSTEAM_APPID", "9999998")
+        self.prefix_root = Path(get("WINSTEAM_PREFIX_ROOT",
+                                    str(self.state / f"prefix-{self.appid}")))
+        self.prefix = self.prefix_root / "pfx"
+        self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
+
+        # Extra library folders the user mounted, colon separated like PATH.
+        raw = get("WINSTEAM_LIBRARIES", "") or ""
+        self.extra_libraries = [Path(x) for x in raw.split(":") if x.strip()]
+
+        self.repo = get("WINSTEAM_REPO", "nanomatters/proton-cachyos")
+
+    # ---- convenience ------------------------------------------------------
+    @property
+    def library_roots(self):
+        """Host paths of every Steam library, the detected install first."""
+        out = []
+        if self.steam_root:
+            out.append(self.steam_root)
+        for p in self.extra_libraries:
+            if p not in out:
+                out.append(p)
+        return out
+
+    @property
+    def libraries(self):
+        """Every steamapps directory the Windows client can see: each mounted
+        library plus the prefix's own. A game may exist in more than one."""
+        out = [r / "steamapps" for r in self.library_roots]
+        out.append(self.steam_dir / "steamapps")
+        return out
+
+    @property
+    def conf(self):
+        """Where the per-game settings live.
+
+        Not beside the code: an installed copy lives under a read-only prefix,
+        so writing there fails. A file already sitting next to the scripts is
+        still honoured, which keeps a working copy run from a checkout intact.
+        """
+        explicit = os.environ.get("WINSTEAM_GAMES_CONF")
+        if explicit:
+            return Path(explicit)
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME") or
+                   Path.home() / ".config") / "winsteam" / "games.conf"
+        legacy = self.home / "winsteam-games.conf"
+        if not xdg.exists() and legacy.exists():
+            return legacy
+        return xdg
+
+    def installed_tag(self):
+        """Tag of the installed compat tool, from <dist>/version."""
+        try:
+            return (self.tool_dir / "version").read_text().split()[1]
+        except (OSError, IndexError):
+            return None
+
+    def dump(self):
+        for k in ("home", "state", "log_dir", "cache", "steam_root", "flatpak",
+                  "compat_dir", "tool", "tool_dir", "appid", "prefix", "repo",
+                  "extra_libraries"):
+            print(f"  {k:<12} {getattr(self, k)}")
+
+
+env = Env()
+
+if __name__ == "__main__":
+    env.dump()
+    print(f"  {'installed':<12} {env.installed_tag()}")
+
+
+def assign_drive_letters(paths, prefix_root=None):
+    """[(path, letter)] for library folders, matching what setup.sh mounts.
+
+    Shared deliberately. The wizard and the Settings window both show the user
+    which drive a library will appear as, and when each worked it out for
+    itself they disagreed: one of them handed two libraries on the same disk
+    separate letters, and promised drives that were never created.
+
+    Two rules, both taken from the install:
+
+      * the drive points at the library's PARENT, so a library at
+        <parent>/Steam shows up as D:\\Steam, and several libraries sitting side
+        by side on one disk share a single letter
+      * a folder already mounted keeps the letter it has, so re-running does not
+        move drives underneath a game's stored paths
+    """
+    root = Path(prefix_root) if prefix_root else env.prefix_root
+    dos = Path(root) / "pfx" / "dosdevices"
+    existing = {}
+    taken = {"c", "z"}
+    try:
+        for link in sorted(dos.glob("?:")):
+            letter = link.name[0].lower()
+            taken.add(letter)
+            try:
+                existing[str(link.resolve())] = letter
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+    out = []
+    pool = [c for c in "defghijklmnopqrstuvwxy" if c not in taken]
+    for path in paths:
+        parent = str(Path(path).parent)
+        letter = existing.get(parent)
+        if letter is None:
+            letter = pool.pop(0) if pool else "?"
+            taken.add(letter)
+            existing[parent] = letter
+        out.append((str(path), letter))
+    return out
+
+
+def windows_path_for(path, letter):
+    """How a library folder is addressed inside the prefix."""
+    return f"{letter.upper()}:\\{Path(path).name}"
