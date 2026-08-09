@@ -1,0 +1,82 @@
+name: Build package
+
+# Manual only. There is no push or pull_request trigger on purpose: the package
+# is built when a release is being prepared, not on every commit. Start it from
+# the Actions tab with "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      pkgrel:
+        description: "Package release number (pkgrel)"
+        required: false
+        default: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+
+    steps:
+      - name: Install build tools
+        run: |
+          pacman -Syu --noconfirm --needed git librsvg desktop-file-utils
+
+      - uses: actions/checkout@v5
+
+      # makepkg refuses to run as root, so the build runs as an unprivileged
+      # user that owns the checkout.
+      - name: Prepare build user
+        run: |
+          useradd -m builder
+          printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Set pkgrel
+        if: ${{ inputs.pkgrel != '' }}
+        run: sed -i "s/^pkgrel=.*/pkgrel=${{ inputs.pkgrel }}/" PKGBUILD
+
+      - name: Build
+        run: sudo -u builder makepkg -f --nodeps --noconfirm
+
+      - name: Check the package
+        run: |
+          pkg=$(ls -1 winsteam-*.pkg.tar.zst | head -1)
+          echo "Built $pkg"
+          # Fails the build if the payload is not what it should be, rather
+          # than shipping a package that installs nothing useful.
+          bsdtar -tf "$pkg" > listing.txt
+          for want in \
+              usr/bin/winsteam \
+              usr/lib/winsteam/winsteam-launcher.py \
+              usr/lib/winsteam/winsteam-env.sh \
+              usr/lib/winsteam/VERSION \
+              usr/share/applications/winsteam-launcher.desktop \
+              usr/share/icons/hicolor/scalable/apps/winsteam.svg \
+              usr/share/icons/hicolor/256x256/apps/winsteam.png ; do
+            grep -qx "$want" listing.txt || { echo "missing: $want"; exit 1; }
+          done
+          count=$(grep -c '^usr/lib/winsteam/' listing.txt)
+          [ "$count" -ge 60 ] || { echo "only $count files installed"; exit 1; }
+          echo "$count files under /usr/lib/winsteam"
+
+      - name: Validate desktop entries
+        run: |
+          mkdir -p extract && bsdtar -xf winsteam-*.pkg.tar.zst -C extract
+          desktop-file-validate extract/usr/share/applications/*.desktop
+
+      - name: Check the sources parse
+        run: |
+          for f in *.py; do python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"; done
+          for f in *.sh; do sh -n "$f"; done
+
+      - name: Upload package
+        uses: actions/upload-artifact@v5
+        with:
+          name: winsteam-package
+          path: |
+            winsteam-*.pkg.tar.zst
+            PKGBUILD
+          if-no-files-found: error
