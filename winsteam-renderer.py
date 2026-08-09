@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""
+winsteam-renderer.py: declare a game's rendering engine and apply whatever the
+Steam overlay needs for it.
+
+WHY THIS EXISTS
+---------------
+The overlay reaches a game through a different door for each engine, and each
+door needed a different fix:
+
+  d3d9   32-bit D3D9/D3D9Ex. Never touches DXGI. Always worked; nothing to do.
+
+  dxvk   D3D9/10/11 via DXVK.
+  vkd3d  D3D12 via vkd3d-proton.
+         Both are hooked by GameOverlayRenderer64.dll inline-patching
+         IDXGIFactory2::CreateSwapChainForHwnd in dxgi.dll. Valve's hot-patcher
+         cannot length-decode DXVK's Clang prologue there, so the hook silently
+         failed and nothing rendered. Fixed globally by steam-overlay-hookfix.py
+         against the Proton dist, so these two need no per-game setup, only a
+         check that it is applied.
+
+  vulkan Native Vulkan. Completely different mechanism: the overlay does not
+         hook Vulkan at all, it only *exports* VulkanSteamOverlayPresent() for
+         Steam's implicit layer VK_LAYER_VALVE_steam_overlay to call. That layer
+         is a Windows PE registered under HKLM\\Software\\Khronos\\Vulkan\\
+         ImplicitLayers -- and wine's builtin vulkan-1.dll is a minimal loader
+         that never reads that key, so the layer was never loaded.
+
+         winevulkan.dll already exports the full ICD interface
+         (vk_icdGetInstanceProcAddr, vk_icdNegotiateLoaderICDInterfaceVersion)
+         and ships winevulkan.json, i.e. it is built to sit *under* a real
+         loader. Steam itself ships a genuine Khronos loader in
+         bin/cef/cef.win64/vulkan-1.dll. Dropping that next to the game's
+         executable and setting WINEDLLOVERRIDES=vulkan-1=n,b makes wine prefer
+         it, and the real loader then reads the registry and loads the overlay
+         layer. The layer is gated behind its own enable_environment key.
+
+USAGE
+-----
+    winsteam-renderer.py detect  <appid>          # print the detected engine
+    winsteam-renderer.py prepare <appid> [engine] # set it up; print env to export
+    winsteam-renderer.py status  <appid> [engine] # human-readable report
+    winsteam-renderer.py revert  <appid>          # remove what prepare installed
+
+`prepare` writes `VAR=VALUE` lines to stdout and everything else to stderr, so a
+shell can do:  eval "$(winsteam-renderer.py prepare 275850 vulkan)"
+"""
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+import shutil
+import sys
+from pathlib import Path
+
+from winsteam_env import env
+
+DIR = env.home
+PFX_STEAM = env.steam_dir
+HOOKFIX = DIR / "steam-overlay-hookfix.py"
+WINELAND = env.tool_dir
+
+LIBRARIES = env.libraries
+
+ENGINES = ("d3d9", "opengl", "dxvk", "vkd3d", "vulkan")
+
+# Genuine Khronos Windows Vulkan loaders that Steam ships with CEF. Picked by the
+# bitness of the executable that actually imports vulkan-1.dll.
+KHRONOS_LOADER = {
+    64: PFX_STEAM / "bin" / "cef" / "cef.win64" / "vulkan-1.dll",
+    32: PFX_STEAM / "bin" / "cef" / "cef.win7" / "vulkan-1.dll",
+}
+
+# Marker so revert only ever removes a file we put there.
+MARKER = ".winsteam-overlay-loader"
+
+
+def log(*a):
+    print(*a, file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# locating the game
+# ---------------------------------------------------------------------------
+def install_dir(appid):
+    for lib in LIBRARIES:
+        acf = lib / f"appmanifest_{appid}.acf"
+        if not acf.exists():
+            continue
+        m = re.search(r'"installdir"\s+"(.*)"', acf.read_text(errors="replace"))
+        if not m:
+            continue
+        d = lib / "common" / m.group(1)
+        if d.is_dir():
+            return d
+    return None
+
+
+def pe_bitness(path):
+    """32 or 64 from the COFF machine field, or None if not a PE."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(2) != b"MZ":
+                return None
+            f.seek(0x3C)
+            off = int.from_bytes(f.read(4), "little")
+            f.seek(off)
+            if f.read(4) != b"PE\0\0":
+                return None
+            machine = int.from_bytes(f.read(2), "little")
+        return {0x8664: 64, 0x14C: 32}.get(machine)
+    except OSError:
+        return None
+
+
+def exe_imports(path, names):
+    """Cheap check: is any of `names` present as a literal in the file?
+
+    Full import-table parsing would be tidier, but games load these by name
+    through LoadLibrary as often as they link them, and the literal is present
+    either way.
+    """
+    try:
+        blob = open(path, "rb").read()
+    except OSError:
+        return set()
+    low = blob.lower()
+    return {n for n in names if n.encode() in low}
+
+
+def candidate_exes(root):
+    """The game's own executables, most likely first.
+
+    Size alone is not enough: Deadlock ships Valve's vconsole2.exe, which
+    references vulkan-1.dll and outweighs the launcher, so a purely
+    biggest-first order classified the whole game as native Vulkan. Rank by
+    name-similarity to the install directory first, then size, and drop the
+    engine tools outright.
+    """
+    skip = re.compile(r"(crashhandler|crashpad|unitycrash|redist|vcredist|dxsetup|"
+                      r"uninstall|launcher_|eac|battleye|touchup|dotnet|"
+                      # Source/Source2 SDK tools that ship inside the game
+                      r"vconsole|hammer|resourcecompiler|vpk|glview|shadercompile|"
+                      r"steamerrorreporter|installscript|setup)", re.I)
+    key = re.sub(r"[^a-z0-9]", "", root.name.lower())
+    out = []
+    for p in root.rglob("*.exe"):
+        if skip.search(p.name):
+            continue
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        stem = re.sub(r"[^a-z0-9]", "", p.stem.lower())
+        # 0 = name matches the install dir, 1 = otherwise; then bigger first
+        rank = 0 if stem and (stem in key or key in stem) else 1
+        out.append((rank, -sz, p))
+    out.sort()
+    return [p for _, _, p in out[:12]]
+
+
+
+# ---------------------------------------------------------------------------
+# online fallback: PCGamingWiki
+# ---------------------------------------------------------------------------
+# Local detection needs Windows binaries on disk. That fails for two whole
+# classes of game: anything installed as a native Linux build (no PE files at
+# all) and launcher-stub executables that load their renderer dynamically
+# (Brawlhalla imports only kernel32/shell32/user32).
+#
+# ProtonDB cannot answer this -- its API returns tier/confidence/score from
+# user reports and carries no rendering information. Steam's own appdetails
+# gives free-text system requirements that frequently omit the API entirely.
+# PCGamingWiki maintains an explicit API table (Direct3D / OpenGL / Vulkan
+# versions per title) and exposes it through a cargo query keyed by Steam
+# AppID, which is what this uses.
+PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
+
+
+def _cache_file(appid):
+    d = Path(os.environ.get("WINSTEAM_CACHE") or
+             (Path.home() / ".cache" / "winsteam")) / "renderer"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{appid}.json"
+
+
+def pcgw_apis(appid, timeout=25):
+    """{'d3d': str, 'gl': str, 'vk': str} for an appid, or None.
+
+    Cached on disk: this is stable metadata, and re-querying once per game per
+    launch would be rude to a volunteer-run wiki.
+    """
+    cf = _cache_file(appid)
+    try:
+        return json.loads(cf.read_text())
+    except Exception:
+        pass
+    params = {
+        "action": "cargoquery", "format": "json",
+        "tables": "Infobox_game,API",
+        "join_on": "Infobox_game._pageID=API._pageID",
+        "fields": ("Infobox_game._pageName=page,API.Direct3D_versions=d3d,"
+                   "API.OpenGL_versions=gl,API.Vulkan_versions=vk"),
+        "where": f"Infobox_game.Steam_AppID HOLDS '{appid}'",
+    }
+    url = PCGW_API + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "winsteam-detect/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            rows = json.loads(r.read().decode("utf-8", "replace")).get("cargoquery", [])
+    except Exception:
+        return None
+    out = {} if not rows else {
+        "page": rows[0]["title"].get("page", ""),
+        "d3d": rows[0]["title"].get("d3d") or "",
+        "gl": rows[0]["title"].get("gl") or "",
+        "vk": rows[0]["title"].get("vk") or "",
+    }
+    try:
+        cf.write_text(json.dumps(out))
+    except OSError:
+        pass
+    return out
+
+
+def engine_from_apis(apis):
+    """Map the wiki's API versions onto an engine.
+
+    Direct3D wins whenever it is listed, because that is what a Windows build
+    runs by default -- several titles here (Team Fortress 2, Left 4 Dead 2)
+    list Vulkan and OpenGL as well, but only reach them with an explicit
+    switch. The highest Direct3D version present decides which of our three
+    D3D paths applies.
+    """
+    if not apis:
+        return None
+    d3d, gl, vk = apis.get("d3d", ""), apis.get("gl", ""), apis.get("vk", "")
+    if d3d:
+        vers = [float(m) for m in re.findall(r"(\d+(?:\.\d+)?)", d3d)]
+        top = max(vers) if vers else 0
+        if top >= 12:
+            return "vkd3d"
+        if top >= 10:
+            return "dxvk"
+        if top >= 6:
+            return "d3d9"
+    if gl:
+        return "opengl"
+    if vk:
+        return "vulkan"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# detection
+# ---------------------------------------------------------------------------
+NO_WINDOWS_BUILD = "no-windows-build"
+
+
+def detect(appid):
+    root = install_dir(appid)
+    if root is None:
+        # Not installed, so there is nothing local to inspect -- but the engine
+        # is a property of the game, not of whether it happens to be on this
+        # disk. The wiki can answer it either way.
+        eng = engine_from_apis(pcgw_apis(appid))
+        return (eng, None) if eng else (None, None)
+
+    # A game installed as a native Linux build has no Windows binaries to
+    # inspect. That is not an inconclusive detection, it is a different
+    # situation entirely: the Windows client cannot run these files at all and
+    # has to fetch the Windows depot first. Saying "unknown" would suggest the
+    # detector failed, when there is simply nothing of ours on disk yet.
+    if not any(root.rglob("*.exe")):
+        # No Windows binaries to inspect, but the wiki knows what the Windows
+        # build uses -- and that is exactly what the client will download.
+        eng = engine_from_apis(pcgw_apis(appid))
+        if eng:
+            return eng, None
+        return NO_WINDOWS_BUILD, root
+
+    # Source 2 picks its backend from separate rendersystem modules, and its
+    # game exe is a thin launcher that names no renderer at all. Ship both and
+    # Windows takes DX11 unless the game is started with -vulkan (put that in
+    # ARGS= and declare RENDERER=vulkan yourself).
+    rs = {p.name.lower() for p in root.rglob("rendersystem*.dll")}
+    if rs:
+        if "rendersystemvulkan.dll" in rs and "rendersystemdx11.dll" not in rs:
+            return "vulkan", root
+        if "rendersystemdx11.dll" in rs:
+            return "dxvk", root
+
+    # Source 1 names its backend the same way Source 2 does, one module per
+    # renderer under bin/. The game exe is a thin launcher that imports no
+    # graphics library at all, so without this the generic scan below falls
+    # through to whatever large DLL happens to mention a GL symbol.
+    sh = {q.name.lower() for q in root.rglob("shaderapi*.dll")}
+    if sh:
+        # Windows Source 1 takes D3D9 unless started with -vulkan, so the
+        # presence of shaderapivk.dll does not make Vulkan the default. Put
+        # -vulkan in ARGS= and declare RENDERER=vulkan to use it.
+        if "shaderapidx9.dll" in sh or "shaderapidx10.dll" in sh:
+            return "dxvk", root
+        if "shaderapivk.dll" in sh:
+            return "vulkan", root
+
+    # FNA/XNA titles keep the renderer in FNA3D, and their game assembly is
+    # managed .NET that imports no graphics library, so the scans below find
+    # nothing. FNA3D picks D3D11 on Windows by default. This is local, hard
+    # evidence, so it outranks the wiki -- which still lists Terraria as 9.0c
+    # from its XNA days.
+    if any(root.rglob("FNA3D.dll")) or any(root.rglob("FNA.dll")):
+        return "dxvk", root
+
+    names = ("vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "d3d9.dll",
+             "opengl32.dll")
+    for exe in candidate_exes(root):
+        found = exe_imports(exe, names)
+        if not found:
+            continue
+        # A game exe that references vulkan-1.dll itself is a native Vulkan
+        # renderer. DXVK/vkd3d titles never do -- the translation layer links
+        # Vulkan, the game does not. NMS also pulls in dxgi for output
+        # enumeration, so vulkan-1 has to win over dxgi here.
+        if "vulkan-1.dll" in found:
+            return "vulkan", exe
+        if "d3d12.dll" in found:
+            return "vkd3d", exe
+        if "dxgi.dll" in found or "d3d11.dll" in found:
+            return "dxvk", exe
+        if "d3d9.dll" in found:
+            return "d3d9", exe
+        # OpenGL last among the exe imports. Source 1 and other titles of that
+        # era ship a GL path but default to D3D9 on Windows and import both, so
+        # ranking opengl32 above d3d9 would mislabel every one of them. A game
+        # that imports opengl32 and no Direct3D really is a GL title.
+        if "opengl32.dll" in found:
+            return "opengl", exe
+
+    # Fallback: engines like Unity keep the renderer in a runtime DLL
+    # (UnityPlayer.dll), not in the .exe. Priority is inverted here on purpose:
+    # such a DLL lists *every* backend it can compile against, including
+    # vulkan-1.dll, so its mention of Vulkan proves nothing about what the game
+    # actually runs. Only a game *executable* naming vulkan-1.dll is strong
+    # evidence. Declare RENDERER= explicitly to override.
+    # D3D11 before D3D12 here: an engine runtime mentions both, and D3D11 is the
+    # default backend for the Unity/UE builds that land in this branch. The
+    # distinction is cosmetic anyway -- dxvk and vkd3d both go through the same
+    # dxgi.dll hookfix, so prepare() treats them identically and a mislabel
+    # costs nothing. Declare RENDERER= if the label matters to you.
+    for dll in _runtime_dlls(root):
+        found = exe_imports(dll, names)
+        if "dxgi.dll" in found or "d3d11.dll" in found:
+            return "dxvk", dll
+        if "d3d12.dll" in found:
+            return "vkd3d", dll
+        if "d3d9.dll" in found:
+            return "d3d9", dll
+        if "opengl32.dll" in found:
+            return "opengl", dll
+
+    # Nothing conclusive on disk: ask the wiki before giving up.
+    eng = engine_from_apis(pcgw_apis(appid))
+    if eng:
+        return eng, None
+    return None, None
+
+
+def _runtime_dlls(root):
+    """Big engine DLLs, biggest first. Skips DXVK/vkd3d themselves, which some
+    games ship locally and which would otherwise answer for the game."""
+    # Plus DLLs that are large and import a graphics API for their own UI, not
+    # for the game. libcef is the worst offender: Chromium imports opengl32 for
+    # its compositor, which made Left 4 Dead 2 -- whose game exe imports no
+    # graphics library at all -- come back as an OpenGL title.
+    skip = re.compile(r"^(dxgi|d3d9|d3d10|d3d11|d3d12|d3d12core|vulkan-1|"
+                      r"nvngx|amd_fidelityfx|libcef|cef|chrome_elf|"
+                      r"qt[0-9]?|steamwebhelper|openvr_api|libglesv2|"
+                      r"libegl|swiftshader)", re.I)
+    out = []
+    for p in root.rglob("*.dll"):
+        if skip.match(p.name):
+            continue
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        if sz > 2 << 20:              # engine runtimes are large
+            out.append((sz, p))
+    out.sort(reverse=True)
+    return [p for _, p in out[:6]]
+
+
+def vulkan_exe(appid):
+    """The executable next to which the loader must sit."""
+    engine, exe = detect(appid)
+    if exe is not None and engine == "vulkan":
+        return exe
+    root = install_dir(appid)
+    if root is None:
+        return None
+    for e in candidate_exes(root):
+        if exe_imports(e, ("vulkan-1.dll",)):
+            return e
+    return None
+
+
+# ---------------------------------------------------------------------------
+# preparation
+# ---------------------------------------------------------------------------
+def dxgi_patched():
+    """Is the overlay hookfix applied to the DXVK dxgi.dll the prefix uses?"""
+    dll = WINELAND / "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+    if not dll.exists():
+        return None
+    try:
+        blob = open(dll, "rb").read()
+    except OSError:
+        return None
+    # patched prologue: push rbp; nop; mov rbp,rsp
+    return b"\x55\x90\x48\x89\xe5\x48\x8b\x45" in blob
+
+
+def prepare_vulkan(appid, apply=True):
+    exe = vulkan_exe(appid)
+    if exe is None:
+        log("  vulkan: no executable importing vulkan-1.dll found, cannot place "
+            "the Khronos loader; the overlay will not render")
+        return {}
+    bits = pe_bitness(exe) or 64
+    src = KHRONOS_LOADER.get(bits)
+    if src is None or not src.exists():
+        log(f"  vulkan: no {bits}-bit Khronos loader at {src}")
+        return {}
+    dst = exe.parent / "vulkan-1.dll"
+    if not apply:
+        here = dst.exists() and dst.stat().st_size == src.stat().st_size
+        log(f"  vulkan: {bits}-bit target {exe.name}")
+        log(f"  vulkan: Khronos loader {'present' if here else 'NOT installed'} "
+            f"at {dst}")
+        return {"WINEDLLOVERRIDES": "vulkan-1=n,b",
+                "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"}
+    if (not dst.exists()) or dst.stat().st_size != src.stat().st_size:
+        try:
+            shutil.copyfile(src, dst)
+            (exe.parent / MARKER).write_text(
+                "vulkan-1.dll placed by winsteam-renderer.py: the real "
+                "Khronos loader, so Steam's Vulkan overlay layer loads.\n")
+            log(f"  vulkan: installed Khronos loader -> {dst}")
+        except OSError as e:
+            log(f"  vulkan: could not install loader: {e}")
+            return {}
+    else:
+        log(f"  vulkan: Khronos loader already in place ({dst.parent.name}/)")
+    return {
+        # n,b: prefer our native PE next to the exe, fall back to wine's builtin
+        "WINEDLLOVERRIDES": merge_dlloverrides("vulkan-1=n,b"),
+        # the layer's own enable_environment gate, from its JSON manifest
+        "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1",
+    }
+
+
+def merge_dlloverrides(ours):
+    """Combine with any WINEDLLOVERRIDES the game's own ENV= already sets.
+
+    Overriding wholesale would drop a game's existing entry (Black Ops III sets
+    dsound=n,b). Proton itself merges with ';', so we do the same, and drop any
+    pre-existing vulkan-1 clause so ours is unambiguous.
+    """
+    existing = ""
+    for pair in os.environ.get("WINSTEAM_GAME_ENV", "").split():
+        if pair.startswith("WINEDLLOVERRIDES="):
+            existing = pair.split("=", 1)[1]
+    keep = [c for c in existing.split(";")
+            if c.strip() and not c.strip().startswith("vulkan-1=")]
+    return ";".join(keep + [ours])
+
+
+def prepare(appid, engine=None, apply=True):
+    if not engine or engine == "auto":
+        engine, _ = detect(appid)
+        log(f"  renderer: detected '{engine or 'unknown'}'")
+    else:
+        log(f"  renderer: declared '{engine}'")
+
+    if engine == "vulkan":
+        return prepare_vulkan(appid, apply)
+
+    if engine in ("dxvk", "vkd3d"):
+        st = dxgi_patched()
+        if st is False:
+            log("  WARNING: the DXVK dxgi.dll overlay hookfix is NOT applied: the "
+                "overlay will not render. Run ./reapply-wineland-patches.sh")
+        elif st is None:
+            log("  renderer: could not check the DXVK dxgi.dll hookfix")
+        else:
+            log("  renderer: dxgi.dll overlay hookfix present")
+        return {}
+
+    if engine == "d3d9":
+        log("  renderer: D3D9 needs nothing: the overlay always worked here")
+        return {}
+
+    if engine == "opengl":
+        # Steam's overlay reaches an OpenGL game by hooking wglSwapBuffers from
+        # gameoverlayrenderer64.dll, the same injection used for D3D9. It does
+        # not go anywhere near DXGI, so the dxgi.dll hookfix is irrelevant here
+        # and there is nothing to place next to the executable the way native
+        # Vulkan needs its loader. Nothing to set up.
+        log("  renderer: OpenGL; the overlay hooks wglSwapBuffers, nothing to set up")
+        return {}
+
+    log("  renderer: unknown engine, applying nothing")
+    return {}
+
+
+def revert(appid):
+    root = install_dir(appid)
+    if root is None:
+        log("no install dir")
+        return 1
+    n = 0
+    for marker in root.rglob(MARKER):
+        dll = marker.parent / "vulkan-1.dll"
+        if dll.exists():
+            dll.unlink()
+            log(f"  removed {dll}")
+            n += 1
+        marker.unlink()
+    log(f"reverted {n} file(s)")
+    return 0
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 2
+    cmd, appid = sys.argv[1], sys.argv[2]
+    engine = sys.argv[3] if len(sys.argv) > 3 else None
+    if engine and engine not in ENGINES and engine != "auto":
+        log(f"unknown engine '{engine}' (want: {', '.join(ENGINES)}, auto)")
+        return 2
+
+    if cmd == "detect":
+        eng, exe = detect(appid)
+        print(eng or "unknown")
+        if exe:
+            log(f"  from {exe}")
+        return 0
+    if cmd == "prepare":
+        for k, v in prepare(appid, engine, apply=True).items():
+            print(f"{k}={v}")
+        return 0
+    if cmd == "status":
+        prepare(appid, engine, apply=False)
+        return 0
+    if cmd == "revert":
+        return revert(appid)
+    log(f"unknown command '{cmd}'")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
