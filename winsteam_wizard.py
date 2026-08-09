@@ -1,0 +1,1204 @@
+"""The first-run wizard: a guided install rather than a wall of checkboxes.
+
+DESIGN
+------
+One idea per screen, a rail on the left showing how much is left, and a Next
+button that is disabled until the screen's question is actually answered. The
+steps are ordered so that nothing destructive or slow happens until every
+choice has been made:
+
+    1  what WinSteam is, and what it is for
+    2  how it relates to your existing Steam (must be acknowledged)
+    3  which Proton build
+    4  where the wine prefix goes
+    5  which Steam install and library folders to use
+    6  what to install
+    7  Flatpak permissions          (only shown when Steam is a Flatpak)
+    8  install, with live progress
+    9  sign in
+    10 done
+
+Step 7 sits immediately before the install because it can only be computed once
+the prefix location and library folders are known, and the install is the first
+thing that actually needs those paths to be reachable.
+
+Every choice is written to the same config file the Settings window reads, so
+what the user picks here is what they see afterwards.
+"""
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QProcess, QTimer
+from PyQt6.QtGui import QFont, QGuiApplication
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget,
+    QVBoxLayout, QWidget,
+)
+
+from winsteam_env import assign_drive_letters, env, windows_path_for
+from winsteam_icons import svg_icon
+from winsteam_logs import LogViewer, OutputDialog, Runner, failure_message
+import winsteam_perms as perms
+import winsteam_wizard_ui as ui
+
+
+STEP_TITLES = [
+    "Welcome",
+    "How it works",
+    "Proton build",
+    "Wine prefix",
+    "Your Steam library",
+    "What to install",
+    "Flatpak permissions",
+    "Confirm",
+    "Installing",
+    "Sign in",
+    "Ready",
+]
+
+# Stages the script understands. Everything except the patches is optional; the
+# patches are what stop the Windows client destroying itself on first launch,
+# so they are not offered as a choice.
+STAGES = [
+    ("tool", "Install the Proton build", True,
+     "Downloads the release chosen earlier and installs it as a Steam "
+     "compatibility tool."),
+    ("patches", "Apply the Proton and overlay patches", True,
+     "Required. Without these the Windows client is destroyed the first time "
+     "it launches, and the Steam overlay never appears."),
+    ("prefix", "Create the wine prefix", True,
+     "Skipped automatically if one already exists at the location you chose."),
+    ("client", "Install the Windows Steam client", True,
+     "Runs the official Steam installer inside the prefix."),
+    ("library", "Mount your Steam libraries", True,
+     "Maps each library folder to a drive letter so the Windows client can "
+     "see games you already have."),
+    ("graphics", "Make DXVK and vkd3d authoritative", True,
+     "Otherwise games render through wined3d, which is markedly slower for "
+     "DirectX 10, 11 and 12."),
+    ("desktop", "Add application menu entries", True,
+     "Adds WinSteam to your application menu and registers steam:// links."),
+    ("migrate-launchopts", "Bring across launch options", False,
+     "Copies per-game launch options from your existing Steam."),
+    ("migrate-saves", "Bring across saves and compatdata", False,
+     "Copies each game's save data into the shared prefix. Existing files are "
+     "never overwritten."),
+    ("migrate-controllers", "Bring across controller layouts", False,
+     "Copies Steam Input configurations and per-game remappings."),
+    ("migrate-nonsteam", "Bring across non-Steam games", False,
+     "Copies your non-Steam shortcuts. Their paths will need repointing."),
+    ("beta", "Use the Steam beta client", False,
+     "The client updates itself onto the beta branch on first run."),
+    ("shortcuts", "Add a menu entry per game", False,
+     "One application menu entry per installed game."),
+    ("replace-entries", "Hide the existing Steam menu entries", False,
+     "Reversible: the originals are backed up and marked hidden, not deleted."),
+    ("mime", "Open steam:// links with WinSteam", False,
+     "Leave unticked to keep your current Steam as the handler."),
+]
+REQUIRED_STAGES = {"patches"}
+OPT_IN = {k for k, _t, d, _b in STAGES if not d}
+
+ACK_TEXT = (
+    "WinSteam technically still calls your Proton runtime from your system's "
+    "native Steam package to run the games themselves. It's just the "
+    "interactions within the Steam client that are facilitated through the "
+    "Wine layer of Steam rather than native, which is also why Steam Input and "
+    "Steam Overlay works on Wayland!\n\n"
+    "However, for this reason, DO NOT ever delete the native Steam runtime "
+    "from your system!\n\n"
+    "If you are on Flatpak and configure the application to use Flatpak, then "
+    "migrate over to non-Flatpak later on, you'll probably have to reset your "
+    "WinSteam data and go through this first-time setup again (and vice-versa)."
+)
+
+
+class CommandRow(QWidget):
+    """One shell command with a button that copies it."""
+
+    def __init__(self, command, parent=None):
+        super().__init__(parent)
+        self.command = command
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        box = QLineEdit(command)
+        box.setReadOnly(True)
+        box.setCursorPosition(0)
+        box.setStyleSheet("font-family:monospace; background:#10171e;")
+        h.addWidget(box, 1)
+        self.btn = QPushButton("Copy")
+        self.btn.setObjectName("copy")
+        self.btn.setFixedWidth(78)
+        self.btn.clicked.connect(self.copy)
+        h.addWidget(self.btn)
+
+    def copy(self):
+        QGuiApplication.clipboard().setText(self.command)
+        self.btn.setText("Copied")
+        # Reverts on its own: a button that stays on "Copied" gives no feedback
+        # the second time it is pressed.
+        QTimer.singleShot(1400, lambda: self.btn.setText("Copy"))
+
+
+class SetupWizard(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("WinSteam setup")
+        self.resize(960, 660)
+        self.setStyleSheet(ui.WIZARD_QSS)
+        self.proc = None
+        self._anim = None
+        # Set before the pages are built: a page can validate itself during
+        # construction, and that path reads these.
+        self.index = 0
+        self.migrate_from = ""
+        self._extra_paths = []
+        self._perm_missing = []
+        self._perm_ok = False
+        self._installed_ok = False
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        railwrap = QWidget()
+        railwrap.setObjectName("rail")
+        rv = QVBoxLayout(railwrap)
+        rv.setContentsMargins(0, 22, 0, 18)
+        logo = QLabel()
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pm = self._logo(168)
+        if pm is not None:
+            logo.setPixmap(pm)
+        else:
+            logo.setText("WinSteam")
+            f = QFont(); f.setPointSize(15); f.setBold(True)
+            logo.setFont(f)
+            logo.setStyleSheet(f"color:{ui.ACCENT};")
+        rv.addWidget(logo)
+        rv.addSpacing(18)
+        self.rail = ui.StepRail(STEP_TITLES)
+        self.rail.setObjectName("rail")
+        rv.addWidget(self.rail)
+        rv.addStretch(1)
+        root.addWidget(railwrap)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(30, 26, 30, 20)
+        right.setSpacing(14)
+        self.pages = QStackedWidget()
+        right.addWidget(self.pages, 1)
+
+        nav = QHBoxLayout()
+        self.back_btn = QPushButton("Back")
+        self.back_btn.setObjectName("back")
+        self.back_btn.clicked.connect(self.go_back)
+        self.next_btn = QPushButton("Next")
+        self.next_btn.setObjectName("next")
+        self.next_btn.setIcon(svg_icon("chevron-right", 15, "#ffffff"))
+        self.next_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.next_btn.clicked.connect(self.go_next)
+        nav.addWidget(self.back_btn)
+        nav.addStretch(1)
+        nav.addWidget(self.next_btn)
+        right.addLayout(nav)
+        root.addLayout(right, 1)
+
+        for build in (self.page_welcome, self.page_ack, self.page_proton,
+                      self.page_prefix, self.page_library, self.page_stages,
+                      self.page_perms, self.page_confirm, self.page_install,
+                      self.page_login, self.page_done):
+            self.pages.addWidget(build())
+
+        self._sync_rail()
+        self.show_page(0)
+        QTimer.singleShot(60, self.load_releases)
+        QTimer.singleShot(80, self.detect_steam_install)
+
+    # ---- chrome -----------------------------------------------------------
+    def _logo(self, width):
+        path = env.home / "winsteam-logo.svg"
+        if not path.is_file():
+            return None
+        try:
+            from PyQt6.QtSvg import QSvgRenderer
+            from PyQt6.QtGui import QPainter, QPixmap
+            r = QSvgRenderer(str(path))
+            if not r.isValid():
+                return None
+            scr = QApplication.primaryScreen()
+            dpr = scr.devicePixelRatio() if scr else 1.0
+            size = r.defaultSize()
+            h = int(round(width * size.height() / size.width()))
+            pm = QPixmap(int(width * dpr), int(h * dpr))
+            pm.fill(Qt.GlobalColor.transparent)
+            pt = QPainter(pm)
+            pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            r.render(pt)
+            pt.end()
+            pm.setDevicePixelRatio(dpr)
+            return pm
+        except Exception:
+            return None
+
+    def _scroll(self, inner):
+        sa = QScrollArea()
+        sa.setWidget(inner)
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        return sa
+
+    def _page(self):
+        w = QWidget()
+        w.setObjectName("page")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        return w, v
+
+    # ---- 1 welcome ---------------------------------------------------------
+    def page_welcome(self):
+        w, v = self._page()
+        v.addStretch(2)
+        big = QLabel()
+        big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pm = self._logo(330)
+        if pm is not None:
+            big.setPixmap(pm)
+        v.addWidget(big)
+        v.addSpacing(6)
+        v.addWidget(ui.heading("Run the Windows Steam client on Linux", 20))
+        v.addWidget(ui.body(
+            "WinSteam installs the Windows build of Steam into its own wine "
+            "prefix and runs it through Proton, while your games keep running "
+            "on the Proton runtime you already have."))
+        v.addSpacing(4)
+        v.addWidget(ui.body(
+            "<b>What it is for.</b> The Linux Steam client cannot show the "
+            "overlay on Wayland, and Steam Input support is patchy. Running the "
+            "Windows client instead brings both back, and lets you use the same "
+            "games you already have installed without downloading them again.",
+            ui.INK))
+        v.addWidget(ui.body(
+            "This wizard will pick a Proton build, create the prefix, install "
+            "the client, and connect it to your existing Steam library. You can "
+            "change any of it later in Settings.", ui.DIM))
+        v.addStretch(2)
+        return w
+
+    # ---- 2 acknowledgement -------------------------------------------------
+    def page_ack(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("How WinSteam relates to your Steam"))
+        card = QLabel(ACK_TEXT)
+        card.setWordWrap(True)
+        card.setStyleSheet(
+            f"background:#16202d; border:1px solid #2a475e; border-left:4px "
+            f"solid {ui.WARN}; border-radius:6px; padding:16px; color:{ui.INK};")
+        v.addWidget(card)
+        self.ack_box = QCheckBox("I understand, and I will keep my existing "
+                                 "Steam installed")
+        self.ack_box.stateChanged.connect(self._refresh_nav)
+        v.addWidget(self.ack_box)
+        v.addStretch(1)
+        return w
+
+    # ---- 3 proton ----------------------------------------------------------
+    def page_proton(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Choose a Proton build"))
+        v.addWidget(ui.body(
+            "WinSteam runs the Windows client on a patched Proton build. The "
+            "newest release is usually the right choice."))
+        # No "newest release" placeholder: the newest release is already in
+        # the list, and having both meant the same build appeared twice.
+        self.tool_combo = QComboBox()
+        v.addWidget(self.tool_combo)
+        self.tool_note = ui.body("Looking for releases...", ui.DIM)
+        v.addWidget(self.tool_note)
+        v.addSpacing(6)
+        v.addWidget(ui.body(
+            "Changing this later keeps your prefix and your games: Proton "
+            "upgrades the prefix in place rather than recreating it.", ui.DIM))
+        v.addStretch(1)
+        return w
+
+    def load_releases(self):
+        # Cleared first: if this ever runs twice the entries would otherwise
+        # accumulate, which looks exactly like the duplicate entry this list
+        # used to have on purpose.
+        self.tool_combo.clear()
+        try:
+            r = subprocess.run(
+                ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
+                capture_output=True, text=True, timeout=30)
+            tags = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+        except Exception:
+            tags = []
+        if not tags:
+            # Nothing to choose from, so offer the one thing that still works:
+            # an empty tag tells the installer to fetch whatever is newest.
+            self.tool_combo.addItem("Newest release", "")
+            self.tool_note.setText(
+                "Could not reach GitHub to list releases. The newest one will "
+                "be installed.")
+            return
+        installed = env.installed_tag()
+        for i, t in enumerate(tags):
+            label = t + ("   (newest, recommended)" if i == 0 else "")
+            if t == installed:
+                label += "   (already installed)"
+            self.tool_combo.addItem(label, t)
+        self.tool_combo.setCurrentIndex(0)
+        self.tool_note.setText(f"{len(tags)} releases available.")
+
+    # ---- 4 prefix ----------------------------------------------------------
+    def page_prefix(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Where should the prefix live?"))
+        v.addWidget(ui.body(
+            "This folder holds the Windows Steam installation. It needs a few "
+            "GB free, and anything you install to the prefix's C: drive lives "
+            "here too."))
+        row = QHBoxLayout()
+        self.prefix_edit = QLineEdit(str(env.prefix_root))
+        self.prefix_edit.textChanged.connect(self._check_prefix)
+        browse = QPushButton("Browse...")
+        browse.setObjectName("copy")
+        browse.clicked.connect(self._pick_prefix)
+        row.addWidget(self.prefix_edit, 1)
+        row.addWidget(browse)
+        v.addLayout(row)
+        self.prefix_note = ui.body("", ui.DIM)
+        v.addWidget(self.prefix_note)
+        v.addStretch(1)
+        self._check_prefix()
+        return w
+
+    def _pick_prefix(self):
+        cur = Path(self.prefix_edit.text().strip() or str(env.prefix_root))
+        start = cur if cur.is_dir() else cur.parent
+        d = QFileDialog.getExistingDirectory(self, "Choose a location", str(start))
+        if d:
+            picked = Path(d)
+            if picked.name != cur.name:
+                picked = picked / cur.name
+            self.prefix_edit.setText(str(picked))
+
+    def _check_prefix(self, _t=None):
+        t = self.prefix_edit.text().strip()
+        if not t:
+            self.prefix_note.setText("A location is required.")
+            self.prefix_note.setStyleSheet(f"color:{ui.WARN};")
+            self._refresh_nav()
+            return
+        p = Path(t)
+        msgs = []
+        colour = ui.DIM
+        if (p / "pfx" / "drive_c").is_dir():
+            msgs.append("A prefix already exists here and will be reused.")
+        if not any(c.isdigit() for c in p.name):
+            # protonfixes parses an app id out of this path and raises
+            # IndexError without one, which surfaces as an opaque launch crash.
+            colour = ui.WARN
+            msgs.append(f"The folder name {p.name!r} has no digits in it; "
+                        "Proton needs some. Try adding -9999998.")
+        try:
+            import shutil as _sh
+            probe = p
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            free = _sh.disk_usage(probe).free / 1e9
+            msgs.append(f"{free:.0f} GB free here.")
+        except Exception:
+            pass
+        self.prefix_note.setText(" ".join(msgs))
+        self.prefix_note.setStyleSheet(f"color:{colour};")
+        self._refresh_nav()
+
+    # ---- 5 library ---------------------------------------------------------
+    def page_library(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Your existing Steam"))
+        self.src_label = ui.body("Looking for a Steam installation...")
+        v.addWidget(self.src_label)
+        row = QHBoxLayout()
+        self.src_btn = QPushButton("Locate my Steam folder...")
+        self.src_btn.setObjectName("copy")
+        self.src_btn.clicked.connect(self._pick_source)
+        row.addWidget(self.src_btn)
+        self.extra_btn = QPushButton("Add another library folder...")
+        self.extra_btn.setObjectName("copy")
+        self.extra_btn.clicked.connect(self._add_library)
+        row.addWidget(self.extra_btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addWidget(ui.body(
+            "These folders will be symlinked as separate drives under Steam.",
+            ui.DIM))
+        self.extra_list = QListWidget()
+        self.extra_list.setMinimumHeight(96)
+        self.extra_list.setMaximumHeight(150)
+        v.addWidget(self.extra_list)
+        rmrow = QHBoxLayout()
+        self.rm_btn = QPushButton("Remove selected")
+        self.rm_btn.setObjectName("copy")
+        self.rm_btn.clicked.connect(self._remove_library)
+        rmrow.addWidget(self.rm_btn)
+        rmrow.addStretch(1)
+        v.addLayout(rmrow)
+        self.src_hint = ui.body("", ui.DIM)
+        v.addWidget(self.src_hint)
+        v.addStretch(1)
+        return w
+
+    def detect_steam_install(self):
+        self.migrate_from = ""
+        try:
+            import json
+            r = subprocess.run(
+                ["python3", str(env.home / "winsteam-detect.py"), "--json"],
+                capture_output=True, text=True, timeout=30)
+            found = json.loads(r.stdout) if r.stdout.strip() else []
+        except Exception:
+            found = []
+        if found:
+            d = found[0]
+            self.migrate_from = d["path"]
+            self.src_label.setText(
+                f"Found a {d['kind']} Steam install with {d['games']} games:"
+                f"<br><b>{d['path']}</b>")
+            self.src_btn.setText("Use a different folder...")
+            self.src_hint.setText("")
+        else:
+            self.src_label.setText(
+                "<b>We couldn't find a previously installed Linux Steam.</b>"
+                "<br>Can you point to it? Without it there is nothing to bring "
+                "across, though setup will still install a working client.")
+            self.src_hint.setText(
+                "A Steam folder contains a 'steamapps' directory, and usually "
+                "'userdata' and 'config'.")
+        self.refresh_library_list()
+        self._refresh_nav()
+
+    def _pick_source(self):
+        d = QFileDialog.getExistingDirectory(self, "Locate your Steam folder",
+                                             str(Path.home()))
+        if not d:
+            return
+        try:
+            import json
+            r = subprocess.run(
+                ["python3", str(env.home / "winsteam-detect.py"),
+                 "--check", d, "--json"],
+                capture_output=True, text=True, timeout=30)
+            res = json.loads(r.stdout)
+        except Exception:
+            res = {"ok": False, "message": "could not check that folder"}
+        if not res.get("ok"):
+            QMessageBox.warning(self, "That doesn't look like Steam",
+                                res.get("message", ""))
+            return
+        info = res.get("info") or {}
+        self.migrate_from = info.get("path", d)
+        self.src_label.setText(f"Using:<br><b>{self.migrate_from}</b><br>"
+                               f"{res.get('message','')}")
+        self.src_btn.setText("Use a different folder...")
+        self.refresh_library_list()
+        self._refresh_nav()
+
+    def _assign_letters(self, paths):
+        """[(path, letter)], from the shared rule the Settings window also uses.
+
+        This used to be implemented here. Two copies of the same rule drifted
+        apart, so it lives in winsteam_env now and both callers share it.
+        """
+        return assign_drive_letters(
+            paths, self.prefix_edit.text().strip() or env.prefix_root)
+
+    def refresh_library_list(self):
+        """Rebuild the list so the detected install is in it, not just implied.
+
+        It used to show only folders the user added, which left the list blank
+        on a normal install even though a library was very much going to be
+        mounted. Showing every mount, with the drive letter and the Windows
+        path each will have, means the screen describes the whole outcome.
+        """
+        extras = getattr(self, "_extra_paths", [])
+        self.extra_list.clear()
+        rows = []
+        if self.migrate_from:
+            rows.append((self.migrate_from, True))
+        for x in extras:
+            if x != self.migrate_from:
+                rows.append((x, False))
+        assigned = dict(self._assign_letters([p for p, _d in rows]))
+        for path, detected in rows:
+            letter = assigned.get(path, "?").upper()
+            win = windows_path_for(path, letter)
+            label = f"{win}      {path}"
+            if detected:
+                label += "      (detected, always mounted)"
+            it = QListWidgetItem(label)
+            it.setData(Qt.ItemDataRole.UserRole, "" if detected else path)
+            if detected:
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            self.extra_list.addItem(it)
+        if not rows:
+            it = QListWidgetItem("No Steam library selected yet")
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            self.extra_list.addItem(it)
+        self.rm_btn.setEnabled(bool(extras))
+
+    def _remove_library(self):
+        keep = []
+        selected = {it.data(Qt.ItemDataRole.UserRole)
+                    for it in self.extra_list.selectedItems()}
+        for x in getattr(self, "_extra_paths", []):
+            if x not in selected:
+                keep.append(x)
+        self._extra_paths = keep
+        self.refresh_library_list()
+
+    def _add_library(self):
+        d = QFileDialog.getExistingDirectory(self, "Add a Steam library folder",
+                                             str(Path.home()))
+        if not d:
+            return
+        p = Path(d)
+        if p.name == "steamapps" and (p / "common").is_dir():
+            p = p.parent
+        if not (p / "steamapps").is_dir():
+            QMessageBox.warning(
+                self, "Not a Steam library",
+                f"{p} has no steamapps folder in it.")
+            return
+        have = getattr(self, "_extra_paths", [])
+        if str(p) in have or str(p) == self.migrate_from:
+            QMessageBox.information(self, "Already added", f"{p} is in the list.")
+            return
+        self._extra_paths = have + [str(p)]
+        self.refresh_library_list()
+
+    def extra_libraries(self):
+        """Folders added here, excluding the detected install.
+
+        The detected install is mounted regardless and is recorded separately,
+        so including it would make it appear twice in the config.
+        """
+        return [x for x in getattr(self, "_extra_paths", [])
+                if x != self.migrate_from]
+
+    # ---- 6 stages ----------------------------------------------------------
+    def page_stages(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("What should setup do?"))
+        v.addWidget(ui.body("Everything here is optional except the patches."))
+        inner = QWidget()
+        iv = QVBoxLayout(inner)
+        iv.setContentsMargins(0, 0, 8, 0)
+        self.boxes = {}
+        for key, title, default, blurb in STAGES:
+            cb = QCheckBox(title)
+            cb.setChecked(default)
+            # The title is the thing being chosen, so it outranks its own
+            # explanation. Without this the label sat dimmer than the blurb
+            # beneath it and the hierarchy read backwards.
+            cb.setStyleSheet("QCheckBox { color:#ffffff; font-weight:600; }")
+            if key in REQUIRED_STAGES:
+                cb.setEnabled(False)
+                cb.setText(title + "   (required)")
+            self.boxes[key] = cb
+            iv.addWidget(cb)
+            note = ui.body("      " + blurb, ui.DIM)
+            note.setStyleSheet(f"color:{ui.DIM}; margin-bottom:6px;")
+            iv.addWidget(note)
+        iv.addStretch(1)
+        v.addWidget(self._scroll(inner), 1)
+        return w
+
+    # ---- 7 flatpak permissions --------------------------------------------
+    def page_perms(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Flatpak needs permission for these folders"))
+        v.addWidget(ui.body(
+            "Your Steam is a Flatpak, so it runs in a sandbox and cannot reach "
+            "these paths yet. Proton has to read and write them, so the install "
+            "would fail partway through."))
+        v.addWidget(ui.body(
+            "Run each command in a terminal, then press Re-check. Nothing else "
+            "is granted: environment variables, display control and GPU "
+            "selection all work without extra permissions.", ui.DIM))
+        self.perm_box = QWidget()
+        self.perm_layout = QVBoxLayout(self.perm_box)
+        self.perm_layout.setContentsMargins(0, 0, 0, 0)
+        self.perm_layout.setSpacing(8)
+        v.addWidget(self._scroll(self.perm_box), 1)
+        row = QHBoxLayout()
+        self.recheck_btn = QPushButton("Re-check")
+        self.recheck_btn.setObjectName("copy")
+        self.recheck_btn.clicked.connect(self.refresh_perms)
+        row.addWidget(self.recheck_btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.perm_status = ui.body("", ui.DIM)
+        v.addWidget(self.perm_status)
+        return w
+
+    def refresh_perms(self):
+        for i in reversed(range(self.perm_layout.count())):
+            item = self.perm_layout.takeAt(i)
+            if item.widget():
+                item.widget().deleteLater()
+        os.environ["WINSTEAM_FLATPAK"] = "1" if env.flatpak else "0"
+        os.environ["WINSTEAM_FLATPAK_APP"] = env.flatpak_app
+        # The choices from earlier steps decide which paths matter, so they are
+        # applied to the environment before asking.
+        env.prefix_root = Path(self.prefix_edit.text().strip() or env.prefix_root)
+        env.extra_libraries = [Path(x) for x in self.extra_libraries()]
+        # No blanket try/except around the check itself. An earlier version
+        # wrapped this and set missing=[] on any exception, so when the module
+        # API changed underneath it the AttributeError was swallowed and the
+        # step reported "everything is reachable" for every configuration. A
+        # check that cannot run must never look like a check that passed.
+        failed, caps, err = [], [], ""
+        try:
+            reqs = perms.check(env)
+            failed = [r for r in reqs if r.ok is False]
+            unknown = [r for r in reqs if r.ok is None]
+            caps = perms.missing_capabilities()
+            if unknown and not failed:
+                err = (f"{len(unknown)} check(s) could not be run: "
+                       + (unknown[0].detail or "no answer from the sandbox"))
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+        missing = failed
+        self._perm_missing = missing
+        if err:
+            # Cannot verify: block, and say why, rather than waving it through.
+            self._perm_ok = False
+            self.perm_status.setText(
+                "Could not verify sandbox access, so the install is not safe "
+                f"to start.\n{err}")
+            self.perm_status.setStyleSheet(f"color:{ui.WARN};")
+            self.perm_layout.addWidget(ui.body(
+                "Press Re-check to try again. If this keeps happening, run "
+                "'python3 winsteam_perms.py' in a terminal for the details.",
+                ui.DIM))
+        elif not missing and not caps:
+            self._perm_ok = True
+            self.perm_status.setText("The sandbox can reach everything it needs.")
+            self.perm_status.setStyleSheet(f"color:{ui.GO};")
+            for r in reqs:
+                self.perm_layout.addWidget(ui.body(
+                    f"ok    {r.mode:<6} {r.label}", ui.DIM))
+        else:
+            self._perm_ok = False
+            bits = []
+            if missing:
+                bits.append(f"{len(missing)} folder(s) still unreachable")
+            if caps:
+                bits.append(f"{len(caps)} capability issue(s)")
+            self.perm_status.setText(", ".join(bits) + ".")
+            self.perm_status.setStyleSheet(f"color:{ui.WARN};")
+            for r in missing:
+                self.perm_layout.addWidget(ui.body(
+                    f"<b>{r.label}</b><br>cannot {r.mode}: {r.target}", ui.INK))
+            for cmd in perms.override_commands(missing):
+                self.perm_layout.addWidget(CommandRow(cmd))
+            for label, fix in caps:
+                self.perm_layout.addWidget(
+                    ui.body(f"{label} is not available in the sandbox", ui.INK))
+                self.perm_layout.addWidget(CommandRow(fix))
+        self.perm_layout.addStretch(1)
+        self._refresh_nav()
+
+    # ---- 8 confirm ---------------------------------------------------------
+    def page_confirm(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Ready to install"))
+        v.addWidget(ui.body(
+            "Nothing has been changed yet. Check this over, and go Back to fix "
+            "anything that is wrong."))
+        self.summary = QPlainTextEdit()
+        self.summary.setReadOnly(True)
+        v.addWidget(self.summary, 1)
+        return w
+
+    def refresh_summary(self):
+        lines = []
+        tag = self.tool_combo.currentData() or "(newest available)"
+        lines.append(f"Proton build       {tag}")
+        lines.append(f"Wine prefix        {self.prefix_edit.text().strip()}")
+        lines.append(f"Steam installation {self.migrate_from or '(none found)'}")
+        extras = self.extra_libraries()
+        lines.append("Library folders    "
+                     + (", ".join(extras) if extras
+                        else "just the detected installation"))
+        lines.append("")
+        on = [t for k, t, _d, _b in STAGES if self.boxes[k].isChecked()]
+        off = [t for k, t, _d, _b in STAGES if not self.boxes[k].isChecked()]
+        lines.append("Will do:")
+        lines += [f"  - {t}" for t in on]
+        if off:
+            lines.append("")
+            lines.append("Will skip:")
+            lines += [f"  - {t}" for t in off]
+        self.summary.setPlainText("\n".join(lines))
+
+    # ---- 9 install ---------------------------------------------------------
+    def page_install(self):
+        w, v = self._page()
+        v.addWidget(ui.heading("Installing"))
+        self.stage_label = ui.body("Ready when you are.", ui.INK)
+        v.addWidget(self.stage_label)
+        self.bar = ui.Sheen()
+        v.addWidget(self.bar)
+        self.substep = ui.body("", ui.DIM)
+        v.addWidget(self.substep)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMinimumHeight(200)
+        v.addWidget(self.log, 1)
+        row = QHBoxLayout()
+        logs = QPushButton("Open full logs")
+        logs.setObjectName("copy")
+        logs.clicked.connect(lambda: LogViewer(self).exec())
+        row.addWidget(logs)
+        row.addStretch(1)
+        v.addLayout(row)
+        return w
+
+    def build_args(self):
+        args = ["run"]
+        for key, cb in self.boxes.items():
+            if not cb.isChecked():
+                args.append(f"--no-{key}")
+            elif key in OPT_IN:
+                args.append(f"--{key}")
+        if self.migrate_from:
+            args.append(f"--migrate-from={self.migrate_from}")
+        tag = self.tool_combo.currentData()
+        if tag:
+            args.append(f"--tool-tag={tag}")
+        return args
+
+    def persist_choices(self):
+        """Write what was chosen where the Settings window reads it.
+
+        Done before the install so that a run which fails halfway still leaves
+        the choices visible rather than silently discarding them.
+        """
+        from winsteam_settings import write_config
+        updates = {}
+        chosen = self.prefix_edit.text().strip()
+        if chosen:
+            updates["WINSTEAM_PREFIX_ROOT"] = chosen
+        extra = self.extra_libraries()
+        updates["WINSTEAM_LIBRARIES"] = ":".join(extra)
+        if updates:
+            write_config(updates)
+            env.__init__()
+
+    def start_install(self):
+        if self.proc is not None:
+            return
+        self.persist_choices()
+        args = self.build_args()
+        self.log.clear()
+        self.log.appendPlainText("$ winsteam-setup.sh " + " ".join(args))
+        self.bar.setBusy(True)
+        self.stage_label.setText("Starting...")
+        self.next_btn.setEnabled(False)
+        self.back_btn.setEnabled(False)
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyRead.connect(self._read)
+        self.proc.finished.connect(self._finished)
+        self.proc.start("sh", [str(env.home / "winsteam-setup.sh")] + args)
+
+    def _read(self):
+        try:
+            text = bytes(self.proc.readAll()).decode("utf-8", "replace")
+        except Exception:
+            return
+        for line in text.splitlines():
+            m = re.match(r"@@STEP (\d+) (\d+) (.*)", line)
+            if m:
+                self.stage_label.setText(
+                    f"Step {m.group(1)} of {m.group(2)}, {m.group(3)}")
+                continue
+            m = re.match(r"@@PCT (\d+)", line)
+            if m:
+                self.bar.setBusy(False)
+                self.bar.setValue(int(m.group(1)))
+                continue
+            m = re.match(r"@@DONE (ok|fail) (.*)", line)
+            if m:
+                self.substep.setText(m.group(2))
+                continue
+            if line.strip():
+                self.substep.setText(line.strip()[:120])
+                self.log.appendPlainText(line)
+
+    def _finished(self, code, _status=None):
+        self.proc = None
+        self.bar.setBusy(False)
+        self.back_btn.setEnabled(True)
+        self.log.appendPlainText(f"[exited rc={code}]")
+        if code == 0:
+            self.bar.setValue(100)
+            self.stage_label.setText("Installed.")
+            self._installed_ok = True
+            # No auto-advance. The log is the only record of what happened, and
+            # skipping past it means a warning that scrolled by is never seen.
+            self.substep.setText(
+                "Finished. Read the log if you like, then press Continue.")
+            self._refresh_nav()
+        else:
+            self.stage_label.setText(
+                "Setup did not finish. Nothing already done is repeated, so "
+                "fixing the problem and trying again is safe.")
+            self._refresh_nav()
+            self.next_btn.setText("Retry")
+            self.next_btn.setEnabled(True)
+
+    # ---- 9 sign in ---------------------------------------------------------
+    def page_login(self):
+        w, v = self._page()
+        v.addStretch(1)
+        v.addWidget(ui.heading("Almost there"))
+        v.addWidget(ui.body(
+            "Now that Steam is downloading, please log into your account.\n\n"
+            "Press the button below once you're signed in, and we will migrate "
+            "your game library over."))
+        v.addSpacing(6)
+        # Said plainly and given its own emphasis, because the consequence is
+        # not obvious: your library folders are attached in the step after this
+        # one, so a download started now goes to the wrong drive, and an update
+        # started now is written where the client cannot find it afterwards.
+        warn = ui.body(
+            "Please do NOT start downloading or updating anything in your Steam "
+            "library yet. Just log in for now.")
+        warn.setStyleSheet(f"color:{ui.WARN}; font-weight:bold;")
+        v.addWidget(warn)
+        v.addSpacing(10)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.open_steam_btn = QPushButton("  Open Windows Steam")
+        self.open_steam_btn.setObjectName("copy")
+        self.open_steam_btn.setIcon(svg_icon("play", 14))
+        self.open_steam_btn.clicked.connect(self._open_client)
+        row.addWidget(self.open_steam_btn)
+        self.signed_btn = QPushButton("I've signed in")
+        self.signed_btn.setObjectName("next")
+        self.signed_btn.clicked.connect(self.confirm_login)
+        row.addWidget(self.signed_btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.login_note = ui.body("", ui.DIM)
+        self.login_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(self.login_note)
+        self.login_bar = ui.Sheen()
+        self.login_bar.setVisible(False)
+        v.addWidget(self.login_bar)
+        v.addStretch(2)
+        return w
+
+    def _open_client(self):
+        script = env.home / "run-winsteam-safe.sh"
+        if not script.is_file():
+            self.login_note.setText(f"{script} is missing.")
+            self.login_note.setStyleSheet(f"color:{ui.WARN};")
+            return
+        # Output is kept. This used to go to /dev/null, so a client that failed
+        # left the wizard reading "Starting..." forever with nothing to look at.
+        self.log.appendPlainText(f"$ {script}")
+        self._client_runner = Runner(
+            self,
+            on_output=lambda line: self.log.appendPlainText(line),
+            on_finished=self._client_launch_finished)
+        self._client_runner.start("sh", [str(script)],
+                                  label="The Windows Steam client")
+        self.login_note.setText("Starting the Windows Steam client\u2026")
+        self.login_note.setStyleSheet(f"color:{ui.DIM};")
+
+    def _client_launch_finished(self, ok, code, ran_for, output):
+        if ok:
+            return
+        summary, tail = failure_message(
+            "The Windows Steam client", code, ran_for, output,
+            log_path=env.log_dir / "winsteam-safe.log")
+        self.login_note.setText("The Windows Steam client did not start.")
+        self.login_note.setStyleSheet(f"color:{ui.WARN};")
+        OutputDialog(self, "Windows Steam did not start", summary, tail,
+                     log_path=env.log_dir / "winsteam-safe.log").exec()
+
+    def login_status(self):
+        try:
+            import json
+            r = subprocess.run(
+                ["python3", str(env.home / "winsteam-login.py"), "--json"],
+                capture_output=True, text=True, timeout=30)
+            return json.loads(r.stdout) if r.stdout.strip() else {}
+        except Exception:
+            return {}
+
+    def confirm_login(self):
+        st = self.login_status()
+        if not st.get("signed_in"):
+            self.login_note.setText(
+                "We couldn't find an account signed in. Please log in and try "
+                "again.")
+            self.login_note.setStyleSheet(f"color:{ui.WARN};")
+            return
+        a = (st.get("matched") or [{}])[0]
+        who = a.get("persona") or a.get("account") or "your account"
+        self.login_note.setText(f"Signed in as {who}.")
+        self.login_note.setStyleSheet(f"color:{ui.GO};")
+        self.signed_btn.setEnabled(False)
+        self.login_bar.setVisible(True)
+        self.login_bar.setBusy(True)
+        QTimer.singleShot(120, self.run_finishing)
+
+    def run_finishing(self):
+        if getattr(self, "_finishing", False):
+            return
+        self._finishing = True
+        steps = [("Closing Steam", self._stop_client),
+                 ("Migrating launch options", self._migrate_launchopts),
+                 ("Refreshing the library", self._rescan)]
+        for i, (title, fn) in enumerate(steps):
+            self.login_note.setText(title + "...")
+            self.login_bar.setBusy(False)
+            self.login_bar.setValue(int(i * 100 / len(steps)))
+            QApplication.processEvents()
+            try:
+                out = fn()
+            except Exception as e:
+                out = str(e)
+            if out:
+                self.login_note.setText(f"{title}: {out}")
+            QApplication.processEvents()
+        self.login_bar.setValue(100)
+        self._finishing = False
+        self.go_next()
+
+    def _stop_client(self):
+        """Stop the session for real.
+
+        pkill on steam.exe alone brought Steam back: the wrapper relaunches it
+        when it exits with 42. winsteam-stop.sh stops the wrapper first.
+        """
+        r = subprocess.run(["sh", str(env.home / "winsteam-stop.sh")],
+                           capture_output=True, text=True, timeout=180)
+        if r.returncode == 0:
+            # Shown as "Closing Steam: <this>", so a whole sentence reads twice.
+            return "done"
+        if r.returncode != 0:
+            # Escalate rather than carry on: migrating while the client is up
+            # loses the changes, because it rewrites its config when it exits.
+            r2 = subprocess.run(
+                ["sh", str(env.home / "winsteam-stop.sh"), "--force"],
+                capture_output=True, text=True, timeout=180)
+            if r2.returncode != 0:
+                raise RuntimeError(
+                    "Steam is still running: "
+                    + ((r2.stdout or r2.stderr).strip().splitlines() or [""])[-1])
+            return "force-stopped"
+        return "done"
+
+    def _migrate_launchopts(self):
+        r = subprocess.run(
+            ["python3", str(env.home / "winsteam-migrate.py"), "launchopts",
+             "--apply"], capture_output=True, text=True, timeout=180)
+        lines = [l for l in (r.stdout or "").splitlines() if l.strip()]
+        return lines[-1] if lines else ""
+
+    def _rescan(self):
+        """Re-attach the libraries now that the client has run once.
+
+        This is not cosmetic. Setup registers the libraries before the client
+        has ever started, and the client rewrites libraryfolders.vdf on its
+        first run -- so the entry written during setup does not necessarily
+        survive to the point where the user first opens their library. Running
+        the stage again here, with Steam stopped, registers against the file the
+        client itself just wrote.
+        """
+        # Only the library stage. Derived from STAGES rather than hardcoded, so
+        # a stage added later cannot silently start running here too.
+        args = ["run", "--library"]
+        for key, _t, default_on, _b in STAGES:
+            if key != "library" and default_on:
+                args.append(f"--no-{key}")
+        r = subprocess.run(["sh", str(env.home / "winsteam-setup.sh")] + args,
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+            return "could not re-attach libraries: " + (tail[-1] if tail else "failed")
+        subprocess.run(["python3", str(env.home / "winsteam-library.py"), "list"],
+                       capture_output=True, text=True, timeout=60)
+        return "done"
+
+    # ---- 10 done -----------------------------------------------------------
+    def page_done(self):
+        w, v = self._page()
+        v.addStretch(1)
+        big = QLabel()
+        big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pm = self._logo(260)
+        if pm is not None:
+            big.setPixmap(pm)
+        v.addWidget(big)
+        v.addSpacing(10)
+        h = ui.heading("Ready to play!", 24)
+        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(h)
+        v.addSpacing(16)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b1 = QPushButton("Launch Windows Steam")
+        b1.setObjectName("next")
+        b1.clicked.connect(self._launch_client_and_close)
+        row.addWidget(b1)
+        b2 = QPushButton("Open the game launcher")
+        b2.setObjectName("copy")
+        b2.clicked.connect(self._launch_launcher_and_close)
+        row.addWidget(b2)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addStretch(2)
+        return w
+
+    def _launch_client_and_close(self):
+        self._open_client()
+        self.accept()
+
+    def _launch_launcher_and_close(self):
+        script = env.home / "winsteam-launcher.py"
+        try:
+            # Not detached silently: if the launcher cannot start, say so here
+            # rather than closing the wizard onto an empty desktop.
+            proc = subprocess.Popen(["python3", str(script)],
+                                    start_new_session=True,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
+        except Exception as e:
+            OutputDialog(self, "Could not start the launcher", str(e), "").exec()
+            return
+        try:
+            out = proc.communicate(timeout=3)[0]
+        except subprocess.TimeoutExpired:
+            out = b""            # still running, which is what we want
+        else:
+            if proc.returncode not in (0, None):
+                summary, tail = failure_message(
+                    "winsteam-launcher.py", proc.returncode, 0,
+                    (out or b"").decode("utf-8", "replace"))
+                OutputDialog(self, "The launcher did not start", summary,
+                             tail).exec()
+                return
+        self.accept()
+
+    # ---- navigation --------------------------------------------------------
+    PAGE_PERMS = 6
+    PAGE_CONFIRM = 7
+    PAGE_INSTALL = 8
+    PAGE_LOGIN = 9
+    PAGE_DONE = 10
+
+    def _flatpak_step_needed(self):
+        return bool(env.flatpak)
+
+    def _sync_rail(self):
+        titles = list(STEP_TITLES)
+        if not self._flatpak_step_needed():
+            titles.pop(6)
+        self.rail.set_titles(titles)
+
+    def _rail_index(self, page):
+        if not self._flatpak_step_needed() and page > self.PAGE_PERMS:
+            return page - 1
+        return page
+
+    def show_page(self, idx):
+        self.index = idx
+        self.pages.setCurrentIndex(idx)
+        self.rail.set_current(self._rail_index(idx))
+        page = self.pages.widget(idx)
+        self._anim = ui.fade_in(page)
+        if idx == self.PAGE_PERMS:
+            self.refresh_perms()
+        elif idx == self.PAGE_CONFIRM:
+            self.refresh_summary()
+        self._refresh_nav()
+
+    def _refresh_nav(self):
+        idx = self.index
+        # Back is available on every page except the first. Blocking it on the
+        # last two assumed nobody would want to re-read the install log or
+        # change a setting after signing in, which is not a call this dialog
+        # should be making. The only exception is while an install is actually
+        # running, where going back would leave a live process behind.
+        installing = self.proc is not None
+        self.back_btn.setVisible(idx > 0 and not installing)
+        self.back_btn.setEnabled(not installing)
+        self.next_btn.setVisible(idx < self.PAGE_LOGIN or idx == self.PAGE_INSTALL)
+        labels = {
+            0: "Get started",
+            5: "Review permissions" if self._flatpak_step_needed() else "Review",
+            self.PAGE_PERMS: "Review",
+            self.PAGE_CONFIRM: "Install now",
+            self.PAGE_INSTALL: "Continue",
+        }
+        self.next_btn.setText(labels.get(idx, "Next"))
+        ok = True
+        if idx == 1:
+            ok = self.ack_box.isChecked()
+        elif idx == 3:
+            ok = bool(self.prefix_edit.text().strip())
+        elif idx == self.PAGE_PERMS:
+            ok = self._perm_ok
+        elif idx == self.PAGE_INSTALL:
+            ok = self._installed_ok and not installing
+        self.next_btn.setEnabled(ok)
+
+    def go_next(self):
+        idx = self.index
+        if idx == 5:
+            # Straight to the confirmation when there is no sandbox to check.
+            self.show_page(self.PAGE_PERMS if self._flatpak_step_needed()
+                           else self.PAGE_CONFIRM)
+            return
+        if idx == self.PAGE_PERMS:
+            self.show_page(self.PAGE_CONFIRM)
+            return
+        if idx == self.PAGE_CONFIRM:
+            self.show_page(self.PAGE_INSTALL)
+            QTimer.singleShot(250, self.start_install)
+            return
+        if idx == self.PAGE_INSTALL:
+            if not self._installed_ok:
+                self.start_install()
+                return
+            self.show_page(self.PAGE_LOGIN)
+            return
+        if idx >= self.pages.count() - 1:
+            return
+        self.show_page(idx + 1)
+
+    def go_back(self):
+        idx = self.index
+        if idx == self.PAGE_CONFIRM and not self._flatpak_step_needed():
+            self.show_page(5)
+            return
+        if idx == self.PAGE_INSTALL:
+            self.show_page(self.PAGE_CONFIRM)
+            return
+        if idx > 0:
+            self.show_page(idx - 1)
