@@ -1,0 +1,214 @@
+"""GPU enumeration and render-device selection, without assuming a particular
+machine's hardware.
+
+WHY THIS EXISTS
+---------------
+The first version hardcoded one machine: a PCI id for "the compositor GPU", and
+a profile switch that offered exactly "amd" or "nvidia" as though every system
+has one of each. That is wrong even on the machine it was written for, which
+has three GPUs (a discrete AMD, an AMD integrated, and an NVIDIA).
+
+So: enumerate what is actually present, and let a game pick a device by an
+index or a vendor rather than by a name that only meant something here.
+
+HOW A DEVICE IS SELECTED
+------------------------
+Two mechanisms, because the drivers differ:
+
+  Mesa (AMD, Intel)   DRI_PRIME=<pci-id> picks the render node.
+  NVIDIA              __NV_PRIME_RENDER_OFFLOAD=1 plus
+                      __GLX_VENDOR_LIBRARY_NAME=nvidia, and for Vulkan
+                      VK_ICD_FILENAMES pinned to the NVIDIA ICD so the loader
+                      does not enumerate a different card first.
+
+Under Flatpak the same thing is expressed as a sandbox override instead, which
+is why an external profile script is used when one is configured: it can set
+overrides that outlive this process. Natively there is no sandbox, so the
+variables are simply exported into the session.
+"""
+import os
+import re
+from pathlib import Path
+
+DRM = Path("/sys/class/drm")
+
+VENDORS = {
+    "0x1002": "amd",
+    "0x1022": "amd",
+    "0x10de": "nvidia",
+    "0x8086": "intel",
+}
+
+
+def _read(p, default=""):
+    try:
+        return p.read_text().strip()
+    except OSError:
+        return default
+
+
+def gpus():
+    """Every render-capable GPU, in kernel card order.
+
+    Reads sysfs rather than shelling out to lspci so it works in a minimal
+    container and needs no extra package.
+    """
+    out = []
+    try:
+        cards = sorted(DRM.glob("card[0-9]*"),
+                       key=lambda p: int(re.sub(r"\D", "", p.name) or 0))
+    except OSError:
+        return out
+    for card in cards:
+        if "-" in card.name:            # a connector, not a card
+            continue
+        dev = card / "device"
+        vendor = _read(dev / "vendor")
+        device = _read(dev / "device")
+        if not vendor:
+            continue
+        pci = ""
+        try:
+            pci = os.path.basename(os.path.realpath(dev))
+        except OSError:
+            pass
+        vend = VENDORS.get(vendor.lower(), vendor.lower().replace("0x", ""))
+        # boot_vga holds 0 or 1; it marks the GPU the firmware booted on, which
+        # is not the same as integrated. An earlier version tested whether the
+        # FILE existed, which is true for every PCI GPU, so the flag it produced
+        # was always False and told nobody anything. There is no portable way
+        # to identify an integrated part across vendors, so nothing is claimed.
+        out.append({
+            "card": card.name,
+            "vendor": vend,
+            "pci_id": f"{vendor[2:]}:{device[2:]}" if device else vendor[2:],
+            "pci_slot": pci,
+            "boot_vga": _read(dev / "boot_vga") == "1",
+            "driver": os.path.basename(
+                os.path.realpath(dev / "driver")) if (dev / "driver").exists() else "",
+        })
+    return out
+
+
+def display_gpu():
+    """The GPU that owns a connected connector, i.e. the one presenting the
+    desktop. Used as the default choice, because rendering on the card that is
+    already scanning out avoids a cross-GPU copy of every frame."""
+    try:
+        for conn in sorted(DRM.glob("card[0-9]*-*")):
+            if _read(conn / "status") != "connected":
+                continue
+            card = conn.name.split("-", 1)[0]
+            for g in gpus():
+                if g["card"] == card:
+                    return g
+    except OSError:
+        pass
+    rows = gpus()
+    return rows[0] if rows else None
+
+
+def describe():
+    rows = gpus()
+    if not rows:
+        return "no GPUs found in /sys/class/drm"
+    lines = []
+    for i, g in enumerate(rows):
+        lines.append(f"  [{i}] {g['card']:<7} {g['vendor']:<7} {g['pci_id']:<10} "
+                     f"driver={g['driver'] or '-':<10} slot={g['pci_slot']}"
+                     f"{'  boot' if g['boot_vga'] else ''}")
+    return "\n".join(lines)
+
+
+def resolve(selector):
+    """Map a profile selector onto a GPU record, or None.
+
+    Accepts what a user would actually write: a vendor name, an index, a PCI
+    id, or a card name. "auto" and "" mean "change nothing", which is the
+    default so that a machine with one GPU never has anything imposed on it.
+    """
+    if not selector or selector in ("auto", "default"):
+        return None
+    rows = gpus()
+    sel = str(selector).strip().lower()
+    if sel.isdigit() and int(sel) < len(rows):
+        return rows[int(sel)]
+    for g in rows:
+        if sel in (g["vendor"], g["card"], g["pci_id"], g["pci_slot"]):
+            return g
+    # A vendor with several cards: prefer the one driving the display, which
+    # is a signal that can actually be checked, unlike guessing at which part
+    # is integrated.
+    same = [g for g in rows if g["vendor"] == sel]
+    if same:
+        disp = display_gpu()
+        if disp:
+            for g in same:
+                if g["card"] == disp["card"]:
+                    return g
+        return same[0]
+    return None
+
+
+def _nvidia_icd():
+    """Path to the NVIDIA Vulkan ICD, or None."""
+    for base in ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
+                 "/usr/local/share/vulkan/icd.d"):
+        d = Path(base)
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*nvidia*.json")):
+            return str(f)
+    return None
+
+
+def env_for(selector):
+    """Environment that points rendering at the selected GPU.
+
+    Returns {} when nothing should change, which is the common case: most
+    machines have one GPU and need no steering at all.
+    """
+    g = resolve(selector)
+    if g is None:
+        return {}
+    if g["vendor"] == "nvidia":
+        env = {
+            "__NV_PRIME_RENDER_OFFLOAD": "1",
+            "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+            "__VK_LAYER_NV_optimus": "NVIDIA_only",
+        }
+        icd = _nvidia_icd()
+        if icd:
+            # Without pinning the ICD the Vulkan loader can still enumerate
+            # another card first, which defeats the whole selection.
+            env["VK_ICD_FILENAMES"] = icd
+        return env
+    # Mesa drivers take a PCI id here; the "pci-" form is what recent Mesa
+    # documents and it is unambiguous when two cards share a vendor.
+    slot = g["pci_slot"]
+    if slot:
+        return {"DRI_PRIME": "pci-" + slot.replace(":", "_").replace(".", "_")}
+    return {"DRI_PRIME": "1"}
+
+
+def profile_script():
+    """An external profile helper, if the user configured one.
+
+    Flatpak needs overrides that outlive this process, so a machine using the
+    sandbox can point at a script that applies them. Nothing here depends on
+    that script existing.
+    """
+    p = os.environ.get("WINSTEAM_GPU_TOOL", "")
+    if p and os.access(p, os.X_OK):
+        return p
+    return ""
+
+
+if __name__ == "__main__":
+    import sys
+    print(describe())
+    for sel in sys.argv[1:]:
+        g = resolve(sel)
+        print(f"\n  {sel!r} -> {g['card'] + ' ' + g['pci_id'] if g else 'no match'}")
+        for k, v in env_for(sel).items():
+            print(f"      {k}={v}")
