@@ -1,0 +1,108 @@
+--- /home/anish/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/wineland-local/proton.orig	2026-08-07 21:50:32.000000000 -0400
++++ /home/anish/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/wineland-local/proton	2026-08-07 23:24:36.786396251 -0400
+@@ -1083,23 +1083,33 @@
+                 #copy steam files into place
+                 steam_dir = "drive_c/Program Files (x86)/Steam/"
+                 makedirs(self.prefix_dir + steam_dir)
+-                filestocopy = [("steamclient.dll", "steamclient.dll"),
+-                               ("steamclient64.dll", "steamclient64.dll"),
+-                               ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll"),
+-                               ("SteamService.exe", "steam.exe"),
+-                               ("Steam.dll", "Steam.dll")]
+-                for (src,tgt) in filestocopy:
+-                    srcfile = steamdir + '/legacycompat/' + src
+-                    if os.path.isfile(srcfile):
+-                        try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+-
+-                filestocopy = [("steamclient64.dll", "steamclient64.dll"),
+-                               ("GameOverlayRenderer.dll", "GameOverlayRenderer.dll"),
+-                               ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll")]
+-                for (src,tgt) in filestocopy:
+-                    srcfile = g_proton.path(src)
+-                    if os.path.isfile(srcfile):
+-                        try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
++                # PROTON_NATIVE_STEAM: the prefix holds a REAL Windows Steam
++                # install. Proton normally drops SteamService.exe in here AS
++                # steam.exe (plus its own steamclient/overlay DLLs) so games find
++                # a Steam stub. That overwrites the genuine 5.7MB bootstrap with a
++                # 2.8MB SteamService binary on every launch, which then just
++                # prints "Usage: steamservice.exe /command" and exits 1.
++                native_steam = os.environ.get("PROTON_NATIVE_STEAM", "0") == "1"
++                if native_steam:
++                    log("PROTON_NATIVE_STEAM: not overwriting the real Steam install in the prefix")
++                else:
++                    filestocopy = [("steamclient.dll", "steamclient.dll"),
++                                   ("steamclient64.dll", "steamclient64.dll"),
++                                   ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll"),
++                                   ("SteamService.exe", "steam.exe"),
++                                   ("Steam.dll", "Steam.dll")]
++                    for (src,tgt) in filestocopy:
++                        srcfile = steamdir + '/legacycompat/' + src
++                        if os.path.isfile(srcfile):
++                            try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
++
++                    filestocopy = [("steamclient64.dll", "steamclient64.dll"),
++                                   ("GameOverlayRenderer.dll", "GameOverlayRenderer.dll"),
++                                   ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll")]
++                    for (src,tgt) in filestocopy:
++                        srcfile = g_proton.path(src)
++                        if os.path.isfile(srcfile):
++                            try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+ 
+                 # CW Bug 19152. IL-2 Sturmovik: Cliffs of Dover Blitz Edition needs user's localconfig.vdf
+                 if os.environ.get("SteamGameId", 0) == "754530":
+@@ -2351,10 +2361,32 @@
+     def run_proc(self, args, local_env=None):
+         if local_env is None:
+             local_env = self.env
+-        return subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
++        if os.environ.get("PROTON_TRACE_EXEC", "0") == "1":
++            try:
++                with open("/home/anish/Downloads/SteamOverrides/proton-env-dump.txt", "w") as _f:
++                    _f.write("ARGV\t" + repr(args) + "\n")
++                    for _k in sorted(local_env):
++                        _f.write("%s=%s\n" % (_k, local_env[_k]))
++            except Exception as _e:
++                log("TRACE dump failed: %r" % _e)
++            log("TRACE argv=%r" % (args,))
++            for k in ("PROTON_DISABLE_LSTEAMCLIENT", "PROTON_NATIVE_STEAM",
++                      "PROTON_ENABLE_WAYLAND", "WINEDLLOVERRIDES",
++                      "WINELOADERNOEXEC", "WINEPREFIX", "WINEDEBUG"):
++                log("TRACE env %s=%r" % (k, local_env.get(k)))
++        rc = subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
++        if os.environ.get("PROTON_TRACE_EXEC", "0") == "1":
++            log("TRACE rc=%d" % rc)
++        return rc
+ 
+     def run(self):
+-        if shutil.which('steam-runtime-launcher-interface-0') is not None:
++        # The launcher-interface adverb registers the process with the running
++        # Steam client. For PROTON_NATIVE_STEAM that is actively wrong: the
++        # thing we are launching IS a Steam client, and the adverb makes it
++        # hand off to the native one. Skip it.
++        if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":
++            adverb = []
++        elif shutil.which('steam-runtime-launcher-interface-0') is not None:
+             adverb = ['steam-runtime-launcher-interface-0', 'proton']
+         else:
+             adverb = []
+@@ -2395,7 +2427,18 @@
+         else:
+             if "UMU_ID" in os.environ:
+                 append_to_env_str(self.env, "WINEDLLOVERRIDES", "lsteamclient=d", ";")
+-            if g_proton.host_pe_arch == "x86_64-windows":
++            # PROTON_NATIVE_STEAM: do NOT route through the builtin steam.exe
++            # stub. The stub forwards to the native (Linux) Steam client and
++            # exits, which spawns a second Steam inside the container instead of
++            # running the real Windows Steam.exe we were asked to launch.
++            native_steam = os.environ.get("PROTON_NATIVE_STEAM", "0") == "1"
++            if native_steam:
++                # Launch the real Windows Steam.exe directly through wine. Going
++                # via the builtin stub makes it forward to the native (Linux)
++                # Steam client and exit, spawning a second Steam in-container.
++                log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")
++                argv = [g_proton.wine_bin]
++            elif g_proton.host_pe_arch == "x86_64-windows":
+                 #run with winepreloader directly to avoid restart through start.exe
+                 self.env["WINELOADERNOEXEC"] = "1"
+                 argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine", "c:\\windows\\system32\\steam.exe"]
