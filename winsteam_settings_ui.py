@@ -1,0 +1,281 @@
+"""Composable presentation components for :mod:`winsteam_settings`.
+
+Each class owns one coherent settings section.  The dialog remains responsible
+for application services (configuration, downloads, permission review), while
+these components own controls, local state, and layout.
+"""
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPalette
+from PyQt6.QtWidgets import (
+    QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton,
+)
+
+from winsteam_icons import svg_icon
+from winsteam_ui import (
+    SettingsSection, WrappingCheckBox, WrappingLabel,
+)
+
+
+class InstallationSection(SettingsSection):
+    def __init__(self, rows, parent=None):
+        super().__init__("Current installation", parent)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        for name, value in rows:
+            label = WrappingLabel(str(value), selectable=True)
+            form.addRow(name, label)
+        self.body.addLayout(form)
+
+
+class PrefixSection(SettingsSection):
+    browseRequested = pyqtSignal()
+
+    def __init__(self, value, parent=None):
+        super().__init__("Wine prefix", parent)
+        self.add_description(
+            "The prefix holding the Windows Steam client. Change this to use "
+            "an install from elsewhere; the client, its library, and its "
+            "settings all live inside it."
+        )
+        row = QHBoxLayout()
+        self.edit = QLineEdit(value)
+        self.edit.setAccessibleName("Wine prefix location")
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browseRequested)
+        row.addWidget(self.edit, 1)
+        row.addWidget(browse)
+        self.body.addLayout(row)
+        self.note = WrappingLabel("")
+        self.body.addWidget(self.note)
+
+    def set_status(self, text, role=QPalette.ColorRole.PlaceholderText):
+        self.note.setForegroundRole(role)
+        self.note.setText(text)
+
+
+class ProtonSection(SettingsSection):
+    def __init__(self, parent=None):
+        super().__init__("Proton build", parent)
+        self.combo = QComboBox()
+        self.combo.setAccessibleName("Proton build")
+        self.body.addWidget(self.combo)
+        self.note = WrappingLabel("Reading installed build…", secondary=True)
+        self.body.addWidget(self.note)
+        self.add_description(
+            "Switching builds keeps your wine prefix, games, and Steam "
+            "installation. Proton upgrades the prefix in place the next time "
+            "it starts. Moving to an older build than the one that created the "
+            "prefix is not supported and can fail."
+        )
+
+
+class LibrarySection(SettingsSection):
+    addRequested = pyqtSignal()
+    removeRequested = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__("Steam library folders", parent)
+        self.add_description(
+            "These folders are symlinked as separate drives under Steam."
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName("Steam library folders")
+        self.list.setMinimumHeight(104)
+        self.list.setMaximumHeight(170)
+        self.body.addWidget(self.list)
+
+        row = QHBoxLayout()
+        add = QPushButton("Add folder…")
+        add.setIcon(svg_icon("plus", 14))
+        add.clicked.connect(self.addRequested)
+        remove = QPushButton("Remove selected")
+        remove.setIcon(svg_icon("minus", 14))
+        remove.clicked.connect(self.removeRequested)
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        self.body.addLayout(row)
+        self.note = WrappingLabel("", secondary=True)
+        self.body.addWidget(self.note)
+
+
+class EnvironmentSection(SettingsSection):
+    def __init__(self, choices, current, parent=None):
+        super().__init__("Environment applied to every game", parent)
+        self.add_description(
+            "Applied to the whole Steam session. A game's own ENV= value still "
+            "wins, so this is a default rather than an override."
+        )
+        self.boxes = []
+        for pair, blurb in choices:
+            box = WrappingCheckBox(f"{pair} — {blurb}")
+            box.setChecked(pair in current)
+            box.setProperty("pair", pair)
+            self.boxes.append(box)
+            self.body.addWidget(box)
+        self.body.addWidget(WrappingLabel(
+            "Additional VAR=VALUE pairs, separated by spaces:"
+        ))
+        known = {pair for pair, _blurb in choices}
+        self.extra = QLineEdit(" ".join(p for p in current if p not in known))
+        self.extra.setAccessibleName("Additional environment variables")
+        self.body.addWidget(self.extra)
+
+
+class DisplaySection(SettingsSection):
+    def __init__(self, wayland_enabled, parent=None):
+        super().__init__("Display backend", parent)
+        self.wayland = WrappingCheckBox("Use native Wayland (winewayland.drv)")
+        self.wayland.setChecked(wayland_enabled)
+        self.body.addWidget(self.wayland)
+        self.add_description(
+            "Turn this off to run the session under XWayland instead.",
+            secondary=True,
+        )
+
+
+class GpuAccelerationSection(SettingsSection):
+    def __init__(self, devices, enabled, selected, display_card=None, parent=None):
+        super().__init__("Steam interface rendering", parent)
+        self.acceleration = WrappingCheckBox("GPU acceleration (experimental)")
+        self.acceleration.setChecked(enabled)
+        self.body.addWidget(self.acceleration)
+
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.gpu = QComboBox()
+        self.gpu.setAccessibleName("GPU used for Steam interface acceleration")
+        for device in devices:
+            selector = device.get("pci_slot") or device.get("pci_id") or device["card"]
+            vendor = device.get("vendor", "GPU").upper()
+            tags = []
+            if device.get("card") == display_card:
+                tags.append("display")
+            if device.get("boot_vga"):
+                tags.append("boot")
+            suffix = f" — {', '.join(tags)}" if tags else ""
+            self.gpu.addItem(
+                f"{vendor} · {device['card']} · {device.get('pci_id', selector)}{suffix}",
+                selector,
+            )
+        if not devices:
+            self.gpu.addItem("System default (no GPU detected)", "")
+        index = self.gpu.findData(selected)
+        if index < 0 and display_card:
+            for i in range(self.gpu.count()):
+                if display_card in self.gpu.itemText(i):
+                    index = i
+                    break
+        self.gpu.setCurrentIndex(max(index, 0))
+        form.addRow("Graphics processor:", self.gpu)
+        self.body.addLayout(form)
+        self.note = self.add_description(
+            "When disabled, the Steam interface uses CPU rendering. When "
+            "enabled, the selected processor is applied to the Steam session; "
+            "it may improve interface animation, but it can be unstable under "
+            "Wine.",
+            secondary=True,
+        )
+        self.acceleration.toggled.connect(self._sync_enabled)
+        self._sync_enabled(self.acceleration.isChecked())
+
+    def _sync_enabled(self, enabled):
+        self.gpu.setEnabled(enabled)
+
+    def selector(self):
+        return self.gpu.currentData() or ""
+
+
+class HidSection(SettingsSection):
+    def __init__(self, devices, chosen, parent=None):
+        super().__init__("Controllers (raw HID)", parent)
+        self.add_description(
+            "Select only controllers that need raw HID. Leaving everything "
+            "unchecked is correct for most setups. Enabling every device can "
+            "slow games that enumerate HID hardware during startup."
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName("Raw HID controllers")
+        self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.devices = list(devices)
+        for dev in self.devices:
+            kinds = f", {','.join(dev['kinds'])}" if dev["kinds"] else ""
+            label = (f"{dev['vidpid']}   {dev['name'][:44]}   "
+                     f"[{dev['interfaces']} interface"
+                     f"{'s' if dev['interfaces'] != 1 else ''}{kinds}]")
+            item = QListWidgetItem(label)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Checked if dev["vidpid"] in chosen
+                else Qt.CheckState.Unchecked
+            )
+            item.setData(Qt.ItemDataRole.UserRole, dev["vidpid"])
+            self.list.addItem(item)
+        self.body.addWidget(self.list)
+        self.every = WrappingCheckBox(
+            "Enable raw HID for every device (not recommended)"
+        )
+        self.every.setChecked("1" in chosen)
+        self.body.addWidget(self.every)
+        known = {dev["vidpid"] for dev in self.devices}
+        self.manual = QLineEdit(",".join(sorted(
+            value for value in chosen if value != "1" and value not in known
+        )))
+        self.manual.setPlaceholderText(
+            "Extra VID/PID entries, for example 0x28DE/0x1205"
+        )
+        self.manual.setAccessibleName("Additional raw HID device IDs")
+        self.body.addWidget(self.manual)
+
+    def value(self):
+        if self.every.isChecked():
+            return "1"
+        selected = []
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.checkState() == Qt.CheckState.Checked:
+                selected.append(item.data(Qt.ItemDataRole.UserRole))
+        selected.extend(
+            value.strip() for value in self.manual.text().split(",")
+            if value.strip()
+        )
+        return ",".join(dict.fromkeys(selected))
+
+
+class MaintenanceSection(SettingsSection):
+    logsRequested = pyqtSignal()
+    shortcutsRequested = pyqtSignal()
+    winelandUpdateRequested = pyqtSignal()
+    winsteamUpdateRequested = pyqtSignal()
+    resetRequested = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__("Maintenance", parent)
+        first = QHBoxLayout()
+        logs = QPushButton("View logs")
+        logs.setIcon(svg_icon("terminal", 14))
+        logs.clicked.connect(self.logsRequested)
+        shortcuts = QPushButton("Regenerate desktop shortcuts")
+        shortcuts.setIcon(svg_icon("refresh", 14))
+        shortcuts.clicked.connect(self.shortcutsRequested)
+        wineland = QPushButton("Check for Wineland updates")
+        wineland.setIcon(svg_icon("download", 14))
+        wineland.clicked.connect(self.winelandUpdateRequested)
+        first.addWidget(logs)
+        first.addWidget(shortcuts)
+        first.addWidget(wineland)
+        self.body.addLayout(first)
+
+        second = QHBoxLayout()
+        winsteam = QPushButton("Check for WinSteam updates")
+        winsteam.setIcon(svg_icon("download", 14))
+        winsteam.clicked.connect(self.winsteamUpdateRequested)
+        reset = QPushButton("Reset WinSteam…")
+        reset.setIcon(svg_icon("warning", 14, "#ff8c1a"))
+        reset.clicked.connect(self.resetRequested)
+        second.addWidget(winsteam)
+        second.addWidget(reset)
+        second.addStretch(1)
+        self.body.addLayout(second)

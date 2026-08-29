@@ -39,6 +39,7 @@ from winsteam_env import env
 from winsteam_icons import icon_label, svg_icon
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
+from winsteam_theme import WARN_ORANGE, apply_app_theme
 import winsteam_display as display
 from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
@@ -307,86 +308,6 @@ def detect_renderer(appid):
 # --------------------------------------------------------------------------
 # look and feel
 # --------------------------------------------------------------------------
-# Qt picks up the desktop palette, which on a Catppuccin desktop is close but
-# not the thing people recognise as Steam. This is a deliberate, self-contained
-# skin rather than a theme engine dependency: no GTK/Adwaita bridge to install,
-# nothing to go stale when the desktop theme changes.
-STEAM_QSS = """
-QMainWindow, QDialog { background: #1b2838; }
-QWidget { color: #c7d5e0; font-size: 10.5pt; }
-QSplitter::handle { background: #2a475e; width: 2px; }
-
-/* Only QMainWindow and QDialog were painted, so the containers in between kept
-   the light system palette and the editor pane came out white. Matched on the
-   containers alone: a descendant rule here also repaints buttons and inputs,
-   which flattens the accent button. */
-QWidget#pane { background: #1b2838; }
-QScrollArea { background: #1b2838; border: none; }
-QScrollArea > QWidget > QWidget#pane { background: #1b2838; }
-QStackedWidget { background: #1b2838; }
-
-QLineEdit, QComboBox, QPlainTextEdit, QTableWidget {
-    background: #16202d; border: 1px solid #2a475e; border-radius: 4px;
-    padding: 5px; selection-background-color: #1a9fff;
-}
-QLineEdit:focus, QComboBox:focus { border: 1px solid #66c0f4; }
-QComboBox::drop-down { border: none; width: 18px; }
-QComboBox QAbstractItemView {
-    background: #16202d; border: 1px solid #2a475e;
-    selection-background-color: #1a9fff;
-}
-
-QListWidget {
-    background: #16202d; border: 1px solid #2a475e; border-radius: 4px;
-    outline: none;
-}
-QListWidget::item { padding: 5px 7px; border-radius: 4px; }
-QListWidget::item:selected { background: #1a9fff; color: #ffffff; }
-QListWidget::item:hover:!selected { background: #2a475e; }
-
-QPushButton {
-    background: #2a475e; border: 1px solid #37546d; border-radius: 4px;
-    padding: 6px 14px; color: #c7d5e0;
-}
-QPushButton:hover { background: #37546d; border-color: #66c0f4; }
-QPushButton:pressed { background: #1a9fff; color: #ffffff; }
-QPushButton:disabled { color: #6a7d8f; background: #22303f; }
-QPushButton#accent {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #75b022, stop:1 #588a1b);
-    border: none; color: #ffffff; font-weight: bold; padding: 8px 20px;
-}
-QPushButton#accent:hover { background: #8ed629; }
-QPushButton#accent:disabled { background: #3d4a3a; color: #8a9a8a; }
-QPushButton#steam {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #2a475e, stop:1 #1b3549);
-    border: 1px solid #66c0f4; color: #66c0f4; font-weight: bold;
-    padding: 8px 12px;
-}
-QPushButton#steam:hover { background: #37546d; color: #ffffff; }
-
-QHeaderView::section {
-    background: #2a475e; color: #c7d5e0; border: none; padding: 5px;
-}
-QTableWidget { gridline-color: #2a475e; }
-QMenuBar { background: #171a21; color: #c7d5e0; }
-QMenuBar::item:selected { background: #2a475e; }
-QMenu { background: #1b2838; border: 1px solid #2a475e; }
-QMenu::item:selected { background: #1a9fff; }
-QCheckBox::indicator {
-    width: 15px; height: 15px; border: 1px solid #2a475e;
-    border-radius: 3px; background: #16202d;
-}
-QCheckBox::indicator:checked { background: #66c0f4; border-color: #66c0f4; }
-QScrollBar:vertical { background: #16202d; width: 11px; margin: 0; }
-QScrollBar::handle:vertical { background: #2a475e; border-radius: 5px; min-height: 26px; }
-QScrollBar::handle:vertical:hover { background: #66c0f4; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-QLabel#title { color: #ffffff; }
-QLabel#section { color: #66c0f4; font-weight: bold; }
-"""
-
 # Engine names as a player would recognise them. The label is the API and
 # nothing else -- what it implies belongs in the note underneath, not in a
 # dropdown entry people have to read twice.
@@ -407,9 +328,6 @@ RENDERERS = [
      "Titles that render with Vulkan directly, such as id Tech games."),
 ]
 RENDERER_LABEL = {k: v for k, v, _ in RENDERERS}
-
-WARN_ORANGE = "#ff8c1a"
-
 
 def render_logo(height=92):
     """The WinSteam logo, rasterised from the SVG beside this script.
@@ -558,7 +476,6 @@ class Launcher(QMainWindow):
         super().__init__()
         self.setWindowTitle("WinSteam Launcher")
         self.resize(1180, 780)
-        self.setStyleSheet(STEAM_QSS)
         self.conf = Conf(CONF)
         self.games = all_games()
         self.current = None
@@ -1656,6 +1573,7 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName("WinSteam")
+    apply_app_theme(app)
 
     # Make the running window carry the WinSteam mark too, not just the menu
     # entry. Two separate mechanisms, because they fail in different places:

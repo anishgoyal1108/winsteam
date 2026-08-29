@@ -67,8 +67,22 @@ mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
 VLOG="$WINSTEAM_LOG_DIR/vram.log"
 
-CEF_ARGS="-cef-disable-gpu"
-[ "${SAFE_NO_FLAG:-0}" = "1" ] && CEF_ARGS=""
+# Resolve the settings panel's software/default or experimental GPU mode.
+. "$WINSTEAM_HOME/winsteam-cef.sh"
+winsteam_cef_resolve
+CEF_ARGS=$WINSTEAM_CEF_FLAG
+
+# The GPU dropdown uses the same inventory helper as per-game selection. Its
+# output is a trusted list of KEY=VALUE export operands.
+if [ -n "${WINSTEAM_CEF_ENV:-}" ]; then
+    # shellcheck disable=SC2086
+    export $WINSTEAM_CEF_ENV
+fi
+
+if [ "${SAFE_NO_FLAG:-0}" = "1" ]; then
+    CEF_ARGS=""
+    WINSTEAM_CEF_RESOLVED="raw GPU CEF (SAFE_NO_FLAG=1)"
+fi
 
 # --- session-conflict guard ---
 # Steam allows ONE session per account. If the native Linux client is running,

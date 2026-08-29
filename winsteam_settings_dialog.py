@@ -1,0 +1,233 @@
+"""The composed WinSteam settings dialog.
+
+Operational actions live in :mod:`winsteam_settings_services`. This module
+assembles small section components and owns the current save workflow.
+"""
+from PyQt6.QtCore import QProcess
+from PyQt6.QtWidgets import QDialog, QMessageBox
+
+from winsteam_env import env
+from winsteam_gpu import display_gpu, gpus
+from winsteam_settings_services import (
+    GLOBAL_ENV_CHOICES, CONFIG, SettingsActions as SettingsActionsBase,
+    hid_devices, read_config, write_config,
+)
+from winsteam_settings_ui import (
+    DisplaySection, EnvironmentSection, GpuAccelerationSection, HidSection,
+    InstallationSection, LibrarySection, MaintenanceSection, PrefixSection,
+    ProtonSection,
+)
+from winsteam_ui import (
+    WarningConfirmationDialog, WrappingLabel, apply_screen_aware_size,
+    configure_text_wrapping, setup_settings_window,
+)
+
+
+GPU_WARNING = (
+    "GPU acceleration is experimental and probably not much different than "
+    "CPU acceleration on modern systems. You might get occasional crashes."
+)
+
+
+class SettingsDialog(SettingsActionsBase):
+    """Application settings assembled from independent presentation sections."""
+
+    def __init__(self, parent=None):
+        # Initialize the QDialog base, then compose the shared window shell and
+        # independent settings sections below.
+        QDialog.__init__(self, parent)
+        setup_settings_window(self)
+        self.setWindowTitle("WinSteam Settings")
+        cfg = read_config()
+
+        tag = env.installed_tag() or "not installed"
+        client = "installed" if any(
+            (env.steam_dir / name).is_file()
+            for name in ("steam.exe", "Steam.exe")
+        ) else "not installed"
+        self.installation_section = InstallationSection([
+            ("Proton build:", tag),
+            ("Compat tool:", env.tool),
+            ("Steam library:", env.steam_root or "not found"),
+            ("Windows Steam:", client),
+        ])
+        self.content_layout.addWidget(self.installation_section)
+
+        self.prefix_section = PrefixSection(cfg.get(
+            "WINSTEAM_PREFIX_ROOT", str(env.prefix_root)
+        ))
+        self.prefix_edit = self.prefix_section.edit
+        self.prefix_note = self.prefix_section.note
+        self.prefix_section.browseRequested.connect(self.browse_prefix)
+        self.prefix_edit.textChanged.connect(self.check_prefix)
+        self.prefix_edit.textChanged.connect(self._prefix_changed)
+        self.content_layout.addWidget(self.prefix_section)
+
+        self.proton_section = ProtonSection()
+        self.proton_combo = self.proton_section.combo
+        self.proton_note = self.proton_section.note
+        self.content_layout.addWidget(self.proton_section)
+
+        self.library_section = LibrarySection()
+        self.lib_list = self.library_section.list
+        self.lib_note = self.library_section.note
+        self.library_section.addRequested.connect(self.add_library)
+        self.library_section.removeRequested.connect(self.del_library)
+        self.content_layout.addWidget(self.library_section)
+        self.load_libraries()
+        self._start_proton_build_load()
+
+        current = cfg.get("WINSTEAM_GLOBAL_ENV", "").split()
+        self.environment_section = EnvironmentSection(
+            GLOBAL_ENV_CHOICES, current
+        )
+        self.env_boxes = self.environment_section.boxes
+        self.env_extra = self.environment_section.extra
+        self.content_layout.addWidget(self.environment_section)
+
+        self.display_section = DisplaySection(
+            cfg.get("WINSTEAM_WAYLAND", "1") == "1"
+        )
+        self.wayland = self.display_section.wayland
+        self.content_layout.addWidget(self.display_section)
+
+        gpu_rows = gpus()
+        display = display_gpu()
+        cef_mode = cfg.get("WINSTEAM_CEF_MODE", "software")
+        self.gpu_section = GpuAccelerationSection(
+            gpu_rows,
+            # "unmanaged" was the previous opt-in accelerated mode. Reading
+            # it here migrates existing users without presenting it as a UI
+            # choice or writing it back.
+            enabled=cef_mode in ("gpu", "unmanaged"),
+            selected=cfg.get("WINSTEAM_CEF_GPU", ""),
+            display_card=display.get("card") if display else None,
+        )
+        self.content_layout.addWidget(self.gpu_section)
+
+        chosen = {
+            value.strip()
+            for value in cfg.get("WINSTEAM_HIDRAW", "").split(",")
+            if value.strip()
+        }
+        self.hid_section = HidSection(hid_devices(), chosen)
+        self.hid_list = self.hid_section.list
+        self.hid_every = self.hid_section.every
+        self.hid_manual = self.hid_section.manual
+        self.content_layout.addWidget(self.hid_section)
+
+        self.maintenance_section = MaintenanceSection()
+        self.maintenance_section.logsRequested.connect(self.open_logs)
+        self.maintenance_section.shortcutsRequested.connect(self.regen_shortcuts)
+        self.maintenance_section.winelandUpdateRequested.connect(
+            self.check_wineland
+        )
+        self.maintenance_section.winsteamUpdateRequested.connect(
+            self.check_winsteam
+        )
+        self.maintenance_section.resetRequested.connect(self.reset_winsteam)
+        self.content_layout.addWidget(self.maintenance_section)
+
+        self.content_layout.addWidget(WrappingLabel(
+            "Changes apply when the Steam session starts. If the client is "
+            "already running, close it and launch again to use the new values.",
+            secondary=True,
+        ))
+        self.content_layout.addStretch(1)
+        self.buttons.accepted.connect(self.save)
+        self.buttons.rejected.connect(self.reject)
+        self.check_prefix()
+
+    def _start_proton_build_load(self):
+        """Read releases without blocking Qt's event loop."""
+        script = env.home / "winsteam-update.sh"
+        if not script.is_file():
+            self._populate_proton_builds([])
+            return
+        self._proton_process = QProcess(self)
+        self._proton_process.setProgram("sh")
+        self._proton_process.setArguments([str(script), "list", "--plain"])
+        self._proton_process.finished.connect(self._proton_build_load_finished)
+        self._proton_process.errorOccurred.connect(
+            lambda _error: self._populate_proton_builds([])
+            if self.proton_combo.count() == 0 else None
+        )
+        self._proton_process.start()
+
+    def _proton_build_load_finished(self, _code, _status):
+        output = bytes(self._proton_process.readAllStandardOutput()).decode(
+            "utf-8", "replace"
+        )
+        self._populate_proton_builds(
+            [line.strip() for line in output.splitlines() if line.strip()]
+        )
+
+    def _populate_proton_builds(self, releases):
+        in_use = env.installed_tag()
+        local = self.local_tags()
+        self.proton_combo.clear()
+        if in_use:
+            self.proton_combo.addItem(f"{in_use}   (in use)", in_use)
+        self.proton_note.setText(
+            "Switching build downloads it and re-applies the patches."
+            if in_use else "No compatibility tool is installed yet."
+        )
+        for tag in releases:
+            if tag == in_use:
+                continue
+            suffix = "   (installed)" if tag in local else ""
+            self.proton_combo.addItem(tag + suffix, tag)
+        if not in_use and self.proton_combo.count():
+            self.proton_combo.setCurrentIndex(0)
+        self._proton_start = self.proton_combo.currentData() or ""
+
+    def showEvent(self, event):
+        configure_text_wrapping(self.content)
+        apply_screen_aware_size(self)
+        super().showEvent(event)
+
+    def save(self):
+        """Validate, acknowledge risky choices, then atomically write config."""
+        pairs = [
+            box.property("pair") for box in self.env_boxes if box.isChecked()
+        ]
+        pairs.extend(
+            value for value in self.env_extra.text().split() if "=" in value
+        )
+
+        acceleration = self.gpu_section.acceleration.isChecked()
+        if acceleration and not WarningConfirmationDialog.confirmed(
+            self,
+            "Enable Experimental GPU Acceleration?",
+            "Only enable this if you understand the risk.",
+            GPU_WARNING,
+        ):
+            return
+
+        updates = {
+            "WINSTEAM_LIBRARIES": self.collect_libraries(),
+            "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
+            "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
+            "WINSTEAM_HIDRAW": self.hid_section.value(),
+            "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
+            "WINSTEAM_CEF_GPU": self.gpu_section.selector(),
+            # Stop an old hand-written filter from silently overriding the
+            # explicit GPU dropdown.
+            "WINSTEAM_CEF_FILTER": "",
+        }
+        prefix = self.prefix_edit.text().strip()
+        if prefix:
+            updates["WINSTEAM_PREFIX_ROOT"] = prefix
+
+        if not self.review_critical_changes(updates):
+            return
+        write_config(updates)
+        self.apply_proton_choice()
+        QMessageBox.information(
+            self,
+            "Settings Saved",
+            "Settings were written to\n"
+            + str(CONFIG)
+            + "\n\nThey apply to the next Steam session.",
+        )
+        self.accept()
