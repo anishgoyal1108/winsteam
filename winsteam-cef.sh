@@ -3,28 +3,11 @@
 # renders. Source it after winsteam-env.sh and call winsteam_cef_resolve, or
 # run it directly to see what would be decided and why.
 #
-# THE PROBLEM THIS SOLVES
-# On a machine where the desktop is composited by a non-NVIDIA GPU and an
-# NVIDIA card is also present, GPU-accelerated CEF picks the NVIDIA adapter
-# (DXVK's usual default), renders its surfaces into NVIDIA VRAM, and exports
-# them as dma-bufs. The compositor's driver imports one, and the import is
-# accepted -- but vidmem-backed nvidia-drm buffers cannot produce the sg_table
-# the importing driver needs, so the first *use* fails inside the COMPOSITOR's
-# own command submission:
-#
-#   amdgpu: [drm] *ERROR* Not enough memory for command submission!
-#
-# (nothing is out of memory; nvidia-drm returns a misleading -ENOMEM), and the
-# compositor can lose its GL context for good. Root-caused 2026-08-16 with
-# kretprobes: nv_drm_gem_prime_get_sg_table -> dma_buf_map_attachment ->
-# amdgpu_bo_move -> amdgpu_cs_ioctl, all in kwin's CS thread, 4 imports
-# attempted, 4 failed. It is not a leak and not load-dependent: the first
-# GPU-composited CEF surface is enough.
-#
 # CURRENT POLICY
-# Use software-rendered CEF by default. GPU acceleration is an explicit,
-# experimental opt-in with a GPU selector populated from the same hardware
-# inventory used by the launcher.
+# Use software-rendered CEF by default because it is responsive and predictable.
+# GPU acceleration is an optional preference with a GPU selector populated from
+# the same hardware inventory used by the launcher. Wine handles cross-GPU
+# presentation independently of this selection.
 #
 # MODES (WINSTEAM_CEF_MODE, set from the settings panel or the config file):
 #   software   pass -cef-disable-gpu (default).
@@ -55,9 +38,9 @@ winsteam_cef_resolve() {
                     env "$_cef_gpu" 2>/dev/null || true)
             fi
             if [ -n "$WINSTEAM_CEF_ENV" ]; then
-                WINSTEAM_CEF_RESOLVED="GPU acceleration (experimental), $_cef_gpu"
+                WINSTEAM_CEF_RESOLVED="GPU acceleration, $_cef_gpu"
             else
-                WINSTEAM_CEF_RESOLVED="GPU acceleration (experimental), system default"
+                WINSTEAM_CEF_RESOLVED="GPU acceleration, system default"
             fi
             unset _cef_gpu
             return 0 ;;

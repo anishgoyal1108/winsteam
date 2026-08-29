@@ -339,41 +339,50 @@ fi
 
 # --- client UI mode -----------------------------------------------------------
 # Which UI the Steam client starts in:
-#   UIMODE=desktop      (default) StartupMode 0 -- an ordinary window
-#   UIMODE=bigpicture             StartupMode 4 -- the fullscreen gamepad UI
+#   UIMODE=desktop      (default) an ordinary window
+#   UIMODE=bigpicture             the fullscreen gamepad UI, via -gamepadui
 #
-# Steam rewrites HKCU\Software\Valve\Steam\StartupMode from whatever mode it was
-# in when it exited, so a per-game choice has to be re-applied on every launch
-# rather than set once; otherwise entering Big Picture by hand would make it
-# stick for the next game too.
+# This used to poke HKCU\Software\Valve\Steam\StartupMode in user.reg. That
+# never once worked: it wrote to "$DIR/winelandsteam-9999998/pfx/user.reg",
+# which is both the wrong base (DIR is the script directory, not the state
+# directory) and a prefix name this tooling retired. The `[ -f "$reg" ]` guard
+# in front of it turned every launch into a silent no-op, and the live prefix
+# accordingly never had a StartupMode key at all -- so Steam started in desktop
+# mode no matter what UIMODE said.
 #
-# Editing user.reg directly is only safe while nothing has the prefix open --
-# wineserver rewrites the file from memory when it shuts down -- so this is
-# skipped with a warning when the client is already up.
-ui_mode() {
-    want="$1"
-    case "$want" in
-        bigpicture) val="00000004" ;;
-        *)          val="00000000" ;;
-    esac
-    reg="$DIR/winelandsteam-9999998/pfx/user.reg"
-    [ -f "$reg" ] || return 0
-    cur=$(sed -n 's/^"StartupMode"=dword:\(.*\)$/\1/p' "$reg" | head -1)
-    [ "$cur" = "$val" ] && return 0
-    if pgrep -x wineserver >/dev/null 2>&1 || pgrep -x steam.exe >/dev/null 2>&1; then
-        echo "  uimode: prefix is in use, leaving StartupMode=$cur" >&2
-        log "uimode: skipped, prefix busy (StartupMode=$cur)"
-        return 0
-    fi
-    if [ -n "$cur" ]; then
-        sed -i "s/^\"StartupMode\"=dword:.*$/\"StartupMode\"=dword:$val/" "$reg"
+# It was the wrong mechanism regardless of the path. user.reg may only be edited
+# while nothing holds the prefix open, because wineserver rewrites it from
+# memory on shutdown, so it had to skip whenever the client was up -- which is
+# the normal case. And Steam rewrites StartupMode from whatever mode it exited
+# in, so the value had to be reapplied on every launch and still raced the
+# client.
+#
+# -gamepadui is the client's own switch (this build's steam.exe and SteamUI.dll
+# both carry it, alongside -bigpicture and -tenfoot). It is applied when the
+# client starts, needs no prefix access, and Steam cannot undo it by rewriting
+# its own config. run-winsteam-safe.sh appends WINSTEAM_CLIENT_ARGS to the
+# client's command line.
+case "${GAME_UIMODE:-desktop}" in
+    bigpicture) WINSTEAM_CLIENT_ARGS="-gamepadui" ;;
+    *)          WINSTEAM_CLIENT_ARGS="" ;;
+esac
+export WINSTEAM_CLIENT_ARGS
+
+# The UI mode is decided when the client starts, so a session that is already up
+# keeps the mode it was started with. Say that plainly rather than printing
+# something that implies the setting was applied -- the silent version of this
+# is what hid the broken registry code for so long.
+if [ -n "$WINSTEAM_CLIENT_ARGS" ]; then
+    if [ "$running" = "1" ]; then
+        echo "  uimode: bigpicture requested, but the client is already running" >&2
+        echo "          and keeps the UI mode it started in. To switch:" >&2
+        echo "          FORCE_RESTART=1 $0 $APPID" >&2
+        log "uimode: bigpicture not applied, client already running"
     else
-        sed -i "/^\[Software\\\\\\\\Valve\\\\\\\\Steam\]/a \"StartupMode\"=dword:$val" "$reg"
+        echo "  uimode: bigpicture (client starts with $WINSTEAM_CLIENT_ARGS)"
+        log "uimode: bigpicture via $WINSTEAM_CLIENT_ARGS"
     fi
-    echo "  uimode: StartupMode ${cur:-unset} -> $val ($want)"
-    log "uimode: StartupMode ${cur:-unset} -> $val"
-}
-ui_mode "${GAME_UIMODE:-desktop}"
+fi
 
 # --- ARGS -> the client's per-app launch options ------------------------------
 # ARGS= used to be parsed here and then never used, so every trailing argument

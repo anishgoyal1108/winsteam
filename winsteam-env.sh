@@ -138,10 +138,18 @@ export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
 #   WINSTEAM_WAYLAND     1 for native Wayland (winewayland.drv), 0 for XWayland.
 #   WINSTEAM_GLOBAL_ENV  space-separated VAR=VALUE applied to every session,
 #                        e.g. "MANGOHUD=1 PROTON_LOG=1". Per-game ENV= wins.
+#   WINSTEAM_CEF_MODE    how the client UI (CEF/steamwebhelper) renders:
+#                        "software" passes -cef-disable-gpu; "gpu" enables
+#                        acceleration; legacy "auto" and "unmanaged" values
+#                        map to software and GPU respectively.
+#   WINSTEAM_CEF_GPU     optional GPU selector used for accelerated client UI.
 : "${WINSTEAM_HIDRAW:=}"
 : "${WINSTEAM_WAYLAND:=1}"
 : "${WINSTEAM_GLOBAL_ENV:=}"
+: "${WINSTEAM_CEF_MODE:=auto}"
+: "${WINSTEAM_CEF_FILTER:=}"
 export WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
+export WINSTEAM_CEF_MODE WINSTEAM_CEF_FILTER
 
 # --- running things in Steam's runtime ----------------------------------------
 # Steam is a Flatpak on some machines and a native package on others, and the
@@ -151,10 +159,43 @@ export WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
 #
 # The script text is passed to sh either inside the sandbox or directly, with
 # the same positional arguments in both cases, so callers do not branch.
+# LD_PRELOAD is handed to the sandbox with --env instead of being inherited.
+#
+# WHY: `flatpak run` propagates the caller's environment, and that includes its
+# OWN host-side helpers -- the bwrap that supervises the sandbox and the
+# xdg-dbus-proxy it starts. With gamemode enabled the session carries
+# LD_PRELOAD=libgamemodeauto.so.0, so those helpers preloaded it too, registered
+# themselves with GameMode, and then died on the way out:
+#
+#   gamemode_request_end -> libgamemode -> dbus_pending_call_block(NULL)
+#   -> _dbus_warn_check_failed -> abort()
+#
+# The pending call is NULL because the earlier RegisterGame failed ("Portal
+# operation not allowed: Could not parse .../bwrapinfo.json: empty file"), and
+# libdbus treats a failed check as fatal by default. Result: a SIGABRT core
+# dump from bwrap on every single launch, and a desktop crash notification with
+# it. Eight of them on 2026-08-09 alone.
+#
+# --env= sets the variable inside the sandbox only, which is the only place it
+# was ever wanted: steam.exe and the game are in there, flatpak's plumbing is
+# not. Measured: sandbox processes still load the library, bwrap and
+# xdg-dbus-proxy come up with an empty LD_PRELOAD and map nothing.
+#
+# Only LD_PRELOAD is treated this way. Everything else is plain inheritance,
+# which the helpers do not care about.
+winsteam_flatpak_run() {
+    if [ -n "${LD_PRELOAD:-}" ]; then
+        LD_PRELOAD= flatpak run --env=LD_PRELOAD="$LD_PRELOAD" \
+            --command=sh "$WINSTEAM_FLATPAK_APP" "$@"
+    else
+        flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" "$@"
+    fi
+}
+
 winsteam_run_shell() {
     _ws_script=$1; shift
     if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
-        flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" -c "$_ws_script" _ "$@"
+        winsteam_flatpak_run -c "$_ws_script" _ "$@"
     else
         sh -c "$_ws_script" _ "$@"
     fi
@@ -163,7 +204,15 @@ winsteam_run_shell() {
 winsteam_exec_shell() {
     _ws_script=$1; shift
     if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
-        exec flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" -c "$_ws_script" _ "$@"
+        # Spelled out rather than reusing winsteam_flatpak_run: exec has to
+        # replace THIS process, and a function cannot do that for its caller.
+        if [ -n "${LD_PRELOAD:-}" ]; then
+            exec env LD_PRELOAD= flatpak run --env=LD_PRELOAD="$LD_PRELOAD" \
+                --command=sh "$WINSTEAM_FLATPAK_APP" -c "$_ws_script" _ "$@"
+        else
+            exec flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" \
+                -c "$_ws_script" _ "$@"
+        fi
     else
         exec sh -c "$_ws_script" _ "$@"
     fi
@@ -214,8 +263,8 @@ winsteam_env_dump() {
               WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
               WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
               WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
+              WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU WINSTEAM_CEF_FILTER \
               WINSTEAM_LIBRARIES; do
         eval "printf '  %-22s %s\n' \"\$_v\" \"\$$_v\""
     done
 }
-

@@ -58,7 +58,7 @@ from winsteam_env import env
 
 DIR = env.home
 PFX_STEAM = env.steam_dir
-HOOKFIX = DIR / "steam-overlay-hookfix.py"
+HOOKFIX = DIR / "patches" / "data" / "steam-overlay-hookfix.py"
 WINELAND = env.tool_dir
 
 LIBRARIES = env.libraries
@@ -392,10 +392,44 @@ def _runtime_dlls(root):
     return [p for _, p in out[:6]]
 
 
+def dynamic_vulkan_exe(root):
+    """The process image for a game whose renderer MODULE loads vulkan-1.dll.
+
+    Source 2 and Source 1 keep the Vulkan backend in a separate module --
+    rendersystemvulkan.dll, shaderapivk.dll -- which calls
+    LoadLibrary("vulkan-1.dll") at runtime. The name is a plain string in that
+    DLL, not an import-table entry, so exe_imports() cannot see it, and the game
+    executable itself references nothing at all. Deadlock is the case in point:
+    deadlock.exe names no graphics library, and the only binary in the tree that
+    *does* import vulkan-1.dll is vconsole2.exe, which candidate_exes()
+    deliberately skips as an SDK tool.
+
+    Without this, vulkan_exe() returned None for every Source game, prepare_vulkan()
+    gave up before placing the loader, and -- because it returns {} on that path --
+    it also never exported ENABLE_VK_LAYER_VALVE_steam_overlay_1. So the overlay
+    was missing under Vulkan with nothing to show for it but one log line.
+
+    A bare LoadLibrary resolves from the directory of the EXECUTABLE image first,
+    not the directory of the DLL that calls it -- and for these engines they are
+    the same directory anyway -- so the loader belongs beside the game exe that
+    sits next to the renderer module. candidate_exes() is reused for the choice
+    so the SDK tools stay excluded and the name-matching rank still applies.
+    """
+    for pat in ("rendersystemvulkan.dll", "shaderapivk.dll"):
+        for dll in root.rglob(pat):
+            for e in candidate_exes(root):
+                if e.parent == dll.parent:
+                    return e
+    return None
+
+
 def vulkan_exe(appid):
     """The executable next to which the loader must sit."""
     engine, exe = detect(appid)
-    if exe is not None and engine == "vulkan":
+    # is_file: the Source/Source 2 branches of detect() return the install ROOT
+    # as their second value, not an executable. Taking that at face value made
+    # prepare_vulkan() write the loader to root.parent -- outside the game.
+    if exe is not None and exe.is_file() and engine == "vulkan":
         return exe
     root = install_dir(appid)
     if root is None:
@@ -403,7 +437,7 @@ def vulkan_exe(appid):
     for e in candidate_exes(root):
         if exe_imports(e, ("vulkan-1.dll",)):
             return e
-    return None
+    return dynamic_vulkan_exe(root)
 
 
 # ---------------------------------------------------------------------------

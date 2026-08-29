@@ -18,14 +18,8 @@ from winsteam_settings_ui import (
     ProtonSection,
 )
 from winsteam_ui import (
-    WarningConfirmationDialog, WrappingLabel, apply_screen_aware_size,
-    configure_text_wrapping, setup_settings_window,
-)
-
-
-GPU_WARNING = (
-    "GPU acceleration is experimental and probably not much different than "
-    "CPU acceleration on modern systems. You might get occasional crashes."
+    WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
+    setup_settings_window,
 )
 
 
@@ -187,7 +181,7 @@ class SettingsDialog(SettingsActionsBase):
         super().showEvent(event)
 
     def save(self):
-        """Validate, acknowledge risky choices, then atomically write config."""
+        """Validate the current choices, then atomically write the config."""
         pairs = [
             box.property("pair") for box in self.env_boxes if box.isChecked()
         ]
@@ -196,14 +190,6 @@ class SettingsDialog(SettingsActionsBase):
         )
 
         acceleration = self.gpu_section.acceleration.isChecked()
-        if acceleration and not WarningConfirmationDialog.confirmed(
-            self,
-            "Enable Experimental GPU Acceleration?",
-            "Only enable this if you understand the risk.",
-            GPU_WARNING,
-        ):
-            return
-
         updates = {
             "WINSTEAM_LIBRARIES": self.collect_libraries(),
             "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),

@@ -139,7 +139,7 @@ class DisplaySection(SettingsSection):
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None, parent=None):
         super().__init__("Steam interface rendering", parent)
-        self.acceleration = WrappingCheckBox("GPU acceleration (experimental)")
+        self.acceleration = WrappingCheckBox("GPU acceleration")
         self.acceleration.setChecked(enabled)
         self.body.addWidget(self.acceleration)
 

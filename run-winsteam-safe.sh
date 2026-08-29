@@ -1,19 +1,9 @@
 #!/bin/sh
-# run-winsteam-safe.sh, Windows Steam on native Wayland via patched
-# proton-cachyos-wineland, with GPU-OOM protection.
+# run-winsteam-safe.sh: Windows Steam on native Wayland through the configured
+# proton-cachyos-wineland build.
 #
-# WHY THE FLAG: Steam's CEF GPU process leaks VRAM under winewayland.drv.
-# On this box the compositor runs on the 9060 XT (0000:07:00.0), so once
-# amdgpu returns "Not enough memory for command submission!" KWin's own
-# submissions fail and the session dies (confirmed 2026-08-07 23:36:08-38).
-# -cef-disable-gpu makes CEF render its UI on CPU. For a login window and a
-# library list that costs nothing. GPU profile (DRI_PRIME/NVIDIA) is untouched.
-#
-# WATCHDOG: kills Steam on the first ENOMEM. There is ~30s between the first
-# event and fatal context loss, so this should always win the race.
-#
-#   SAFE_NO_FLAG=1   launch WITHOUT -cef-disable-gpu (to reproduce the leak)
-#   SAFE_NO_WATCH=1  disable the watchdog (not recommended)
+# CEF rendering is a user preference. The Wine compatibility patch handles
+# cross-GPU presentation independently of the GPU selected here.
 
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
@@ -25,64 +15,23 @@ S="$WINSTEAM_STEAM_ROOT"
 # first time. Override with WINSTEAM_STEAM_EXE_REF on a machine without one.
 GOOD="${WINSTEAM_STEAM_EXE_REF:-$HOME/.wine/drive_c/Program Files (x86)/Steam/steam.exe}"
 SD="$PREFIX/pfx/drive_c/Program Files (x86)/Steam"
-# Find the GPU that is actually driving a display, by walking DRM rather than
-# by a PCI id. A hardcoded id was correct on exactly one machine; a card index
-# is worse still, because DRM numbering shifts when a card is added, removed or
-# bound to vfio-pci for a VM.
-#
-# The card that owns a connected connector is the one presenting the desktop,
-# which is the one whose VRAM matters here. Overridable for the unusual setups
-# where that guess is wrong.
-#
-# This only affects REPORTING. The watchdog below greps the journal for the
-# driver's out-of-memory message and is therefore card-agnostic, which is what
-# actually protects the session.
-CARD=/nonexistent
-if [ -n "${WINSTEAM_COMPOSITOR_GPU:-}" ]; then
-    for _c in /sys/class/drm/card[0-9]*; do
-        [ -r "$_c/device/vendor" ] || continue
-        _v=$(cat "$_c/device/vendor" 2>/dev/null); _d=$(cat "$_c/device/device" 2>/dev/null)
-        if [ "${_v#0x}:${_d#0x}" = "$WINSTEAM_COMPOSITOR_GPU" ]; then
-            CARD="$_c/device"
-            echo "compositor GPU $WINSTEAM_COMPOSITOR_GPU -> $(basename "$_c")"
-            break
-        fi
-    done
-else
-    for _conn in /sys/class/drm/card[0-9]*-*; do
-        [ -r "$_conn/status" ] || continue
-        [ "$(cat "$_conn/status" 2>/dev/null)" = "connected" ] || continue
-        _card=${_conn##*/}; _card=${_card%%-*}
-        if [ -r "/sys/class/drm/$_card/device/vendor" ]; then
-            CARD="/sys/class/drm/$_card/device"
-            _v=$(cat "$CARD/vendor" 2>/dev/null); _d=$(cat "$CARD/device" 2>/dev/null)
-            echo "compositor GPU ${_v#0x}:${_d#0x} -> $_card (drives $(basename "$_conn"))"
-            break
-        fi
-    done
-fi
-[ "$CARD" = /nonexistent ] &&
-    echo "WARNING: GPU $COMPOSITOR_GPU_ID not present, VRAM sampling disabled (watchdog unaffected)" >&2
 mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
-VLOG="$WINSTEAM_LOG_DIR/vram.log"
 
-# Resolve the settings panel's software/default or experimental GPU mode.
+# Resolve the configured software or GPU-accelerated client rendering mode.
 . "$WINSTEAM_HOME/winsteam-cef.sh"
 winsteam_cef_resolve
 CEF_ARGS=$WINSTEAM_CEF_FLAG
-
-# The GPU dropdown uses the same inventory helper as per-game selection. Its
-# output is a trusted list of KEY=VALUE export operands.
+# The selector is resolved by the same inventory code used to populate the Qt
+# dropdown. The generated names and values contain no shell syntax; splitting
+# here turns its KEY=VALUE words into export operands.
 if [ -n "${WINSTEAM_CEF_ENV:-}" ]; then
     # shellcheck disable=SC2086
     export $WINSTEAM_CEF_ENV
 fi
-
-if [ "${SAFE_NO_FLAG:-0}" = "1" ]; then
-    CEF_ARGS=""
-    WINSTEAM_CEF_RESOLVED="raw GPU CEF (SAFE_NO_FLAG=1)"
-fi
+# Per-game client arguments, currently just -gamepadui for UIMODE=bigpicture
+# (set by winsteam-game.sh).
+CLIENT_ARGS="$CEF_ARGS${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 
 # --- session-conflict guard ---
 # Steam allows ONE session per account. If the native Linux client is running,
@@ -152,37 +101,8 @@ if [ -n "${EXE:-}" ]; then
     fi
 fi
 
-vram() { echo $(( $(cat "$CARD/mem_info_vram_used" 2>/dev/null || echo 0) / 1048576 )); }
-gtt()  { echo $(( $(cat "$CARD/mem_info_gtt_used"  2>/dev/null || echo 0) / 1048576 )); }
-echo "baseline: vram=$(vram)MiB gtt=$(gtt)MiB   cef_args='${CEF_ARGS:-<none>}'"
-
-# --- watchdog: kill Steam the instant amdgpu reports OOM ---
-if [ "${SAFE_NO_WATCH:-0}" != "1" ]; then
-    # -n 0 is REQUIRED. `journalctl -f` replays the last 10 lines before it
-    # starts following, so after any OOM storm those messages sit in the tail and
-    # the watchdog matches one the instant it arms -- killing Steam on every
-    # subsequent launch, forever, for an event that already finished. Observed
-    # 2026-08-08: two launches died this way with all 10 tail lines being ENOMEM.
-    ( journalctl -kf -n 0 -o cat 2>/dev/null \
-        | grep --line-buffered -m1 'Not enough memory for command submission' >/dev/null \
-      && { echo "!!! amdgpu OOM, killing Steam to save the session" >&2
-           pkill -f winelandsteam-9999998; } ) &
-    WATCH=$!
-    echo "watchdog armed (pid $WATCH)"
-fi
-
-# --- VRAM sampler ---
-( while :; do printf '%s vram=%s gtt=%s\n' "$(date +%T)" "$(vram)" "$(gtt)" >>"$VLOG"; sleep 2; done ) &
-SAMPLER=$!
-
-cleanup() {
-    kill "$SAMPLER" 2>/dev/null
-    [ -n "${WATCH:-}" ] && kill "$WATCH" 2>/dev/null
-    pkill -f 'journalctl -kf' 2>/dev/null
-}
-trap cleanup EXIT INT TERM HUP
-
-: >"$VLOG"
+echo "client_args='${CLIENT_ARGS:-<none>}'"
+echo "cef: $WINSTEAM_CEF_RESOLVED"
 winsteam_run_shell '
   S="$1"; PREFIX="$2"; PV="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
@@ -240,7 +160,7 @@ winsteam_run_shell '
     rc=$?; echo "ITER=$n RC=$rc"
     [ $rc -ne 42 ] && break
   done
-' "$S" "$PREFIX" "$PV" "$CEF_ARGS" "$WINSTEAM_APPID" \
+' "$S" "$PREFIX" "$PV" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
      "$WINSTEAM_WAYLAND" "$WINSTEAM_HIDRAW" "$WINSTEAM_GLOBAL_ENV" >"$LOG" 2>&1
 
-echo "exited. peak vram: $(awk -F'vram=' '{print $2}' "$VLOG" 2>/dev/null | awk '{print $1}' | sort -n | tail -1)MiB"
+echo "exited"

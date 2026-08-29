@@ -174,9 +174,8 @@ cmd_update() {
     WINSTEAM_TOOL="$_tag"; export WINSTEAM_TOOL
     WINSTEAM_TOOL_DIR="$_dest"; export WINSTEAM_TOOL_DIR
 
-    # Patches. Without these a new build silently reverts to stock behaviour:
-    # the proton hunks and the dxgi.dll overlay hookfix both live in the tool
-    # tree, so every upgrade wipes them.
+    # Runtime patch modules modify files in the tool tree, so every upgrade
+    # wipes their work and must auto-apply the whole patches/ directory again.
     if [ -x "$REAPPLY" ]; then
         echo "  applying patches"
         "$REAPPLY" "$_dest" || die "patching failed -- tool is installed but unpatched"

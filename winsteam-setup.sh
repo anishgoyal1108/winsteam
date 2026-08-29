@@ -151,7 +151,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # ---------------------------------------------------------------------------
 preflight() {
     _miss=""
-    for c in curl tar python3; do
+    for c in curl tar patch python3; do
         have "$c" || _miss="$_miss $c"
     done
     python3 -c "import pefile" 2>/dev/null || _miss="$_miss python-pefile"
@@ -207,10 +207,10 @@ run_setup() {
     pct 30
 
     # -- 2. patches ----------------------------------------------------------
-    # Both patch sets live inside the tool tree, so they must be re-applied
-    # after any install or upgrade or they are silently lost.
+    # Compatibility patches modify the installed tool tree, so every module in
+    # patches/ must be re-applied after an install or upgrade.
     if [ "$DO_PATCHES" = 1 ]; then
-        step "Applying Proton and DXVK overlay patches"
+        step "Applying compatibility patches"
         "$WINSTEAM_HOME/reapply-wineland-patches.sh" "$WINSTEAM_TOOL_DIR" \
             || die "patching failed"
     else
@@ -581,17 +581,8 @@ verify_install() {
     _rc=0
     _chk() { printf '  %-42s %s\n' "$1" "$2"; [ "$2" = "OK" ] || _rc=1; }
     [ -f "$WINSTEAM_TOOL_DIR/proton" ] && _chk "compat tool installed" OK || _chk "compat tool installed" MISSING
-    # Accept both wordings: the local patch says "bypassing builtin", the
-    # version submitted upstream says "bypassing the builtin".
-    grep -qE 'bypassing (the )?builtin steam\.exe stub' "$WINSTEAM_TOOL_DIR/proton" 2>/dev/null \
-        && _chk "proton PROTON_NATIVE_STEAM patches" OK || _chk "proton PROTON_NATIVE_STEAM patches" MISSING
-    _d="$WINSTEAM_TOOL_DIR/files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
-    if [ -f "$_d" ]; then
-        python3 "$WINSTEAM_HOME/steam-overlay-hookfix.py" --check "$_d" 2>/dev/null \
-            | grep -q "to patch: 0" && _chk "DXVK overlay hookfix" OK || _chk "DXVK overlay hookfix" MISSING
-    else
-        _chk "DXVK overlay hookfix" "NO DXGI"
-    fi
+    "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1 \
+        && _chk "compatibility patch modules" OK || _chk "compatibility patch modules" MISSING
     client_exe >/dev/null && _chk "Windows Steam client" OK || _chk "Windows Steam client" MISSING
     [ -d "$WINSTEAM_PREFIX/drive_c" ] && _chk "wine prefix" OK || _chk "wine prefix" MISSING
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)

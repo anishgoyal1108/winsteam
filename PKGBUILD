@@ -9,7 +9,9 @@ license=('MIT')
 depends=(
     'python'
     'python-pyqt6'
+    'python-pefile'
     'sh'
+    'patch'
     'coreutils'
     'grep'
     'sed'
@@ -72,12 +74,17 @@ package() {
         install -Dm644 "$f" "$pkgdir$_libdir/$f"
     done
 
-    # Data the scripts read at run time: the proton patch reapply-wineland-
-    # patches.sh applies, and the version self-update compares against.
-    for f in *.patch VERSION; do
-        [ -e "$f" ] || continue
-        install -Dm644 "$f" "$pkgdir$_libdir/$f"
-    done
+    # Data the scripts read at run time, including the auto-discovered patch
+    # modules and their payloads.
+    [ -e VERSION ] && install -Dm644 VERSION "$pkgdir$_libdir/VERSION"
+    if [ -d patches ]; then
+        local mode
+        while IFS= read -r -d '' f; do
+            mode=644
+            [ -x "$f" ] && mode=755
+            install -Dm"$mode" "$f" "$pkgdir$_libdir/$f"
+        done < <(find patches -type f ! -path '*/__pycache__/*' -print0)
+    fi
     for f in icons/*.svg; do
         [ -e "$f" ] || continue
         install -Dm644 "$f" "$pkgdir$_libdir/icons/${f##*/}"
