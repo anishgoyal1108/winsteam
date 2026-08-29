@@ -31,7 +31,6 @@ set -- "$PATCH_DIR"/[0-9][0-9]-*.sh
     exit 1
 }
 
-export WINSTEAM_PATCH_DIR="$PATCH_DIR"
 for module in "$@"; do
     name=${module##*/}
     printf '  [%s] %s\n' "$MODE" "${name%.sh}"

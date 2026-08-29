@@ -83,7 +83,10 @@ package() {
             mode=644
             [ -x "$f" ] && mode=755
             install -Dm"$mode" "$f" "$pkgdir$_libdir/$f"
-        done < <(find patches -type f ! -path '*/__pycache__/*' -print0)
+        done < <(find patches -type f \
+            ! -path 'patches/source/*' \
+            ! -path 'patches/README.md' \
+            ! -path '*/__pycache__/*' -print0)
     fi
     for f in icons/*.svg; do
         [ -e "$f" ] || continue
