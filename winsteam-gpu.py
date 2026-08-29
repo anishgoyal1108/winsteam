@@ -4,6 +4,8 @@
     winsteam-gpu.py list            what is present
     winsteam-gpu.py env <selector>  KEY=VALUE pairs to export, or nothing
     winsteam-gpu.py current         the selector matching the current override
+    winsteam-gpu.py same <a> <b>    whether two selectors name the same GPU
+    winsteam-gpu.py confirm <a> <b> confirm using GPU a instead of GPU b
 """
 import os
 import subprocess
@@ -39,6 +41,28 @@ def current_profile():
     return "auto"
 
 
+def confirm_alignment(interface_selector, game_selector):
+    """Show the shared GPU warning and report whether alignment was accepted."""
+    interface_gpu = G.resolve(interface_selector)
+    game_gpu = G.resolve(game_selector)
+    if interface_gpu is None or game_gpu is None:
+        return 2
+
+    from PyQt6.QtWidgets import QApplication
+    from winsteam_theme import apply_app_theme
+    from winsteam_ui import confirm_gpu_alignment
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("WinSteam")
+    apply_app_theme(app)
+    accepted = confirm_gpu_alignment(
+        None,
+        G.device_label(interface_gpu),
+        G.device_label(game_gpu),
+    )
+    return 0 if accepted else 1
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
     if cmd == "list":
@@ -55,6 +79,14 @@ def main():
             return 1
         print(" ".join(f"{k}={v}" for k, v in env.items()))
         return 0
+    if cmd == "same":
+        if len(sys.argv) < 4:
+            return 2
+        return 0 if G.same_device(sys.argv[2], sys.argv[3]) else 1
+    if cmd == "confirm":
+        if len(sys.argv) < 4:
+            return 2
+        return confirm_alignment(sys.argv[2], sys.argv[3])
     print(__doc__)
     return 2
 

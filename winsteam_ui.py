@@ -245,3 +245,18 @@ class WarningConfirmationDialog(QDialog):
         dialog = cls(parent, title, heading, text,
                      accept_text or "I understand, save anyway")
         return dialog.exec() == QDialog.DialogCode.Accepted
+
+
+def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
+    """Ask before replacing a conflicting game GPU with the CEF GPU."""
+    return WarningConfirmationDialog.confirmed(
+        parent,
+        "GPU settings do not match",
+        "Steam and the game need to use the same GPU",
+        f"GPU acceleration for the Steam interface is set to {interface_gpu}. "
+        f"This game is set to {game_gpu}. Steam and games launched by it share "
+        "one graphics environment, so these choices cannot be used together. "
+        f"Use {interface_gpu} for the game too, or cancel and change the Steam "
+        "interface GPU in Settings.",
+        "Use the Steam interface GPU",
+    )

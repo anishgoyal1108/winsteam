@@ -11,27 +11,38 @@ PREFIX="$WINSTEAM_PREFIX_ROOT"
 # Whichever build is configured, not a fixed name.
 PV="$WINSTEAM_TOOL"
 S="$WINSTEAM_STEAM_ROOT"
-# Reference copy of a genuine bootstrap, only used to seed the cache the
-# first time. Override with WINSTEAM_STEAM_EXE_REF on a machine without one.
-GOOD="${WINSTEAM_STEAM_EXE_REF:-$HOME/.wine/drive_c/Program Files (x86)/Steam/steam.exe}"
-SD="$PREFIX/pfx/drive_c/Program Files (x86)/Steam"
 mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
 
+# An unpatched Proton build can replace steam.exe with SteamService.exe. Setup
+# and updates apply every required module, and this check prevents a manually
+# selected or partially updated build from reaching that destructive path.
+if ! "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check \
+        "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1; then
+    echo "NOT LAUNCHING: compatibility patches are missing or do not match this Proton build." >&2
+    echo "Run WinSteam Setup or reinstall the selected Proton build." >&2
+    exit 2
+fi
+
 # Resolve the configured software or GPU-accelerated client rendering mode.
 . "$WINSTEAM_HOME/winsteam-cef.sh"
-winsteam_cef_resolve
-CEF_ARGS=$WINSTEAM_CEF_FLAG
-# The selector is resolved by the same inventory code used to populate the Qt
-# dropdown. The generated names and values contain no shell syntax; splitting
-# here turns its KEY=VALUE words into export operands.
+if ! winsteam_cef_resolve; then
+    echo "NOT LAUNCHING: $WINSTEAM_CEF_RESOLVED" >&2
+    exit 2
+fi
+# The client and its games inherit one graphics environment. The game launcher
+# verifies that both GPU selectors resolve to the same physical device before
+# this point. Clear any stale selector from the caller, then apply the complete
+# environment for the selected GPU.
 if [ -n "${WINSTEAM_CEF_ENV:-}" ]; then
+    unset DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME \
+          __VK_LAYER_NV_optimus VK_ICD_FILENAMES
     # shellcheck disable=SC2086
     export $WINSTEAM_CEF_ENV
 fi
 # Per-game client arguments, currently just -gamepadui for UIMODE=bigpicture
 # (set by winsteam-game.sh).
-CLIENT_ARGS="$CEF_ARGS${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
+CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 
 # --- session-conflict guard ---
 # Steam allows ONE session per account. If the native Linux client is running,
@@ -50,54 +61,6 @@ if [ "${SAFE_FORCE:-0}" != "1" ]; then
         command -v notify-send >/dev/null 2>&1 && \
             notify-send -u critical -a "Windows Steam" "Not launching" "$msg"
         exit 1
-    fi
-fi
-
-# Proton's setup copies SteamService.exe over steam.exe unless the patched
-# build sees PROTON_NATIVE_STEAM; restore defensively in case of a stock build.
-#
-# Detect the clobber by CONTENT, never by size. Comparing sizes against a fixed
-# reference copy reverts every legitimate client update: Steam self-updates the
-# bootstrap, the size stops matching the reference, and this block "restores"
-# the older binary on every launch: an update-revert loop. That was not
-# hypothetical; by 2026-08-08 the prefix had already reached 5775000 bytes while
-# the ~/.wine reference sat at 5774488.
-#
-# The SteamService binary carries OriginalFilename "SteamService.exe" in its
-# UTF-16 version resource; a real bootstrap carries "steam.exe". That distinction
-# survives updates, so it is the thing worth testing.
-CACHE="${WINSTEAM_STEAM_EXE_CACHE:-$WINSTEAM_STATE/steam.exe.known-good}"
-is_steamservice() { strings -el "$1" 2>/dev/null | grep -qiE '^steamservice\.exe$'; }
-
-if ! command -v strings >/dev/null 2>&1; then
-    # Fail safe: without a detector, never overwrite. A missed restore costs one
-    # manual repair; a wrong restore silently eats client updates forever.
-    echo "WARNING: 'strings' not found (install binutils), skipping steam.exe integrity check"
-else
-    # Resolve the real spelling once. SteamSetup.exe writes "Steam.exe" while
-    # other routes produce "steam.exe"; wine does not care but this guard reads
-    # the file directly, and checking one spelling silently disabled the whole
-    # protection on a freshly installed client.
-    EXE=""
-    for _c in "$SD/steam.exe" "$SD/Steam.exe"; do
-        [ -f "$_c" ] && { EXE="$_c"; break; }
-    done
-fi
-if [ -n "${EXE:-}" ]; then
-    if is_steamservice "$EXE"; then
-        for src in "$CACHE" "$GOOD"; do
-            if [ -f "$src" ] && ! is_steamservice "$src"; then
-                cp -f "$src" "$EXE" &&
-                    echo "$(basename "$EXE") had been clobbered by SteamService, restored from $src"
-                break
-            fi
-        done
-    else
-        # A real bootstrap, possibly newer than what we cached. Adopt it, so the
-        # cache follows updates forward instead of pinning us to an old build.
-        cmp -s "$EXE" "$CACHE" 2>/dev/null ||
-            { cp -f "$EXE" "$CACHE" &&
-              echo "$(basename "$EXE") OK, known-good cache refreshed ($(stat -c %s "$EXE") bytes)"; }
     fi
 fi
 

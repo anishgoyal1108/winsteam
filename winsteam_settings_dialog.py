@@ -190,16 +190,22 @@ class SettingsDialog(SettingsActionsBase):
         )
 
         acceleration = self.gpu_section.acceleration.isChecked()
+        cef_gpu = self.gpu_section.selector()
+        if acceleration and not cef_gpu:
+            QMessageBox.warning(
+                self,
+                "Choose a Steam interface GPU",
+                "GPU acceleration needs a graphics processor. Choose one for "
+                "the Steam interface, or turn off GPU acceleration.",
+            )
+            return
         updates = {
             "WINSTEAM_LIBRARIES": self.collect_libraries(),
             "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
             "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
             "WINSTEAM_HIDRAW": self.hid_section.value(),
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
-            "WINSTEAM_CEF_GPU": self.gpu_section.selector(),
-            # Stop an old hand-written filter from silently overriding the
-            # explicit GPU dropdown.
-            "WINSTEAM_CEF_FILTER": "",
+            "WINSTEAM_CEF_GPU": cef_gpu,
         }
         prefix = self.prefix_edit.text().strip()
         if prefix:

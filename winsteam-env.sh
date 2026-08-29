@@ -146,10 +146,10 @@ export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
 : "${WINSTEAM_HIDRAW:=}"
 : "${WINSTEAM_WAYLAND:=1}"
 : "${WINSTEAM_GLOBAL_ENV:=}"
-: "${WINSTEAM_CEF_MODE:=auto}"
-: "${WINSTEAM_CEF_FILTER:=}"
+: "${WINSTEAM_CEF_MODE:=software}"
+: "${WINSTEAM_CEF_GPU:=}"
 export WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
-export WINSTEAM_CEF_MODE WINSTEAM_CEF_FILTER
+export WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU
 
 # --- running things in Steam's runtime ----------------------------------------
 # Steam is a Flatpak on some machines and a native package on others, and the
@@ -263,7 +263,7 @@ winsteam_env_dump() {
               WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
               WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
               WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
-              WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU WINSTEAM_CEF_FILTER \
+              WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU \
               WINSTEAM_LIBRARIES; do
         eval "printf '  %-22s %s\n' \"\$_v\" \"\$$_v\""
     done

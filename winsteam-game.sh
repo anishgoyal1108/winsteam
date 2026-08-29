@@ -51,9 +51,19 @@ sect=$(awk -v want="[$APPID]" '
     inside && NF && $0 !~ /^#/ { print }
 ' "$CONF")
 
+GAME_ENV=""
+GAME_HDR=""
+GAME_GAMEMODE=0
+GAME_ARGS=""
+GAME_NAME="appid $APPID"
+GAME_GPU=""
+GAME_RENDERER=""
+GAME_POSTLAUNCH=""
+GAME_PRELAUNCH=""
+GAME_UIMODE=""
+
 if [ -z "$sect" ]; then
     echo "No config for appid $APPID in $CONF, launching with defaults." >&2
-    GAME_ENV=""; GAME_HDR=""; GAME_GAMEMODE=0; GAME_ARGS=""; GAME_NAME="appid $APPID"; GAME_GPU=""
 else
     GAME_ENV=$(printf '%s\n' "$sect"      | sed -n 's/^ENV=//p'      | head -1)
     GAME_HDR=$(printf '%s\n' "$sect"      | sed -n 's/^HDR=//p'      | head -1)
@@ -65,13 +75,7 @@ else
     GAME_POSTLAUNCH=$(printf '%s\n' "$sect" | sed -n 's/^POSTLAUNCH=//p' | head -1)
     GAME_PRELAUNCH=$(printf '%s\n' "$sect"  | sed -n 's/^PRELAUNCH=//p'  | head -1)
     GAME_UIMODE=$(printf '%s\n' "$sect"     | sed -n 's/^UIMODE=//p'     | head -1)
-    GAME_CLOAK=$(printf '%s\n' "$sect"      | sed -n 's/^CLOAK=//p'      | head -1)
 fi
-: "${GAME_UIMODE:=}"
-: "${GAME_PRELAUNCH:=}"
-: "${GAME_POSTLAUNCH:=}"
-: "${GAME_RENDERER:=}"
-: "${GAME_GPU:=}"
 : "${GAME_GAMEMODE:=0}"
 : "${GAME_NAME:=appid $APPID}"
 
@@ -241,6 +245,37 @@ fi
 # "amd", "intel", a card index or a PCI id all work, and a machine with three
 # GPUs is not forced into a two-way choice.
 GPU_PREV=""
+
+# GPU-accelerated CEF and games launched by Steam inherit the same graphics
+# environment. An unspecified game follows the interface GPU. A conflicting
+# explicit choice must be acknowledged, then the interface GPU is used for both
+# for this launch. The graphical launcher also saves that aligned choice.
+case "$WINSTEAM_CEF_MODE" in
+    gpu|unmanaged)
+        if [ -z "$WINSTEAM_CEF_GPU" ] ||
+           ! python3 "$DIR/winsteam-gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
+            echo "ERROR: GPU acceleration for the Steam interface needs a valid GPU selection." >&2
+            echo "Open WinSteam Settings and choose a Steam interface GPU." >&2
+            exit 4
+        fi
+        if [ -z "$GAME_GPU" ] || [ "$GAME_GPU" = "auto" ]; then
+            GAME_GPU=$WINSTEAM_CEF_GPU
+            log "gpu: game follows accelerated interface GPU $GAME_GPU"
+        elif ! python3 "$DIR/winsteam-gpu.py" same \
+                 "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
+            if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ||
+               ! python3 "$DIR/winsteam-gpu.py" confirm \
+                   "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
+                echo "ERROR: the game GPU must match the accelerated Steam interface GPU." >&2
+                echo "Change either GPU in the WinSteam launcher or Settings." >&2
+                exit 4
+            fi
+            GAME_GPU=$WINSTEAM_CEF_GPU
+            log "gpu: conflict accepted, using interface GPU $GAME_GPU for both"
+        fi
+        ;;
+esac
+
 if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
     GPU_ENV=$(python3 "$DIR/winsteam-gpu.py" env "$GAME_GPU" 2>>"$LOG")
     if [ -z "$GPU_ENV" ]; then
@@ -301,42 +336,6 @@ fi
 hdr enable
 
 # --- start the client with this game's environment, if needed ---
-# --- occluded-window freeze ---------------------------------------------------
-# Symptom: once a game is up, the Steam client window stops repainting AND stops
-# accepting activation or clicks, and only recovers when the game exits. It is
-# not a hang -- wineserver sits idle in epoll_wait and every thread in steam.exe
-# and steamwebhelper.exe is sleeping normally -- so nothing is deadlocked; the
-# window simply stops being driven. That is the shape of a Wayland surface whose
-# frame callbacks stop when it is occluded and never resume.
-#
-# PROTON_CLOAK_OCCLUDERS=cover is the fix the wineland developer pointed at,
-# described as being for exactly this ("if you cannot control the steam app
-# when the game is running"), alongside PROTON_NATIVE_STEAM=1 which
-# run-winsteam-safe.sh already sets. He also called the underlying problem a
-# generic proton issue he did not yet understand, so treat it as a lead.
-#
-# It is NOT in the installed build. All 8551 files of
-# cachyos-wineland-11.0-20260713.beta9.1-slr were byte-scanned for
-# cloak/occlud in every case: the only hits are unrelated -- dwmapi.dll's own
-# DWMWA_CLOAKED constants, SDL3's SDL_WINDOW_OCCLUDED, and a gecko spellcheck
-# dictionary. Neither winewayland.so nor winewayland.drv nor the proton script
-# mentions it, no release note does, and a GitHub code search finds it in no
-# public repository. beta9.1 is the newest release, so it is unreleased or
-# local to the developer.
-#
-# Exported anyway: it is inert on a build that does not read it, and this way
-# the fix applies the moment such a build is installed rather than being
-# forgotten. Override per game with CLOAK= if a different value is wanted.
-#
-# No longer forced on for every game: it is a checkbox in the settings, which
-# sets PROTON_CLOAK_OCCLUDERS globally. Setting it unconditionally here meant
-# the checkbox could never be turned off. A per-game CLOAK= still wins, because
-# it is applied to this game's own environment.
-if [ -n "$GAME_CLOAK" ]; then
-    GAME_ENV="$GAME_ENV PROTON_CLOAK_OCCLUDERS=$GAME_CLOAK"
-    log "cloak: PROTON_CLOAK_OCCLUDERS=$GAME_CLOAK (inert unless the build implements it)"
-fi
-
 # --- client UI mode -----------------------------------------------------------
 # Which UI the Steam client starts in:
 #   UIMODE=desktop      (default) an ordinary window

@@ -134,7 +134,7 @@ def resolve(selector):
     if sel.isdigit() and int(sel) < len(rows):
         return rows[int(sel)]
     for g in rows:
-        if sel in (g["vendor"], g["card"], g["pci_id"], g["pci_slot"]):
+        if sel in (g["card"], g["pci_id"], g["pci_slot"]):
             return g
     # A vendor with several cards: prefer the one driving the display, which
     # is a signal that can actually be checked, unlike guessing at which part
@@ -148,6 +148,31 @@ def resolve(selector):
                     return g
         return same[0]
     return None
+
+
+def device_key(device):
+    """Stable identity for comparisons between two accepted selectors."""
+    if not device:
+        return ""
+    return device.get("pci_slot") or device.get("card") or device.get("pci_id", "")
+
+
+def same_device(first, second):
+    """Whether two selectors resolve to the same physical GPU."""
+    first_key = device_key(resolve(first))
+    second_key = device_key(resolve(second))
+    return bool(first_key) and first_key == second_key
+
+
+def device_label(device):
+    """Short user-facing name for a GPU record."""
+    if not device:
+        return "unknown GPU"
+    vendor = device.get("vendor", "GPU").upper()
+    card = device.get("card", "")
+    pci_id = device.get("pci_id", "")
+    details = ", ".join(value for value in (card, pci_id) if value)
+    return f"{vendor} ({details})" if details else vendor
 
 
 def _nvidia_icd():

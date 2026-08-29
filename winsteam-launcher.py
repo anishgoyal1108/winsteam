@@ -43,8 +43,9 @@ from winsteam_theme import WARN_ORANGE, apply_app_theme
 import winsteam_display as display
 from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
-    register_prefix,
+    read_config, register_prefix,
 )
+from winsteam_ui import confirm_gpu_alignment
 
 # The art module locates Steam's own image caches from these.
 os.environ.setdefault("WINSTEAM_PREFIX", str(env.prefix))
@@ -1462,6 +1463,48 @@ class Launcher(QMainWindow):
     def _renderer_resolved(self):
         return bool(self.renderer.currentData() or self._auto_renderer)
 
+    def gpu_advice(self):
+        """Keep the game and accelerated Steam UI on one physical GPU."""
+        cfg = read_config()
+        if cfg.get("WINSTEAM_CEF_MODE", "software") not in ("gpu", "unmanaged"):
+            return True
+
+        import winsteam_gpu as gpumod
+
+        interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()
+        interface_gpu = gpumod.resolve(interface_selector)
+        if interface_gpu is None:
+            QMessageBox.warning(
+                self,
+                "Choose a Steam interface GPU",
+                "GPU acceleration is enabled for the Steam interface, but no "
+                "valid GPU is selected. Open Settings and choose a graphics "
+                "processor for the Steam interface before launching a game.",
+            )
+            return False
+
+        game_selector = self.gpu.currentData() or ""
+        game_gpu = gpumod.resolve(game_selector)
+        if game_gpu is None or gpumod.same_device(interface_selector, game_selector):
+            return True
+
+        interface_label = gpumod.device_label(interface_gpu)
+        game_label = gpumod.device_label(game_gpu)
+        if not confirm_gpu_alignment(self, interface_label, game_label):
+            return False
+
+        index = self.gpu.findData(interface_gpu["card"])
+        if index < 0:
+            QMessageBox.warning(
+                self,
+                "Steam interface GPU is unavailable",
+                "The GPU selected for the Steam interface is not available in "
+                "the game GPU list. Refresh the launcher and check Settings.",
+            )
+            return False
+        self.gpu.setCurrentIndex(index)
+        return True
+
     def launch(self):
         if not self.current:
             return
@@ -1483,6 +1526,8 @@ class Launcher(QMainWindow):
                 "Renderer box before launching, so the Steam overlay can be "
                 "set up correctly for it.")
             self.renderer.setFocus()
+            return
+        if not self.gpu_advice():
             return
         if not self.hdr_advice():
             return

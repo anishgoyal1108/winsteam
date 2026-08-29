@@ -36,7 +36,7 @@ class PrefixSection(SettingsSection):
         super().__init__("Wine prefix", parent)
         self.add_description(
             "The prefix holding the Windows Steam client. Change this to use "
-            "an install from elsewhere; the client, its library, and its "
+            "an install from elsewhere. The client, its library, and its "
             "settings all live inside it."
         )
         row = QHBoxLayout()
@@ -110,7 +110,7 @@ class EnvironmentSection(SettingsSection):
         )
         self.boxes = []
         for pair, blurb in choices:
-            box = WrappingCheckBox(f"{pair} — {blurb}")
+            box = WrappingCheckBox(f"{pair}: {blurb}")
             box.setChecked(pair in current)
             box.setProperty("pair", pair)
             self.boxes.append(box)
@@ -155,27 +155,23 @@ class GpuAccelerationSection(SettingsSection):
                 tags.append("display")
             if device.get("boot_vga"):
                 tags.append("boot")
-            suffix = f" — {', '.join(tags)}" if tags else ""
+            suffix = f" ({', '.join(tags)})" if tags else ""
             self.gpu.addItem(
-                f"{vendor} · {device['card']} · {device.get('pci_id', selector)}{suffix}",
+                f"{vendor} ({device['card']}, "
+                f"{device.get('pci_id', selector)}){suffix}",
                 selector,
             )
         if not devices:
-            self.gpu.addItem("System default (no GPU detected)", "")
+            self.gpu.addItem("No GPU detected", "")
         index = self.gpu.findData(selected)
-        if index < 0 and display_card:
-            for i in range(self.gpu.count()):
-                if display_card in self.gpu.itemText(i):
-                    index = i
-                    break
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
         self.body.addLayout(form)
         self.note = self.add_description(
             "When disabled, the Steam interface uses CPU rendering. When "
-            "enabled, the selected processor is applied to the Steam session; "
-            "it may improve interface animation, but it can be unstable under "
-            "Wine.",
+            "enabled, Steam and its games share the selected GPU. A game set "
+            "to another GPU will ask you to align the two choices before it "
+            "starts.",
             secondary=True,
         )
         self.acceleration.toggled.connect(self._sync_enabled)

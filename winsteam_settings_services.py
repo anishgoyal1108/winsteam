@@ -11,6 +11,7 @@ dialogs live here:
                   tool -- replacing desktop entries, changing the default
                   steam:// handler, writing into game directories.
 """
+
 import json
 import os
 import shutil
@@ -19,20 +20,26 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QListWidgetItem, QMessageBox,
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QListWidgetItem,
+    QMessageBox,
 )
-
 from winsteam_env import assign_drive_letters, env, windows_path_for
 
 # There is one setup wizard and it lives in its own module: it is a guided
 # installer, not a settings dialog, and keeping both in one file made each
 # harder to follow. Re-exported here so `from winsteam_settings import
 # SetupWizard` keeps working for every existing caller.
-from winsteam_wizard import SetupWizard          # noqa: F401
+from winsteam_wizard import SetupWizard  # noqa: F401
 
-CONFIG = Path(os.environ.get("WINSTEAM_CONFIG") or
-              Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-              / "winsteam" / "config")
+CONFIG = Path(
+    os.environ.get("WINSTEAM_CONFIG")
+    or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    / "winsteam"
+    / "config"
+)
 
 # Application-wide environment offered as checkboxes. Anything not listed can
 # still be typed into the free-form box; these are just the common ones.
@@ -45,14 +52,13 @@ GLOBAL_ENV_CHOICES = [
     ("DXVK_HDR=1", "Offer HDR to DXVK titles (needs an HDR output)"),
     ("PROTON_NO_ESYNC=1", "Disable esync (only for titles that need it)"),
     ("PROTON_NO_FSYNC=1", "Disable fsync (only for titles that need it)"),
-    ("PROTON_CLOAK_OCCLUDERS=cover",
-     "Stop the client freezing while a game runs (cloak occluded windows)"),
-    ("PROTON_DXVK_LOWLATENCY=1",
-     "Use the low latency DXVK fork (D3D9/10/11)"),
-    ("PROTON_VKD3D_LOWLATENCY=1",
-     "Use the low latency vkd3d-proton fork (D3D12)"),
-    ("LOW_LATENCY_LAYER=1",
-     "Enable the low latency Vulkan layer"),
+    (
+        "PROTON_CLOAK_OCCLUDERS=cover",
+        "Stop the client freezing while a game runs (cloak occluded windows)",
+    ),
+    ("PROTON_DXVK_LOWLATENCY=1", "Use the low latency DXVK fork (D3D9/10/11)"),
+    ("PROTON_VKD3D_LOWLATENCY=1", "Use the low latency vkd3d-proton fork (D3D12)"),
+    ("LOW_LATENCY_LAYER=1", "Enable the low latency Vulkan layer"),
 ]
 
 
@@ -100,8 +106,12 @@ def hid_devices():
     """Ask winsteam-hid.py what is plugged in. Never fatal: an empty list just
     means the picker falls back to free text."""
     try:
-        r = subprocess.run(["python3", str(env.home / "winsteam-hid.py"), "--json"],
-                           capture_output=True, text=True, timeout=10)
+        r = subprocess.run(
+            ["python3", str(env.home / "winsteam-hid.py"), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
         return json.loads(r.stdout) if r.returncode == 0 else []
     except Exception:
         return []
@@ -115,6 +125,7 @@ def hid_devices():
 # launcher gates on this, and a user who already has a prefix from an earlier
 # install can point at it instead of building a new one.
 
+
 def prefix_registered() -> bool:
     """True when a Windows Steam client actually exists at the resolved prefix.
 
@@ -126,8 +137,7 @@ def prefix_registered() -> bool:
         # SteamSetup.exe writes "Steam.exe"; other routes produce "steam.exe".
         # Wine is case-insensitive, Linux is not, and checking one spelling
         # reports a working install as missing.
-        return any((env.steam_dir / n).is_file()
-                   for n in ("steam.exe", "Steam.exe"))
+        return any((env.steam_dir / n).is_file() for n in ("steam.exe", "Steam.exe"))
     except OSError:
         return False
 
@@ -159,9 +169,11 @@ def normalize_prefix_root(path):
                 break
     if root is None:
         if (p / "drive_c").is_dir():
-            return None, ("that is a wine prefix, but this tool expects it to "
-                          "sit in a directory as 'pfx' (i.e. <root>/pfx/drive_c). "
-                          "Pick or create the parent directory instead.")
+            return None, (
+                "that is a wine prefix, but this tool expects it to "
+                "sit in a directory as 'pfx' (i.e. <root>/pfx/drive_c). "
+                "Pick or create the parent directory instead."
+            )
         return None, "no wine prefix found there (expected pfx/drive_c inside)"
 
     warn = None
@@ -169,15 +181,21 @@ def normalize_prefix_root(path):
     # when there are no digits in it, which surfaces as an opaque crash at
     # launch. Cheap to catch here, miserable to diagnose later.
     if not any(c.isdigit() for c in root.name):
-        warn = (f"the directory name {root.name!r} has no digits in it. "
-                "protonfixes reads an app id out of this path and fails "
-                "without one, rename it (e.g. append -9999998) if games "
-                "crash on launch.")
-    elif not any((root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam" /
-                  n).is_file() for n in ("steam.exe", "Steam.exe")):
-        warn = ("this looks like a wine prefix, but there is no Windows Steam "
-                "client inside it yet. You can still register it and run the "
-                "setup's client stage.")
+        warn = (
+            f"the directory name {root.name!r} has no digits in it. "
+            "protonfixes reads an app id out of this path and fails "
+            "without one, rename it (e.g. append -9999998) if games "
+            "crash on launch."
+        )
+    elif not any(
+        (root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam" / n).is_file()
+        for n in ("steam.exe", "Steam.exe")
+    ):
+        warn = (
+            "this looks like a wine prefix, but there is no Windows Steam "
+            "client inside it yet. You can still register it and run the "
+            "setup's client stage."
+        )
     return root, warn
 
 
@@ -190,9 +208,12 @@ def wineland_releases(timeout=25):
     the dropdown falls back to "latest", which is what the updater does anyway
     when given no tag."""
     try:
-        r = subprocess.run(["sh", str(env.home / "winsteam-update.sh"),
-                            "list", "--plain"],
-                           capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(
+            ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
         return [l.strip() for l in r.stdout.splitlines() if l.strip()]
     except Exception:
         return []
@@ -201,8 +222,12 @@ def wineland_releases(timeout=25):
 def login_status():
     """Ask winsteam-login.py whether an account is signed in."""
     try:
-        r = subprocess.run(["python3", str(env.home / "winsteam-login.py"),
-                            "--json"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["python3", str(env.home / "winsteam-login.py"), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return json.loads(r.stdout) if r.stdout.strip() else {}
     except Exception:
         return {}
@@ -211,8 +236,12 @@ def login_status():
 def detect_steam():
     """Ask winsteam-detect.py what Linux Steam installs exist."""
     try:
-        r = subprocess.run(["python3", str(env.home / "winsteam-detect.py"), "--json"],
-                           capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["python3", str(env.home / "winsteam-detect.py"), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return json.loads(r.stdout) if r.stdout.strip() else []
     except Exception:
         return []
@@ -251,9 +280,11 @@ class SettingsActions(QDialog):
     The presentation lives in winsteam_settings_dialog.py; this class keeps
     the established prefix, library, update, review, and reset behavior.
     """
+
     # ---- maintenance ------------------------------------------------------
     def open_logs(self):
         from winsteam_logs import LogViewer
+
         LogViewer(self).exec()
 
     def regen_shortcuts(self):
@@ -262,28 +293,35 @@ class SettingsActions(QDialog):
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
         r = subprocess.run(["sh", str(script)], capture_output=True, text=True)
-        QMessageBox.information(self, "Desktop shortcuts",
-                                (r.stdout or "done").strip()[-1500:])
+        QMessageBox.information(
+            self, "Desktop shortcuts", (r.stdout or "done").strip()[-1500:]
+        )
 
     def check_wineland(self):
         installed = env.installed_tag()
         tags = wineland_releases()
         if not tags:
-            QMessageBox.warning(self, "Could not check",
-                                "GitHub could not be reached, so the release "
-                                "list is unavailable.")
+            QMessageBox.warning(
+                self,
+                "Could not check",
+                "GitHub could not be reached, so the release list is unavailable.",
+            )
             return
         newest = tags[0]
         if installed == newest:
             QMessageBox.information(
-                self, "Wineland is up to date",
-                f"The installed build is the newest release:\n\n{newest}")
+                self,
+                "Wineland is up to date",
+                f"The installed build is the newest release:\n\n{newest}",
+            )
             return
         QMessageBox.information(
-            self, "A newer Wineland build is available",
+            self,
+            "A newer Wineland build is available",
             f"Installed:\n{installed or 'nothing'}\n\nNewest:\n{newest}\n\n"
             "Replace the Proton version in the dropdown above, then press Save "
-            "to install it.")
+            "to install it.",
+        )
         # Put the newest one in front of the user rather than making them find it.
         idx = self.proton_combo.findData(newest)
         if idx >= 0:
@@ -292,28 +330,41 @@ class SettingsActions(QDialog):
     def check_winsteam(self):
         script = env.home / "winsteam-selfupdate.sh"
         if not script.is_file():
-            QMessageBox.warning(self, "Not available",
-                                "The updater is not installed.")
+            QMessageBox.warning(self, "Not available", "The updater is not installed.")
             return
-        r = subprocess.run(["sh", str(script), "check"],
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run(
+            ["sh", str(script), "check"], capture_output=True, text=True, timeout=60
+        )
         out = (r.stdout or "").strip()
         if r.returncode == 10:
-            if QMessageBox.question(
-                    self, "Update available",
+            if (
+                QMessageBox.question(
+                    self,
+                    "Update available",
                     f"WinSteam has updates! Install?\n\n{out}",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-            ) == QMessageBox.StandardButton.Yes:
-                ri = subprocess.run(["sh", str(script), "install"],
-                                    capture_output=True, text=True, timeout=600)
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                ri = subprocess.run(
+                    ["sh", str(script), "install"],
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                )
                 QMessageBox.information(
-                    self, "Update", (ri.stdout or ri.stderr or "done").strip()[-1200:])
+                    self, "Update", (ri.stdout or ri.stderr or "done").strip()[-1200:]
+                )
         elif r.returncode == 0:
-            QMessageBox.information(self, "Up to date",
-                                    out or "WinSteam is up to date.")
+            QMessageBox.information(
+                self, "Up to date", out or "WinSteam is up to date."
+            )
         else:
-            QMessageBox.warning(self, "Could not check",
-                                (r.stderr or out or "unknown error").strip()[-800:])
+            QMessageBox.warning(
+                self,
+                "Could not check",
+                (r.stderr or out or "unknown error").strip()[-800:],
+            )
 
     def reset_winsteam(self):
         """Two questions, then a second confirmation, because the wider option
@@ -321,37 +372,55 @@ class SettingsActions(QDialog):
         box = QMessageBox(self)
         box.setWindowTitle("Reset WinSteam")
         box.setText("What would you like to reset?")
-        b_data = box.addButton("Reset WinSteam data only",
-                               QMessageBox.ButtonRole.AcceptRole)
-        b_all = box.addButton("Reset everything",
-                              QMessageBox.ButtonRole.DestructiveRole)
+        b_data = box.addButton(
+            "Reset WinSteam data only", QMessageBox.ButtonRole.AcceptRole
+        )
+        b_all = box.addButton(
+            "Reset everything", QMessageBox.ButtonRole.DestructiveRole
+        )
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         clicked = box.clickedButton()
         if clicked is b_data:
             everything = False
-            first = ("Are you sure? This will cached data and saved settings "
-                     "for WinSteam! You will keep your proton prefix, and you "
-                     "can set it back again during first-time setup.")
+            first = (
+                "Are you sure? This will cached data and saved settings "
+                "for WinSteam! You will keep your proton prefix, and you "
+                "can set it back again during first-time setup."
+            )
         elif clicked is b_all:
             everything = True
-            first = ("are you sure? this will also remove your literal winsteam "
-                     "installation in wine. if your games are on the c: drive "
-                     "in the wineprefix, then you will also have to reinstall "
-                     "your games. otherwise if they are outside the wineprefix "
-                     "mounted as a drive, then you will have to remount it "
-                     "during setup. Are you sure you want to proceed?")
+            first = (
+                "are you sure? this will also remove your literal winsteam "
+                "installation in wine. if your games are on the c: drive "
+                "in the wineprefix, then you will also have to reinstall "
+                "your games. otherwise if they are outside the wineprefix "
+                "mounted as a drive, then you will have to remount it "
+                "during setup. Are you sure you want to proceed?"
+            )
         else:
             return
-        if QMessageBox.question(
-                self, "Reset WinSteam", first,
+        if (
+            QMessageBox.question(
+                self,
+                "Reset WinSteam",
+                first,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
-        if QMessageBox.question(
-                self, "Reset WinSteam", "Are you sure that you're sure?",
+        if (
+            QMessageBox.question(
+                self,
+                "Reset WinSteam",
+                "Are you sure that you're sure?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         self.do_reset(everything)
 
@@ -456,8 +525,9 @@ class SettingsActions(QDialog):
         Windows path is shown because a library is reached through a drive
         mapped onto its parent, so it differs from the Linux path.
         """
-        paths = [self._row_path(self.lib_list.item(i))
-                 for i in range(self.lib_list.count())]
+        paths = [
+            self._row_path(self.lib_list.item(i)) for i in range(self.lib_list.count())
+        ]
         assigned = dict(assign_drive_letters(paths, self._pending_prefix_root()))
         for i in range(self.lib_list.count()):
             it = self.lib_list.item(i)
@@ -468,24 +538,31 @@ class SettingsActions(QDialog):
             it.setText(f"{win}      {path}{suffix}")
 
     def _update_lib_note(self):
-        n = sum(1 for i in range(self.lib_list.count())
-                if self.lib_list.item(i).data(Qt.ItemDataRole.UserRole))
+        n = sum(
+            1
+            for i in range(self.lib_list.count())
+            if self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
+        )
         total = n + (1 if env.steam_root else 0)
         # Not "each as its own drive letter": the drive is mapped onto the
         # library's parent, so folders side by side on one disk share a letter.
         # Read the paths off the items rather than parsing them back out of the
         # display text, which would break the moment the display format changes.
-        paths = [self._row_path(self.lib_list.item(i))
-                 for i in range(self.lib_list.count())]
-        letters = len({l for _p, l in
-                       assign_drive_letters(paths, self._pending_prefix_root())})
+        paths = [
+            self._row_path(self.lib_list.item(i)) for i in range(self.lib_list.count())
+        ]
+        letters = len(
+            {l for _p, l in assign_drive_letters(paths, self._pending_prefix_root())}
+        )
         self.lib_note.setText(
             f"{total} folder(s) will be mounted, as {letters} drive letter(s). "
-            "Folders on the same disk share a letter.")
+            "Folders on the same disk share a letter."
+        )
 
     def add_library(self):
         d = QFileDialog.getExistingDirectory(
-            self, "Add a Steam library folder", str(Path.home()))
+            self, "Add a Steam library folder", str(Path.home())
+        )
         if not d:
             return
         p = Path(d)
@@ -495,16 +572,21 @@ class SettingsActions(QDialog):
             p = p.parent
         if not (p / "steamapps").is_dir():
             QMessageBox.warning(
-                self, "Not a Steam library",
+                self,
+                "Not a Steam library",
                 f"{p} has no steamapps folder in it.\n\nPick the folder that "
                 "contains steamapps, for example a SteamLibrary directory on "
-                "another disk.")
+                "another disk.",
+            )
             return
-        existing = [self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
-                    for i in range(self.lib_list.count())]
+        existing = [
+            self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self.lib_list.count())
+        ]
         if str(p) in existing or (env.steam_root and p == Path(env.steam_root)):
-            QMessageBox.information(self, "Already added",
-                                    f"{p} is already in the list.")
+            QMessageBox.information(
+                self, "Already added", f"{p} is already in the list."
+            )
             return
         # Added through the same renderer as every other row, so the new folder
         # shows the drive it will become instead of a bare path. Adding one can
@@ -519,7 +601,7 @@ class SettingsActions(QDialog):
     def del_library(self):
         for it in self.lib_list.selectedItems():
             if not it.data(Qt.ItemDataRole.UserRole):
-                continue          # the detected install is not removable
+                continue  # the detected install is not removable
             self.lib_list.takeItem(self.lib_list.row(it))
         # Removing a folder can free the letter a later folder was sharing, so
         # the remaining rows are re-rendered rather than left showing stale ones.
@@ -528,8 +610,14 @@ class SettingsActions(QDialog):
 
     def collect_libraries(self):
         return ":".join(
-            filter(None, (self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
-                          for i in range(self.lib_list.count()))))
+            filter(
+                None,
+                (
+                    self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
+                    for i in range(self.lib_list.count())
+                ),
+            )
+        )
 
     def review_critical_changes(self, updates):
         """Show the review dialog when something risky changed.
@@ -538,8 +626,12 @@ class SettingsActions(QDialog):
         describes the settings as they WOULD be, because verifying the ones
         already on disk would answer a question nobody asked.
         """
-        from winsteam_review import (ChangeReview, proton_change_note,
-                                     vet_library, vet_prefix)
+        from winsteam_review import (
+            ChangeReview,
+            proton_change_note,
+            vet_library,
+            vet_prefix,
+        )
 
         old_prefix = str(env.prefix_root or "")
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
@@ -552,11 +644,15 @@ class SettingsActions(QDialog):
         if new_prefix and new_prefix != old_prefix:
             changes.append(("Wine prefix", old_prefix, new_prefix))
             notes.append(vet_prefix(new_prefix))
-            notes.append(("caution",
-                          "Pointing WinSteam at a different prefix does not "
-                          "move anything. Games installed to the old prefix's "
-                          "C: drive stay there, and the new one starts empty "
-                          "unless it already holds an installation."))
+            notes.append(
+                (
+                    "caution",
+                    "Pointing WinSteam at a different prefix does not "
+                    "move anything. Games installed to the old prefix's "
+                    "C: drive stay there, and the new one starts empty "
+                    "unless it already holds an installation.",
+                )
+            )
         if new_tag and new_tag != old_tag:
             changes.append(("Proton build", old_tag, new_tag))
             n = proton_change_note(old_tag, new_tag, wineland_releases())
@@ -565,16 +661,24 @@ class SettingsActions(QDialog):
         added = [x for x in new_libs if x not in old_libs]
         removed = [x for x in old_libs if x not in new_libs]
         if added or removed:
-            changes.append(("Steam libraries",
-                            ", ".join(old_libs) or "(none)",
-                            ", ".join(new_libs) or "(none)"))
+            changes.append(
+                (
+                    "Steam libraries",
+                    ", ".join(old_libs) or "(none)",
+                    ", ".join(new_libs) or "(none)",
+                )
+            )
             for lib in added:
                 notes.append(vet_library(lib))
             if removed:
-                notes.append(("caution",
-                              "Removing a library unmounts its drive letter. "
-                              "Games installed there will show as missing in "
-                              "the Windows client until it is added back."))
+                notes.append(
+                    (
+                        "caution",
+                        "Removing a library unmounts its drive letter. "
+                        "Games installed there will show as missing in "
+                        "the Windows client until it is added back.",
+                    )
+                )
         if not changes:
             return True
 
@@ -582,8 +686,9 @@ class SettingsActions(QDialog):
         # offered as something to acknowledge.
         blocking = [m for lvl, m in notes if lvl == "invalid"]
         if blocking:
-            QMessageBox.warning(self, "Cannot save these settings",
-                                "\n\n".join(blocking))
+            QMessageBox.warning(
+                self, "Cannot save these settings", "\n\n".join(blocking)
+            )
             return False
 
         after = _PendingEnv(new_prefix, new_libs)
@@ -599,20 +704,28 @@ class SettingsActions(QDialog):
         want = self.proton_combo.currentData() or ""
         if not want or want == getattr(self, "_proton_start", ""):
             return
-        if QMessageBox.question(
-                self, "Install this Proton build?",
+        if (
+            QMessageBox.question(
+                self,
+                "Install this Proton build?",
                 f"Download and install:\n\n{want}\n\nYour wine prefix, games "
                 "and Steam install are kept. Proton upgrades the prefix in "
                 "place the next time it starts.\n\nThis downloads a few "
                 "hundred MB and takes a few minutes.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             r = subprocess.run(
                 ["sh", str(env.home / "winsteam-update.sh"), "update", want],
-                capture_output=True, text=True, timeout=1800)
+                capture_output=True,
+                text=True,
+                timeout=1800,
+            )
         except Exception as e:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Install failed", str(e))
@@ -620,14 +733,17 @@ class SettingsActions(QDialog):
         QApplication.restoreOverrideCursor()
         if r.returncode == 0:
             QMessageBox.information(
-                self, "Proton build installed",
-                f"{want} is now in use.\n\nThe previous build was kept for "
-                "rollback.")
+                self,
+                "Proton build installed",
+                f"{want} is now in use.\n\nThe previous build was kept for rollback.",
+            )
             env.__init__()
         else:
             QMessageBox.warning(
-                self, "Install failed",
-                (r.stderr or r.stdout or "unknown error").strip()[-1000:])
+                self,
+                "Install failed",
+                (r.stderr or r.stdout or "unknown error").strip()[-1000:],
+            )
 
     def local_tags(self):
         """Release tags that are unpacked in compatibilitytools.d.
@@ -649,7 +765,8 @@ class SettingsActions(QDialog):
 
     def browse_prefix(self):
         d = QFileDialog.getExistingDirectory(
-            self, "Locate a wine prefix", self.prefix_edit.text() or str(Path.home()))
+            self, "Locate a wine prefix", self.prefix_edit.text() or str(Path.home())
+        )
         if d:
             root, msg = normalize_prefix_root(d)
             if root is None:
@@ -674,5 +791,6 @@ class SettingsActions(QDialog):
         else:
             self.prefix_note.setStyleSheet("color:#2e7d32;")
             self.prefix_note.setText("Windows Steam client found here.")
+
 
 # ---------------------------------------------------------------------------
