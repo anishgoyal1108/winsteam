@@ -139,18 +139,17 @@ running=0
 pgrep -x steam.exe >/dev/null 2>&1 && running=1
 prev=$(cat "$STATE" 2>/dev/null || echo "")
 
-if [ "$running" = "1" ] && [ "$prev" != "$APPID" ]; then
+if [ "$running" = "1" ] && {
+    [ "${FORCE_RESTART:-0}" = "1" ] || [ "$prev" != "$APPID" ]
+}; then
     if [ "${FORCE_RESTART:-0}" = "1" ]; then
-        echo "Steam is running with a different game's environment (was '${prev:-unknown}'), restarting."
+        echo "Steam is running with different session settings, restarting."
         log "restarting session: was '$prev' want '$APPID'"
         "$DIR/winsteam-url-handler.sh" steam://exit >/dev/null 2>&1
         n=0; while [ $n -lt 30 ] && pgrep -x steam.exe >/dev/null 2>&1; do n=$((n+1)); sleep 2; done
-        # Finish the job properly rather than with `pkill -x steam.exe`, which
-        # left steamwebhelper and the launcher wrapper behind. The wrapper is
-        # the important one: it restarts Steam when the client exits, so the
-        # new session would inherit the OLD game's environment -- the exact
-        # thing this restart exists to avoid.
-        if pgrep -x steam.exe >/dev/null 2>&1 || pgrep -x steamwebhelper. >/dev/null 2>&1; then
+        # The client can disappear while its game and wineserver remain. Ask
+        # the prefix-aware backend instead of checking only Steam and CEF.
+        if "$DIR/winsteam-stop.sh" --status >/dev/null 2>&1; then
             "$DIR/winsteam-stop.sh" >/dev/null 2>&1 || \
                 "$DIR/winsteam-stop.sh" --force >/dev/null 2>&1
         fi

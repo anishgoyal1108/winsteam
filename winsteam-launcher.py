@@ -43,7 +43,7 @@ from winsteam_theme import WARN_ORANGE, apply_app_theme
 import winsteam_display as display
 from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
-    read_config, register_prefix,
+    read_config, register_prefix, write_config,
 )
 from winsteam_ui import confirm_close_with_running_steam, confirm_gpu_alignment
 
@@ -513,6 +513,7 @@ class Launcher(QMainWindow):
         self._loading_renderer = False
         self._force_stop_process = None
         self._force_stop_output = bytearray()
+        self._restart_for_gpu_alignment = False
 
         split = QSplitter(Qt.Orientation.Horizontal)
 
@@ -1507,6 +1508,17 @@ class Launcher(QMainWindow):
                 out[k] = v
         return out
 
+    def _effective_env_pairs(self):
+        """Global environment with explicit per-game values taking priority."""
+        effective = {}
+        global_env = read_config().get("WINSTEAM_GLOBAL_ENV", "")
+        for token in global_env.split():
+            key, separator, value = token.partition("=")
+            if separator and key:
+                effective[key] = value
+        effective.update(self._env_pairs())
+        return effective
+
     def _set_env(self, key, value):
         for r in range(self.env.rowCount()):
             if self.env.item(r, 0) and self.env.item(r, 0).text().strip() == key:
@@ -1527,7 +1539,7 @@ class Launcher(QMainWindow):
         hdr_on = [self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
                   for i in range(self.hdr.count())
                   if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
-        envs = self._env_pairs()
+        envs = self._effective_env_pairs()
         engine = self.renderer.currentData() or self._auto_renderer
         is_dx = engine in ("d3d9", "dxvk", "vkd3d")
 
@@ -1556,11 +1568,9 @@ class Launcher(QMainWindow):
         if hdr_on and envs.get("DXVK_HDR") != "1" and is_dx:
             r = QMessageBox.question(
                 self, "HDR is on, but the game is not rendering in HDR",
-                "We noticed you have monitor HDR enabled but no colorspace HDR "
-                "in the swapchain in your env vars. Simply put, this makes the "
-                "game colors themselves honor HDR. This is especially "
-                "necessary for DXVK/VKD3D applications. Would you like to add "
-                "it?",
+                "Your HDR display is enabled, but this game is not set to "
+                "render HDR through DXVK or VKD3D. Add DXVK_HDR=1 for this "
+                "game?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                 | QMessageBox.StandardButton.Cancel)
             if r == QMessageBox.StandardButton.Cancel:
@@ -1584,6 +1594,7 @@ class Launcher(QMainWindow):
 
     def gpu_advice(self):
         """Keep the game and accelerated Steam UI on one physical GPU."""
+        self._restart_for_gpu_alignment = False
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") not in ("gpu", "unmanaged"):
             return True
@@ -1591,6 +1602,11 @@ class Launcher(QMainWindow):
         import winsteam_gpu as gpumod
 
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()
+        if not interface_selector:
+            devices = gpumod.gpus()
+            if devices:
+                interface_selector = gpumod.device_key(devices[0])
+                write_config({"WINSTEAM_CEF_GPU": interface_selector})
         interface_gpu = gpumod.resolve(interface_selector)
         if interface_gpu is None:
             QMessageBox.warning(
@@ -1609,7 +1625,12 @@ class Launcher(QMainWindow):
 
         interface_label = gpumod.device_label(interface_gpu)
         game_label = gpumod.device_label(game_gpu)
-        if not confirm_gpu_alignment(self, interface_label, game_label):
+        alignment = confirm_gpu_alignment(self, interface_label, game_label)
+        if alignment == "use_game_for_interface":
+            write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
+            self._restart_for_gpu_alignment = winsteam_running()
+            return True
+        if alignment != "use_interface_for_game":
             return False
 
         index = self.gpu.findData(interface_gpu["card"])
@@ -1663,8 +1684,9 @@ class Launcher(QMainWindow):
                 "now would kick the Linux client offline mid-download or "
                 "mid-game.\n\nQuit the Linux client first.")
             return
-        force = ""
-        if winsteam_running():
+        force = "1" if self._restart_for_gpu_alignment else ""
+        self._restart_for_gpu_alignment = False
+        if winsteam_running() and not force:
             sid = session_appid()
             if sid and sid != appid:
                 nm = self.games.get(sid, ("another game", ""))[0]

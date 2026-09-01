@@ -163,7 +163,10 @@ class GpuAccelerationSection(SettingsSection):
             )
         if not devices:
             self.gpu.addItem("No GPU detected", "")
-        index = self.gpu.findData(selected)
+        index = self._selected_index(devices, selected, display_card)
+        if index < 0 and selected:
+            self.gpu.addItem(f"Saved GPU is unavailable ({selected})", "")
+            index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
         self.body.addLayout(form)
@@ -179,6 +182,27 @@ class GpuAccelerationSection(SettingsSection):
 
     def _sync_enabled(self, enabled):
         self.gpu.setEnabled(enabled)
+
+    @staticmethod
+    def _selected_index(devices, selected, display_card):
+        if not selected:
+            return 0 if devices else -1
+        normalized = selected.strip().lower()
+        matches = []
+        for index, device in enumerate(devices):
+            selectors = {
+                str(device.get("card", "")).lower(),
+                str(device.get("pci_id", "")).lower(),
+                str(device.get("pci_slot", "")).lower(),
+            }
+            if normalized in selectors:
+                return index
+            if normalized == str(device.get("vendor", "")).lower():
+                matches.append((index, device))
+        for index, device in matches:
+            if device.get("card") == display_card:
+                return index
+        return matches[0][0] if matches else -1
 
     def selector(self):
         return self.gpu.currentData() or ""

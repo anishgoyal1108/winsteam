@@ -1,0 +1,162 @@
+import importlib.util
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import winsteam_gpu as gpu
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_launcher_advice", Path(__file__).parents[1] / "winsteam-launcher.py"
+)
+launcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launcher)
+
+
+DEVICES = [
+    {
+        "card": "card0",
+        "vendor": "amd",
+        "pci_id": "1002:1111",
+        "pci_slot": "0000:01:00.0",
+        "boot_vga": False,
+        "driver": "amdgpu",
+    },
+    {
+        "card": "card1",
+        "vendor": "nvidia",
+        "pci_id": "10de:2222",
+        "pci_slot": "0000:02:00.0",
+        "boot_vga": True,
+        "driver": "nvidia",
+    },
+]
+
+
+class FakeGpuCombo:
+    def __init__(self, selected):
+        self.selected = selected
+        self.changed_to = None
+
+    def currentData(self):
+        return self.selected
+
+    def findData(self, selector):
+        for index, device in enumerate(DEVICES):
+            if selector == device["card"]:
+                return index
+        return -1
+
+    def setCurrentIndex(self, index):
+        self.changed_to = index
+
+
+class LaunchAdviceTests(unittest.TestCase):
+    @patch.object(
+        launcher,
+        "read_config",
+        return_value={"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1 MANGOHUD=1"},
+    )
+    def test_effective_environment_includes_global_hdr(self, _read):
+        window = SimpleNamespace(_env_pairs=lambda: {})
+
+        effective = launcher.Launcher._effective_env_pairs(window)
+
+        self.assertEqual(effective["DXVK_HDR"], "1")
+
+    @patch.object(
+        launcher,
+        "read_config",
+        return_value={"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1"},
+    )
+    def test_per_game_environment_overrides_global_hdr(self, _read):
+        window = SimpleNamespace(_env_pairs=lambda: {"DXVK_HDR": "0"})
+
+        effective = launcher.Launcher._effective_env_pairs(window)
+
+        self.assertEqual(effective["DXVK_HDR"], "0")
+
+    def test_blank_cef_selector_is_persisted_from_visible_default(self):
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card0"),
+        )
+        write_config = Mock()
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={"WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": ""},
+            ),
+            patch.object(launcher, "write_config", write_config),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+        ):
+            self.assertTrue(launcher.Launcher.gpu_advice(window))
+
+        write_config.assert_called_once_with(
+            {"WINSTEAM_CEF_GPU": "0000:01:00.0"}
+        )
+
+    def test_game_gpu_can_replace_interface_gpu_and_request_restart(self):
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+        )
+        write_config = Mock()
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={
+                    "WINSTEAM_CEF_MODE": "gpu",
+                    "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                },
+            ),
+            patch.object(launcher, "write_config", write_config),
+            patch.object(
+                launcher,
+                "confirm_gpu_alignment",
+                return_value="use_game_for_interface",
+            ),
+            patch.object(launcher, "winsteam_running", return_value=True),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+        ):
+            self.assertTrue(launcher.Launcher.gpu_advice(window))
+
+        write_config.assert_called_once_with(
+            {"WINSTEAM_CEF_GPU": "0000:02:00.0"}
+        )
+        self.assertTrue(window._restart_for_gpu_alignment)
+
+    def test_interface_gpu_can_replace_game_gpu(self):
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+        )
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={
+                    "WINSTEAM_CEF_MODE": "gpu",
+                    "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                },
+            ),
+            patch.object(
+                launcher,
+                "confirm_gpu_alignment",
+                return_value="use_interface_for_game",
+            ),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+        ):
+            self.assertTrue(launcher.Launcher.gpu_advice(window))
+
+        self.assertEqual(window.gpu.changed_to, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

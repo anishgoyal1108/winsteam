@@ -1,13 +1,13 @@
 import os
 import unittest
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam_settings_ui import GpuAccelerationSection
-from winsteam_ui import WarningConfirmationDialog, confirm_gpu_alignment
+from winsteam_ui import confirm_gpu_alignment
 
 
 DEVICES = [
@@ -43,17 +43,44 @@ class GpuUiTests(unittest.TestCase):
         self.assertEqual(section.selector(), "0000:01:00.0")
         self.assertIn("display", section.gpu.itemText(1))
 
-    @patch.object(WarningConfirmationDialog, "confirmed", return_value=True)
-    def test_gpu_warning_uses_the_shared_confirmation_dialog(self, confirmed):
-        self.assertTrue(confirm_gpu_alignment(None, "NVIDIA", "AMD"))
-        confirmed.assert_called_once()
-        title, heading, text, button = confirmed.call_args.args[1:]
-        self.assertEqual(title, "GPU settings do not match")
-        self.assertIn("same GPU", heading)
-        self.assertIn("cannot be used together", text)
-        self.assertEqual(button, "Use the Steam interface GPU")
-        self.assertNotIn("—", text)
-        self.assertNotIn(";", text)
+    def test_legacy_cef_selector_matches_visible_gpu(self):
+        section = GpuAccelerationSection(
+            DEVICES,
+            enabled=True,
+            selected="card1",
+            display_card="card1",
+        )
+        self.assertEqual(section.selector(), "0000:02:00.0")
+
+    def test_invalid_cef_selector_is_not_shown_as_another_gpu(self):
+        section = GpuAccelerationSection(
+            DEVICES,
+            enabled=True,
+            selected="0000:99:00.0",
+            display_card="card1",
+        )
+        self.assertEqual(section.selector(), "")
+        self.assertIn("unavailable", section.gpu.currentText())
+
+    def choose_gpu_alignment(self, label):
+        def click_button():
+            dialog = QApplication.activeModalWidget()
+            button = next(b for b in dialog.buttons() if b.text() == label)
+            button.click()
+
+        QTimer.singleShot(0, click_button)
+        return confirm_gpu_alignment(None, "NVIDIA", "AMD")
+
+    def test_gpu_warning_offers_both_alignment_directions(self):
+        self.assertEqual(
+            self.choose_gpu_alignment("Use Steam GPU for Game"),
+            "use_interface_for_game",
+        )
+        self.assertEqual(
+            self.choose_gpu_alignment("Use Game GPU for Steam"),
+            "use_game_for_interface",
+        )
+        self.assertEqual(self.choose_gpu_alignment("Cancel"), "cancel")
 
 
 if __name__ == "__main__":

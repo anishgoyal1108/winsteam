@@ -248,18 +248,33 @@ class WarningConfirmationDialog(QDialog):
 
 
 def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
-    """Ask before replacing a conflicting game GPU with the CEF GPU."""
-    return WarningConfirmationDialog.confirmed(
-        parent,
-        "GPU settings do not match",
-        "Steam and the game need to use the same GPU",
-        f"GPU acceleration for the Steam interface is set to {interface_gpu}. "
-        f"This game is set to {game_gpu}. Steam and games launched by it share "
-        "one graphics environment, so these choices cannot be used together. "
-        f"Use {interface_gpu} for the game too, or cancel and change the Steam "
-        "interface GPU in Settings.",
-        "Use the Steam interface GPU",
+    """Choose which conflicting GPU selection should become authoritative."""
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("GPU settings do not match")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText("Steam and the game need to use the same GPU")
+    dialog.setInformativeText(
+        f"The Steam interface is set to {interface_gpu}. This game is set to "
+        f"{game_gpu}. Choose which GPU WinSteam should use for both. If "
+        "Windows Steam is already running, changing its GPU will restart it."
     )
+    use_interface_button = dialog.addButton(
+        "Use Steam GPU for Game", QMessageBox.ButtonRole.AcceptRole
+    )
+    use_game_button = dialog.addButton(
+        "Use Game GPU for Steam", QMessageBox.ButtonRole.ActionRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+
+    clicked = dialog.clickedButton()
+    if clicked is use_interface_button:
+        return "use_interface_for_game"
+    if clicked is use_game_button:
+        return "use_game_for_interface"
+    return "cancel"
 
 
 def confirm_close_with_running_steam(parent):
