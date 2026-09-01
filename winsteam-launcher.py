@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_env import env
-from winsteam_icons import icon_label, svg_icon
+from winsteam_icons import icon_label, svg_icon, system_icon
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
 from winsteam_theme import WARN_ORANGE, apply_app_theme
@@ -45,7 +45,7 @@ from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
     read_config, register_prefix,
 )
-from winsteam_ui import confirm_gpu_alignment
+from winsteam_ui import confirm_close_with_running_steam, confirm_gpu_alignment
 
 # The art module locates Steam's own image caches from these.
 os.environ.setdefault("WINSTEAM_PREFIX", str(env.prefix))
@@ -55,6 +55,7 @@ if env.steam_root:
 DIR = env.home
 CONF = env.conf
 GAME_SH = DIR / "winsteam-game.sh"
+STOP_SCRIPT = DIR / "winsteam-stop.sh"
 STEAM = env.steam_root
 STEAMAPPS = STEAM / "steamapps"
 STATE = env.state / "session-appid"
@@ -271,6 +272,32 @@ def winsteam_running():
     return subprocess.run(["pgrep", "-x", "steam.exe"], capture_output=True).returncode == 0
 
 
+def winsteam_session_running():
+    """Whether a process belongs to the configured WinSteam Wine prefix."""
+    root = str(env.prefix_root).rstrip("/")
+    prefix = str(env.prefix).rstrip("/")
+    markers = {
+        f"STEAM_COMPAT_DATA_PATH={root}".encode(),
+        f"STEAM_COMPAT_DATA_PATH={root}/".encode(),
+        f"WINEPREFIX={prefix}".encode(),
+        f"WINEPREFIX={prefix}/".encode(),
+    }
+    user_id = os.getuid()
+    with os.scandir("/proc") as processes:
+        for process in processes:
+            if not process.name.isdigit():
+                continue
+            try:
+                if process.stat(follow_symlinks=False).st_uid != user_id:
+                    continue
+                environ = Path(process.path, "environ").read_bytes()
+            except OSError:
+                continue
+            if markers.intersection(environ.split(b"\0")):
+                return True
+    return False
+
+
 def session_appid():
     try:
         return STATE.read_text().strip()
@@ -484,6 +511,8 @@ class Launcher(QMainWindow):
         self._auto_renderer = ""
         self._no_windows_build = False
         self._loading_renderer = False
+        self._force_stop_process = None
+        self._force_stop_output = bytearray()
 
         split = QSplitter(Qt.Orientation.Horizontal)
 
@@ -525,6 +554,13 @@ class Launcher(QMainWindow):
             "overrides applied.")
         self.client_btn.clicked.connect(self.launch_client)
         lv.addWidget(self.client_btn)
+
+        self.force_stop_btn = QPushButton("  Force Kill Steam")
+        self.force_stop_btn.setObjectName("danger")
+        self.force_stop_btn.setIcon(system_icon("process-stop"))
+        self.force_stop_btn.setEnabled(False)
+        self.force_stop_btn.clicked.connect(self.force_stop_steam)
+        lv.addWidget(self.force_stop_btn)
 
         frow = QHBoxLayout()
         # No menu bar. One cog opens Settings, which is where every action that
@@ -747,6 +783,10 @@ class Launcher(QMainWindow):
         self._update_tag = ""
         self.update_status()
         QTimer.singleShot(1500, self.check_for_update)
+        self._session_timer = QTimer(self)
+        self._session_timer.timeout.connect(self.refresh_force_stop_button)
+        self._session_timer.start(1500)
+        self.refresh_force_stop_button()
         self.show_gate()
 
     def refresh_library(self):
@@ -1338,6 +1378,85 @@ class Launcher(QMainWindow):
             self.toast.show_message(
                 f"Update available: {self._update_tag}", 8000, "warn")
 
+    def refresh_force_stop_button(self):
+        stopping = self._force_stop_process is not None
+        running = False if stopping else winsteam_session_running()
+        self.force_stop_btn.setEnabled(running)
+        self.force_stop_btn.setText(
+            "  Force stopping Steam..." if stopping else "  Force Kill Steam"
+        )
+        if running:
+            tip = (
+                "Immediately stop Windows Steam and every process in its "
+                "Wine prefix."
+            )
+        elif stopping:
+            tip = "The WinSteam Wine prefix is being stopped."
+        else:
+            tip = "No running WinSteam Wine prefix was detected."
+        self.force_stop_btn.setToolTip(tip)
+
+    def force_stop_steam(self):
+        if not winsteam_session_running():
+            self.refresh_force_stop_button()
+            return
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Force kill Windows Steam?")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setText(
+            "This will immediately stop Windows Steam and any game running "
+            "in its Wine prefix. Unsaved game progress will be lost."
+        )
+        force_button = dialog.addButton(
+            "Force Kill Steam", QMessageBox.ButtonRole.DestructiveRole
+        )
+        cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(cancel_button)
+        dialog.setEscapeButton(cancel_button)
+        dialog.exec()
+        if dialog.clickedButton() is not force_button:
+            return
+
+        if not STOP_SCRIPT.is_file():
+            QMessageBox.warning(
+                self, "Could not stop Windows Steam",
+                f"The stop command is missing: {STOP_SCRIPT}",
+            )
+            return
+
+        self._force_stop_output.clear()
+        self._force_stop_process = QProcess(self)
+        self._force_stop_process.setProcessChannelMode(
+            QProcess.ProcessChannelMode.MergedChannels
+        )
+        self._force_stop_process.readyRead.connect(self._read_force_stop_output)
+        self._force_stop_process.finished.connect(self._force_stop_finished)
+        self._force_stop_process.start(
+            "/bin/sh", [str(STOP_SCRIPT), "--force"]
+        )
+        self.refresh_force_stop_button()
+
+    def _read_force_stop_output(self):
+        if self._force_stop_process is not None:
+            self._force_stop_output.extend(
+                bytes(self._force_stop_process.readAll())
+            )
+
+    def _force_stop_finished(self, code, _status=None):
+        self._read_force_stop_output()
+        output = self._force_stop_output.decode("utf-8", "replace").strip()
+        self._force_stop_process = None
+        self.refresh_force_stop_button()
+        if code == 0:
+            self.toast.show_message("Windows Steam was force stopped", 5000, "good")
+            return
+        QMessageBox.warning(
+            self,
+            "Could not stop Windows Steam",
+            output[-1500:] or "The force-stop command failed.",
+        )
+
     # ---- launching ---------------------------------------------------------
     def launch_client(self):
         """Start the client exactly as the desktop entry does: the script, no
@@ -1593,6 +1712,52 @@ class Launcher(QMainWindow):
         for k, v in d.items():
             e.insert(k, v)
         return e
+
+    def closeEvent(self, event):
+        if not winsteam_session_running():
+            event.accept()
+            return
+
+        action = confirm_close_with_running_steam(self)
+        if action == "close":
+            event.accept()
+            return
+        if action != "force":
+            event.ignore()
+            return
+
+        stopped, detail = self._force_stop_steam()
+        if stopped:
+            event.accept()
+            return
+
+        QMessageBox.warning(
+            self,
+            "Could not stop Windows Steam",
+            "Windows Steam could not be stopped, so WinSteam will remain "
+            f"open.\n\n{detail}",
+        )
+        event.ignore()
+
+    @staticmethod
+    def _force_stop_steam():
+        script = STOP_SCRIPT
+        if not script.is_file():
+            return False, f"The stop command is missing: {script}"
+        try:
+            result = subprocess.run(
+                ["/bin/sh", str(script), "--force"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "The force-stop command did not finish within 60 seconds."
+
+        if result.returncode == 0:
+            return True, ""
+        output = (result.stderr or result.stdout).strip()
+        return False, output[-1500:] or "The force-stop command failed."
 
     def regen_shortcuts(self):
         script = env.home / "gen-game-shortcuts.sh"

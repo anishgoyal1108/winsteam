@@ -24,6 +24,33 @@ def _icons_dir():
 
 
 _ICON_CACHE = {}
+_SYSTEM_ICON_CACHE = {}
+
+
+def system_icon(name):
+    """Load an icon from the desktop theme with installed-pack fallbacks."""
+    if name in _SYSTEM_ICON_CACHE:
+        return _SYSTEM_ICON_CACHE[name]
+
+    icon = QIcon.fromTheme(name)
+    if icon.isNull():
+        roots = (
+            Path("/usr/share/icons/breeze-dark/actions/16"),
+            Path("/usr/share/icons/breeze/actions/16"),
+            Path("/usr/share/icons/Adwaita/symbolic/actions"),
+        )
+        filenames = (f"{name}.svg", f"{name}-symbolic.svg")
+        for root in roots:
+            for filename in filenames:
+                path = root / filename
+                if path.is_file():
+                    icon = QIcon(str(path))
+                    break
+            if not icon.isNull():
+                break
+
+    _SYSTEM_ICON_CACHE[name] = icon
+    return icon
 
 
 def svg_icon(name, size=16, colour="#c7d5e0"):
@@ -81,5 +108,4 @@ def icon_label(name, text, colour="#c7d5e0"):
     lab = QLabel(text)
     lay.addWidget(lab)
     return w
-
 

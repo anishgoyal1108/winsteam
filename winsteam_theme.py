@@ -69,6 +69,15 @@ QPushButton#steam {
     padding: 8px 12px;
 }
 QPushButton#steam:hover { background: #37546d; color: #ffffff; }
+QPushButton#danger {
+    background: #8b2635; border-color: #da4453; color: #ffffff;
+    font-weight: bold;
+}
+QPushButton#danger:hover { background: #b32d42; border-color: #ff6478; }
+QPushButton#danger:pressed { background: #6f1d2a; }
+QPushButton#danger:disabled {
+    background: #22303f; border-color: #37546d; color: #6a7d8f;
+}
 
 QGroupBox {
     border: 1px solid #2a475e; border-radius: 6px;

@@ -8,8 +8,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QCheckBox, QDialog, QDialogButtonBox, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-    QStyle, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
 
@@ -260,3 +260,30 @@ def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
         "interface GPU in Settings.",
         "Use the Steam interface GPU",
     )
+
+
+def confirm_close_with_running_steam(parent):
+    """Return the requested action when the launcher closes before Steam."""
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Windows Steam is still running")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText(
+        "Windows Steam is still running under Proton. Close WinSteam anyway?"
+    )
+    close_button = dialog.addButton(
+        "Close WinSteam Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    force_button = dialog.addButton(
+        "Force Kill Steam", QMessageBox.ButtonRole.DestructiveRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+
+    clicked = dialog.clickedButton()
+    if clicked is close_button:
+        return "close"
+    if clicked is force_button:
+        return "force"
+    return "cancel"

@@ -22,6 +22,7 @@ log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
 # the invoking shell matches itself and the script dies mid-way. Every search
 # below excludes this process and its parent.
 SELF=$$
+CURRENT_UID=$(id -u)
 
 # The whole ancestor chain, not just the immediate parent. This script is run
 # from a shell, which may itself have been run from another shell whose command
@@ -99,7 +100,9 @@ client_pids() {
     # every attempt to stop them.
     for _n in steam.exe steamwebhelper.exe steamservice.exe \
               steamerrorreporter.exe; do
-        pgrep -x "$(printf '%.15s' "$_n")" 2>/dev/null
+        for _p in $(pgrep -x "$(printf '%.15s' "$_n")" 2>/dev/null); do
+            process_uses_prefix "$_p" && printf '%s\n' "$_p"
+        done
     done | sort -u
 }
 
@@ -109,18 +112,50 @@ wrapper_pids() {
     done
 }
 
+process_uses_prefix() {
+    _env="/proc/$1/environ"
+    _root=${WINSTEAM_PREFIX_ROOT%/}
+    _prefix=${WINSTEAM_PREFIX%/}
+    grep -zFqx "WINEPREFIX=$_prefix" "$_env" 2>/dev/null ||
+        grep -zFqx "WINEPREFIX=$_prefix/" "$_env" 2>/dev/null ||
+        grep -zFqx "STEAM_COMPAT_DATA_PATH=$_root" "$_env" 2>/dev/null ||
+        grep -zFqx "STEAM_COMPAT_DATA_PATH=$_root/" "$_env" 2>/dev/null
+}
+
+prefix_pids() {
+    for _p in $(pgrep -u "$CURRENT_UID" -f . 2>/dev/null); do
+        case "$ANCESTORS" in *" $_p "*) continue ;; esac
+        process_uses_prefix "$_p" || continue
+        _st=$(ps -o stat= -p "$_p" 2>/dev/null | tr -d ' ')
+        case "$_st" in
+            ""|Z*) continue ;;
+        esac
+        printf '%s\n' "$_p"
+    done | sort -u
+}
+
+session_pids() {
+    {
+        wrapper_pids
+        client_pids
+        prefix_pids
+    } | sort -u
+}
+
 status() {
     _w=$(wrapper_pids | tr '\n' ' ')
     _c=$(client_pids | tr '\n' ' ')
+    _p=$(prefix_pids | tr '\n' ' ')
     printf 'wrapper: %s\n' "${_w:-none}"
     printf 'client : %s\n' "${_c:-none}"
-    [ -z "$_w" ] && [ -z "$_c" ] && return 1
+    printf 'prefix : %s\n' "${_p:-none}"
+    [ -z "$_w$_c$_p" ] && return 1
     return 0
 }
 
 if [ "$MODE" = "--status" ]; then
     status
-    exit 0
+    exit $?
 fi
 
 log "=== stop requested (mode=${MODE:-clean}) ==="
@@ -163,19 +198,19 @@ if [ -x "$WS" ] && [ -d "$WINSTEAM_PREFIX" ]; then
 fi
 
 # 4. Whatever is left gets killed outright, and then we wait for it to go.
-#    Both lists are swept: a wrapper that outlived step 1 would restart Steam.
-if [ -n "$(client_pids)$(wrapper_pids)" ]; then
+#    Prefix membership comes from the process environment, so this also catches
+#    the active game and wineserver instead of stopping at Steam and CEF.
+if [ -n "$(session_pids)" ]; then
     echo "force-stopping remaining processes..."
     _round=0
     while [ $_round -lt 3 ]; do
         _any=""
-        for p in $(client_pids) $(wrapper_pids); do
+        for p in $(session_pids); do
             signal KILL "$p" leftover; _any=y
         done
         [ -z "$_any" ] && break
-        wait_gone client_pids 5
-        wait_gone wrapper_pids 5
-        [ -z "$(client_pids)$(wrapper_pids)" ] && break
+        wait_gone session_pids 5
+        [ -z "$(session_pids)" ] && break
         _round=$((_round + 1))
     done
 fi
@@ -183,20 +218,21 @@ fi
 # 5. Say plainly whether it worked, rather than assuming.
 _w=$(wrapper_pids | tr '\n' ' ')
 _c=$(client_pids | tr '\n' ' ')
-if [ -n "$_w$_c" ]; then
+_p=$(prefix_pids | tr '\n' ' ')
+if [ -n "$_w$_c$_p" ]; then
     # Distinguish "refused to die" from "not ours to kill": a process owned by
     # another user cannot be signalled at all, and saying "still running" without
     # that detail sends people looking for a fault in Steam.
     _foreign=""
-    for p in $_w $_c; do
+    for p in $_w $_c $_p; do
         kill -0 "$p" 2>/dev/null || _foreign="$_foreign $p"
     done
-    echo "WARNING: still running -> wrapper:[${_w:-none}] client:[${_c:-none}]"
+    echo "WARNING: still running -> wrapper:[${_w:-none}] client:[${_c:-none}] prefix:[${_p:-none}]"
     if [ -n "$_foreign" ]; then
         echo "  (pid(s)$_foreign belong to another user and cannot be stopped"
         echo "   from this account)"
     fi
-    log "FAILED to stop everything: wrapper=[$_w] client=[$_c] foreign=[$_foreign]"
+    log "FAILED to stop everything: wrapper=[$_w] client=[$_c] prefix=[$_p] foreign=[$_foreign]"
     exit 1
 fi
 echo "Windows Steam is stopped."
