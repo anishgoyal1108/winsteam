@@ -63,7 +63,7 @@ WINELAND = env.tool_dir
 
 LIBRARIES = env.libraries
 
-ENGINES = ("d3d9", "opengl", "dxvk", "vkd3d", "vulkan")
+ENGINES = ("d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan")
 
 # Genuine Khronos Windows Vulkan loaders that Steam ships with CEF. Picked by the
 # bitness of the executable that actually imports vulkan-1.dll.
@@ -520,6 +520,10 @@ def prepare(appid, engine=None, apply=True):
 
     if engine == "vulkan":
         return prepare_vulkan(appid, apply)
+
+    if engine == "d7vk":
+        log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
+        return {"PROTON_D7VK_DDRAW": "1"}
 
     if engine in ("dxvk", "vkd3d"):
         st = dxgi_patched()

@@ -45,7 +45,7 @@ from winsteam_env_validation import (
     UNKNOWN as ENV_UNKNOWN,
     EnvEntry,
     effective_env_values,
-    parse_env_text,
+    parse_environment,
     serialize_env_entries,
     validate_environment,
 )
@@ -358,6 +358,8 @@ def detect_renderer(appid):
 # thing. Which one was detected is marked with "(default)" instead, so a user
 # who overrides it can see what to go back to.
 RENDERERS = [
+    ("d7vk",   "DirectX 3-7",
+     "Legacy Direct3D through D7VK. Pure DirectDraw still uses Wine."),
     ("d3d9",   "DirectX 9",
      "Typically older or 32-bit titles."),
     ("opengl", "OpenGL",
@@ -752,15 +754,44 @@ class Launcher(QMainWindow):
         self._env_rows_visible = 5
         self._resize_env_table()
         self.env.itemChanged.connect(self.validate_environment_rows)
-        env_layout.addWidget(self.env)
-
+        table_page = QWidget()
+        table_layout = QVBoxLayout(table_page)
+        table_layout.setContentsMargins(0, 0, 0, 0)
+        table_layout.setSpacing(7)
+        table_layout.addWidget(self.env)
         erow = QHBoxLayout()
         b_add = QPushButton("  Add variable")
         b_add.setIcon(svg_icon("plus", 14)); b_add.clicked.connect(self.add_row)
         b_del = QPushButton("  Remove selected")
         b_del.setIcon(svg_icon("minus", 14)); b_del.clicked.connect(self.del_row)
         erow.addWidget(b_add); erow.addWidget(b_del); erow.addStretch(1)
-        env_layout.addLayout(erow)
+        table_layout.addLayout(erow)
+
+        text_page = QWidget()
+        text_layout = QVBoxLayout(text_page)
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(7)
+        self.env_text = QPlainTextEdit()
+        self.env_text.setAccessibleName("Steam-style environment variables")
+        self.env_text.setPlaceholderText(
+            "DXVK_HDR=1 MANGOHUD=1 %command%"
+        )
+        self.env_text.setMaximumHeight(150)
+        self.env_text.textChanged.connect(self.validate_environment_rows)
+        text_layout.addWidget(self.env_text)
+        text_help = QLabel(
+            "Enter KEY=VALUE pairs separated by spaces or new lines. "
+            "%command% is optional and is not saved."
+        )
+        text_help.setWordWrap(True)
+        text_help.setStyleSheet("color:#8f98a0;")
+        text_layout.addWidget(text_help)
+
+        self.env_editor_stack = QStackedWidget()
+        self.env_editor_stack.addWidget(table_page)
+        self.env_editor_stack.addWidget(text_page)
+        env_layout.addWidget(self.env_editor_stack)
+        self._apply_env_editor_mode()
 
         self.environment_warnings = EnvironmentWarningsPanel()
         self.env_tabs.addTab(env_page, "Variables")
@@ -1055,11 +1086,15 @@ class Launcher(QMainWindow):
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
 
         self.env.blockSignals(True)
+        self.env_text.blockSignals(True)
         self.env.setRowCount(0)
-        for pair in vals.get("ENV", "").split():
-            k, _, v = pair.partition("=")
-            self.add_row(k, v)
+        saved_environment = vals.get("ENV", "")
+        for entry in parse_environment(saved_environment, "game").entries:
+            self.add_row(entry.key, entry.value)
+        self.env_text.setPlainText(saved_environment)
         self.env.blockSignals(False)
+        self.env_text.blockSignals(False)
+        self._apply_env_editor_mode()
         self._resize_env_table()
         self.validate_environment_rows()
         self.check_warnings(appid, installdir, want)
@@ -1371,7 +1406,11 @@ class Launcher(QMainWindow):
         self.validate_environment_rows()
 
     def _game_environment_entries(self):
-        """Return every present assignment from the per-game table."""
+        """Return every present assignment from the active per-game editor."""
+        if Launcher._uses_text_env_editor(self):
+            return list(parse_environment(
+                self.env_text.toPlainText(), "game"
+            ).entries)
         entries = []
         for row in range(self.env.rowCount()):
             key = (self.env.item(row, 0).text()
@@ -1382,12 +1421,29 @@ class Launcher(QMainWindow):
                 entries.append(EnvEntry(key, value, "game", row))
         return entries
 
+    def _uses_text_env_editor(self):
+        return (
+            hasattr(self, "env_editor_stack")
+            and self.env_editor_stack.currentIndex() == 1
+        )
+
+    def _apply_env_editor_mode(self):
+        mode = read_config().get("WINSTEAM_ENV_EDITOR", "table")
+        self.env_editor_stack.setCurrentIndex(1 if mode == "text" else 0)
+
+    def _game_environment_syntax_issues(self):
+        if not Launcher._uses_text_env_editor(self):
+            return []
+        return list(parse_environment(
+            self.env_text.toPlainText(), "game"
+        ).issues)
+
     def _environment_entries(self):
         """Return global assignments followed by per-game assignments."""
-        global_entries = parse_env_text(
+        global_entries = parse_environment(
             read_config().get("WINSTEAM_GLOBAL_ENV", ""), "global"
-        )
-        return global_entries + self._game_environment_entries()
+        ).entries
+        return list(global_entries) + self._game_environment_entries()
 
     def _game_gpu_vendor(self):
         try:
@@ -1401,9 +1457,10 @@ class Launcher(QMainWindow):
         renderer = self.renderer.currentData() or getattr(
             self, "_auto_renderer", ""
         )
-        return validate_environment(
+        issues = validate_environment(
             self._environment_entries(), renderer, self._game_gpu_vendor()
         )
+        return self._game_environment_syntax_issues() + issues
 
     def _style_environment_row(self, row, issues):
         severity = (
@@ -1464,6 +1521,25 @@ class Launcher(QMainWindow):
             self.env.blockSignals(False)
 
         self._update_environment_warnings(issues)
+
+        text_issues = [
+            issue for issue in issues
+            if issue.entry.source == "game" and issue.entry.row is None
+        ]
+        text_mode = Launcher._uses_text_env_editor(self)
+        if text_mode and text_issues:
+            color = (
+                WARN_ORANGE
+                if any(i.severity == ENV_CONFLICT for i in text_issues)
+                else UNKNOWN_YELLOW
+            )
+            self.env_text.setStyleSheet(f"border: 1px solid {color};")
+            self.env_text.setToolTip("\n\n".join(
+                f"{issue.category}\n{issue.reason}" for issue in text_issues
+            ))
+        elif hasattr(self, "env_text"):
+            self.env_text.setStyleSheet("")
+            self.env_text.setToolTip("")
 
         self.env.resizeRowsToContents()
         self._resize_env_table()

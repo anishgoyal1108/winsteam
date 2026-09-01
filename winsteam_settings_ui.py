@@ -102,12 +102,21 @@ class LibrarySection(SettingsSection):
 
 
 class EnvironmentSection(SettingsSection):
-    def __init__(self, choices, current, parent=None):
+    def __init__(self, choices, current, editor_mode="table", parent=None):
         super().__init__("Environment applied to every game", parent)
         self.add_description(
             "Applied to the whole Steam session. A game's own ENV= value still "
             "wins, so this is a default rather than an override."
         )
+        form = QFormLayout()
+        self.editor_mode = QComboBox()
+        self.editor_mode.setAccessibleName("Per-game environment editor")
+        self.editor_mode.addItem("Table with two columns", "table")
+        self.editor_mode.addItem("Steam-style KEY=VALUE text", "text")
+        index = self.editor_mode.findData(editor_mode)
+        self.editor_mode.setCurrentIndex(max(0, index))
+        form.addRow("Per-game editor:", self.editor_mode)
+        self.body.addLayout(form)
         self.boxes = []
         for pair, blurb in choices:
             box = WrappingCheckBox(f"{pair}: {blurb}")

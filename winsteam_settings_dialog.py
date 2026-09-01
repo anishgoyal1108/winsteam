@@ -73,10 +73,13 @@ class SettingsDialog(SettingsActionsBase):
 
         current = cfg.get("WINSTEAM_GLOBAL_ENV", "").split()
         self.environment_section = EnvironmentSection(
-            GLOBAL_ENV_CHOICES, current
+            GLOBAL_ENV_CHOICES,
+            current,
+            cfg.get("WINSTEAM_ENV_EDITOR", "table"),
         )
         self.env_boxes = self.environment_section.boxes
         self.env_extra = self.environment_section.extra
+        self.env_editor_mode = self.environment_section.editor_mode
         self.content_layout.addWidget(self.environment_section)
 
         self.display_section = DisplaySection(
@@ -202,6 +205,7 @@ class SettingsDialog(SettingsActionsBase):
         updates = {
             "WINSTEAM_LIBRARIES": self.collect_libraries(),
             "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
+            "WINSTEAM_ENV_EDITOR": self.env_editor_mode.currentData() or "table",
             "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
             "WINSTEAM_HIDRAW": self.hid_section.value(),
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",

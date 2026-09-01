@@ -13,6 +13,7 @@ from typing import Literal, Sequence
 
 from winsteam_env_catalog import (
     AMD_ONLY,
+    D7VK_ONLY,
     DXVK_ONLY,
     KNOWN_NAMES,
     MANAGED_GPU_NAMES,
@@ -28,8 +29,10 @@ CONFLICT: Literal["conflict"] = "conflict"
 UNKNOWN: Literal["unknown"] = "unknown"
 Severity = Literal["conflict", "unknown"]
 EnvSource = Literal["global", "game"]
-Renderer = Literal["", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"]
-VALID_RENDERERS = frozenset({"", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"})
+Renderer = Literal["", "d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"]
+VALID_RENDERERS = frozenset({
+    "", "d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan",
+})
 VALID_SOURCES = frozenset({"global", "game"})
 VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
 
@@ -58,17 +61,34 @@ class EnvIssue:
             raise ValueError(f"unsupported environment severity: {self.severity!r}")
 
 
+@dataclass(frozen=True)
+class EnvParseResult:
+    entries: tuple[EnvEntry, ...]
+    issues: tuple[EnvIssue, ...]
+
+
 FALSE_VALUES = frozenset({"", "0", "false", "no", "off", "disable", "disabled", "none", "never", "stock"})
 
 
-def parse_env_text(text: str, source: EnvSource) -> list[EnvEntry]:
-    """Parse only entries that are present. Missing options never become zero."""
+def parse_environment(text: str, source: EnvSource) -> EnvParseResult:
+    """Parse Steam-style assignments without turning missing options into zero."""
     entries: list[EnvEntry] = []
+    issues: list[EnvIssue] = []
     for token in (text or "").split():
+        if token == "%command%":
+            continue
         key, separator, value = token.partition("=")
-        if separator and key:
-            entries.append(EnvEntry(key.strip(), value.strip(), source))
-    return entries
+        entry = EnvEntry(key.strip() or token, value.strip(), source)
+        if not separator or not key.strip():
+            issues.append(EnvIssue(
+                CONFLICT,
+                "Invalid assignment",
+                entry,
+                f"{token!r} is not a KEY=VALUE assignment and will not be saved.",
+            ))
+            continue
+        entries.append(entry)
+    return EnvParseResult(tuple(entries), tuple(issues))
 
 
 def serialize_env_entries(entries: Sequence[EnvEntry]) -> str:
@@ -105,6 +125,7 @@ def _source_name(entry: EnvEntry) -> str:
 def _renderer_name(renderer: Renderer) -> str:
     return {
         "d3d9": "DirectX 9 through DXVK",
+        "d7vk": "DirectX 3 through 7 through D7VK",
         "dxvk": "DirectX 10 or 11 through DXVK",
         "vkd3d": "DirectX 12 through VKD3D",
         "vulkan": "native Vulkan",
@@ -185,7 +206,8 @@ def _validate_renderer_family(
     target = _renderer_name(renderer)
     key = entry.key
     family_rules = (
-        (DXVK_ONLY, {"d3d9", "dxvk"}, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
+        (DXVK_ONLY, {"d7vk", "d3d9", "dxvk"}, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
+        (D7VK_ONLY, {"d7vk"}, f"{key} is read by D7VK, but this game is set to {target}. It will not control the selected renderer."),
         (VKD3D_ONLY, {"vkd3d"}, f"{key} is read by VKD3D, but this game is set to {target}. It will not control the selected renderer."),
         (SHARED_DXGI, {"d3d9", "dxvk", "vkd3d"}, f"{key} belongs to the DXVK DXGI layer used by DirectX games. This game is set to {target}, so the selected renderer will not read it."),
         (WINED3D_ONLY, {"opengl"}, f"{key} selects or configures WineD3D, but this game is set to {target}. It conflicts with the renderer selected above."),
@@ -212,6 +234,32 @@ def _validate_renderer_special(
         collector.add(entry, CONFLICT, "Renderer mismatch", f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.")
     if key == "PROTON_FRAME_RATE" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
+    _validate_dxvk_config_renderer(entry, renderer, target, collector)
+
+
+def _validate_dxvk_config_renderer(
+    entry: EnvEntry,
+    renderer: Renderer,
+    target: str,
+    collector: _IssueCollector,
+) -> None:
+    if entry.key != "DXVK_CONFIG":
+        return
+    config = entry.value.lower()
+    config_families = (
+        ("ddraw.", {"d7vk"}, "DirectDraw and Direct3D 3-7 through D7VK"),
+        ("d3d9.", {"d7vk", "d3d9"}, "the DXVK D3D9 backend"),
+        ("dxgi.", {"dxvk", "vkd3d"}, "the DXGI backend for DirectX 10-12"),
+    )
+    for prefix, allowed, family in config_families:
+        if prefix in config and renderer not in allowed:
+            collector.add(
+                entry,
+                CONFLICT,
+                "Renderer mismatch",
+                f"DXVK_CONFIG contains a {prefix} option for {family}, but "
+                f"this game is set to {target}.",
+            )
 
 
 def _validate_renderer_rule(
@@ -241,6 +289,29 @@ def _validate_vendor_rule(
 
 
 def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
+    value = entry.value.strip()
+    if any(character.isspace() for character in entry.value):
+        collector.add(entry, CONFLICT, "Invalid value", "WinSteam stores launch variables as space-separated KEY=VALUE assignments. Remove spaces from this value, including spaces around commas or equals signs.")
+    _validate_log_value(entry, value, collector)
+    _validate_fsr_value(entry, value, collector)
+    _validate_renderer_config_value(entry, collector)
+    _validate_pacing_value(entry, collector)
+
+
+def _validate_renderer_config_value(
+    entry: EnvEntry,
+    collector: _IssueCollector,
+) -> None:
+    if entry.key == "DXVK_CONFIG":
+        _validate_dxvk_config(entry, collector)
+    if entry.key == "WINE_D3D_CONFIG":
+        _validate_wined3d_config(entry, collector)
+
+
+def _validate_pacing_value(
+    entry: EnvEntry,
+    collector: _IssueCollector,
+) -> None:
     if entry.key == "PROTON_CLOAK_OCCLUDERS" and entry.value.strip().lower() not in {
         "off", "never", "none", "stock", "disable", "0", "cover", "auto",
         "on", "1", "true", "fs", "fullscreen", "always", "all", "force",
@@ -268,12 +339,199 @@ def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
             collector.add(entry, CONFLICT, "Invalid value", "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.")
 
 
+def _validate_log_value(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    log_levels = {
+        "DXVK_LOG_LEVEL", "D7VK_LOG_LEVEL", "DXVK_NVAPI_LOG_LEVEL",
+        "NVPRESENT_LOG_LEVEL",
+    }
+    if entry.key in log_levels and value.lower() not in {
+        "trace", "debug", "info", "warn", "error", "none",
+    }:
+        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs trace, debug, info, warn, error, or none.")
+    if entry.key in {"VKD3D_DEBUG", "VKD3D_SHADER_DEBUG"} and value.lower() not in {
+        "none", "err", "info", "fixme", "warn", "trace",
+    }:
+        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs none, err, info, fixme, warn, or trace.")
+    if entry.key == "DXVK_WSI_DRIVER" and value not in {
+        "Win32", "SDL2", "SDL3", "GLFW",
+    }:
+        collector.add(entry, CONFLICT, "Invalid value", "DXVK_WSI_DRIVER is case-sensitive and needs Win32, SDL2, SDL3, or GLFW. Wine normally uses Win32.")
+
+
+def _validate_fsr_value(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    if entry.key == "WINE_FULLSCREEN_FSR" and value.lower() not in {"0", "1", "lite"}:
+        collector.add(entry, CONFLICT, "Invalid value", "WINE_FULLSCREEN_FSR needs 0, 1, or lite.")
+    if entry.key == "WINE_FULLSCREEN_FSR_MODE" and value.lower() not in {
+        "0", "ultra", "quality", "balanced", "performance",
+    }:
+        collector.add(entry, CONFLICT, "Invalid value", "WINE_FULLSCREEN_FSR_MODE needs 0, ultra, quality, balanced, or performance.")
+    if entry.key == "WINE_FULLSCREEN_FSR_CUSTOM_MODE":
+        if not re.fullmatch(r"[1-9][0-9]*[xX][1-9][0-9]*", value):
+            collector.add(entry, CONFLICT, "Invalid value", "Use WIDTHxHEIGHT with positive whole numbers, such as 2880x2160.")
+    if entry.key == "WINE_FULLSCREEN_FSR_STRENGTH":
+        try:
+            valid_strength = 0 <= int(value) <= 10
+        except ValueError:
+            valid_strength = False
+        if not valid_strength:
+            collector.add(entry, CONFLICT, "Invalid value", "WINE_FULLSCREEN_FSR_STRENGTH needs a whole number from 0 through 10.")
+
+
+def _validate_dxvk_config(entry: EnvEntry, collector: _IssueCollector) -> None:
+    options = [
+        option.strip() for option in re.split(r"[;,]", entry.value)
+        if option.strip()
+    ]
+    for option in options:
+        name, separator, value = option.partition("=")
+        if not separator or not name.strip() or not value.strip():
+            collector.add(entry, CONFLICT, "Invalid value", f"DXVK_CONFIG option {option!r} needs the form name=value.")
+            continue
+        name = name.strip()
+        value = value.strip()
+        if name in {"d3d9.maxFrameRate", "dxgi.maxFrameRate"}:
+            try:
+                valid_rate = math.isfinite(float(value)) and float(value) >= 0
+            except ValueError:
+                valid_rate = False
+            if not valid_rate:
+                collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a non-negative frame rate. A value of 0 disables its limiter.")
+        if name == "ddraw.emulateFSAA" and value not in {"Normal", "Forced"}:
+            collector.add(entry, CONFLICT, "Invalid value", "ddraw.emulateFSAA needs the case-sensitive value Normal or Forced.")
+
+
+def _validate_wined3d_config(
+    entry: EnvEntry,
+    collector: _IssueCollector,
+) -> None:
+    dword_names = {
+        "csmt", "MaxVersionGL", "MultisampleTextures", "SampleCount",
+        "strict_shader_math", "MaxShaderModelVS", "MaxShaderModelHS",
+        "MaxShaderModelDS", "MaxShaderModelGS", "MaxShaderModelPS",
+        "MaxShaderModelCS", "cb_access_map_w", "ffp_hlsl",
+    }
+    known_names = dword_names | {
+        "shader_backend", "VideoPciDeviceID", "VideoPciVendorID",
+        "VideoMemorySize", "WineLogo", "CheckFloatConstants", "renderer",
+    }
+    options = [
+        option.strip() for option in re.split(r"[;,]", entry.value)
+        if option.strip()
+    ]
+    for option in options:
+        name, separator, value = option.partition("=")
+        name = name.strip()
+        value = value.strip()
+        if not separator or not name or not value:
+            collector.add(entry, CONFLICT, "Invalid value", f"WINE_D3D_CONFIG option {option!r} needs the form name=value.")
+            continue
+        if name not in known_names:
+            collector.add(entry, CONFLICT, "Invalid value", f"The installed WineD3D does not recognize the WINE_D3D_CONFIG option {name!r}.")
+            continue
+        _validate_wined3d_option(entry, name, value, dword_names, collector)
+
+
+def _validate_wined3d_option(
+    entry: EnvEntry,
+    name: str,
+    value: str,
+    dword_names: set[str],
+    collector: _IssueCollector,
+) -> None:
+    if name in dword_names:
+        if _parse_integer(value) is None:
+            collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a whole number, optionally written in hexadecimal as 0xNN.")
+        return
+    if name in {"VideoPciDeviceID", "VideoPciVendorID"}:
+        _validate_wined3d_pci_id(entry, name, value, collector)
+        return
+    if name == "VideoMemorySize":
+        _validate_wined3d_memory(entry, value, collector)
+        return
+    _validate_wined3d_enum(entry, name, value, collector)
+
+
+def _validate_wined3d_pci_id(
+    entry: EnvEntry,
+    name: str,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    identifier = _parse_integer(value)
+    if identifier is None or not 0 <= identifier <= 0xffff:
+        collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a PCI ID from 0 through 0xffff.")
+
+
+def _validate_wined3d_memory(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    try:
+        valid_memory = int(value, 10) > 0
+    except ValueError:
+        valid_memory = False
+    if not valid_memory:
+        collector.add(entry, CONFLICT, "Invalid value", "VideoMemorySize needs a positive whole number of MiB.")
+
+
+def _validate_wined3d_enum(
+    entry: EnvEntry,
+    name: str,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    rules = {
+        "shader_backend": (
+            value.lower(),
+            {"glsl", "glsl-vkd3d"},
+            "shader_backend needs glsl or glsl-vkd3d.",
+        ),
+        "renderer": (
+            value,
+            {"vulkan", "gl", "gdi", "no3d"},
+            "renderer needs vulkan, gl, gdi, or no3d.",
+        ),
+        "CheckFloatConstants": (
+            value,
+            {"enabled"},
+            "CheckFloatConstants only recognizes the case-sensitive value enabled.",
+        ),
+    }
+    rule = rules.get(name)
+    if rule and rule[0] not in rule[1]:
+        collector.add(entry, CONFLICT, "Invalid value", rule[2])
+
+
+def _parse_integer(value: str) -> int | None:
+    try:
+        return int(value, 0)
+    except ValueError:
+        return None
+
+
 def _validate_entry(
     entry: EnvEntry,
     renderer: Renderer,
     gpu_vendor: str,
     collector: _IssueCollector,
 ) -> None:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", entry.key):
+        collector.add(
+            entry,
+            CONFLICT,
+            "Invalid assignment",
+            "Environment variable names may contain letters, numbers, and underscores, and they cannot start with a number.",
+        )
+        return
     if not _is_known(entry.key):
         collector.add(
             entry,
@@ -366,6 +624,9 @@ def _validate_prerequisites(
         ("PROTON_MLFG_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE requires the FSR4 upgrade path. Add PROTON_FSR4_UPGRADE or remove MLFG."),
         ("PROTON_OPTISCALER_CONFIG", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_CONFIG is only used when PROTON_USE_OPTISCALER is enabled."),
         ("PROTON_OPTISCALER_NAME", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_NAME is only used when PROTON_USE_OPTISCALER is enabled."),
+        ("WINE_FULLSCREEN_FSR_CUSTOM_MODE", "WINE_FULLSCREEN_FSR", "The custom virtual resolution is only added when WINE_FULLSCREEN_FSR is enabled."),
+        ("WINE_FULLSCREEN_FSR_MODE", "WINE_FULLSCREEN_FSR", "The FSR quality mode is only read when WINE_FULLSCREEN_FSR is enabled."),
+        ("WINE_FULLSCREEN_FSR_STRENGTH", "WINE_FULLSCREEN_FSR", "The FSR sharpening strength is only read when WINE_FULLSCREEN_FSR is enabled."),
     )
     for dependent, requirement, reason in prerequisites:
         if dependent in active and requirement not in active:

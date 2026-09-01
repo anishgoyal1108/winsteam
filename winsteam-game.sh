@@ -305,6 +305,7 @@ trap cleanup EXIT INT TERM HUP
 
 # --- per-renderer Steam-overlay prerequisites ---------------------------------
 # Each rendering engine needs a different thing before the overlay can draw:
+#   d7vk         PROTON_D7VK_DDRAW=1, using the bundled D7VK build
 #   d3d9         nothing, it always worked
 #   dxvk/vkd3d   the dxgi.dll hookfix, which is global (in the Proton dist), so
 #                this only verifies it and warns if a new build lost it

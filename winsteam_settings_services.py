@@ -50,6 +50,9 @@ GLOBAL_ENV_CHOICES = [
     ("DXVK_LOG_LEVEL=none", "Silence DXVK logging"),
     ("VKD3D_DEBUG=none", "Silence vkd3d-proton logging"),
     ("DXVK_HDR=1", "Offer HDR to DXVK titles (needs an HDR output)"),
+    ("WINE_FULLSCREEN_FSR=1", "Enable Wine fullscreen scaling"),
+    ("WINE_FULLSCREEN_INTEGER_SCALING=1", "Use integer scaling when possible"),
+    ("WINE_CENTER_DISPLAY_MODES=1", "Center lower display modes instead of stretching"),
     ("PROTON_NO_ESYNC=1", "Disable esync (only for titles that need it)"),
     ("PROTON_NO_FSYNC=1", "Disable fsync (only for titles that need it)"),
     (

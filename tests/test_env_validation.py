@@ -9,6 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (
     QApplication,
+    QPlainTextEdit,
+    QStackedWidget,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -21,11 +23,12 @@ from winsteam_env_validation import (
     EnvEntry,
     EnvIssue,
     effective_env_values,
-    parse_env_text,
+    parse_environment,
     serialize_env_entries,
     validate_environment,
 )
 from winsteam_env_issues import group_environment_issues
+from winsteam_settings_ui import EnvironmentSection
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 
@@ -43,9 +46,9 @@ class EnvironmentValidationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_parser_only_returns_variables_that_are_present(self):
-        entries = parse_env_text("DXVK_HDR=1", "global")
+        entries = parse_environment("DXVK_HDR=1", "global").entries
 
-        self.assertEqual(entries, [EnvEntry("DXVK_HDR", "1", "global")])
+        self.assertEqual(entries, (EnvEntry("DXVK_HDR", "1", "global"),))
         self.assertNotIn("PROTON_NO_ESYNC", {entry.key for entry in entries})
 
     def test_environment_helpers_preserve_and_resolve_assignment_order(self):
@@ -58,6 +61,61 @@ class EnvironmentValidationTests(unittest.TestCase):
             serialize_env_entries(entries), "DXVK_HDR=1 DXVK_HDR=0"
         )
         self.assertEqual(effective_env_values(entries), {"DXVK_HDR": "0"})
+
+    def test_steam_style_parser_accepts_command_and_reports_bad_tokens(self):
+        result = parse_environment(
+            "DXVK_HDR=1 BAD_TOKEN\nMANGOHUD=1 %command%", "game"
+        )
+
+        self.assertEqual(
+            result.entries,
+            (
+                EnvEntry("DXVK_HDR", "1", "game"),
+                EnvEntry("MANGOHUD", "1", "game"),
+            ),
+        )
+        self.assertEqual(len(result.issues), 1)
+        self.assertEqual(result.issues[0].category, "Invalid assignment")
+
+    def test_text_editor_entries_are_saved_in_the_existing_format(self):
+        stack = QStackedWidget()
+        stack.addWidget(QWidget())
+        stack.addWidget(QWidget())
+        stack.setCurrentIndex(1)
+        text_editor = QPlainTextEdit(
+            "DXVK_HDR=1\nMANGOHUD=1 %command%"
+        )
+        window = SimpleNamespace(
+            env_editor_stack=stack,
+            env_text=text_editor,
+        )
+
+        entries = launcher.Launcher._game_environment_entries(window)
+
+        self.assertEqual(
+            serialize_env_entries(entries),
+            "DXVK_HDR=1 MANGOHUD=1",
+        )
+
+    def test_environment_editor_setting_defaults_to_table_and_accepts_text(self):
+        table_section = EnvironmentSection([], [])
+        text_section = EnvironmentSection([], [], "text")
+
+        self.assertEqual(table_section.editor_mode.currentData(), "table")
+        self.assertEqual(text_section.editor_mode.currentData(), "text")
+
+    def test_d7vk_renderer_enables_the_supported_proton_switch(self):
+        spec = importlib.util.spec_from_file_location(
+            "winsteam_renderer_test",
+            Path(__file__).parents[1] / "winsteam-renderer.py",
+        )
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+
+        self.assertEqual(
+            renderer.prepare("123", "d7vk", apply=False),
+            {"PROTON_D7VK_DDRAW": "1"},
+        )
 
     def test_closed_environment_protocols_reject_invalid_values(self):
         with self.assertRaisesRegex(ValueError, "environment source"):
@@ -88,11 +146,11 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertIn("game row 1 wins with '0'", duplicate_issues[0].reason)
 
     def test_current_global_environment_is_valid_for_vkd3d(self):
-        entries = parse_env_text(
+        entries = parse_environment(
             "DXVK_HDR=1 PROTON_CLOAK_OCCLUDERS=cover "
             "PROTON_VKD3D_LOWLATENCY=1",
             "global",
-        )
+        ).entries
 
         self.assertEqual(validate_environment(entries, "vkd3d", "nvidia"), [])
 
@@ -178,6 +236,83 @@ class EnvironmentValidationTests(unittest.TestCase):
         entry = EnvEntry("DXVK_HUD", "fps", "game", 0)
 
         self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
+
+    def test_d7vk_options_are_valid_only_for_d7vk(self):
+        entries = [
+            EnvEntry("PROTON_D7VK_DDRAW", "1", "game", 0),
+            EnvEntry("D7VK_LOG_LEVEL", "none", "game", 1),
+            EnvEntry("DXVK_HUD", "fps", "game", 2),
+        ]
+
+        self.assertEqual(validate_environment(entries, "d7vk", "amd"), [])
+        issues = validate_environment(entries, "dxvk", "amd")
+        self.assertTrue(any("read by D7VK" in issue.reason for issue in issues))
+
+    def test_retired_d7vk_alias_explains_the_supported_setting(self):
+        issues = validate_environment(
+            [EnvEntry("PROTON_USE_D7VK", "1", "game", 0)], "d7vk", "amd"
+        )
+
+        self.assertTrue(any("PROTON_D7VK_DDRAW=1" in issue.reason for issue in issues))
+
+    def test_custom_resolution_checks_format_and_fsr_prerequisite(self):
+        custom = EnvEntry(
+            "WINE_FULLSCREEN_FSR_CUSTOM_MODE", "2880x2160", "game", 0
+        )
+
+        issues = validate_environment([custom], "opengl", "amd")
+        self.assertTrue(any("only added" in issue.reason for issue in issues))
+        self.assertEqual(
+            validate_environment([
+                EnvEntry("WINE_FULLSCREEN_FSR", "1", "game", 0),
+                custom,
+            ], "opengl", "amd"),
+            [],
+        )
+
+    def test_known_values_are_checked_against_installed_source(self):
+        entries = [
+            EnvEntry("D7VK_LOG_LEVEL", "quiet", "game", 0),
+            EnvEntry("DXVK_WSI_DRIVER", "win32", "game", 1),
+            EnvEntry("WINE_FULLSCREEN_FSR_STRENGTH", "sharp", "game", 2),
+        ]
+
+        issues = validate_environment(entries, "d7vk", "amd")
+
+        self.assertEqual(
+            {issue.entry.key for issue in issues if issue.category == "Invalid value"},
+            {"D7VK_LOG_LEVEL", "DXVK_WSI_DRIVER", "WINE_FULLSCREEN_FSR_STRENGTH"},
+        )
+
+    def test_api_specific_config_values_are_checked(self):
+        entries = [
+            EnvEntry("DXVK_CONFIG", "ddraw.emulateFSAA=forced", "game", 0),
+            EnvEntry("WINE_D3D_CONFIG", "renderer=opengl", "game", 1),
+        ]
+
+        issues = validate_environment(entries, "d7vk", "amd")
+
+        self.assertTrue(any("Normal or Forced" in issue.reason for issue in issues))
+        self.assertTrue(any("vulkan, gl, gdi, or no3d" in issue.reason for issue in issues))
+
+    def test_dxvk_config_warns_when_suboptions_target_another_api(self):
+        entry = EnvEntry(
+            "DXVK_CONFIG", "d3d9.maxFrameRate=60", "game", 0
+        )
+
+        issues = validate_environment([entry], "dxvk", "amd")
+
+        self.assertTrue(any("DXVK D3D9 backend" in issue.reason for issue in issues))
+
+    def test_wined3d_config_accepts_installed_opengl_options(self):
+        entry = EnvEntry(
+            "WINE_D3D_CONFIG",
+            "renderer=gl,shader_backend=glsl,VideoMemorySize=8192",
+            "game",
+            0,
+        )
+
+        self.assertEqual(validate_environment([entry], "opengl", "amd"), [])
 
     def test_rows_use_warning_icon_and_requested_colors(self):
         table = QTableWidget(2, 2)
