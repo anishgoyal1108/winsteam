@@ -40,12 +40,25 @@ from winsteam_icons import icon_label, svg_icon, system_icon
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
 from winsteam_theme import WARN_ORANGE, apply_app_theme
+from winsteam_env_validation import (
+    CONFLICT as ENV_CONFLICT,
+    UNKNOWN as ENV_UNKNOWN,
+    EnvEntry,
+    effective_env_values,
+    parse_env_text,
+    serialize_env_entries,
+    validate_environment,
+)
 import winsteam_display as display
 from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
     read_config, register_prefix, write_config,
 )
-from winsteam_ui import confirm_close_with_running_steam, confirm_gpu_alignment
+from winsteam_ui import (
+    confirm_close_with_running_steam,
+    confirm_environment_issues,
+    confirm_gpu_alignment,
+)
 
 # The art module locates Steam's own image caches from these.
 os.environ.setdefault("WINSTEAM_PREFIX", str(env.prefix))
@@ -657,6 +670,10 @@ class Launcher(QMainWindow):
         # machine there is only one thing to choose.
         self.gpu = QComboBox()
         self._fill_gpus()
+        self.gpu.currentIndexChanged.connect(
+            lambda _index: self.validate_environment_rows()
+            if hasattr(self, "env") else None
+        )
         self.renderer = QComboBox()
         for key, label, _ in RENDERERS:
             self.renderer.addItem(label, key)
@@ -713,12 +730,14 @@ class Launcher(QMainWindow):
         envlbl = QLabel("Environment Variables")
         envlbl.setObjectName("section")
         rv.addWidget(envlbl)
-        self.env = QTableWidget(0, 2)
-        self.env.setHorizontalHeaderLabels(["Variable", "Value"])
+        self.env = QTableWidget(0, 3)
+        self.env.setHorizontalHeaderLabels(["Variable", "Value", "Status"])
         self.env.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Interactive)
         self.env.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch)
+            1, QHeaderView.ResizeMode.Interactive)
+        self.env.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch)
         self.env.verticalHeader().setVisible(False)
         self.env.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -726,7 +745,16 @@ class Launcher(QMainWindow):
                                QSizePolicy.Policy.Fixed)
         self._env_rows_visible = 5
         self._resize_env_table()
+        self.env.itemChanged.connect(self.validate_environment_rows)
         rv.addWidget(self.env)
+
+        self.global_env_note = QLabel("")
+        self.global_env_note.setWordWrap(True)
+        note_font = self.global_env_note.font()
+        note_font.setPointSizeF(max(8.0, note_font.pointSizeF() - 1.0))
+        self.global_env_note.setFont(note_font)
+        self.global_env_note.setVisible(False)
+        rv.addWidget(self.global_env_note)
 
         erow = QHBoxLayout()
         b_add = QPushButton("  Add variable")
@@ -1027,6 +1055,7 @@ class Launcher(QMainWindow):
             self.add_row(k, v)
         self.env.blockSignals(False)
         self._resize_env_table()
+        self.validate_environment_rows()
         self.check_warnings(appid, installdir, want)
 
     # ---- first-run gate ----------------------------------------------------
@@ -1255,6 +1284,8 @@ class Launcher(QMainWindow):
                        f"({RENDERER_LABEL.get(auto, auto)}). " + txt)
         self.rendernote.setText(txt)
         self._mark_override()
+        if hasattr(self, "env"):
+            self.validate_environment_rows()
 
     def check_warnings(self, appid, installdir, hdr_output):
         msgs = []
@@ -1309,14 +1340,19 @@ class Launcher(QMainWindow):
         rows = min(rows, 12)
         h = self.env.horizontalHeader().height()
         rh = self.env.verticalHeader().defaultSectionSize() or 26
-        self.env.setMinimumHeight(h + rh * self._env_rows_visible + 6)
-        self.env.setMaximumHeight(h + rh * rows + 6)
+        minimum = h + rh * self._env_rows_visible + 6
+        content = h + sum(self.env.rowHeight(i) for i in range(rows)) + 6
+        self.env.setMinimumHeight(minimum)
+        self.env.setMaximumHeight(max(minimum, content))
 
     def add_row(self, k="", v=""):
         r = self.env.rowCount()
         self.env.insertRow(r)
         self.env.setItem(r, 0, QTableWidgetItem(k))
         self.env.setItem(r, 1, QTableWidgetItem(v))
+        status = QTableWidgetItem("")
+        status.setFlags(status.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        self.env.setItem(r, 2, status)
         self._resize_env_table()
 
     def del_row(self):
@@ -1324,18 +1360,120 @@ class Launcher(QMainWindow):
         for r in rows:
             self.env.removeRow(r)
         self._resize_env_table()
+        self.validate_environment_rows()
+
+    def _game_environment_entries(self):
+        """Return every present assignment from the per-game table."""
+        entries = []
+        for row in range(self.env.rowCount()):
+            key = (self.env.item(row, 0).text()
+                   if self.env.item(row, 0) else "").strip()
+            value = (self.env.item(row, 1).text()
+                     if self.env.item(row, 1) else "").strip()
+            if key:
+                entries.append(EnvEntry(key, value, "game", row))
+        return entries
+
+    def _environment_entries(self):
+        """Return global assignments followed by per-game assignments."""
+        global_entries = parse_env_text(
+            read_config().get("WINSTEAM_GLOBAL_ENV", ""), "global"
+        )
+        return global_entries + self._game_environment_entries()
+
+    def _game_gpu_vendor(self):
+        try:
+            import winsteam_gpu as gpumod
+            device = gpumod.resolve(self.gpu.currentData() or "")
+            return device.get("vendor", "") if device else ""
+        except (ImportError, OSError):
+            return ""
+
+    def environment_issues(self):
+        renderer = self.renderer.currentData() or getattr(
+            self, "_auto_renderer", ""
+        )
+        return validate_environment(
+            self._environment_entries(), renderer, self._game_gpu_vendor()
+        )
+
+    @staticmethod
+    def _issue_reasons(issues):
+        return list(dict.fromkeys(issue.reason for issue in issues))
+
+    def _style_environment_row(self, row, issues):
+        status = self.env.item(row, 2)
+        if status is None:
+            status = QTableWidgetItem("")
+            status.setFlags(status.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.env.setItem(row, 2, status)
+        severity = (
+            ENV_CONFLICT if any(i.severity == ENV_CONFLICT for i in issues)
+            else ENV_UNKNOWN if issues else ""
+        )
+        color = WARN_ORANGE if severity == ENV_CONFLICT else (
+            "#e5c07b" if severity == ENV_UNKNOWN else ""
+        )
+        reasons = self._issue_reasons(issues)
+        detail = "\n\n".join(reasons)
+        status.setText("\n".join(reasons))
+        status.setIcon(svg_icon("warning", 15, color) if color else QIcon())
+        font = status.font()
+        font.setPointSizeF(8.5)
+        status.setFont(font)
+        for column in range(3):
+            cell = self.env.item(row, column)
+            if cell:
+                cell.setForeground(QBrush(QColor(color)) if color else QBrush())
+                cell.setToolTip(detail)
+
+    def _show_global_environment_issues(self, issues):
+        if not issues:
+            self.global_env_note.clear()
+            self.global_env_note.setVisible(False)
+            return
+        lines = list(dict.fromkeys(
+            f"{issue.entry.key}={issue.entry.value}: {issue.reason}"
+            for issue in issues
+        ))
+        has_conflict = any(i.severity == ENV_CONFLICT for i in issues)
+        color = WARN_ORANGE if has_conflict else "#e5c07b"
+        self.global_env_note.setStyleSheet(f"color:{color};")
+        self.global_env_note.setText(
+            "Global environment for this game:\n" + "\n".join(lines)
+        )
+        self.global_env_note.setVisible(True)
+
+    def validate_environment_rows(self, _item=None):
+        """Apply the live orange and yellow issue states to the env table."""
+        if not hasattr(self, "env"):
+            return []
+        issues = self.environment_issues()
+        by_row = {}
+        for issue in issues:
+            if issue.entry.source == "game" and issue.entry.row is not None:
+                by_row.setdefault(issue.entry.row, []).append(issue)
+
+        self.env.blockSignals(True)
+        try:
+            for row in range(self.env.rowCount()):
+                self._style_environment_row(row, by_row.get(row, []))
+        finally:
+            self.env.blockSignals(False)
+
+        global_issues = [issue for issue in issues if issue.entry.source == "global"]
+        self._show_global_environment_issues(global_issues)
+
+        self.env.resizeRowsToContents()
+        self._resize_env_table()
+        self._env_issues = issues
+        return issues
 
     def collect(self):
         vals = {}
         if self.name.text().strip():
             vals["NAME"] = self.name.text().strip()
-        pairs = []
-        for r in range(self.env.rowCount()):
-            k = (self.env.item(r, 0).text() if self.env.item(r, 0) else "").strip()
-            v = (self.env.item(r, 1).text() if self.env.item(r, 1) else "").strip()
-            if k:
-                pairs.append(f"{k}={v}")
-        vals["ENV"] = " ".join(pairs)
+        vals["ENV"] = serialize_env_entries(self._game_environment_entries())
         vals["HDR"] = ",".join(
             self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
             for i in range(self.hdr.count())
@@ -1500,24 +1638,11 @@ class Launcher(QMainWindow):
     # ---- HDR advice --------------------------------------------------------
     def _env_pairs(self):
         """{VAR: value} currently in the per-game environment table."""
-        out = {}
-        for r in range(self.env.rowCount()):
-            k = (self.env.item(r, 0).text() if self.env.item(r, 0) else "").strip()
-            v = (self.env.item(r, 1).text() if self.env.item(r, 1) else "").strip()
-            if k:
-                out[k] = v
-        return out
+        return effective_env_values(self._game_environment_entries())
 
     def _effective_env_pairs(self):
         """Global environment with explicit per-game values taking priority."""
-        effective = {}
-        global_env = read_config().get("WINSTEAM_GLOBAL_ENV", "")
-        for token in global_env.split():
-            key, separator, value = token.partition("=")
-            if separator and key:
-                effective[key] = value
-        effective.update(self._env_pairs())
-        return effective
+        return effective_env_values(self._environment_entries())
 
     def _set_env(self, key, value):
         for r in range(self.env.rowCount()):
@@ -1670,6 +1795,9 @@ class Launcher(QMainWindow):
         if not self.gpu_advice():
             return
         if not self.hdr_advice():
+            return
+        issues = self.validate_environment_rows()
+        if issues and not confirm_environment_issues(self, issues):
             return
         if not self.save():
             return

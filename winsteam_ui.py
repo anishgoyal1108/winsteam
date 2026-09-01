@@ -4,6 +4,8 @@ These small components keep layout, wrapping, palette, and confirmation
 behavior in one place.  Settings pages compose them and contain no painting or
 screen-geometry policy of their own.
 """
+from collections.abc import Sequence
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
@@ -11,6 +13,8 @@ from PyQt6.QtWidgets import (
     QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
+
+from winsteam_env_validation import CONFLICT, UNKNOWN, EnvIssue
 
 
 class WrappingLabel(QLabel):
@@ -275,6 +279,44 @@ def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
     if clicked is use_game_button:
         return "use_game_for_interface"
     return "cancel"
+
+
+def confirm_environment_issues(
+    parent: QWidget | None,
+    issues: Sequence[EnvIssue],
+) -> bool:
+    """Let the user review every environment issue before launching."""
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Environment settings need attention")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    conflicts = sum(issue.severity == CONFLICT for issue in issues)
+    unknown = sum(issue.severity == UNKNOWN for issue in issues)
+    dialog.setText("Some environment settings may not work as intended")
+    counts = []
+    if conflicts:
+        counts.append(f"{conflicts} conflicting or unsupported")
+    if unknown:
+        counts.append(f"{unknown} unknown")
+    details = []
+    for issue in issues:
+        location = "global settings" if issue.entry.source == "global" else "this game"
+        details.append(
+            f"{issue.entry.key}={issue.entry.value} ({location})\n{issue.reason}"
+        )
+    dialog.setInformativeText(
+        f"WinSteam found {' and '.join(counts)} environment findings. "
+        "Select Show Details to review every variable and reason. You can "
+        "still launch the game."
+    )
+    dialog.setDetailedText("\n\n".join(details))
+    launch_button = dialog.addButton(
+        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+    return dialog.clickedButton() is launch_button
 
 
 def confirm_close_with_running_steam(parent):

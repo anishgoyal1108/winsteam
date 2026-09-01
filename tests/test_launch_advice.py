@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam_gpu as gpu
+from winsteam_env_validation import EnvEntry
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -56,25 +57,25 @@ class FakeGpuCombo:
 
 
 class LaunchAdviceTests(unittest.TestCase):
-    @patch.object(
-        launcher,
-        "read_config",
-        return_value={"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1 MANGOHUD=1"},
-    )
-    def test_effective_environment_includes_global_hdr(self, _read):
-        window = SimpleNamespace(_env_pairs=lambda: {})
+    def test_effective_environment_includes_global_hdr(self):
+        window = SimpleNamespace(
+            _environment_entries=lambda: [
+                EnvEntry("DXVK_HDR", "1", "global"),
+                EnvEntry("MANGOHUD", "1", "global"),
+            ]
+        )
 
         effective = launcher.Launcher._effective_env_pairs(window)
 
         self.assertEqual(effective["DXVK_HDR"], "1")
 
-    @patch.object(
-        launcher,
-        "read_config",
-        return_value={"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1"},
-    )
-    def test_per_game_environment_overrides_global_hdr(self, _read):
-        window = SimpleNamespace(_env_pairs=lambda: {"DXVK_HDR": "0"})
+    def test_per_game_environment_overrides_global_hdr(self):
+        window = SimpleNamespace(
+            _environment_entries=lambda: [
+                EnvEntry("DXVK_HDR", "1", "global"),
+                EnvEntry("DXVK_HDR", "0", "game", 0),
+            ]
+        )
 
         effective = launcher.Launcher._effective_env_pairs(window)
 

@@ -1,0 +1,244 @@
+import importlib.util
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QLabel, QTableWidget, QTableWidgetItem
+
+from winsteam_env_validation import (
+    CONFLICT,
+    UNKNOWN,
+    EnvEntry,
+    EnvIssue,
+    effective_env_values,
+    parse_env_text,
+    serialize_env_entries,
+    validate_environment,
+)
+from winsteam_theme import WARN_ORANGE
+from winsteam_ui import confirm_environment_issues
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_launcher_env", Path(__file__).parents[1] / "winsteam-launcher.py"
+)
+launcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launcher)
+
+
+class EnvironmentValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_parser_only_returns_variables_that_are_present(self):
+        entries = parse_env_text("DXVK_HDR=1", "global")
+
+        self.assertEqual(entries, [EnvEntry("DXVK_HDR", "1", "global")])
+        self.assertNotIn("PROTON_NO_ESYNC", {entry.key for entry in entries})
+
+    def test_environment_helpers_preserve_and_resolve_assignment_order(self):
+        entries = [
+            EnvEntry("DXVK_HDR", "1", "global"),
+            EnvEntry("DXVK_HDR", "0", "game", 0),
+        ]
+
+        self.assertEqual(
+            serialize_env_entries(entries), "DXVK_HDR=1 DXVK_HDR=0"
+        )
+        self.assertEqual(effective_env_values(entries), {"DXVK_HDR": "0"})
+
+    def test_closed_environment_protocols_reject_invalid_values(self):
+        with self.assertRaisesRegex(ValueError, "environment source"):
+            EnvEntry("DXVK_HDR", "1", "other")
+        with self.assertRaisesRegex(ValueError, "unsupported renderer"):
+            validate_environment([], "directx13", "nvidia")
+
+    def test_unknown_variable_is_yellow_severity(self):
+        entry = EnvEntry("PROTON_NOT_A_REAL_OPTION", "1", "game", 0)
+
+        issues = validate_environment([entry], "dxvk", "nvidia")
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].severity, UNKNOWN)
+        self.assertIn("could not find", issues[0].reason)
+
+    def test_global_and_game_values_are_compared_before_override(self):
+        global_entry = EnvEntry("DXVK_HDR", "1", "global")
+        game_entry = EnvEntry("DXVK_HDR", "0", "game", 0)
+
+        issues = validate_environment(
+            [global_entry, game_entry], "dxvk", "nvidia"
+        )
+
+        duplicate_issues = [i for i in issues if "different values" in i.reason]
+        self.assertEqual({i.entry for i in duplicate_issues}, {global_entry, game_entry})
+        self.assertTrue(all(i.severity == CONFLICT for i in duplicate_issues))
+        self.assertIn("game row 1 wins with '0'", duplicate_issues[0].reason)
+
+    def test_current_global_environment_is_valid_for_vkd3d(self):
+        entries = parse_env_text(
+            "DXVK_HDR=1 PROTON_CLOAK_OCCLUDERS=cover "
+            "PROTON_VKD3D_LOWLATENCY=1",
+            "global",
+        )
+
+        self.assertEqual(validate_environment(entries, "vkd3d", "nvidia"), [])
+
+    def test_renderer_specific_global_is_checked_for_each_game(self):
+        entry = EnvEntry("PROTON_VKD3D_LOWLATENCY", "1", "global")
+
+        issues = validate_environment([entry], "dxvk", "nvidia")
+
+        self.assertTrue(any(i.severity == CONFLICT for i in issues))
+        self.assertIn("read by VKD3D", issues[0].reason)
+
+    def test_gpu_selection_environment_conflicts_with_profile(self):
+        entry = EnvEntry("DRI_PRIME", "1", "game", 0)
+
+        issues = validate_environment([entry], "vulkan", "amd")
+
+        self.assertEqual(issues[0].severity, CONFLICT)
+        self.assertIn("GPU profile", issues[0].reason)
+
+    def test_vendor_mismatch_names_selected_gpu(self):
+        entry = EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0)
+
+        issues = validate_environment([entry], "vulkan", "amd")
+
+        self.assertTrue(any("requires an NVIDIA" in issue.reason for issue in issues))
+
+    def test_low_latency_dxvk_options_require_the_fork(self):
+        entry = EnvEntry("DXVK_FRAME_PACE", "low-latency-vrr-240", "game", 0)
+
+        issues = validate_environment([entry], "dxvk", "nvidia")
+
+        self.assertTrue(any("Add PROTON_DXVK_LOWLATENCY=1" in i.reason for i in issues))
+
+    def test_dxvk_frame_rate_uses_the_installed_protonfix_on_stock_dxvk(self):
+        entry = EnvEntry("DXVK_FRAME_RATE", "226", "game", 0)
+
+        self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
+
+    def test_no_32_bit_nvidia_layout_can_refine_enabled_libraries(self):
+        entries = [
+            EnvEntry("PROTON_NVIDIA_LIBS", "1", "game", 0),
+            EnvEntry("PROTON_NVIDIA_LIBS_NO_32BIT", "1", "game", 1),
+        ]
+
+        self.assertEqual(validate_environment(entries, "vkd3d", "nvidia"), [])
+
+    def test_mangohud_and_renderer_caps_conflict(self):
+        mango = EnvEntry("MANGOHUD_CONFIG", "fps_limit=226", "game", 0)
+        cap = EnvEntry("VKD3D_FRAME_RATE", "226", "game", 1)
+
+        issues = validate_environment([mango, cap], "vkd3d", "nvidia")
+
+        self.assertEqual(
+            {i.entry for i in issues if "both limit frame rate" in i.reason},
+            {mango, cap},
+        )
+
+    def test_wayland_aliases_with_opposite_values_conflict(self):
+        enabled = EnvEntry("PROTON_ENABLE_WAYLAND", "1", "global")
+        disabled = EnvEntry("PROTON_USE_WAYLAND", "0", "game", 0)
+
+        issues = validate_environment([enabled, disabled], "dxvk", "nvidia")
+
+        self.assertEqual(
+            {i.entry for i in issues if "same Wine Wayland mode" in i.reason},
+            {enabled, disabled},
+        )
+
+    def test_low_latency_dxvk_rejects_async_override(self):
+        low_latency = EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "game", 0)
+        async_entry = EnvEntry("DXVK_ASYNC", "1", "game", 1)
+
+        issues = validate_environment(
+            [low_latency, async_entry], "dxvk", "nvidia"
+        )
+
+        self.assertEqual(
+            {i.entry for i in issues if "forces DXVK async" in i.reason},
+            {low_latency, async_entry},
+        )
+
+    def test_dxvk_hud_is_known_in_the_installed_build(self):
+        entry = EnvEntry("DXVK_HUD", "fps", "game", 0)
+
+        self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
+
+    def test_rows_use_warning_icon_and_requested_colors(self):
+        table = QTableWidget(2, 3)
+        for row in range(2):
+            for column in range(3):
+                table.setItem(row, column, QTableWidgetItem("value"))
+        conflict_entry = EnvEntry("VKD3D_FRAME_RATE", "226", "game", 0)
+        unknown_entry = EnvEntry("GAME_SPECIAL", "1", "game", 1)
+        issues = [
+            EnvIssue(CONFLICT, conflict_entry, "wrong renderer"),
+            EnvIssue(UNKNOWN, unknown_entry, "not recognized"),
+        ]
+        window = SimpleNamespace(
+            env=table,
+            global_env_note=QLabel(),
+            environment_issues=lambda: issues,
+            _env_rows_visible=5,
+        )
+        window._resize_env_table = lambda: launcher.Launcher._resize_env_table(
+            window
+        )
+        window._issue_reasons = launcher.Launcher._issue_reasons
+        window._style_environment_row = (
+            lambda row, row_issues: launcher.Launcher._style_environment_row(
+                window, row, row_issues
+            )
+        )
+        window._show_global_environment_issues = (
+            lambda global_issues: launcher.Launcher._show_global_environment_issues(
+                window, global_issues
+            )
+        )
+
+        launcher.Launcher.validate_environment_rows(window)
+
+        self.assertEqual(table.item(0, 0).foreground().color().name(), WARN_ORANGE)
+        self.assertEqual(table.item(1, 0).foreground().color().name(), "#e5c07b")
+        self.assertFalse(table.item(0, 2).icon().isNull())
+        self.assertFalse(table.item(1, 2).icon().isNull())
+
+    def choose_dialog_button(self, label, issues):
+        def click_button():
+            dialog = QApplication.activeModalWidget()
+            self.assertIn("FIRST_UNKNOWN", dialog.detailedText())
+            self.assertIn("SECOND_CONFLICT", dialog.detailedText())
+            button = next(b for b in dialog.buttons() if b.text() == label)
+            button.click()
+
+        QTimer.singleShot(0, click_button)
+        return confirm_environment_issues(None, issues)
+
+    def test_launch_warning_lists_every_issue_and_allows_override(self):
+        issues = [
+            EnvIssue(
+                UNKNOWN,
+                EnvEntry("FIRST_UNKNOWN", "1", "game", 0),
+                "first reason",
+            ),
+            EnvIssue(
+                CONFLICT,
+                EnvEntry("SECOND_CONFLICT", "1", "global"),
+                "second reason",
+            ),
+        ]
+
+        self.assertTrue(self.choose_dialog_button("Launch Anyway", issues))
+        self.assertFalse(self.choose_dialog_button("Cancel", issues))
+
+
+if __name__ == "__main__":
+    unittest.main()
