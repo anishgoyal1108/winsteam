@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtWidgets import QDialog
+
 import winsteam_gpu as gpu
 from winsteam_env_validation import EnvEntry
 
@@ -57,6 +59,36 @@ class FakeGpuCombo:
 
 
 class LaunchAdviceTests(unittest.TestCase):
+    def test_saved_global_settings_refresh_current_environment_warnings(self):
+        window = SimpleNamespace(
+            current="123",
+            reload_env=Mock(),
+            validate_environment_rows=Mock(),
+        )
+        dialog = Mock()
+        dialog.exec.return_value = QDialog.DialogCode.Accepted
+
+        with patch.object(launcher, "SettingsDialog", return_value=dialog):
+            launcher.Launcher.open_settings(window)
+
+        window.reload_env.assert_called_once_with()
+        window.validate_environment_rows.assert_called_once_with()
+
+    def test_cancelled_global_settings_do_not_refresh_warnings(self):
+        window = SimpleNamespace(
+            current="123",
+            reload_env=Mock(),
+            validate_environment_rows=Mock(),
+        )
+        dialog = Mock()
+        dialog.exec.return_value = QDialog.DialogCode.Rejected
+
+        with patch.object(launcher, "SettingsDialog", return_value=dialog):
+            launcher.Launcher.open_settings(window)
+
+        window.reload_env.assert_not_called()
+        window.validate_environment_rows.assert_not_called()
+
     def test_effective_environment_includes_global_hdr(self):
         window = SimpleNamespace(
             _environment_entries=lambda: [

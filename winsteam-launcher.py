@@ -29,17 +29,17 @@ from PyQt6.QtCore import Qt, QProcess, QSize, QTimer
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget,
-    QScrollArea, QSizePolicy, QFrame, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QDialog, QFrame, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+    QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from winsteam_env import env
 from winsteam_icons import icon_label, svg_icon, system_icon
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
-from winsteam_theme import WARN_ORANGE, apply_app_theme
+from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE, apply_app_theme
 from winsteam_env_validation import (
     CONFLICT as ENV_CONFLICT,
     UNKNOWN as ENV_UNKNOWN,
@@ -55,6 +55,7 @@ from winsteam_settings import (
     read_config, register_prefix, write_config,
 )
 from winsteam_ui import (
+    EnvironmentWarningsPanel,
     confirm_close_with_running_steam,
     confirm_environment_issues,
     confirm_gpu_alignment,
@@ -730,14 +731,19 @@ class Launcher(QMainWindow):
         envlbl = QLabel("Environment Variables")
         envlbl.setObjectName("section")
         rv.addWidget(envlbl)
-        self.env = QTableWidget(0, 3)
-        self.env.setHorizontalHeaderLabels(["Variable", "Value", "Status"])
+
+        self.env_tabs = QTabWidget()
+        env_page = QWidget()
+        env_layout = QVBoxLayout(env_page)
+        env_layout.setContentsMargins(0, 6, 0, 0)
+        env_layout.setSpacing(7)
+
+        self.env = QTableWidget(0, 2)
+        self.env.setHorizontalHeaderLabels(["Variable", "Value"])
         self.env.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Interactive)
         self.env.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Interactive)
-        self.env.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.Stretch)
+            1, QHeaderView.ResizeMode.Stretch)
         self.env.verticalHeader().setVisible(False)
         self.env.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -746,15 +752,7 @@ class Launcher(QMainWindow):
         self._env_rows_visible = 5
         self._resize_env_table()
         self.env.itemChanged.connect(self.validate_environment_rows)
-        rv.addWidget(self.env)
-
-        self.global_env_note = QLabel("")
-        self.global_env_note.setWordWrap(True)
-        note_font = self.global_env_note.font()
-        note_font.setPointSizeF(max(8.0, note_font.pointSizeF() - 1.0))
-        self.global_env_note.setFont(note_font)
-        self.global_env_note.setVisible(False)
-        rv.addWidget(self.global_env_note)
+        env_layout.addWidget(self.env)
 
         erow = QHBoxLayout()
         b_add = QPushButton("  Add variable")
@@ -762,7 +760,12 @@ class Launcher(QMainWindow):
         b_del = QPushButton("  Remove selected")
         b_del.setIcon(svg_icon("minus", 14)); b_del.clicked.connect(self.del_row)
         erow.addWidget(b_add); erow.addWidget(b_del); erow.addStretch(1)
-        rv.addLayout(erow)
+        env_layout.addLayout(erow)
+
+        self.environment_warnings = EnvironmentWarningsPanel()
+        self.env_tabs.addTab(env_page, "Variables")
+        self.env_tabs.addTab(self.environment_warnings, "Warnings")
+        rv.addWidget(self.env_tabs)
 
         row = QHBoxLayout()
         b_rev = QPushButton("  Revert"); b_rev.setIcon(svg_icon("undo", 14))
@@ -828,17 +831,20 @@ class Launcher(QMainWindow):
         self.games = all_games()
         _RENDERER_CACHE.clear()
         self.refill()
-        if keep:
-            for i in range(self.list.count()):
-                it = self.list.item(i)
-                if it.data(Qt.ItemDataRole.UserRole) == keep:
-                    self.list.setCurrentItem(it)
-                    break
-            else:
-                self.current = keep
-                self.right_stack.setCurrentIndex(1)
-                self.load_current()
+        self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
+
+    def _restore_current_game(self, appid):
+        if not appid:
+            return
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == appid:
+                self.list.setCurrentItem(item)
+                return
+        self.current = appid
+        self.right_stack.setCurrentIndex(1)
+        self.load_current()
 
     def build_empty_state(self):
         w = QWidget()
@@ -1150,17 +1156,22 @@ class Launcher(QMainWindow):
         self.reload_env(f"Registered prefix: {root}")
 
     def reload_env(self, note=""):
+        keep = self.current
         env.__init__()
         self.games = all_games()
         self.refill()
+        self._restore_current_game(keep)
         if self.show_gate() and note:
             self.toast.show_message(note, 6000, "good")
         elif note:
             QMessageBox.information(self, "Prefix registered", note)
 
     def open_settings(self):
-        SettingsDialog(self).exec()
-        self.reload_env()
+        dialog = SettingsDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.reload_env()
+            if self.current:
+                self.validate_environment_rows()
 
     def open_setup(self):
         SetupWizard(self).exec()
@@ -1350,9 +1361,6 @@ class Launcher(QMainWindow):
         self.env.insertRow(r)
         self.env.setItem(r, 0, QTableWidgetItem(k))
         self.env.setItem(r, 1, QTableWidgetItem(v))
-        status = QTableWidgetItem("")
-        status.setFlags(status.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        self.env.setItem(r, 2, status)
         self._resize_env_table()
 
     def del_row(self):
@@ -1397,52 +1405,46 @@ class Launcher(QMainWindow):
             self._environment_entries(), renderer, self._game_gpu_vendor()
         )
 
-    @staticmethod
-    def _issue_reasons(issues):
-        return list(dict.fromkeys(issue.reason for issue in issues))
-
     def _style_environment_row(self, row, issues):
-        status = self.env.item(row, 2)
-        if status is None:
-            status = QTableWidgetItem("")
-            status.setFlags(status.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.env.setItem(row, 2, status)
         severity = (
             ENV_CONFLICT if any(i.severity == ENV_CONFLICT for i in issues)
             else ENV_UNKNOWN if issues else ""
         )
         color = WARN_ORANGE if severity == ENV_CONFLICT else (
-            "#e5c07b" if severity == ENV_UNKNOWN else ""
+            UNKNOWN_YELLOW if severity == ENV_UNKNOWN else ""
         )
-        reasons = self._issue_reasons(issues)
-        detail = "\n\n".join(reasons)
-        status.setText("\n".join(reasons))
-        status.setIcon(svg_icon("warning", 15, color) if color else QIcon())
-        font = status.font()
-        font.setPointSizeF(8.5)
-        status.setFont(font)
-        for column in range(3):
+        detail = "\n\n".join(
+            f"{issue.category}\n{issue.reason}"
+            for issue in issues
+        )
+        key_item = self.env.item(row, 0)
+        if key_item:
+            key_item.setIcon(
+                svg_icon("warning", 15, color) if color else QIcon()
+            )
+        for column in range(2):
             cell = self.env.item(row, column)
             if cell:
                 cell.setForeground(QBrush(QColor(color)) if color else QBrush())
                 cell.setToolTip(detail)
 
-    def _show_global_environment_issues(self, issues):
-        if not issues:
-            self.global_env_note.clear()
-            self.global_env_note.setVisible(False)
-            return
-        lines = list(dict.fromkeys(
-            f"{issue.entry.key}={issue.entry.value}: {issue.reason}"
-            for issue in issues
-        ))
-        has_conflict = any(i.severity == ENV_CONFLICT for i in issues)
-        color = WARN_ORANGE if has_conflict else "#e5c07b"
-        self.global_env_note.setStyleSheet(f"color:{color};")
-        self.global_env_note.setText(
-            "Global environment for this game:\n" + "\n".join(lines)
+    def _update_environment_warnings(self, issues):
+        groups = self.environment_warnings.set_issues(issues)
+        count = len(groups)
+        self.env_tabs.setTabText(
+            1, f"Warnings ({count})" if count else "Warnings"
         )
-        self.global_env_note.setVisible(True)
+        if not groups:
+            self.env_tabs.setTabIcon(1, QIcon())
+            self.env_tabs.tabBar().setTabTextColor(1, QColor())
+            return
+        color = (
+            WARN_ORANGE
+            if any(group.severity == ENV_CONFLICT for group in groups)
+            else UNKNOWN_YELLOW
+        )
+        self.env_tabs.setTabIcon(1, svg_icon("warning", 15, color))
+        self.env_tabs.tabBar().setTabTextColor(1, QColor(color))
 
     def validate_environment_rows(self, _item=None):
         """Apply the live orange and yellow issue states to the env table."""
@@ -1461,8 +1463,7 @@ class Launcher(QMainWindow):
         finally:
             self.env.blockSignals(False)
 
-        global_issues = [issue for issue in issues if issue.entry.source == "global"]
-        self._show_global_environment_issues(global_issues)
+        self._update_environment_warnings(issues)
 
         self.env.resizeRowsToContents()
         self._resize_env_table()

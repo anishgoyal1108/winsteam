@@ -7,7 +7,13 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication, QLabel, QTableWidget, QTableWidgetItem
+from PyQt6.QtWidgets import (
+    QApplication,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
+)
 
 from winsteam_env_validation import (
     CONFLICT,
@@ -19,8 +25,9 @@ from winsteam_env_validation import (
     serialize_env_entries,
     validate_environment,
 )
-from winsteam_theme import WARN_ORANGE
-from winsteam_ui import confirm_environment_issues
+from winsteam_env_issues import group_environment_issues
+from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
+from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -173,43 +180,94 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
 
     def test_rows_use_warning_icon_and_requested_colors(self):
-        table = QTableWidget(2, 3)
+        table = QTableWidget(2, 2)
         for row in range(2):
-            for column in range(3):
+            for column in range(2):
                 table.setItem(row, column, QTableWidgetItem("value"))
         conflict_entry = EnvEntry("VKD3D_FRAME_RATE", "226", "game", 0)
         unknown_entry = EnvEntry("GAME_SPECIAL", "1", "game", 1)
         issues = [
-            EnvIssue(CONFLICT, conflict_entry, "wrong renderer"),
-            EnvIssue(UNKNOWN, unknown_entry, "not recognized"),
+            EnvIssue(CONFLICT, "Renderer mismatch", conflict_entry, "wrong renderer"),
+            EnvIssue(UNKNOWN, "Unknown variable", unknown_entry, "not recognized"),
         ]
+        tabs = QTabWidget()
+        warnings = EnvironmentWarningsPanel()
+        tabs.addTab(QWidget(), "Variables")
+        tabs.addTab(warnings, "Warnings")
         window = SimpleNamespace(
             env=table,
-            global_env_note=QLabel(),
+            env_tabs=tabs,
+            environment_warnings=warnings,
             environment_issues=lambda: issues,
             _env_rows_visible=5,
         )
         window._resize_env_table = lambda: launcher.Launcher._resize_env_table(
             window
         )
-        window._issue_reasons = launcher.Launcher._issue_reasons
         window._style_environment_row = (
             lambda row, row_issues: launcher.Launcher._style_environment_row(
                 window, row, row_issues
             )
         )
-        window._show_global_environment_issues = (
-            lambda global_issues: launcher.Launcher._show_global_environment_issues(
-                window, global_issues
+        window._update_environment_warnings = (
+            lambda all_issues: launcher.Launcher._update_environment_warnings(
+                window, all_issues
             )
         )
 
         launcher.Launcher.validate_environment_rows(window)
 
         self.assertEqual(table.item(0, 0).foreground().color().name(), WARN_ORANGE)
-        self.assertEqual(table.item(1, 0).foreground().color().name(), "#e5c07b")
-        self.assertFalse(table.item(0, 2).icon().isNull())
-        self.assertFalse(table.item(1, 2).icon().isNull())
+        self.assertEqual(table.item(1, 0).foreground().color().name(), UNKNOWN_YELLOW)
+        self.assertFalse(table.item(0, 0).icon().isNull())
+        self.assertFalse(table.item(1, 0).icon().isNull())
+        self.assertEqual(tabs.tabText(1), "Warnings (2)")
+
+    def test_conflicts_are_grouped_by_type_without_repeated_reasons(self):
+        first = EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "global")
+        second = EnvEntry("PROTON_VKD3D_LOWLATENCY", "1", "game", 0)
+        reason = "Choose one low latency renderer."
+
+        groups = group_environment_issues([
+            EnvIssue(CONFLICT, "Low latency renderer conflict", first, reason),
+            EnvIssue(CONFLICT, "Low latency renderer conflict", second, reason),
+        ])
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0].entries, (first, second))
+        self.assertEqual(groups[0].reasons, (reason,))
+
+    def test_warning_panel_lists_categories_and_keeps_details_available(self):
+        panel = EnvironmentWarningsPanel()
+        issues = [
+            EnvIssue(
+                CONFLICT,
+                "Low latency renderer conflict",
+                EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "global"),
+                "Choose the low latency path for this renderer.",
+            ),
+            EnvIssue(
+                CONFLICT,
+                "Low latency renderer conflict",
+                EnvEntry("PROTON_VKD3D_LOWLATENCY", "1", "game", 0),
+                "Choose the low latency path for this renderer.",
+            ),
+        ]
+
+        groups = panel.set_issues(issues)
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(panel.list.count(), 1)
+        self.assertIn("PROTON_DXVK_LOWLATENCY", panel.list.item(0).text())
+        self.assertIn("PROTON_VKD3D_LOWLATENCY", panel.list.item(0).text())
+        self.assertEqual(
+            panel.list.item(0).toolTip(),
+            "Choose the low latency path for this renderer.",
+        )
+        self.assertEqual(
+            panel.details.text(),
+            "Choose the low latency path for this renderer.",
+        )
 
     def choose_dialog_button(self, label, issues):
         def click_button():
@@ -226,11 +284,13 @@ class EnvironmentValidationTests(unittest.TestCase):
         issues = [
             EnvIssue(
                 UNKNOWN,
+                "Unknown variable",
                 EnvEntry("FIRST_UNKNOWN", "1", "game", 0),
                 "first reason",
             ),
             EnvIssue(
                 CONFLICT,
+                "Renderer mismatch",
                 EnvEntry("SECOND_CONFLICT", "1", "global"),
                 "second reason",
             ),

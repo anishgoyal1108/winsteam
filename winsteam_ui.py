@@ -7,14 +7,21 @@ screen-geometry policy of their own.
 from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication, QPalette
+from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QCheckBox, QDialog, QDialogButtonBox, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
-    QSizePolicy, QStyle, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
-from winsteam_env_validation import CONFLICT, UNKNOWN, EnvIssue
+from winsteam_env_validation import (
+    CONFLICT,
+    UNKNOWN,
+    EnvIssue,
+)
+from winsteam_env_issues import EnvIssueGroup, group_environment_issues
+from winsteam_icons import svg_icon
+from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 
 
 class WrappingLabel(QLabel):
@@ -35,6 +42,80 @@ class WrappingLabel(QLabel):
         if selectable:
             self.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse)
+
+
+def _environment_entry_label(group: EnvIssueGroup) -> str:
+    labels = []
+    for entry in group.entries:
+        location = "global" if entry.source == "global" else "game"
+        label = f"{entry.key}={entry.value} ({location})"
+        if label not in labels:
+            labels.append(label)
+    return ", ".join(labels)
+
+
+class EnvironmentWarningsPanel(QWidget):
+    """Compact category list with a readable detail area for env findings."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.groups: list[EnvIssueGroup] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
+        self.summary = WrappingLabel("No environment warnings")
+        layout.addWidget(self.summary)
+
+        self.list = QListWidget()
+        self.list.setAccessibleName("Environment warning categories")
+        self.list.setWordWrap(True)
+        self.list.currentRowChanged.connect(self._show_group)
+        layout.addWidget(self.list, 1)
+
+        self.details = WrappingLabel("", secondary=True, selectable=True)
+        self.details.setAccessibleName("Selected environment warning details")
+        self.details.setVisible(False)
+        layout.addWidget(self.details)
+
+    def set_issues(self, issues: Sequence[EnvIssue]) -> list[EnvIssueGroup]:
+        self.groups = group_environment_issues(issues)
+        self.list.clear()
+        if not self.groups:
+            self.summary.setText("No environment warnings for this game.")
+            self.list.setVisible(False)
+            self.details.clear()
+            self.details.setVisible(False)
+            return self.groups
+
+        count = len(self.groups)
+        category_label = "category" if count == 1 else "categories"
+        self.summary.setText(
+            f"Review {count} environment warning {category_label}. "
+            "Select one to see why it matters."
+        )
+        self.list.setVisible(True)
+        for group in self.groups:
+            color = WARN_ORANGE if group.severity == CONFLICT else UNKNOWN_YELLOW
+            explanation = "\n\n".join(group.reasons)
+            item = QListWidgetItem(
+                svg_icon("warning", 15, color),
+                f"{group.category}\n{_environment_entry_label(group)}",
+            )
+            item.setForeground(QColor(color))
+            item.setToolTip(explanation)
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, explanation)
+            self.list.addItem(item)
+        self.list.setCurrentRow(0)
+        return self.groups
+
+    def _show_group(self, row: int) -> None:
+        if not 0 <= row < len(self.groups):
+            self.details.clear()
+            self.details.setVisible(False)
+            return
+        self.details.setText("\n\n".join(self.groups[row].reasons))
+        self.details.setVisible(True)
 
 
 class _ToggleLabel(WrappingLabel):
@@ -286,25 +367,28 @@ def confirm_environment_issues(
     issues: Sequence[EnvIssue],
 ) -> bool:
     """Let the user review every environment issue before launching."""
+    groups = group_environment_issues(issues)
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("Environment settings need attention")
     dialog.setIcon(QMessageBox.Icon.Warning)
-    conflicts = sum(issue.severity == CONFLICT for issue in issues)
-    unknown = sum(issue.severity == UNKNOWN for issue in issues)
+    conflicts = sum(group.severity == CONFLICT for group in groups)
+    unknown = sum(group.severity == UNKNOWN for group in groups)
     dialog.setText("Some environment settings may not work as intended")
     counts = []
     if conflicts:
-        counts.append(f"{conflicts} conflicting or unsupported")
+        label = "category" if conflicts == 1 else "categories"
+        counts.append(f"{conflicts} conflict {label}")
     if unknown:
-        counts.append(f"{unknown} unknown")
+        label = "category" if unknown == 1 else "categories"
+        counts.append(f"{unknown} unknown {label}")
     details = []
-    for issue in issues:
-        location = "global settings" if issue.entry.source == "global" else "this game"
+    for group in groups:
         details.append(
-            f"{issue.entry.key}={issue.entry.value} ({location})\n{issue.reason}"
+            f"{group.category}\n{_environment_entry_label(group)}\n"
+            + "\n\n".join(group.reasons)
         )
     dialog.setInformativeText(
-        f"WinSteam found {' and '.join(counts)} environment findings. "
+        f"WinSteam found {' and '.join(counts)}. "
         "Select Show Details to review every variable and reason. You can "
         "still launch the game."
     )

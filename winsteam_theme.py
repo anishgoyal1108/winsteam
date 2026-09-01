@@ -7,6 +7,7 @@ desktop palette (black in several dark-theme combinations).
 """
 
 WARN_ORANGE = "#ff8c1a"
+UNKNOWN_YELLOW = "#e5c07b"
 
 
 STEAM_QSS = """
@@ -18,6 +19,17 @@ QWidget#pane { background: #1b2838; }
 QScrollArea { background: #1b2838; border: none; }
 QScrollArea > QWidget > QWidget#pane { background: #1b2838; }
 QStackedWidget { background: #1b2838; }
+QTabWidget::pane {
+    background: #1b2838; border: 1px solid #2a475e;
+    border-radius: 4px;
+}
+QTabBar::tab {
+    background: #22303f; color: #8f98a0;
+    border: 1px solid #2a475e; border-bottom: none;
+    padding: 6px 12px; margin-right: 2px;
+}
+QTabBar::tab:selected { background: #1b2838; color: #ffffff; }
+QTabBar::tab:hover:!selected { background: #2a475e; color: #ffffff; }
 
 QLineEdit, QComboBox, QPlainTextEdit, QTableWidget {
     background: #16202d; color: #c7d5e0;
