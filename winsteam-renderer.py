@@ -488,6 +488,28 @@ def effective_option_enabled(key):
     }
 
 
+def effective_option_value(key):
+    """Return the last global or per-game value for one assignment."""
+    value = None
+    for variable in ("WINSTEAM_GLOBAL_ENV", "WINSTEAM_GAME_ENV"):
+        for assignment in os.environ.get(variable, "").split():
+            name, separator, candidate = assignment.partition("=")
+            if separator and name == key:
+                value = candidate
+    return value
+
+
+def merge_list_option(existing, configured):
+    """Merge comma-separated renderer flags without changing their order."""
+    merged = []
+    for value in (existing or "", configured or ""):
+        for item in re.split(r"[,;]", value):
+            item = item.strip()
+            if item and item not in merged:
+                merged.append(item)
+    return ",".join(merged)
+
+
 def d7vk_components_present():
     """Check the DDraw bridge and Steam's 32-bit overlay hook provider."""
     build = (
@@ -562,8 +584,10 @@ def prepare(appid, engine=None, apply=True):
     else:
         log(f"  renderer: declared '{engine}'")
 
+    config_environment = prepare_renderer_config(appid, engine, apply)
+
     if engine == "vulkan":
-        return prepare_vulkan(appid, apply)
+        return config_environment | prepare_vulkan(appid, apply)
 
     if engine == "d7vk":
         if not d7vk_components_present():
@@ -575,7 +599,7 @@ def prepare(appid, engine=None, apply=True):
             log("  renderer: enabling D7VK through the bundled Sarek build")
         else:
             log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-        return {"PROTON_D7VK_DDRAW": "1"}
+        return config_environment | {"PROTON_D7VK_DDRAW": "1"}
 
     if engine in ("dxvk", "vkd3d"):
         st = dxgi_overlay_ready()
@@ -586,11 +610,11 @@ def prepare(appid, engine=None, apply=True):
             log("  renderer: could not check the DXVK dxgi.dll hookfix")
         else:
             log("  renderer: dxgi.dll overlay hookfix present")
-        return {}
+        return config_environment
 
     if engine == "d3d9":
         log("  renderer: D3D9 needs nothing: the overlay always worked here")
-        return {}
+        return config_environment
 
     if engine == "opengl":
         # Steam's overlay reaches an OpenGL game by hooking wglSwapBuffers from
@@ -599,10 +623,41 @@ def prepare(appid, engine=None, apply=True):
         # and there is nothing to place next to the executable the way native
         # Vulkan needs its loader. Nothing to set up.
         log("  renderer: OpenGL; the overlay hooks wglSwapBuffers, nothing to set up")
-        return {}
+        return config_environment
 
     log("  renderer: unknown engine, applying nothing")
     return {}
+
+
+def prepare_renderer_config(appid, engine, apply=True):
+    """Activate only the selected renderer's per-game compatibility file."""
+    if engine not in {"d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"}:
+        return {}
+    try:
+        from winsteam_renderer_config import activation_environment
+
+        root = install_dir(appid)
+        if not apply:
+            # Verification must not write an active file. The saved source
+            # file can still be inspected separately by the launcher.
+            return {}
+        environment = activation_environment(
+            appid,
+            engine,
+            root,
+            sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+        )
+    except (ImportError, OSError, ValueError) as error:
+        log(f"  renderer config: could not activate settings: {error}")
+        return {}
+    if environment:
+        for key in ("VKD3D_CONFIG", "WINE_D3D_CONFIG"):
+            if key in environment:
+                environment[key] = merge_list_option(
+                    effective_option_value(key), environment[key]
+                )
+        log(f"  renderer config: activated {engine} settings")
+    return environment
 
 
 def revert(appid):
