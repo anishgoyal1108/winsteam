@@ -63,7 +63,7 @@ class LaunchAdviceTests(unittest.TestCase):
         window = SimpleNamespace(
             current="123",
             reload_env=Mock(),
-            validate_environment_rows=Mock(),
+            _refresh_environment_panel=Mock(),
         )
         dialog = Mock()
         dialog.exec.return_value = QDialog.DialogCode.Accepted
@@ -72,13 +72,13 @@ class LaunchAdviceTests(unittest.TestCase):
             launcher.Launcher.open_settings(window)
 
         window.reload_env.assert_called_once_with()
-        window.validate_environment_rows.assert_called_once_with()
+        window._refresh_environment_panel.assert_called_once_with()
 
     def test_cancelled_global_settings_do_not_refresh_warnings(self):
         window = SimpleNamespace(
             current="123",
             reload_env=Mock(),
-            validate_environment_rows=Mock(),
+            _refresh_environment_panel=Mock(),
         )
         dialog = Mock()
         dialog.exec.return_value = QDialog.DialogCode.Rejected
@@ -87,7 +87,7 @@ class LaunchAdviceTests(unittest.TestCase):
             launcher.Launcher.open_settings(window)
 
         window.reload_env.assert_not_called()
-        window.validate_environment_rows.assert_not_called()
+        window._refresh_environment_panel.assert_not_called()
 
     def test_effective_environment_includes_global_hdr(self):
         window = SimpleNamespace(

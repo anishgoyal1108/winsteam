@@ -1,16 +1,33 @@
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import QApplication
+
 from winsteam_renderer_config import (
+    _sync_game_options,
     activation_environment,
     read_renderer_config,
     validate_renderer_config,
+    validate_renderer_environment,
     write_renderer_config,
 )
-from winsteam_renderer_options import options_for_renderer
+from winsteam_renderer_options import (
+    OPTION_BY_KEY,
+    SOURCE_BOOL_KEYS,
+    SOURCE_FLOAT_KEYS,
+    SOURCE_INT_KEYS,
+    SOURCE_TEXT_KEYS,
+    SOURCE_TRISTATE_KEYS,
+    VKD3D_SOURCE_FLAGS,
+    options_for_renderer,
+)
+from winsteam_renderer_ui import RendererCompatibilityPanel, RendererContext
 
 
 RENDERER_SPEC = importlib.util.spec_from_file_location(
@@ -22,9 +39,73 @@ RENDERER_SPEC.loader.exec_module(renderer_helper)
 
 
 class RendererConfigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_each_renderer_has_compatibility_options(self):
         for renderer in ("d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"):
             self.assertTrue(options_for_renderer(renderer), renderer)
+
+    def test_installed_renderer_source_catalog_is_complete(self):
+        dxvk_keys = (
+            SOURCE_BOOL_KEYS
+            | SOURCE_FLOAT_KEYS
+            | SOURCE_INT_KEYS
+            | SOURCE_TEXT_KEYS
+            | SOURCE_TRISTATE_KEYS
+        )
+        self.assertTrue(dxvk_keys <= set(OPTION_BY_KEY))
+        self.assertTrue({
+            f"vkd3d.{flag}" for flag in VKD3D_SOURCE_FLAGS
+        } <= set(OPTION_BY_KEY))
+
+    def test_longest_journey_windowed_option_is_game_specific(self):
+        keys = {
+            option.key for option in options_for_renderer(
+                "d7vk", appid="6310"
+            )
+        }
+        other_keys = {
+            option.key for option in options_for_renderer(
+                "d7vk", appid="4000"
+            )
+        }
+
+        self.assertIn("winsteam.startWindowed", keys)
+        self.assertNotIn("winsteam.startWindowed", other_keys)
+
+    def test_longest_journey_panel_recommends_windowed_mode(self):
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext("6310", "d7vk", False, None, {}))
+
+        self.assertEqual(panel.values()["winsteam.startWindowed"], "True")
+        basic_count = len(panel._controls)
+        panel.show_advanced.setChecked(True)
+        self.assertGreater(len(panel._controls), basic_count)
+
+    def test_longest_journey_windowed_setting_is_reversible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "config"
+            prefix = Path(directory) / "prefix"
+            preferences = (
+                prefix / "drive_c/users/steamuser/AppData/Roaming"
+                / "The Longest Journey/Preferences.ini"
+            )
+            preferences.parent.mkdir(parents=True)
+            preferences.write_text("[Preferences]\nbool_Subtitles=1\n")
+
+            _sync_game_options(
+                "6310",
+                "d7vk",
+                {"winsteam.startWindowed": "True"},
+                root,
+                prefix,
+            )
+            self.assertIn("bool_StartFullscreen=0", preferences.read_text())
+
+            _sync_game_options("6310", "dxvk", {}, root, prefix)
+            self.assertNotIn("bool_StartFullscreen", preferences.read_text())
 
     def test_renderer_files_are_separate_and_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -42,6 +123,18 @@ class RendererConfigTests(unittest.TestCase):
                 "dxvk.tearFree": "True",
             })
 
+    def test_unrecognized_renderer_lines_survive_a_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "1" / "dxvk.conf"
+            path.parent.mkdir()
+            path.write_text("legacy text without equals\ndxvk.tearFree=True\n")
+
+            write_renderer_config(
+                "1", "dxvk", {"dxvk.tearFree": "False"}, directory
+            )
+
+            self.assertIn("legacy text without equals", path.read_text())
+
     def test_unknown_and_wrong_renderer_options_are_reported(self):
         issues = validate_renderer_config({
             "not.real": "1",
@@ -53,12 +146,41 @@ class RendererConfigTests(unittest.TestCase):
             {"Unknown renderer option", "Renderer mismatch"},
         )
 
+    def test_environment_and_conf_duplicates_are_reported(self):
+        issues = validate_renderer_environment(
+            {"dxgi.maxFrameRate": "60", "dxgi.enableHDR": "True"},
+            "dxvk",
+            {"DXVK_FRAME_RATE": "60", "DXVK_HDR": "1"},
+        )
+
+        self.assertEqual(
+            {issue.key for issue in issues},
+            {"DXVK_FRAME_RATE", "DXVK_HDR"},
+        )
+
     def test_sarek_rejects_missing_d7vk_features(self):
         issues = validate_renderer_config({
             "ddraw.colorKeyMasking": "True",
         }, "d7vk", sarek=True)
 
         self.assertEqual([issue.category for issue in issues], ["Sarek limitation"])
+
+    def test_sarek_and_standard_source_options_are_filtered(self):
+        standard = {
+            option.key for option in options_for_renderer(
+                "d7vk", sarek=False, appid="6310"
+            )
+        }
+        sarek = {
+            option.key for option in options_for_renderer(
+                "d7vk", sarek=True, appid="6310"
+            )
+        }
+
+        self.assertNotIn("ddraw.forceDCForwarding", standard)
+        self.assertIn("ddraw.forceDCForwarding", sarek)
+        self.assertIn("d3d9.deviceLossOnFocusLoss", standard)
+        self.assertNotIn("d3d9.deviceLossOnFocusLoss", sarek)
 
     def test_dxvk_activation_merges_existing_game_config(self):
         with tempfile.TemporaryDirectory() as directory:

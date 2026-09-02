@@ -3,9 +3,20 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+)
+
+from winsteam_theme import WARN_ORANGE
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -17,6 +28,10 @@ SPEC.loader.exec_module(launcher)
 
 
 class InstallStateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def make_install(self, directory, flags, executable="helper.exe"):
         library = Path(directory) / "steamapps"
         game = library / "common" / "Example Game"
@@ -45,6 +60,25 @@ class InstallStateTests(unittest.TestCase):
                 state = launcher.install_state("Example Game")
 
         self.assertEqual(state, "ready")
+
+    def test_pending_linux_build_row_is_orange_with_warning_icon(self):
+        window = SimpleNamespace(
+            games={"123": ("Example Game", "Example Game")},
+            filter=QLineEdit(),
+            installed_only=QCheckBox(),
+            list=QListWidget(),
+            count_lbl=QLabel(),
+        )
+        with (
+            patch.object(launcher, "install_state", return_value="needs-update"),
+            patch.object(launcher, "art_icon", return_value=None),
+        ):
+            launcher.Launcher.refill(window)
+
+        item = window.list.item(0)
+        self.assertEqual(item.foreground().color().name(), WARN_ORANGE)
+        self.assertFalse(item.icon().isNull())
+        self.assertIn("Linux files", item.toolTip())
 
 
 if __name__ == "__main__":

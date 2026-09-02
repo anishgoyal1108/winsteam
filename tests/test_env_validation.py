@@ -11,12 +11,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (
     QApplication,
-    QPlainTextEdit,
-    QStackedWidget,
-    QTabWidget,
-    QTableWidget,
-    QTableWidgetItem,
-    QWidget,
 )
 
 from winsteam_env_validation import (
@@ -34,6 +28,8 @@ from winsteam_settings_ui import EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
+from winsteam_game_env_ui import GameEnvironmentPanel
+from winsteam_env_options import ENV_OPTIONS
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -53,6 +49,15 @@ class EnvironmentValidationTests(unittest.TestCase):
 
         self.assertEqual(entries, (EnvEntry("DXVK_HDR", "1", "global"),))
         self.assertNotIn("PROTON_NO_ESYNC", {entry.key for entry in entries})
+
+    def test_curated_catalog_has_at_least_forty_options(self):
+        self.assertGreaterEqual(len(ENV_OPTIONS), 40)
+
+    def test_opengl_renderer_offers_wined3d_without_controller_conflict(self):
+        pairs = {option.pair for option in ENV_OPTIONS}
+
+        self.assertIn("PROTON_USE_WINED3D=1", pairs)
+        self.assertNotIn("PROTON_PREFER_SDL=1", pairs)
 
     def test_environment_helpers_preserve_and_resolve_assignment_order(self):
         entries = [
@@ -81,31 +86,27 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(result.issues[0].category, "Invalid assignment")
 
     def test_text_editor_entries_are_saved_in_the_existing_format(self):
-        stack = QStackedWidget()
-        stack.addWidget(QWidget())
-        stack.addWidget(QWidget())
-        stack.setCurrentIndex(1)
-        text_editor = QPlainTextEdit(
-            "DXVK_HDR=1\nMANGOHUD=1 %command%"
+        panel = GameEnvironmentPanel()
+        panel.load(
+            "DXVK_HDR=1\nMANGOHUD=1 %command%",
+            "dxvk",
+            "amd",
+            "",
+            allow_custom=True,
         )
-        window = SimpleNamespace(
-            env_editor_stack=stack,
-            env_text=text_editor,
-        )
-
-        entries = launcher.Launcher._game_environment_entries(window)
 
         self.assertEqual(
-            serialize_env_entries(entries),
-            "DXVK_HDR=1 MANGOHUD=1",
+            serialize_env_entries(panel.entries()),
+            "MANGOHUD=1 DXVK_HDR=1",
         )
 
-    def test_environment_editor_setting_defaults_to_table_and_accepts_text(self):
-        table_section = EnvironmentSection([], [])
-        text_section = EnvironmentSection([], [], "text")
+    def test_custom_environment_editor_is_opt_in(self):
+        default_section = EnvironmentSection([], [])
+        enabled_section = EnvironmentSection([], [], True)
 
-        self.assertEqual(table_section.editor_mode.currentData(), "table")
-        self.assertEqual(text_section.editor_mode.currentData(), "text")
+        self.assertFalse(default_section.allow_custom.isChecked())
+        self.assertTrue(enabled_section.allow_custom.isChecked())
+        self.assertFalse(default_section.extra.isVisible())
 
     def test_text_editor_displays_saved_assignments_one_per_line(self):
         entries = parse_environment(
@@ -422,49 +423,21 @@ class EnvironmentValidationTests(unittest.TestCase):
 
         self.assertEqual(validate_environment([entry], "opengl", "amd"), [])
 
-    def test_rows_use_warning_icon_and_requested_colors(self):
-        table = QTableWidget(2, 2)
-        for row in range(2):
-            for column in range(2):
-                table.setItem(row, column, QTableWidgetItem("value"))
-        conflict_entry = EnvEntry("VKD3D_FRAME_RATE", "226", "game", 0)
-        unknown_entry = EnvEntry("GAME_SPECIAL", "1", "game", 1)
-        issues = [
-            EnvIssue(CONFLICT, "Renderer mismatch", conflict_entry, "wrong renderer"),
-            EnvIssue(UNKNOWN, "Unknown variable", unknown_entry, "not recognized"),
-        ]
-        tabs = QTabWidget()
-        warnings = EnvironmentWarningsPanel()
-        tabs.addTab(QWidget(), "Variables")
-        tabs.addTab(warnings, "Warnings")
-        window = SimpleNamespace(
-            env=table,
-            env_tabs=tabs,
-            environment_warnings=warnings,
-            environment_issues=lambda: issues,
-            _env_rows_visible=5,
-        )
-        window._resize_env_table = lambda: launcher.Launcher._resize_env_table(
-            window
-        )
-        window._style_environment_row = (
-            lambda row, row_issues: launcher.Launcher._style_environment_row(
-                window, row, row_issues
-            )
-        )
-        window._update_environment_warnings = (
-            lambda all_issues: launcher.Launcher._update_environment_warnings(
-                window, all_issues
-            )
+    def test_inherited_and_unsupported_switches_are_visually_distinct(self):
+        panel = GameEnvironmentPanel()
+        panel.load(
+            "PROTON_VKD3D_LOWLATENCY=1",
+            "dxvk",
+            "amd",
+            "DXVK_HDR=1",
+            show_unsupported=True,
         )
 
-        launcher.Launcher.validate_environment_rows(window)
-
-        self.assertEqual(table.item(0, 0).foreground().color().name(), WARN_ORANGE)
-        self.assertEqual(table.item(1, 0).foreground().color().name(), UNKNOWN_YELLOW)
-        self.assertFalse(table.item(0, 0).icon().isNull())
-        self.assertFalse(table.item(1, 0).icon().isNull())
-        self.assertEqual(tabs.tabText(1), "Warnings (2)")
+        inherited = panel._boxes["DXVK_HDR=1"][0]
+        unsupported = panel._boxes["PROTON_VKD3D_LOWLATENCY=1"][0]
+        self.assertIn(WARN_ORANGE, inherited.styleSheet())
+        self.assertIn(UNKNOWN_YELLOW, unsupported.styleSheet())
+        self.assertFalse(inherited.isEnabled())
 
     def test_conflicts_are_grouped_by_type_without_repeated_reasons(self):
         first = EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "global")
