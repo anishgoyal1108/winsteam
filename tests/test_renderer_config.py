@@ -10,7 +10,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 from winsteam_renderer_config import (
-    _sync_game_options,
     activation_environment,
     read_renderer_config,
     validate_renderer_config,
@@ -44,7 +43,10 @@ class RendererConfigTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_each_renderer_has_compatibility_options(self):
-        for renderer in ("d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"):
+        for renderer in (
+            "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
+            "vkd3d", "vulkan",
+        ):
             self.assertTrue(options_for_renderer(renderer), renderer)
 
     def test_installed_renderer_source_catalog_is_complete(self):
@@ -60,52 +62,23 @@ class RendererConfigTests(unittest.TestCase):
             f"vkd3d.{flag}" for flag in VKD3D_SOURCE_FLAGS
         } <= set(OPTION_BY_KEY))
 
-    def test_longest_journey_windowed_option_is_game_specific(self):
-        keys = {
-            option.key for option in options_for_renderer(
-                "d7vk", appid="6310"
-            )
-        }
-        other_keys = {
-            option.key for option in options_for_renderer(
-                "d7vk", appid="4000"
-            )
-        }
-
-        self.assertIn("winsteam.startWindowed", keys)
-        self.assertNotIn("winsteam.startWindowed", other_keys)
-
-    def test_longest_journey_panel_recommends_windowed_mode(self):
+    def test_renderer_options_are_generic_and_always_visible(self):
+        self.assertFalse(any(
+            option.key.startswith("winsteam.")
+            for option in OPTION_BY_KEY.values()
+        ))
         panel = RendererCompatibilityPanel()
-        panel.load(RendererContext("6310", "d7vk", False, None, {}))
+        panel.load(RendererContext("1", "d7vk", False, None, {}))
 
-        self.assertEqual(panel.values()["winsteam.startWindowed"], "True")
-        basic_count = len(panel._controls)
-        panel.show_advanced.setChecked(True)
-        self.assertGreater(len(panel._controls), basic_count)
-
-    def test_longest_journey_windowed_setting_is_reversible(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "config"
-            prefix = Path(directory) / "prefix"
-            preferences = (
-                prefix / "drive_c/users/steamuser/AppData/Roaming"
-                / "The Longest Journey/Preferences.ini"
-            )
-            preferences.parent.mkdir(parents=True)
-            preferences.write_text("[Preferences]\nbool_Subtitles=1\n")
-
-            _sync_game_options(
-                "6310",
-                "d7vk",
-                {"winsteam.startWindowed": "True"},
-                root,
-                prefix,
-            )
-            self.assertIn("bool_StartFullscreen=0", preferences.read_text())
-
-            _sync_game_options("6310", "dxvk", {}, root, prefix)
-            self.assertNotIn("bool_StartFullscreen", preferences.read_text())
+        self.assertEqual(len(panel._controls), len(options_for_renderer("d7vk")))
+        self.assertEqual(panel.values(), {})
+        for _option, control in panel._controls.values():
+            if hasattr(control.editor, "count"):
+                labels = [
+                    control.editor.itemText(index)
+                    for index in range(control.editor.count())
+                ]
+                self.assertNotIn("Default", labels)
 
     def test_renderer_files_are_separate_and_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -148,14 +121,22 @@ class RendererConfigTests(unittest.TestCase):
 
     def test_environment_and_conf_duplicates_are_reported(self):
         issues = validate_renderer_environment(
-            {"dxgi.maxFrameRate": "60", "dxgi.enableHDR": "True"},
+            {
+                "dxgi.maxFrameRate": "60",
+                "dxgi.enableHDR": "True",
+                "dxvk.hud": "fps",
+            },
             "dxvk",
-            {"DXVK_FRAME_RATE": "60", "DXVK_HDR": "1"},
+            {
+                "DXVK_FRAME_RATE": "60",
+                "DXVK_HDR": "1",
+                "DXVK_HUD": "fps",
+            },
         )
 
         self.assertEqual(
             {issue.key for issue in issues},
-            {"DXVK_FRAME_RATE", "DXVK_HDR"},
+            {"DXVK_FRAME_RATE", "DXVK_HDR", "DXVK_HUD"},
         )
 
     def test_sarek_rejects_missing_d7vk_features(self):
@@ -168,12 +149,12 @@ class RendererConfigTests(unittest.TestCase):
     def test_sarek_and_standard_source_options_are_filtered(self):
         standard = {
             option.key for option in options_for_renderer(
-                "d7vk", sarek=False, appid="6310"
+                "d7vk", sarek=False
             )
         }
         sarek = {
             option.key for option in options_for_renderer(
-                "d7vk", sarek=True, appid="6310"
+                "d7vk", sarek=True
             )
         }
 
@@ -255,6 +236,60 @@ class RendererConfigTests(unittest.TestCase):
                 environment = renderer_helper.prepare("1", "vkd3d")
 
         self.assertEqual(environment["VKD3D_CONFIG"], "nodxr,single_queue")
+
+    def test_d3d8_exposes_frontend_and_selected_backend_options(self):
+        keys = {option.key for option in options_for_renderer("d3d8")}
+
+        self.assertIn("d3d8.batching", keys)
+        self.assertIn("d3d9.maxFrameRate", keys)
+        self.assertIn("dxvk.hud", keys)
+        self.assertNotIn("d3d9.shaderModel", keys)
+        self.assertNotIn("dxgi.enableHDR", keys)
+
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext("1", "d3d8", False, None, {}))
+        first_option, _control = next(iter(panel._controls.values()))
+        self.assertTrue(first_option.key.startswith("d3d8."))
+
+    def test_dxwrapper_uses_an_ini_and_keeps_dxvk_config_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_renderer_config("1", "dxwrapper", {
+                "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
+                "dxvk.hud": "fps",
+            }, directory)
+            path = Path(directory) / "1" / "dxwrapper.ini"
+
+            self.assertIn("[Dd7to9]", path.read_text())
+            self.assertEqual(read_renderer_config("1", "dxwrapper", directory), {
+                "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
+                "dxvk.hud": "fps",
+            })
+            environment = activation_environment(
+                "1", "dxwrapper", root=directory
+            )
+            active = Path(environment["DXVK_CONFIG_FILE"])
+            self.assertIn("dxvk.hud = fps", active.read_text())
+            self.assertNotIn("DdrawCustomWidth", active.read_text())
+
+    def test_dxwrapper_resolution_dependencies_are_validated(self):
+        issues = validate_renderer_config({
+            "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
+            "dxwrapper.Dd7to9.DdrawMaintainAspectRatio": "True",
+        }, "dxwrapper")
+
+        self.assertEqual(
+            {issue.category for issue in issues},
+            {"Incomplete resolution pair", "Missing scaling dependency"},
+        )
+
+        self.assertEqual(validate_renderer_config({
+            "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
+            "dxwrapper.Dd7to9.DdrawCustomHeight": "2160",
+            "dxwrapper.Dd7to9.DdrawLimitDisplayModeCount": "True",
+            "dxwrapper.Dd7to9.DdrawOverrideWidth": "3840",
+            "dxwrapper.Dd7to9.DdrawOverrideHeight": "2160",
+            "dxwrapper.Dd7to9.DdrawMaintainAspectRatio": "True",
+        }, "dxwrapper"), [])
 
 
 if __name__ == "__main__":

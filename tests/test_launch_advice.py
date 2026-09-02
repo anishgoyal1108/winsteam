@@ -59,6 +59,28 @@ class FakeGpuCombo:
 
 
 class LaunchAdviceTests(unittest.TestCase):
+    def test_legacy_renderer_alternatives_do_not_prompt(self):
+        window = SimpleNamespace(
+            _loading_renderer=False,
+            _auto_renderer="d7vk",
+            renderer=SimpleNamespace(currentData=lambda: "dxwrapper"),
+            renderer_hint=Mock(),
+        )
+
+        with patch.object(launcher.QTimer, "singleShot") as schedule:
+            launcher.Launcher.renderer_changed(window)
+
+        schedule.assert_not_called()
+        window.renderer_hint.assert_called_once_with()
+
+    def test_renderer_list_contains_only_real_values(self):
+        self.assertNotIn("default", {
+            label.lower() for _key, label, _description in launcher.RENDERERS
+        })
+        self.assertNotIn("auto", {
+            key.lower() for key, _label, _description in launcher.RENDERERS
+        })
+
     def test_saved_global_settings_refresh_current_environment_warnings(self):
         window = SimpleNamespace(
             current="123",

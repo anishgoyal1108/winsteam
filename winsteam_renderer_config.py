@@ -1,14 +1,19 @@
 """Read, validate, and activate per-game renderer compatibility files."""
 
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import re
 import tempfile
 from collections.abc import Mapping
 
-from winsteam_env import env
+from winsteam_dxwrapper import (
+    FALSE_VALUES,
+    TRUE_VALUES,
+    parse_ini,
+    parse_ini_issues,
+    render_ini,
+)
 from winsteam_renderer_options import (
     OPTION_BY_KEY,
     Renderer,
@@ -26,10 +31,6 @@ class ConfigIssue:
 
 
 LINE_PATTERN = re.compile(r"^\s*([^#;][^=]*?)\s*=\s*(.*?)\s*$")
-TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-FALSE_VALUES = frozenset({"0", "false", "no", "off"})
-
-
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -60,7 +61,16 @@ def renderer_config_path(
     root: str | Path | None = None,
 ) -> Path:
     base = Path(root) if root is not None else config_root()
-    return base / str(appid) / f"{renderer}.conf"
+    suffix = "ini" if renderer == "dxwrapper" else "conf"
+    return base / str(appid) / f"{renderer}.{suffix}"
+
+
+def dxwrapper_backend_path(
+    appid: str | int,
+    root: str | Path | None = None,
+) -> Path:
+    base = Path(root) if root is not None else config_root()
+    return base / str(appid) / "dxwrapper-dxvk.conf"
 
 
 def parse_config(text: str) -> dict[str, str]:
@@ -121,9 +131,24 @@ def renderer_file_issues(
 ) -> list[ConfigIssue]:
     path = renderer_config_path(appid, renderer, root)
     try:
-        return parse_config_issues(path.read_text(errors="replace"))
+        text = path.read_text(errors="replace")
     except OSError:
         return []
+    if renderer == "dxwrapper":
+        issues = [
+            ConfigIssue(
+                "unknown" if issue.category.startswith("Unrecognized") else "conflict",
+                issue.category,
+                issue.key,
+                issue.reason,
+            )
+            for issue in parse_ini_issues(text)
+        ]
+        issues.extend(parse_config_issues(
+            read_config_text(dxwrapper_backend_path(appid, root))
+        ))
+        return issues
+    return parse_config_issues(text)
 
 
 def read_renderer_config(
@@ -133,9 +158,14 @@ def read_renderer_config(
 ) -> dict[str, str]:
     path = renderer_config_path(appid, renderer, root)
     try:
-        return parse_config(path.read_text(errors="replace"))
+        text = path.read_text(errors="replace")
     except OSError:
         return {}
+    if renderer == "dxwrapper":
+        return parse_ini(text) | parse_config(
+            read_config_text(dxwrapper_backend_path(appid, root))
+        )
+    return parse_config(text)
 
 
 def _validate_value(option: RendererOption, value: str) -> str:
@@ -204,6 +234,127 @@ def validate_renderer_config(
             issues.append(ConfigIssue(
                 "conflict", "Invalid renderer value", key, invalid
             ))
+    if renderer == "dxwrapper":
+        issues.extend(_validate_dxwrapper_combinations(values))
+    return issues
+
+
+def _validate_dxwrapper_combinations(
+    values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    return (
+        _dxwrapper_pair_issues(values)
+        + _dxwrapper_scaling_issues(values)
+        + _dxwrapper_presentation_issues(values)
+    )
+
+
+def _dxwrapper_pair_issues(
+    values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
+    pairs = (
+        (
+            "dxwrapper.Dd7to9.DdrawCustomWidth",
+            "dxwrapper.Dd7to9.DdrawCustomHeight",
+            "Custom resolution",
+        ),
+        (
+            "dxwrapper.Dd7to9.DdrawClippedWidth",
+            "dxwrapper.Dd7to9.DdrawClippedHeight",
+            "Clipped resolution",
+        ),
+        (
+            "dxwrapper.Dd7to9.DdrawOverrideWidth",
+            "dxwrapper.Dd7to9.DdrawOverrideHeight",
+            "Output resolution",
+        ),
+        (
+            "dxwrapper.d3d9.CustomDisplayWidth",
+            "dxwrapper.d3d9.CustomDisplayHeight",
+            "Direct3D 9 display resolution",
+        ),
+    )
+    for width, height, label in pairs:
+        present = {key for key in (width, height) if key in values}
+        if len(present) == 1:
+            missing = height if width in present else width
+            issues.append(ConfigIssue(
+                "conflict",
+                "Incomplete resolution pair",
+                next(iter(present)),
+                f"{label} needs both width and height. Add {missing}.",
+            ))
+
+    return issues
+
+
+def _dxwrapper_scaling_issues(
+    values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
+    custom_keys = {
+        "dxwrapper.Dd7to9.DdrawCustomWidth",
+        "dxwrapper.Dd7to9.DdrawCustomHeight",
+    }
+    limit_modes = "dxwrapper.Dd7to9.DdrawLimitDisplayModeCount"
+    if custom_keys <= set(values) and not _enabled(values.get(limit_modes, "")):
+        issues.append(ConfigIssue(
+            "conflict",
+            "Missing resolution dependency",
+            limit_modes,
+            "The custom resolution is only offered to the game when Limit Display Mode Count is enabled.",
+        ))
+
+    native = "dxwrapper.Dd7to9.DdrawUseNativeResolution"
+    override_keys = {
+        "dxwrapper.Dd7to9.DdrawOverrideWidth",
+        "dxwrapper.Dd7to9.DdrawOverrideHeight",
+    }
+    if _enabled(values.get(native, "")) and override_keys <= set(values):
+        issues.append(ConfigIssue(
+            "conflict",
+            "Conflicting output resolutions",
+            native,
+            "Use either the monitor's native resolution or an override width and height, not both.",
+        ))
+    scaling_enabled = (
+        _enabled(values.get(native, "")) or override_keys <= set(values)
+    )
+    for key in (
+        "dxwrapper.Dd7to9.DdrawIntegerScalingClamp",
+        "dxwrapper.Dd7to9.DdrawMaintainAspectRatio",
+    ):
+        if _enabled(values.get(key, "")) and not scaling_enabled:
+            issues.append(ConfigIssue(
+                "conflict",
+                "Missing scaling dependency",
+                key,
+                f"{key} needs native-resolution scaling or an output width and height.",
+            ))
+
+    return issues
+
+
+def _dxwrapper_presentation_issues(
+    values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    window_modes = {
+        key for key in (
+            "dxwrapper.d3d9.EnableWindowMode",
+            "dxwrapper.d3d9.FullscreenWindowMode",
+        )
+        if _enabled(values.get(key, ""))
+    }
+    issues = []
+    exclusive = "dxwrapper.d3d9.ForceExclusiveFullscreen"
+    if window_modes and _enabled(values.get(exclusive, "")):
+        issues.append(ConfigIssue(
+            "conflict",
+            "Conflicting presentation modes",
+            exclusive,
+            "Exclusive fullscreen cannot be used with a dxwrapper window mode.",
+        ))
     return issues
 
 
@@ -232,7 +383,7 @@ def validate_renderer_environment(
             "conflict",
             "Duplicate renderer configuration",
             "DXVK_CONFIG",
-            "DXVK_CONFIG and the Compatibility tab both configure this renderer. Keep each option in one place so launch order does not change the result.",
+            "DXVK_CONFIG and the Advanced tab both configure this renderer. Keep each option in one place so launch order does not change the result.",
         ))
     for key in sorted(set(values) & set(external_values)):
         issues.append(ConfigIssue(
@@ -247,6 +398,7 @@ def validate_renderer_environment(
             "dxvk.maxFrameRate", "d3d9.maxFrameRate", "dxgi.maxFrameRate"
         },
         "DXVK_HDR": {"dxgi.enableHDR"},
+        "DXVK_HUD": {"dxvk.hud"},
     }
     for env_key, config_keys in direct_pairs.items():
         overlap = sorted(config_keys & set(values))
@@ -255,7 +407,7 @@ def validate_renderer_environment(
                 "conflict",
                 "Duplicate renderer setting",
                 env_key,
-                f"{env_key} overlaps {', '.join(overlap)} in the Compatibility tab. Keep the setting in one place.",
+                f"{env_key} overlaps {', '.join(overlap)} in the Advanced tab. Keep the setting in one place.",
             ))
 
     for key, value in values.items():
@@ -265,7 +417,7 @@ def validate_renderer_environment(
                 "conflict",
                 "Duplicate renderer setting",
                 key,
-                f"{key} is set in both Environment Variables and the Compatibility tab. Keep one copy.",
+                f"{key} is set in both Environment Variables and the Advanced tab. Keep one copy.",
             ))
     family_variable = {
         "vkd3d": "VKD3D_CONFIG",
@@ -276,7 +428,7 @@ def validate_renderer_environment(
             "conflict",
             "Duplicate renderer configuration",
             family_variable,
-            f"{family_variable} and the Compatibility tab both configure {renderer}. Keep these options in one place.",
+            f"{family_variable} and the Advanced tab both configure {renderer}. Keep these options in one place.",
         ))
     return issues
 
@@ -289,6 +441,23 @@ def write_renderer_config(
 ) -> Path:
     path = renderer_config_path(appid, renderer, root)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if renderer == "dxwrapper":
+        wrapper_values = {
+            key: value for key, value in values.items()
+            if key.startswith("dxwrapper.")
+        }
+        backend_values = {
+            key: value for key, value in values.items()
+            if not key.startswith("dxwrapper.")
+        }
+        _atomic_write(path, render_ini(wrapper_values))
+        backend = dxwrapper_backend_path(appid, root)
+        lines = [
+            "# dxvk backend settings for the dxwrapper renderer",
+            *(f"{key} = {value}" for key, value in backend_values.items()),
+        ]
+        _atomic_write(backend, "\n".join(lines).rstrip() + "\n")
+        return path
     try:
         original_lines = path.read_text(errors="replace").splitlines()
     except OSError:
@@ -322,14 +491,15 @@ def activation_environment(
 ) -> dict[str, str]:
     """Materialize the selected config and return renderer environment values."""
     values = read_renderer_config(appid, renderer, root)
-    _sync_game_options(appid, renderer, values, root)
     environment = {}
     dxvk_lines = []
     vkd3d_flags = []
     wined3d_values = []
 
     external = Path(game_root) / "dxvk.conf" if game_root else None
-    if renderer in {"d7vk", "d3d9", "dxvk"} and external and external.is_file():
+    if renderer in {
+        "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"
+    } and external and external.is_file():
         dxvk_lines.extend(read_config_text(external).splitlines())
 
     for key, value in values.items():
@@ -363,125 +533,3 @@ def activation_environment(
     if wined3d_values:
         environment["WINE_D3D_CONFIG"] = ",".join(wined3d_values)
     return environment
-
-
-def _tlj_preferences(prefix: str | Path | None = None) -> Path:
-    if prefix is None:
-        prefix = env.prefix
-    return (
-        Path(prefix) / "drive_c" / "users" / "steamuser" / "AppData"
-        / "Roaming" / "The Longest Journey" / "Preferences.ini"
-    )
-
-
-def _set_ini_value(
-    path: Path, section: str, key: str, value: str
-) -> None:
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        lines = []
-    section_line = f"[{section}]"
-    start = next(
-        (index for index, line in enumerate(lines)
-         if line.strip().lower() == section_line.lower()),
-        None,
-    )
-    if start is None:
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines.extend((section_line, f"{key}={value}"))
-    else:
-        end = next(
-            (index for index in range(start + 1, len(lines))
-             if lines[index].strip().startswith("[")),
-            len(lines),
-        )
-        found = next(
-            (index for index in range(start + 1, end)
-             if lines[index].partition("=")[0].strip().lower() == key.lower()),
-            None,
-        )
-        if found is None:
-            lines.insert(end, f"{key}={value}")
-        else:
-            lines[found] = f"{key}={value}"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(path, "\n".join(lines).rstrip() + "\n")
-
-
-def _remove_ini_value(path: Path, section: str, key: str) -> None:
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return
-    in_section = False
-    kept = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("["):
-            in_section = stripped.lower() == f"[{section}]".lower()
-        if in_section and line.partition("=")[0].strip().lower() == key.lower():
-            continue
-        kept.append(line)
-    _atomic_write(path, "\n".join(kept).rstrip() + "\n")
-
-
-def _read_ini_value(path: Path, section: str, key: str) -> str | None:
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return None
-    in_section = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("["):
-            in_section = stripped.lower() == f"[{section}]".lower()
-        elif in_section:
-            name, separator, value = line.partition("=")
-            if separator and name.strip().lower() == key.lower():
-                return value.strip()
-    return None
-
-
-def _sync_game_options(
-    appid: str | int,
-    renderer: Renderer | str,
-    values: Mapping[str, str],
-    root: str | Path | None = None,
-    prefix: str | Path | None = None,
-) -> None:
-    if str(appid) != "6310":
-        return
-    state_path = renderer_config_path(appid, "game-state", root).with_suffix(
-        ".json"
-    )
-    preferences = _tlj_preferences(prefix)
-    enabled = (
-        renderer == "d7vk"
-        and _enabled(values.get("winsteam.startWindowed", "false"))
-    )
-    if enabled:
-        if not state_path.exists():
-            original = _read_ini_value(
-                preferences, "DirectX", "bool_StartFullscreen"
-            )
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write(
-                state_path, json.dumps({"original": original}) + "\n"
-            )
-        _set_ini_value(
-            preferences, "DirectX", "bool_StartFullscreen", "0"
-        )
-        return
-    try:
-        original = json.loads(state_path.read_text()).get("original")
-    except (OSError, ValueError, TypeError):
-        return
-    if original is None:
-        _remove_ini_value(preferences, "DirectX", "bool_StartFullscreen")
-    else:
-        _set_ini_value(
-            preferences, "DirectX", "bool_StartFullscreen", str(original)
-        )
-    state_path.unlink(missing_ok=True)

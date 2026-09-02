@@ -10,9 +10,12 @@ import re
 from typing import Literal
 
 
-Renderer = Literal["d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"]
+Renderer = Literal[
+    "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
+    "vulkan",
+]
 OptionKind = Literal["bool", "choice", "int", "float", "text"]
-Adapter = Literal["dxvk", "vkd3d_flag", "wined3d", "env", "game"]
+Adapter = Literal["dxvk", "dxwrapper", "vkd3d_flag", "wined3d", "env"]
 MAX_RATE = 1000
 
 
@@ -29,8 +32,6 @@ class RendererOption:
     maximum: float | None = None
     sarek_supported: bool = True
     sarek_only: bool = False
-    advanced: bool = False
-    appids: frozenset[str] = frozenset()
 
 
 def _option(
@@ -53,41 +54,32 @@ RENDERER_OPTIONS = (
     _option("ddraw.forceLegacyPresent", "Use legacy presentation", "Fixes games that update the primary surface without a normal flip.", "d7vk"),
     _option("ddraw.emulateFrontBuffer", "Emulate the front buffer", "Keeps a readable front buffer for menus, pause screens, and mixed GDI drawing.", "d7vk"),
     _option("ddraw.legacyPresentGuard", "Legacy presentation guard", "Controls how strictly D7VK filters duplicate legacy presents.", "d7vk", kind="choice", choices=("Auto", "Strict", "Disabled")),
-    _option("ddraw.forceRTFlip", "Flip render targets", "Treats primary-surface render targets as flip targets for unusual engines.", "d7vk", advanced=True),
+    _option("ddraw.forceRTFlip", "Flip render targets", "Treats primary-surface render targets as flip targets for unusual engines.", "d7vk"),
     _option("ddraw.backBufferResize", "Resize back buffers", "Allows D7VK to resize back buffers when the display mode changes.", "d7vk"),
-    _option("ddraw.forceMultiThreaded", "Use multithreaded D3D", "Enables the old multithreaded device behavior for games that require it.", "d7vk", advanced=True),
-    _option("ddraw.forceSWVP", "Force software vertex processing", "Works around games that mishandle hardware vertex processing.", "d7vk", advanced=True),
-    _option("ddraw.managedVertexBuffers", "Use managed vertex buffers", "Helps games with unsafe or inefficient vertex-buffer access.", "d7vk", advanced=True),
-    _option("ddraw.robustTextureLifeCycle", "Keep textures alive longer", "Protects games that continue using released texture interfaces.", "d7vk", sarek_supported=False, advanced=True),
+    _option("ddraw.forceMultiThreaded", "Use multithreaded D3D", "Enables the old multithreaded device behavior for games that require it.", "d7vk"),
+    _option("ddraw.forceSWVP", "Force software vertex processing", "Works around games that mishandle hardware vertex processing.", "d7vk"),
+    _option("ddraw.managedVertexBuffers", "Use managed vertex buffers", "Helps games with unsafe or inefficient vertex-buffer access.", "d7vk"),
+    _option("ddraw.robustTextureLifeCycle", "Keep textures alive longer", "Protects games that continue using released texture interfaces.", "d7vk", sarek_supported=False),
     _option("ddraw.colorKeyMasking", "Emulate color-key masking", "Fixes transparency in games that depend on legacy color keys.", "d7vk", sarek_supported=False),
     _option("ddraw.emulateFSAA", "Antialiasing behavior", "Enables or forces D7VK multisample antialiasing.", "d7vk", kind="choice", choices=("False", "True", "Forced")),
     _option("ddraw.mask8BitModes", "Hide 8-bit display modes", "Prevents games from choosing low-color modes that modern drivers handle poorly.", "d7vk"),
-    _option("ddraw.supportR3G3B2", "Expose R3G3B2 color", "Adds an 8-bit format required by a small number of games.", "d7vk", sarek_supported=False, advanced=True),
+    _option("ddraw.supportR3G3B2", "Expose R3G3B2 color", "Adds an 8-bit format required by a small number of games.", "d7vk", sarek_supported=False),
     _option("ddraw.ignoreGammaRamp", "Ignore gamma changes", "Stops a game from changing the desktop gamma ramp.", "d7vk"),
-    _option("ddraw.viewportZCorrection", "Correct viewport depth", "Works around incorrect depth ranges in a few early Direct3D games.", "d7vk", advanced=True),
-    _option("ddraw.vertexOffset", "Vertex offset", "Shifts legacy vertices by a small amount to correct alignment artifacts.", "d7vk", kind="float", minimum=-1.0, maximum=1.0, advanced=True),
-    _option(
-        "winsteam.startWindowed",
-        "Start in a window",
-        "Prevents The Longest Journey from forcing exclusive fullscreen. This improves Alt+Tab and avoids its broken fullscreen quit dialog.",
-        "d7vk",
-        adapter="game",
-        appids=frozenset({"6310"}),
-    ),
-
+    _option("ddraw.viewportZCorrection", "Correct viewport depth", "Works around incorrect depth ranges in a few early Direct3D games.", "d7vk"),
+    _option("ddraw.vertexOffset", "Vertex offset", "Shifts legacy vertices by a small amount to correct alignment artifacts.", "d7vk", kind="float", minimum=-1.0, maximum=1.0),
     # DXVK D3D9 options. D7VK reaches the same backend.
-    _option("d3d9.deviceLossOnFocusLoss", "Lose the device on focus loss", "Matches old native D3D9 behavior for games that rebuild resources after Alt+Tab.", "d7vk d3d9"),
-    _option("d3d9.modeCountCompatibility", "Limit display mode enumeration", "Uses compatibility mode for games that fail when too many resolutions are reported.", "d7vk d3d9"),
-    _option("d3d9.extraFrontbuffer", "Keep an extra front buffer", "Helps games that read from the displayed image.", "d7vk d3d9"),
-    _option("d3d9.deferSurfaceCreation", "Defer surface creation", "Works around initialization order bugs in some D3D9 games.", "d7vk d3d9"),
-    _option("d3d9.lenientClear", "Use lenient clears", "Accepts invalid clear rectangles used by some games.", "d7vk d3d9"),
-    _option("d3d9.forceAspectRatio", "Force aspect ratio", "Constrains the reported display modes to the selected aspect ratio.", "d7vk d3d9", kind="choice", choices=("4:3", "16:9", "16:10")),
-    _option("d3d9.forceRefreshRate", "Force refresh rate", "Overrides the refresh rate reported to the game.", "d7vk d3d9", kind="int", minimum=1, maximum=MAX_RATE),
-    _option("d3d9.maxFrameRate", "Frame rate limit", "Caps the renderer to protect old timing and input code.", "d7vk d3d9", kind="int", minimum=-MAX_RATE, maximum=MAX_RATE),
-    _option("d3d9.presentInterval", "Presentation interval", "Overrides VSync. Use 0 for immediate or 1 for one refresh per frame.", "d7vk d3d9", kind="choice", choices=("0", "1", "2", "3", "4")),
-    _option("d3d9.samplerAnisotropy", "Anisotropic filtering", "Overrides texture filtering from 1x through 16x.", "d7vk d3d9", kind="choice", choices=("1", "2", "4", "8", "16")),
-    _option("d3d9.shaderModel", "Reported shader model", "Limits the shader model exposed to compatibility-sensitive games.", "d3d9", kind="choice", choices=("1", "2", "3"), advanced=True),
-    _option("d3d9.floatEmulation", "Floating-point emulation", "Changes how DXVK emulates legacy floating-point behavior.", "d7vk d3d9", kind="choice", choices=("auto", "strict", "false"), advanced=True),
+    _option("d3d9.deviceLossOnFocusLoss", "Lose the device on focus loss", "Matches old native D3D9 behavior for games that rebuild resources after Alt+Tab.", "d7vk d3d9 dxwrapper"),
+    _option("d3d9.modeCountCompatibility", "Limit display mode enumeration", "Uses compatibility mode for games that fail when too many resolutions are reported.", "d7vk d3d8 d3d9 dxwrapper"),
+    _option("d3d9.extraFrontbuffer", "Keep an extra front buffer", "Helps games that read from the displayed image.", "d7vk d3d9 dxwrapper"),
+    _option("d3d9.deferSurfaceCreation", "Defer surface creation", "Works around initialization order bugs in some D3D9 games.", "d7vk d3d9 dxwrapper"),
+    _option("d3d9.lenientClear", "Use lenient clears", "Accepts invalid clear rectangles used by some games.", "d7vk d3d9 dxwrapper"),
+    _option("d3d9.forceAspectRatio", "Force aspect ratio", "Constrains the reported display modes to the selected aspect ratio.", "d7vk d3d8 d3d9 dxwrapper", kind="choice", choices=("4:3", "16:9", "16:10")),
+    _option("d3d9.forceRefreshRate", "Force refresh rate", "Overrides the refresh rate reported to the game.", "d7vk d3d8 d3d9 dxwrapper", kind="int", minimum=1, maximum=MAX_RATE),
+    _option("d3d9.maxFrameRate", "Frame rate limit", "Caps the renderer to protect old timing and input code.", "d7vk d3d8 d3d9 dxwrapper", kind="int", minimum=-MAX_RATE, maximum=MAX_RATE),
+    _option("d3d9.presentInterval", "Presentation interval", "Overrides VSync. Use 0 for immediate or 1 for one refresh per frame.", "d7vk d3d8 d3d9 dxwrapper", kind="choice", choices=("0", "1", "2", "3", "4")),
+    _option("d3d9.samplerAnisotropy", "Anisotropic filtering", "Overrides texture filtering from 1x through 16x.", "d7vk d3d8 d3d9 dxwrapper", kind="choice", choices=("1", "2", "4", "8", "16")),
+    _option("d3d9.shaderModel", "Reported shader model", "Limits the shader model exposed to compatibility-sensitive games.", "d3d9", kind="choice", choices=("1", "2", "3")),
+    _option("d3d9.floatEmulation", "Floating-point emulation", "Changes how DXVK emulates legacy floating-point behavior.", "d7vk d3d9", kind="choice", choices=("auto", "strict", "false")),
 
     # DXVK D3D10 and D3D11 options
     _option("dxgi.deferSurfaceCreation", "Defer swapchain creation", "Works around games that create their window or swapchain in an unusual order.", "dxvk"),
@@ -96,41 +88,41 @@ RENDERER_OPTIONS = (
     _option("dxgi.maxFrameRate", "DXGI frame rate limit", "Caps frame presentation in DXGI games.", "dxvk", kind="int", minimum=0, maximum=MAX_RATE),
     _option("dxgi.enableHDR", "Expose HDR", "Exposes HDR color spaces to compatible DXGI games.", "dxvk"),
     _option("d3d11.disableMsaa", "Disable D3D11 MSAA", "Works around games with broken multisample rendering.", "dxvk"),
-    _option("d3d11.maxFeatureLevel", "Maximum D3D11 feature level", "Limits the feature level reported to a game.", "dxvk", kind="choice", choices=("10_0", "10_1", "11_0", "11_1", "12_0", "12_1"), advanced=True),
-    _option("d3d11.relaxedBarriers", "Relax resource barriers", "May improve performance in games with excessive synchronization.", "dxvk", advanced=True),
+    _option("d3d11.maxFeatureLevel", "Maximum D3D11 feature level", "Limits the feature level reported to a game.", "dxvk", kind="choice", choices=("10_0", "10_1", "11_0", "11_1", "12_0", "12_1")),
+    _option("d3d11.relaxedBarriers", "Relax resource barriers", "May improve performance in games with excessive synchronization.", "dxvk"),
     _option("d3d11.samplerAnisotropy", "D3D11 anisotropic filtering", "Overrides texture filtering from 1x through 16x.", "dxvk", kind="choice", choices=("1", "2", "4", "8", "16")),
     _option("dxvk.tearFree", "Tear-free presentation", "Forces tear-free presentation when the game does not manage it correctly.", "dxvk", kind="choice", choices=("Auto", "True", "False")),
     _option("dxvk.allowFse", "Allow exclusive fullscreen", "Lets DXVK request exclusive fullscreen where the window system supports it.", "dxvk"),
     _option("dxvk.hideIntegratedGraphics", "Hide integrated graphics", "Hides integrated adapters from games that choose the wrong GPU.", "dxvk"),
-    _option("dxvk.numCompilerThreads", "Shader compiler threads", "Overrides the number of background shader compiler threads.", "d7vk d3d9 dxvk", kind="int", minimum=0, maximum=256, advanced=True),
+    _option("dxvk.numCompilerThreads", "Shader compiler threads", "Overrides the number of background shader compiler threads.", "d7vk dxwrapper d3d8 d3d9 dxvk", kind="int", minimum=0, maximum=256),
 
     # VKD3D-Proton reads a comma-separated VKD3D_CONFIG flag list.
     _option("vkd3d.single_queue", "Use one GPU queue", "Disables asynchronous compute and transfer queues for games with synchronization bugs.", "vkd3d", adapter="vkd3d_flag"),
     _option("vkd3d.no_upload_hvv", "Avoid host-visible VRAM uploads", "Reduces host-visible VRAM pressure at the cost of upload performance.", "vkd3d", adapter="vkd3d_flag"),
-    _option("vkd3d.force_host_cached", "Force cached host memory", "Improves capture tools and some CPU reads but may reduce normal performance.", "vkd3d", adapter="vkd3d_flag", advanced=True),
-    _option("vkd3d.no_invariant_position", "Disable invariant-position workaround", "Turns off VKD3D's default invariant-position workaround.", "vkd3d", adapter="vkd3d_flag", advanced=True),
+    _option("vkd3d.force_host_cached", "Force cached host memory", "Improves capture tools and some CPU reads but may reduce normal performance.", "vkd3d", adapter="vkd3d_flag"),
+    _option("vkd3d.no_invariant_position", "Disable invariant-position workaround", "Turns off VKD3D's default invariant-position workaround.", "vkd3d", adapter="vkd3d_flag"),
     _option("vkd3d.nodxr", "Disable ray tracing", "Hides DirectX Raytracing from games that crash when it is available.", "vkd3d", adapter="vkd3d_flag"),
-    _option("vkd3d.force_static_cbv", "Use static constant buffers", "Enables an unsafe NVIDIA optimization that helps a small number of games.", "vkd3d", adapter="vkd3d_flag", advanced=True),
+    _option("vkd3d.force_static_cbv", "Use static constant buffers", "Enables an unsafe NVIDIA optimization that helps a small number of games.", "vkd3d", adapter="vkd3d_flag"),
     _option("VKD3D_SWAPCHAIN_PRESENT_MODE", "Swapchain presentation mode", "Forces a supported Vulkan presentation mode.", "vkd3d", kind="choice", adapter="env", choices=("IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED", "FIFO_LATEST_READY")),
-    _option("VKD3D_SWAPCHAIN_IMAGES", "Swapchain image count", "Overrides the number of swapchain images.", "vkd3d", kind="int", adapter="env", minimum=2, maximum=8, advanced=True),
+    _option("VKD3D_SWAPCHAIN_IMAGES", "Swapchain image count", "Overrides the number of swapchain images.", "vkd3d", kind="int", adapter="env", minimum=2, maximum=8),
 
     # WineD3D OpenGL settings read through WINE_D3D_CONFIG.
     _option("wined3d.csmt", "Multithread WineD3D", "Runs WineD3D's command stream on a worker thread.", "opengl", adapter="wined3d"),
     _option("wined3d.shader_backend", "Shader backend", "Selects WineD3D's OpenGL shader translator.", "opengl", kind="choice", adapter="wined3d", choices=("glsl", "glsl-vkd3d")),
-    _option("wined3d.strict_shader_math", "Strict shader math", "Uses stricter legacy shader arithmetic for compatibility.", "opengl", adapter="wined3d", advanced=True),
+    _option("wined3d.strict_shader_math", "Strict shader math", "Uses stricter legacy shader arithmetic for compatibility.", "opengl", adapter="wined3d"),
     _option("wined3d.MultisampleTextures", "Multisample textures", "Enables multisampled textures in WineD3D.", "opengl", adapter="wined3d"),
     _option("wined3d.SampleCount", "Sample count", "Overrides the WineD3D multisample count.", "opengl", kind="choice", adapter="wined3d", choices=("2", "4", "8", "16")),
-    _option("wined3d.MaxVersionGL", "Maximum OpenGL version", "Limits the OpenGL version exposed to WineD3D.", "opengl", kind="choice", adapter="wined3d", choices=("0x30002", "0x30003", "0x40000", "0x40001", "0x40002", "0x40003", "0x40004", "0x40005", "0x40006"), advanced=True),
-    _option("wined3d.VideoMemorySize", "Reported video memory", "Overrides the video memory size reported to the game in megabytes.", "opengl", kind="int", adapter="wined3d", minimum=1, advanced=True),
-    _option("wined3d.CheckFloatConstants", "Check float constants", "Checks shader float constants more strictly for older games.", "opengl", adapter="wined3d", advanced=True),
-    _option("wined3d.cb_access_map_w", "Map constant buffers for writing", "Uses mapped writes for WineD3D constant buffers.", "opengl", adapter="wined3d", advanced=True),
-    _option("wined3d.ffp_hlsl", "Use HLSL for fixed function shaders", "Uses WineD3D's HLSL path for fixed-function pipeline emulation.", "opengl", adapter="wined3d", advanced=True),
-    _option("wined3d.MaxShaderModelVS", "Maximum vertex shader model", "Limits the vertex shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
-    _option("wined3d.MaxShaderModelHS", "Maximum hull shader model", "Limits the hull shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
-    _option("wined3d.MaxShaderModelDS", "Maximum domain shader model", "Limits the domain shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
-    _option("wined3d.MaxShaderModelGS", "Maximum geometry shader model", "Limits the geometry shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
-    _option("wined3d.MaxShaderModelPS", "Maximum pixel shader model", "Limits the pixel shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
-    _option("wined3d.MaxShaderModelCS", "Maximum compute shader model", "Limits the compute shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxVersionGL", "Maximum OpenGL version", "Limits the OpenGL version exposed to WineD3D.", "opengl", kind="choice", adapter="wined3d", choices=("0x30002", "0x30003", "0x40000", "0x40001", "0x40002", "0x40003", "0x40004", "0x40005", "0x40006")),
+    _option("wined3d.VideoMemorySize", "Reported video memory", "Overrides the video memory size reported to the game in megabytes.", "opengl", kind="int", adapter="wined3d", minimum=1),
+    _option("wined3d.CheckFloatConstants", "Check float constants", "Checks shader float constants more strictly for older games.", "opengl", adapter="wined3d"),
+    _option("wined3d.cb_access_map_w", "Map constant buffers for writing", "Uses mapped writes for WineD3D constant buffers.", "opengl", adapter="wined3d"),
+    _option("wined3d.ffp_hlsl", "Use HLSL for fixed function shaders", "Uses WineD3D's HLSL path for fixed-function pipeline emulation.", "opengl", adapter="wined3d"),
+    _option("wined3d.MaxShaderModelVS", "Maximum vertex shader model", "Limits the vertex shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
+    _option("wined3d.MaxShaderModelHS", "Maximum hull shader model", "Limits the hull shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
+    _option("wined3d.MaxShaderModelDS", "Maximum domain shader model", "Limits the domain shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
+    _option("wined3d.MaxShaderModelGS", "Maximum geometry shader model", "Limits the geometry shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
+    _option("wined3d.MaxShaderModelPS", "Maximum pixel shader model", "Limits the pixel shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
+    _option("wined3d.MaxShaderModelCS", "Maximum compute shader model", "Limits the compute shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
 
     # Native Vulkan has no universal conf format, so these are adapted to env.
     _option("ENABLE_VKBASALT", "vkBasalt effects", "Enables the vkBasalt post-processing layer.", "vulkan", adapter="env"),
@@ -141,6 +133,185 @@ RENDERER_OPTIONS = (
 
 def _names(text):
     return frozenset(text.split())
+
+
+DXWRAPPER_BOOL_SECTIONS = {
+    "General": _names("WaitForProcess DisableLogging"),
+    "Compatibility": _names("""
+        D3d9to9Ex DisableHighDPIScaling DisableGameUX DisableGDIGammaRamp
+        EnableOpenDialogHook FixPerfCounterUptime ForceTermination
+        HandleExceptions EnableDumpFileCreation ResetScreenRes
+    """),
+    "ddraw": _names("""
+        DdrawUseDirect3D9Caps DdrawResolutionHack DirectShowEmulation
+    """),
+    "Dd7to9": _names("""
+        DdrawAutoFrameSkip DdrawFillSurfaceColor DdrawEmulateSurface
+        DdrawEmulateLock DdrawUseShadowSurface DdrawKeepAllInterfaceCache
+        DdrawDisableDirect3DCaps DdrawAllowMultiSampling
+        DdrawForceMipMapAutoGen DdrawNoDrawBufferSysLock
+        DdrawNoMultiThreaded DdrawAlternatePixelCenter DdrawClampVertexZDepth
+        DdrawVertexLockDiscard DdrawFlipFillColor DdrawEnableByteAlignment
+        DdrawFixByteAlignment DdrawIntroVideoFix DdrawFilterActivateApp
+        DdrawRemoveScanlines DdrawRemoveInterlacing DdrawReadFromGDI
+        DdrawWriteToGDI DdrawEnableMouseHook DdrawLimitTextureFormats
+        DdrawLimitDisplayModeCount DdrawLinearTextureFilter
+        DdrawUseNativeResolution DdrawIntegerScalingClamp
+        DdrawMaintainAspectRatio
+    """),
+    "d3d9": _names("""
+        AnisotropicFiltering AntiAliasing EnableMultisamplingATOC
+        CacheClipPlane EnvironmentCubeMapFix ForceMipMapAutoGen
+        LimitStateBlocks ForceSingleBeginEndScene EnableVSync ForceVsyncMode
+        ShowFPSCounter LimitDisplayModeCount EnableWindowMode WindowModeBorder
+        WindowModeGammaShader SetInitialWindowPosition FullscreenWindowMode
+        HideWindowFocusChanges ForceExclusiveFullscreen
+        ForceMixedVertexProcessing ForceSystemMemVertexCache
+        UseShadowBackbuffer FlipEx EnableImgui SetSwapEffectShim
+        DisableMaxWindowedMode
+    """),
+    "FullScreen": _names("""
+        FullScreen ForceWindowResize SendAltEnter WaitForWindowChanges
+        SetFullScreenLayer
+    """),
+}
+
+DXWRAPPER_NUMERIC_OPTIONS = {
+    "Compatibility.SingleProcAffinity": ("int", 0, 256),
+    "Compatibility.WinVersionLieSP": ("int", 0, 5),
+    "ddraw.DdrawOverrideBitMode": ("choice", None, None),
+    "Dd7to9.DdrawExtraEmulationSize": ("int", 0, 10000),
+    "Dd7to9.DdrawCustomWidth": ("int", 1, 16384),
+    "Dd7to9.DdrawCustomHeight": ("int", 1, 16384),
+    "Dd7to9.DdrawClippedWidth": ("int", 1, 16384),
+    "Dd7to9.DdrawClippedHeight": ("int", 1, 16384),
+    "Dd7to9.DdrawOverrideWidth": ("int", 1, 16384),
+    "Dd7to9.DdrawOverrideHeight": ("int", 1, 16384),
+    "Dd7to9.DdrawOverrideStencilFormat": ("int", 0, 255),
+    "d3d9.DepthBiasFactor": ("float", None, None),
+    "d3d9.DepthBiasDropOffValue": ("float", None, None),
+    "d3d9.OverrideRefreshRate": ("int", 0, MAX_RATE),
+    "d3d9.CustomDisplayWidth": ("int", 1, 16384),
+    "d3d9.CustomDisplayHeight": ("int", 1, 16384),
+    "d3d9.LimitPerFrameFPS": ("float", 0, MAX_RATE),
+    "d3d9.InitialWindowPositionLeft": ("int", -16384, 16384),
+    "d3d9.InitialWindowPositionTop": ("int", -16384, 16384),
+    "d3d9.OverrideStencilFormat": ("int", 0, 255),
+    "d3d9.SetPOW2Caps": ("int", 0, 4),
+    "d3d9.GraphicsHybridAdapter": ("int", 0, 16),
+    "FullScreen.LoopSleepTime": ("int", 0, 10000),
+    "FullScreen.WindowSleepTime": ("int", 0, 10000),
+}
+
+DXWRAPPER_TEXT_OPTIONS = _names("""
+Compatibility.WinVersionLie FullScreen.SetNamedLayer
+FullScreen.IgnoreWindowName
+""")
+
+DXWRAPPER_DESCRIPTIONS = {
+    "Compatibility.D3d9to9Ex": (
+        "Uses Direct3D 9Ex to improve lost-surface handling after Alt+Tab."
+    ),
+    "Dd7to9.DdrawEmulateSurface": (
+        "Preserves legacy surface memory for games that fail after Alt+Tab."
+    ),
+    "Dd7to9.DdrawCustomWidth": (
+        "Adds this width to the resolutions the game can select. Set the "
+        "matching custom height and limit display modes."
+    ),
+    "Dd7to9.DdrawCustomHeight": (
+        "Adds this height to the resolutions the game can select. Set the "
+        "matching custom width and limit display modes."
+    ),
+    "Dd7to9.DdrawOverrideWidth": (
+        "Scales the game output to this width. Set the matching override height."
+    ),
+    "Dd7to9.DdrawOverrideHeight": (
+        "Scales the game output to this height. Set the matching override width."
+    ),
+    "Dd7to9.DdrawUseNativeResolution": (
+        "Scales the game output to the monitor's current resolution."
+    ),
+    "Dd7to9.DdrawIntegerScalingClamp": (
+        "Uses whole-number scaling and adds borders where needed."
+    ),
+    "Dd7to9.DdrawMaintainAspectRatio": (
+        "Preserves the game's aspect ratio and adds borders where needed."
+    ),
+    "d3d9.EnableWindowMode": "Runs the converted Direct3D 9 output in a window.",
+    "d3d9.FullscreenWindowMode": (
+        "Uses a borderless fullscreen window instead of exclusive fullscreen."
+    ),
+    "d3d9.ForceExclusiveFullscreen": (
+        "Forces exclusive fullscreen and cannot be combined with window modes."
+    ),
+}
+
+DXWRAPPER_LABELS = {
+    "Compatibility.D3d9to9Ex": "Use Direct3D 9Ex",
+    "ddraw.DdrawResolutionHack": "Enable DirectDraw resolution overrides",
+    "ddraw.DdrawUseDirect3D9Caps": "Use Direct3D 9 capabilities",
+}
+
+
+def _dxwrapper_label(section: str, name: str) -> str:
+    override = DXWRAPPER_LABELS.get(f"{section}.{name}")
+    if override:
+        return override
+    words = name.replace("Ddraw", "DirectDraw")
+    words = words.replace("D3d9", "Direct3D 9")
+    words = words.replace("Direct3D9", "Direct3D 9")
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", words)
+    words = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", words)
+    return words.replace("Direct Draw", "DirectDraw").replace(
+        "Direct3 D", "Direct3D"
+    )
+
+
+def _dxwrapper_option(
+    section: str,
+    name: str,
+    kind: OptionKind = "bool",
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> RendererOption:
+    choices = ()
+    if name == "DdrawOverrideBitMode":
+        choices = ("8", "16", "24", "32")
+    elif name == "WinVersionLie":
+        kind = "choice"
+        choices = ("off", "95", "nt4", "98", "2000", "xp")
+    return _option(
+        f"dxwrapper.{section}.{name}",
+        _dxwrapper_label(section, name),
+        DXWRAPPER_DESCRIPTIONS.get(
+            f"{section}.{name}",
+            f"Writes {name} in the [{section}] section of dxwrapper.ini.",
+        ),
+        "dxwrapper",
+        kind=kind,
+        adapter="dxwrapper",
+        choices=choices,
+        minimum=minimum,
+        maximum=maximum,
+    )
+
+
+RENDERER_OPTIONS += tuple(
+    _dxwrapper_option(section, name)
+    for section, names in DXWRAPPER_BOOL_SECTIONS.items()
+    for name in sorted(names)
+)
+RENDERER_OPTIONS += tuple(
+    _dxwrapper_option(section, name, kind, minimum, maximum)
+    for dotted, (kind, minimum, maximum) in DXWRAPPER_NUMERIC_OPTIONS.items()
+    for section, name in (dotted.split(".", 1),)
+)
+RENDERER_OPTIONS += tuple(
+    _dxwrapper_option(section, name, "text")
+    for dotted in sorted(DXWRAPPER_TEXT_OPTIONS)
+    for section, name in (dotted.split(".", 1),)
+)
 
 
 SOURCE_BOOL_KEYS = _names("""
@@ -211,16 +382,25 @@ dxgi.tearFree dxvk.enableDyasync dxvk.enableStateCache dxvk.framePace dxvk.lowLa
 dxvk.numDyasyncThreads dxvk.shrinkNvidiaHvvHeap
 """)
 
+D3D8_BACKEND_KEYS = _names("""
+d3d9.forceAspectRatio d3d9.forceRefreshRate d3d9.maxAvailableMemory
+d3d9.maxFrameLatency d3d9.maxFrameRate d3d9.modeCountCompatibility
+d3d9.presentInterval d3d9.samplerAnisotropy d3d9.samplerLodBias
+d3d9.textureMemory
+""")
+
 
 def _source_renderers(key):
     prefix = key.partition(".")[0]
+    if prefix == "d3d9":
+        d3d8 = " d3d8" if key in D3D8_BACKEND_KEYS else ""
+        return f"d7vk{d3d8} d3d9 dxwrapper"
     return {
         "ddraw": "d7vk",
-        "d3d8": "d3d9",
-        "d3d9": "d7vk d3d9",
+        "d3d8": "d3d8",
         "d3d11": "dxvk",
         "dxgi": "dxvk",
-        "dxvk": "d7vk d3d9 dxvk",
+        "dxvk": "d7vk dxwrapper d3d8 d3d9 dxvk",
     }[prefix]
 
 
@@ -234,13 +414,12 @@ def _source_option(key, kind, choices=()):
     return _option(
         key,
         _source_label(key),
-        f"Advanced {key.partition('.')[0].upper()} option read by the installed renderer. Leave this at Default unless a game-specific fix requires it.",
+        f"{key.partition('.')[0].upper()} option read by the installed renderer. Only override it for a game-specific fix.",
         _source_renderers(key),
         kind=kind,
         choices=choices,
         sarek_supported=key not in SAREK_MISSING_KEYS,
         sarek_only=key in SAREK_ONLY_SOURCE_KEYS,
-        advanced=True,
     )
 
 
@@ -281,10 +460,9 @@ RENDERER_OPTIONS += tuple(
     _option(
         f"vkd3d.{flag}",
         flag.replace("_", " ").capitalize() + " (VKD3D)",
-        f"Advanced VKD3D_CONFIG flag named {flag}. Leave this at Default unless a game-specific fix requires it.",
+        f"VKD3D_CONFIG flag named {flag}. Only override it for a game-specific fix.",
         "vkd3d",
         adapter="vkd3d_flag",
-        advanced=True,
     )
     for flag in sorted(VKD3D_SOURCE_FLAGS)
     if f"vkd3d.{flag}" not in _known_keys
@@ -297,16 +475,12 @@ OPTION_BY_KEY = {option.key: option for option in RENDERER_OPTIONS}
 def options_for_renderer(
     renderer: Renderer,
     sarek: bool = False,
-    advanced: bool = True,
-    appid: str | int | None = None,
 ) -> tuple[RendererOption, ...]:
     return tuple(
         option for option in RENDERER_OPTIONS
         if renderer in option.renderers
         and (not sarek or option_supported_by_sarek(option))
         and (sarek or not option.sarek_only)
-        and (advanced or not option.advanced)
-        and (not option.appids or str(appid) in option.appids)
     )
 
 

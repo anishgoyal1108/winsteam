@@ -399,13 +399,15 @@ def detect_renderer(appid):
 # Engine names as a player would recognise them. The label is the API and
 # nothing else -- what it implies belongs in the note underneath, not in a
 # dropdown entry people have to read twice.
-# No "auto" entry. The detected engine is what the combo already shows, so an
-# extra option meaning "whatever is shown" is a second way to say the same
-# thing. Which one was detected is marked with "(default)" instead, so a user
-# who overrides it can see what to go back to.
+# No "auto" or "default" entry. Detection selects the matching real renderer,
+# and the note below the list explains when the user has changed it.
 RENDERERS = [
     ("d7vk",   "DirectX 3-7",
-     "Legacy Direct3D through D7VK. Pure DirectDraw still uses Wine."),
+     "Legacy Direct3D through D7VK. If a game fails here, try dxwrapper."),
+    ("dxwrapper", "DirectX 1-7 through dxwrapper",
+     "Converts DirectDraw and legacy Direct3D to Direct3D 9, then uses DXVK."),
+    ("d3d8",   "DirectX 8",
+     "DXVK's Direct3D 8 frontend with its Direct3D 9 backend."),
     ("d3d9",   "DirectX 9",
      "Typically older or 32-bit titles."),
     ("opengl", "OpenGL",
@@ -781,7 +783,7 @@ class Launcher(QMainWindow):
         form.addRow(icon_label("arrow-out", "Post-launch"), self.postlaunch)
         rv.addLayout(form)
 
-        envlbl = QLabel("Environment Variables")
+        envlbl = QLabel("Game Configuration")
         envlbl.setObjectName("section")
         rv.addWidget(envlbl)
 
@@ -805,7 +807,7 @@ class Launcher(QMainWindow):
         self.renderer_warnings = RendererWarningsPanel()
         warnings_layout.addWidget(self.renderer_warnings)
         self.env_tabs.addTab(env_page, "Variables")
-        self.env_tabs.addTab(self.compatibility, "Compatibility")
+        self.env_tabs.addTab(self.compatibility, "Advanced")
         self._warnings_tab_index = self.env_tabs.addTab(
             warnings_page, "Warnings"
         )
@@ -1072,7 +1074,6 @@ class Launcher(QMainWindow):
         stored = vals.get("RENDERER", "")
         show = stored or self._auto_renderer
         self._loading_renderer = True
-        self._mark_default()
         # -1 when nothing was detected and nothing is stored, so the combo does
         # not imply a choice that was never made. The launch guard blocks then.
         self.renderer.setCurrentIndex(self.renderer.findData(show) if show else -1)
@@ -1276,15 +1277,6 @@ class Launcher(QMainWindow):
         self.update_status()
 
     # ---- renderer ----------------------------------------------------------
-    def _mark_default(self):
-        """Label the detected engine so an override has something to return to."""
-        for i in range(self.renderer.count()):
-            key = self.renderer.itemData(i)
-            base = RENDERER_LABEL.get(key, key)
-            self.renderer.setItemText(
-                i, f"{base}  (default)" if key and key == self._auto_renderer
-                else base)
-
     def _mark_override(self):
         """Tint the combo when the engine is not the detected one."""
         cur = self.renderer.currentData() or ""
@@ -1303,7 +1295,8 @@ class Launcher(QMainWindow):
         chosen = self.renderer.currentData() or ""
         auto = self._auto_renderer
         effective = chosen or auto
-        if auto and effective != auto:
+        equivalent_legacy_paths = {auto, effective} <= {"d7vk", "dxwrapper"}
+        if auto and effective != auto and not equivalent_legacy_paths:
             # Deferred to the next event-loop turn on purpose. Running a modal
             # dialog directly inside currentIndexChanged executes it while the
             # combo's popup is still tearing itself down, and dismissing that
