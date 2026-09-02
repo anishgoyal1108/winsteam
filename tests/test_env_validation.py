@@ -132,6 +132,19 @@ class EnvironmentValidationTests(unittest.TestCase):
             {"PROTON_D7VK_DDRAW": "1"},
         )
 
+    def test_d3d8_renderer_enables_the_supported_proton_switch(self):
+        spec = importlib.util.spec_from_file_location(
+            "winsteam_renderer_d3d8_prepare_test",
+            Path(__file__).parents[1] / "winsteam-renderer.py",
+        )
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+
+        self.assertEqual(
+            renderer.prepare("123", "d3d8", apply=False),
+            {"PROTON_DXVK_D3D8": "1"},
+        )
+
     def test_ddraw_import_and_legacy_api_metadata_select_d7vk(self):
         spec = importlib.util.spec_from_file_location(
             "winsteam_renderer_detection_test",
@@ -141,12 +154,42 @@ class EnvironmentValidationTests(unittest.TestCase):
         spec.loader.exec_module(renderer)
 
         self.assertEqual(renderer.engine_from_apis({"d3d": "7"}), "d7vk")
-        self.assertEqual(renderer.engine_from_apis({"d3d": "8"}), "d3d9")
+        self.assertEqual(renderer.engine_from_apis({"d3d": "8"}), "d3d8")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "legacy.exe").write_bytes(b"MZ\0ddraw.dll\0d3d9.dll\0")
             with patch.object(renderer, "install_dir", return_value=root):
                 self.assertEqual(renderer.detect("123")[0], "d7vk")
+
+    def test_local_ddraw_dll_is_legacy_renderer_evidence(self):
+        spec = importlib.util.spec_from_file_location(
+            "winsteam_renderer_local_ddraw_test",
+            Path(__file__).parents[1] / "winsteam-renderer.py",
+        )
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "game.exe").write_bytes(b"MZ\0kernel32.dll\0")
+            (root / "ddraw.dll").write_bytes(b"legacy renderer")
+            with patch.object(renderer, "install_dir", return_value=root):
+                self.assertEqual(renderer.detect("123")[0], "d7vk")
+
+    def test_d3d8_import_has_its_own_renderer_profile(self):
+        spec = importlib.util.spec_from_file_location(
+            "winsteam_renderer_d3d8_test",
+            Path(__file__).parents[1] / "winsteam-renderer.py",
+        )
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "game.exe"
+            executable.write_bytes(b"MZ\0d3d8.dll\0d3d9.dll\0")
+            with patch.object(renderer, "install_dir", return_value=root):
+                self.assertEqual(renderer.detect("123"), ("d3d8", executable))
 
     def test_global_sarek_choice_warns_when_enabled(self):
         warning = (
@@ -286,6 +329,17 @@ class EnvironmentValidationTests(unittest.TestCase):
         entry = EnvEntry("DXVK_HUD", "fps", "game", 0)
 
         self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
+        for renderer in ("d7vk", "dxwrapper", "d3d8", "d3d9"):
+            self.assertEqual(
+                validate_environment([entry], renderer, "amd"),
+                [],
+                renderer,
+            )
+        for renderer in ("opengl", "vkd3d", "vulkan"):
+            self.assertTrue(
+                validate_environment([entry], renderer, "amd"),
+                renderer,
+            )
 
     def test_d7vk_options_are_valid_only_for_d7vk(self):
         entries = [

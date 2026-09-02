@@ -10,7 +10,13 @@ door needed a different fix:
 
   d3d9   32-bit D3D9/D3D9Ex. Never touches DXGI. Always worked; nothing to do.
 
-  dxvk   D3D9/10/11 via DXVK.
+  d3d8   DXVK's D3D8 frontend feeds its D3D9 backend. Both DLLs are required,
+         and the Steam overlay hooks the resulting D3D9 presentation path.
+
+  dxwrapper  DirectDraw and Direct3D 1-7 are converted to D3D9 by dxwrapper,
+         then passed to DXVK. This gives Steam a D3D9 path it can hook.
+
+  dxvk   D3D10/11 via DXVK.
   vkd3d  D3D12 via vkd3d-proton.
          Both are hooked by GameOverlayRenderer64.dll inline-patching
          IDXGIFactory2::CreateSwapChainForHwnd in dxgi.dll. Valve's hot-patcher
@@ -56,6 +62,14 @@ import sys
 from pathlib import Path
 
 from winsteam_env import env
+from winsteam_dxwrapper import (
+    DxvkSelection,
+    cleanup as cleanup_dxwrapper,
+    conflicting_files as dxwrapper_conflicting_files,
+    ensure_d3d8_backend,
+    prepare as prepare_dxwrapper,
+    runtime_ready as dxwrapper_runtime_ready,
+)
 
 DIR = env.home
 PFX_STEAM = env.steam_dir
@@ -64,7 +78,10 @@ WINELAND = env.tool_dir
 
 LIBRARIES = env.libraries
 
-ENGINES = ("d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan")
+ENGINES = (
+    "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
+    "vulkan",
+)
 
 # Genuine Khronos Windows Vulkan loaders that Steam ships with CEF. Picked by the
 # bitness of the executable that actually imports vulkan-1.dll.
@@ -245,8 +262,10 @@ def engine_from_apis(apis):
             return "vkd3d"
         if top >= 10:
             return "dxvk"
-        if top >= 8:
+        if top >= 9:
             return "d3d9"
+        if top >= 8:
+            return "d3d8"
         if top >= 3:
             return "d7vk"
     if gl:
@@ -304,8 +323,10 @@ def detect(appid):
         # Windows Source 1 takes D3D9 unless started with -vulkan, so the
         # presence of shaderapivk.dll does not make Vulkan the default. Put
         # -vulkan in ARGS= and declare RENDERER=vulkan to use it.
-        if "shaderapidx9.dll" in sh or "shaderapidx10.dll" in sh:
+        if "shaderapidx10.dll" in sh:
             return "dxvk", root
+        if "shaderapidx9.dll" in sh:
+            return "d3d9", root
         if "shaderapivk.dll" in sh:
             return "vulkan", root
 
@@ -319,7 +340,7 @@ def detect(appid):
 
     names = (
         "vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "ddraw.dll",
-        "d3d9.dll", "opengl32.dll",
+        "d3d8.dll", "d3d9.dll", "opengl32.dll",
     )
     for exe in candidate_exes(root):
         found = exe_imports(exe, names)
@@ -335,6 +356,8 @@ def detect(appid):
             return "vkd3d", exe
         if "dxgi.dll" in found or "d3d11.dll" in found:
             return "dxvk", exe
+        if "d3d8.dll" in found:
+            return "d3d8", exe
         if "ddraw.dll" in found:
             return "d7vk", exe
         if "d3d9.dll" in found:
@@ -345,6 +368,13 @@ def detect(appid):
         # that imports opengl32 and no Direct3D really is a GL title.
         if "opengl32.dll" in found:
             return "opengl", exe
+
+    # Some legacy launchers load DirectDraw dynamically and therefore do not
+    # name it in the executable. A bundled ddraw.dll beside game files is still
+    # direct local evidence of that rendering path.
+    local_ddraw = next(root.rglob("ddraw.dll"), None)
+    if local_ddraw is not None:
+        return "d7vk", local_ddraw
 
     # Fallback: engines like Unity keep the renderer in a runtime DLL
     # (UnityPlayer.dll), not in the .exe. Priority is inverted here on purpose:
@@ -363,6 +393,8 @@ def detect(appid):
             return "dxvk", dll
         if "d3d12.dll" in found:
             return "vkd3d", dll
+        if "d3d8.dll" in found:
+            return "d3d8", dll
         if "ddraw.dll" in found:
             return "d7vk", dll
         if "d3d9.dll" in found:
@@ -565,16 +597,26 @@ def merge_dlloverrides(ours):
     """Combine with any WINEDLLOVERRIDES the game's own ENV= already sets.
 
     Overriding wholesale would drop a game's existing entry (Black Ops III sets
-    dsound=n,b). Proton itself merges with ';', so we do the same, and drop any
-    pre-existing vulkan-1 clause so ours is unambiguous.
+    dsound=n,b). Proton itself merges with ';', so we keep unrelated clauses
+    and replace only DLL names managed by the selected renderer.
     """
-    existing = ""
-    for pair in os.environ.get("WINSTEAM_GAME_ENV", "").split():
-        if pair.startswith("WINEDLLOVERRIDES="):
-            existing = pair.split("=", 1)[1]
-    keep = [c for c in existing.split(";")
-            if c.strip() and not c.strip().startswith("vulkan-1=")]
-    return ";".join(keep + [ours])
+    existing = effective_option_value("WINEDLLOVERRIDES") or ""
+    replacements = [clause.strip() for clause in ours.split(";") if clause.strip()]
+    names = {clause.partition("=")[0].strip().lower() for clause in replacements}
+    keep = [
+        clause for clause in existing.split(";")
+        if clause.strip()
+        and clause.partition("=")[0].strip().lower() not in names
+    ]
+    return ";".join(keep + replacements)
+
+
+def dxwrapper_target(appid):
+    root = install_dir(appid)
+    if root is None:
+        return None
+    executables = candidate_exes(root)
+    return executables[0].parent if executables else root
 
 
 def prepare(appid, engine=None, apply=True):
@@ -585,6 +627,15 @@ def prepare(appid, engine=None, apply=True):
         log(f"  renderer: declared '{engine}'")
 
     config_environment = prepare_renderer_config(appid, engine, apply)
+    root = install_dir(appid)
+
+    if apply and engine != "dxwrapper" and root is not None:
+        preserved = cleanup_dxwrapper(root)
+        if preserved:
+            log(
+                "  dxwrapper: preserved modified files while leaving the "
+                "dxwrapper renderer"
+            )
 
     if engine == "vulkan":
         return config_environment | prepare_vulkan(appid, apply)
@@ -600,6 +651,74 @@ def prepare(appid, engine=None, apply=True):
         else:
             log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
         return config_environment | {"PROTON_D7VK_DDRAW": "1"}
+
+    if engine == "dxwrapper":
+        detected, detected_path = detect(appid)
+        target = (
+            detected_path.parent
+            if detected_path is not None and detected_path.suffix.lower() == ".exe"
+            else dxwrapper_target(appid)
+        )
+        if target is None:
+            log("  dxwrapper: no game executable directory found")
+            return config_environment
+        mode = "d3d8" if detected == "d3d8" else "ddraw"
+        stub = "d3d8" if mode == "d3d8" else "ddraw"
+        if not apply:
+            conflicts = dxwrapper_conflicting_files(target, mode)
+            log(f"  dxwrapper: target {target}")
+            log(
+                "  dxwrapper: runtime "
+                + ("ready" if dxwrapper_runtime_ready() else "downloads on first use")
+            )
+            if conflicts:
+                log("  WARNING: game-owned files block dxwrapper: "
+                    + ", ".join(path.name for path in conflicts))
+            return config_environment | {
+                "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
+            }
+        try:
+            from winsteam_renderer_config import read_renderer_config
+
+            overrides = prepare_dxwrapper(
+                target,
+                read_renderer_config(appid, "dxwrapper"),
+                DxvkSelection(
+                    WINELAND,
+                    sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+                    low_latency=effective_option_enabled(
+                        "PROTON_DXVK_LOWLATENCY"
+                    ),
+                ),
+                mode=mode,
+            )
+        except (OSError, ValueError) as error:
+            log(f"  WARNING: dxwrapper could not be prepared: {error}")
+            return config_environment
+        log(f"  renderer: dxwrapper {mode} conversion with the DXVK D3D9 backend")
+        return config_environment | {
+            "WINEDLLOVERRIDES": merge_dlloverrides(overrides)
+        }
+
+    if engine == "d3d8":
+        if apply:
+            try:
+                installed = ensure_d3d8_backend(
+                    DxvkSelection(
+                        WINELAND,
+                        sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+                        low_latency=effective_option_enabled(
+                            "PROTON_DXVK_LOWLATENCY"
+                        ),
+                    ),
+                    env.prefix,
+                )
+                if installed:
+                    log("  renderer: restored missing DXVK D3D8 and D3D9 DLLs")
+            except OSError as error:
+                log(f"  WARNING: the DXVK D3D8 backend is incomplete: {error}")
+        log("  renderer: enabling DXVK's D3D8 frontend and D3D9 backend")
+        return config_environment | {"PROTON_DXVK_D3D8": "1"}
 
     if engine in ("dxvk", "vkd3d"):
         st = dxgi_overlay_ready()
@@ -631,7 +750,7 @@ def prepare(appid, engine=None, apply=True):
 
 def prepare_renderer_config(appid, engine, apply=True):
     """Activate only the selected renderer's per-game compatibility file."""
-    if engine not in {"d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"}:
+    if engine not in set(ENGINES):
         return {}
     try:
         from winsteam_renderer_config import activation_environment
@@ -673,6 +792,12 @@ def revert(appid):
             log(f"  removed {dll}")
             n += 1
         marker.unlink()
+    preserved = cleanup_dxwrapper(root)
+    if preserved:
+        log(
+            "preserved modified dxwrapper files: "
+            + ", ".join(str(path) for path in preserved)
+        )
     log(f"reverted {n} file(s)")
     return 0
 

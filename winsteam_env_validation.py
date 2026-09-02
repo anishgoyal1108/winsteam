@@ -30,9 +30,13 @@ CONFLICT: Literal["conflict"] = "conflict"
 UNKNOWN: Literal["unknown"] = "unknown"
 Severity = Literal["conflict", "unknown"]
 EnvSource = Literal["global", "game"]
-Renderer = Literal["", "d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"]
+Renderer = Literal[
+    "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
+    "vkd3d", "vulkan",
+]
 VALID_RENDERERS = frozenset({
-    "", "d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan",
+    "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
+    "vkd3d", "vulkan",
 })
 VALID_SOURCES = frozenset({"global", "game"})
 VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
@@ -126,7 +130,9 @@ def _source_name(entry: EnvEntry) -> str:
 def _renderer_name(renderer: Renderer) -> str:
     return {
         "d3d9": "DirectX 9 through DXVK",
+        "d3d8": "DirectX 8 through DXVK",
         "d7vk": "DirectX 3 through 7 through D7VK",
+        "dxwrapper": "DirectX 1 through 7 through dxwrapper and DXVK",
         "dxvk": "DirectX 10 or 11 through DXVK",
         "vkd3d": "DirectX 12 through VKD3D",
         "vulkan": "native Vulkan",
@@ -206,7 +212,8 @@ def _validate_renderer_family(
 ) -> None:
     target = _renderer_name(renderer)
     key = entry.key
-    if key == "PROTON_DXVK_SAREK" and renderer not in {"d7vk", "d3d9", "dxvk"}:
+    dxvk_renderers = {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}
+    if key == "PROTON_DXVK_SAREK" and renderer not in dxvk_renderers:
         collector.add(
             entry,
             CONFLICT,
@@ -215,7 +222,7 @@ def _validate_renderer_family(
         )
         return
     family_rules = (
-        (DXVK_ONLY, {"d7vk", "d3d9", "dxvk"}, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
+        (DXVK_ONLY, dxvk_renderers, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
         (D7VK_ONLY, {"d7vk"}, f"{key} is read by D7VK, but this game is set to {target}. It will not control the selected renderer."),
         (VKD3D_ONLY, {"vkd3d"}, f"{key} is read by VKD3D, but this game is set to {target}. It will not control the selected renderer."),
         (SHARED_DXGI, {"d3d9", "dxvk", "vkd3d"}, f"{key} belongs to the DXVK DXGI layer used by DirectX games. This game is set to {target}, so the selected renderer will not read it."),
@@ -233,6 +240,8 @@ def _validate_renderer_special(
 ) -> None:
     target = _renderer_name(renderer)
     key = entry.key
+    if key == "PROTON_DXVK_D3D8" and renderer != "d3d8":
+        collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_DXVK_D3D8 selects DXVK's Direct3D 8 frontend, but this game is set to {target}.")
     if key == "LOW_LATENCY_LAYER":
         if renderer != "vulkan" and _is_enabled(entry.value):
             collector.add(entry, CONFLICT, "Renderer mismatch", f"LOW_LATENCY_LAYER is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
@@ -243,7 +252,7 @@ def _validate_renderer_special(
         collector.add(entry, CONFLICT, "Renderer mismatch", f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.")
     if key == "PROTON_FRAME_RATE" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
-    if key in SAREK_ONLY and renderer not in {"d7vk", "d3d9", "dxvk"}:
+    if key in SAREK_ONLY and renderer not in {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}:
         collector.add(entry, CONFLICT, "Sarek renderer mismatch", f"{key} is implemented only by DXVK Sarek, but this game is set to {target}.")
     _validate_dxvk_config_renderer(entry, renderer, target, collector)
 
@@ -259,7 +268,8 @@ def _validate_dxvk_config_renderer(
     config = entry.value.lower()
     config_families = (
         ("ddraw.", {"d7vk"}, "DirectDraw and Direct3D 3-7 through D7VK"),
-        ("d3d9.", {"d7vk", "d3d9"}, "the DXVK D3D9 backend"),
+        ("d3d8.", {"d3d8"}, "the DXVK Direct3D 8 frontend"),
+        ("d3d9.", {"d7vk", "dxwrapper", "d3d8", "d3d9"}, "the DXVK D3D9 backend"),
         ("dxgi.", {"dxvk", "vkd3d"}, "the DXGI backend for DirectX 10-12"),
     )
     for prefix, allowed, family in config_families:

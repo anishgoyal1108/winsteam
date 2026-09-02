@@ -77,9 +77,8 @@ STAGES = [
     ("library", "Mount your Steam libraries", True,
      "Maps each library folder to a drive letter so the Windows client can "
      "see games you already have."),
-    ("graphics", "Make DXVK and vkd3d authoritative", True,
-     "Otherwise games render through wined3d, which is markedly slower for "
-     "DirectX 10, 11 and 12."),
+    ("graphics", "Install DirectX renderer components", True,
+     "Installs DXVK, vkd3d and dxwrapper support for DirectX games."),
     ("desktop", "Add application menu entries", True,
      "Adds WinSteam to your application menu and registers steam:// links."),
     ("migrate-launchopts", "Bring across launch options", False,

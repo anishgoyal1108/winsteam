@@ -433,12 +433,19 @@ run_setup() {
     # Without this the prefix renders through wined3d: no DXVK_HDR, no
     # VKD3D_FRAME_RATE, and poor DX11/12 performance.
     if [ "$DO_GRAPHICS" = 1 ]; then
-    step "Making DXVK / vkd3d authoritative in the prefix"
+    step "Installing DirectX renderer components"
     if [ -x "$WINSTEAM_HOME/install-prefix-graphics.sh" ]; then
         "$WINSTEAM_HOME/install-prefix-graphics.sh" >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: graphics install reported an error (see $SETUP_LOG)"
     else
         say "WARNING: install-prefix-graphics.sh missing; prefix may use wined3d"
+    fi
+    if [ -f "$WINSTEAM_HOME/winsteam_dxwrapper.py" ]; then
+        python3 "$WINSTEAM_HOME/winsteam_dxwrapper.py" install \
+            >>"$SETUP_LOG" 2>&1 \
+            || say "WARNING: dxwrapper install reported an error (see $SETUP_LOG)"
+    else
+        say "WARNING: winsteam_dxwrapper.py is missing. dxwrapper is unavailable"
     fi
     fi
     pct 88

@@ -5,10 +5,13 @@ from collections.abc import Iterable
 
 
 ALL_RENDERERS = frozenset({
-    "d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"
+    "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
+    "vulkan",
 })
-DXVK_RENDERERS = frozenset({"d7vk", "d3d9", "dxvk"})
-DIRECTX_RENDERERS = frozenset({"d7vk", "d3d9", "dxvk", "vkd3d"})
+DXVK_RENDERERS = frozenset({"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"})
+DIRECTX_RENDERERS = frozenset({
+    "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk", "vkd3d"
+})
 
 
 @dataclass(frozen=True)
@@ -70,8 +73,8 @@ ENV_OPTIONS = (
     _option("DXVK_SHADER_CACHE=1", "Enable the DXVK shader cache", DXVK_RENDERERS),
     _option("DXVK_ASYNC=1", "Enable asynchronous DXVK shader compilation", DXVK_RENDERERS),
     _option("PROTON_DXVK_SAREK=1", "For older GPU hardware", DXVK_RENDERERS),
-    _option("PROTON_DXVK_LOWLATENCY=1", "Use low latency DXVK", {"d3d9", "dxvk"}),
-    _option("PROTON_DXVK_D3D8=1", "Use DXVK for Direct3D 8", {"d3d9"}),
+    _option("PROTON_DXVK_LOWLATENCY=1", "Use low latency DXVK", {"dxwrapper", "d3d8", "d3d9", "dxvk"}),
+    _option("PROTON_DXVK_D3D8=1", "Use DXVK for Direct3D 8", {"d3d8"}),
     _option("D7VK_LOG_LEVEL=none", "Silence D7VK logging", {"d7vk"}),
     _option("VKD3D_DEBUG=none", "Silence VKD3D logging", {"vkd3d"}),
     _option("VKD3D_SHADER_DEBUG=none", "Silence VKD3D shader logging", {"vkd3d"}),
