@@ -6,12 +6,14 @@ adapts each family to the configuration mechanism that renderer reads.
 """
 
 from dataclasses import dataclass
+import re
 from typing import Literal
 
 
 Renderer = Literal["d7vk", "d3d9", "opengl", "dxvk", "vkd3d", "vulkan"]
 OptionKind = Literal["bool", "choice", "int", "float", "text"]
 Adapter = Literal["dxvk", "vkd3d_flag", "wined3d", "env", "game"]
+MAX_RATE = 1000
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,9 @@ class RendererOption:
     minimum: float | None = None
     maximum: float | None = None
     sarek_supported: bool = True
+    sarek_only: bool = False
     advanced: bool = False
+    appids: frozenset[str] = frozenset()
 
 
 def _option(
@@ -62,6 +66,14 @@ RENDERER_OPTIONS = (
     _option("ddraw.ignoreGammaRamp", "Ignore gamma changes", "Stops a game from changing the desktop gamma ramp.", "d7vk"),
     _option("ddraw.viewportZCorrection", "Correct viewport depth", "Works around incorrect depth ranges in a few early Direct3D games.", "d7vk", advanced=True),
     _option("ddraw.vertexOffset", "Vertex offset", "Shifts legacy vertices by a small amount to correct alignment artifacts.", "d7vk", kind="float", minimum=-1.0, maximum=1.0, advanced=True),
+    _option(
+        "winsteam.startWindowed",
+        "Start in a window",
+        "Prevents The Longest Journey from forcing exclusive fullscreen. This improves Alt+Tab and avoids its broken fullscreen quit dialog.",
+        "d7vk",
+        adapter="game",
+        appids=frozenset({"6310"}),
+    ),
 
     # DXVK D3D9 options. D7VK reaches the same backend.
     _option("d3d9.deviceLossOnFocusLoss", "Lose the device on focus loss", "Matches old native D3D9 behavior for games that rebuild resources after Alt+Tab.", "d7vk d3d9"),
@@ -70,8 +82,8 @@ RENDERER_OPTIONS = (
     _option("d3d9.deferSurfaceCreation", "Defer surface creation", "Works around initialization order bugs in some D3D9 games.", "d7vk d3d9"),
     _option("d3d9.lenientClear", "Use lenient clears", "Accepts invalid clear rectangles used by some games.", "d7vk d3d9"),
     _option("d3d9.forceAspectRatio", "Force aspect ratio", "Constrains the reported display modes to the selected aspect ratio.", "d7vk d3d9", kind="choice", choices=("4:3", "16:9", "16:10")),
-    _option("d3d9.forceRefreshRate", "Force refresh rate", "Overrides the refresh rate reported to the game.", "d7vk d3d9", kind="int", minimum=1, maximum=1000),
-    _option("d3d9.maxFrameRate", "Frame rate limit", "Caps the renderer to protect old timing and input code.", "d7vk d3d9", kind="int", minimum=-1000, maximum=1000),
+    _option("d3d9.forceRefreshRate", "Force refresh rate", "Overrides the refresh rate reported to the game.", "d7vk d3d9", kind="int", minimum=1, maximum=MAX_RATE),
+    _option("d3d9.maxFrameRate", "Frame rate limit", "Caps the renderer to protect old timing and input code.", "d7vk d3d9", kind="int", minimum=-MAX_RATE, maximum=MAX_RATE),
     _option("d3d9.presentInterval", "Presentation interval", "Overrides VSync. Use 0 for immediate or 1 for one refresh per frame.", "d7vk d3d9", kind="choice", choices=("0", "1", "2", "3", "4")),
     _option("d3d9.samplerAnisotropy", "Anisotropic filtering", "Overrides texture filtering from 1x through 16x.", "d7vk d3d9", kind="choice", choices=("1", "2", "4", "8", "16")),
     _option("d3d9.shaderModel", "Reported shader model", "Limits the shader model exposed to compatibility-sensitive games.", "d3d9", kind="choice", choices=("1", "2", "3"), advanced=True),
@@ -81,10 +93,10 @@ RENDERER_OPTIONS = (
     _option("dxgi.deferSurfaceCreation", "Defer swapchain creation", "Works around games that create their window or swapchain in an unusual order.", "dxvk"),
     _option("dxgi.syncInterval", "DXGI presentation interval", "Overrides the game's DXGI VSync interval.", "dxvk", kind="choice", choices=("0", "1", "2", "3", "4")),
     _option("dxgi.maxFrameLatency", "Maximum queued frames", "Limits how many frames DXGI may queue.", "dxvk", kind="int", minimum=1, maximum=16),
-    _option("dxgi.maxFrameRate", "DXGI frame rate limit", "Caps frame presentation in DXGI games.", "dxvk", kind="int", minimum=0, maximum=1000),
+    _option("dxgi.maxFrameRate", "DXGI frame rate limit", "Caps frame presentation in DXGI games.", "dxvk", kind="int", minimum=0, maximum=MAX_RATE),
     _option("dxgi.enableHDR", "Expose HDR", "Exposes HDR color spaces to compatible DXGI games.", "dxvk"),
     _option("d3d11.disableMsaa", "Disable D3D11 MSAA", "Works around games with broken multisample rendering.", "dxvk"),
-    _option("d3d11.maxFeatureLevel", "Maximum D3D11 feature level", "Limits the feature level reported to a game.", "dxvk", kind="choice", choices=("10_0", "10_1", "11_0", "11_1"), advanced=True),
+    _option("d3d11.maxFeatureLevel", "Maximum D3D11 feature level", "Limits the feature level reported to a game.", "dxvk", kind="choice", choices=("10_0", "10_1", "11_0", "11_1", "12_0", "12_1"), advanced=True),
     _option("d3d11.relaxedBarriers", "Relax resource barriers", "May improve performance in games with excessive synchronization.", "dxvk", advanced=True),
     _option("d3d11.samplerAnisotropy", "D3D11 anisotropic filtering", "Overrides texture filtering from 1x through 16x.", "dxvk", kind="choice", choices=("1", "2", "4", "8", "16")),
     _option("dxvk.tearFree", "Tear-free presentation", "Forces tear-free presentation when the game does not manage it correctly.", "dxvk", kind="choice", choices=("Auto", "True", "False")),
@@ -109,6 +121,16 @@ RENDERER_OPTIONS = (
     _option("wined3d.MultisampleTextures", "Multisample textures", "Enables multisampled textures in WineD3D.", "opengl", adapter="wined3d"),
     _option("wined3d.SampleCount", "Sample count", "Overrides the WineD3D multisample count.", "opengl", kind="choice", adapter="wined3d", choices=("2", "4", "8", "16")),
     _option("wined3d.MaxVersionGL", "Maximum OpenGL version", "Limits the OpenGL version exposed to WineD3D.", "opengl", kind="choice", adapter="wined3d", choices=("0x30002", "0x30003", "0x40000", "0x40001", "0x40002", "0x40003", "0x40004", "0x40005", "0x40006"), advanced=True),
+    _option("wined3d.VideoMemorySize", "Reported video memory", "Overrides the video memory size reported to the game in megabytes.", "opengl", kind="int", adapter="wined3d", minimum=1, advanced=True),
+    _option("wined3d.CheckFloatConstants", "Check float constants", "Checks shader float constants more strictly for older games.", "opengl", adapter="wined3d", advanced=True),
+    _option("wined3d.cb_access_map_w", "Map constant buffers for writing", "Uses mapped writes for WineD3D constant buffers.", "opengl", adapter="wined3d", advanced=True),
+    _option("wined3d.ffp_hlsl", "Use HLSL for fixed function shaders", "Uses WineD3D's HLSL path for fixed-function pipeline emulation.", "opengl", adapter="wined3d", advanced=True),
+    _option("wined3d.MaxShaderModelVS", "Maximum vertex shader model", "Limits the vertex shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxShaderModelHS", "Maximum hull shader model", "Limits the hull shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxShaderModelDS", "Maximum domain shader model", "Limits the domain shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxShaderModelGS", "Maximum geometry shader model", "Limits the geometry shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxShaderModelPS", "Maximum pixel shader model", "Limits the pixel shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
+    _option("wined3d.MaxShaderModelCS", "Maximum compute shader model", "Limits the compute shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6, advanced=True),
 
     # Native Vulkan has no universal conf format, so these are adapted to env.
     _option("ENABLE_VKBASALT", "vkBasalt effects", "Enables the vkBasalt post-processing layer.", "vulkan", adapter="env"),
@@ -117,13 +139,176 @@ RENDERER_OPTIONS = (
 )
 
 
+def _names(text):
+    return frozenset(text.split())
+
+
+SOURCE_BOOL_KEYS = _names("""
+d3d11.clampNegativeLodBias d3d11.constantBufferRangeCheck d3d11.dcSingleUseMode d3d11.disableDirectImageMapping d3d11.disableMsaa
+d3d11.enableContextLock d3d11.enableRtOutputNanFixup d3d11.exposeDriverCommandLists d3d11.floatControls d3d11.forceComputeLdsBarriers
+d3d11.forceComputeUavBarriers d3d11.forceSampleRateShading d3d11.forceTgsmBarriers d3d11.ignoreGraphicsBarriers d3d11.invariantPosition
+d3d11.relaxedBarriers d3d11.relaxedGraphicsBarriers d3d11.reproducibleCommandStream d3d11.zeroInitWorkgroupMemory d3d8.batching
+d3d8.forceLegacyDiscard d3d8.placeP8InScratch d3d8.shadowPerspectiveDivide d3d8.textureUAFGuard d3d9.allowDirectBufferMapping
+d3d9.allowDiscard d3d9.allowDoNotWait d3d9.alphaTestWiggleRoom d3d9.cachedDynamicBuffers d3d9.cachedWriteOnlyBuffers
+d3d9.clampNegativeLodBias d3d9.countLosableResources d3d9.deferSurfaceCreation d3d9.deviceLossOnFocusLoss d3d9.disableA8RT
+d3d9.dpiAware d3d9.enableDialogMode d3d9.enumerateByDisplays d3d9.evictManagedOnUnlock d3d9.extraFrontbuffer
+d3d9.forceDrawTimeBufferUpload d3d9.forceSampleRateShading d3d9.forceSamplerTypeSpecConstants d3d9.ignoreDefaultBufferLockRange d3d9.invariantPosition
+d3d9.lenientClear d3d9.longMad d3d9.memoryTrackTest d3d9.modeCountCompatibility d3d9.noExplicitFrontBuffer
+d3d9.reproducibleCommandStream d3d9.seamlessCubes d3d9.strictConstantCopies d3d9.strictPow d3d9.supportCubeDepthFormats
+d3d9.supportD32 d3d9.supportDFFormats d3d9.supportVCache d3d9.supportX4R4G4B4 d3d9.useD32forD24
+ddraw.apitraceMode ddraw.autoGenMipMaps ddraw.backBufferResize ddraw.colorKeyMasking ddraw.cpuProcessVertices
+ddraw.deviceResourceSharing ddraw.emulateFrontBuffer ddraw.forceDCForwarding ddraw.forceLegacyDiscard ddraw.forceLegacyPresent
+ddraw.forceMultiThreaded ddraw.forceRTFlip ddraw.forceSWVP ddraw.ignoreGammaRamp ddraw.legacyDeviceNames
+ddraw.managedVertexBuffers ddraw.mask8BitModes ddraw.nonLocalVideoMemory ddraw.robustTextureLifeCycle ddraw.support32BitDepth
+ddraw.supportD16 ddraw.supportR3G3B2 ddraw.useD16forD24X8 ddraw.useD24X8forD32 ddraw.viewportZCorrection
+dxgi.deferSurfaceCreation dxgi.emulateUMA dxgi.enableDummyCompositionSwapchain dxgi.enableHDR dxgi.enableUe4Workarounds
+dxgi.nvapiHack dxvk.allowFse dxvk.enableDebugUtils dxvk.enableDescriptorUpdateTemplates dxvk.enableDyasync
+dxvk.enableImplicitResolves dxvk.enableNvRawAccessChains dxvk.enableStateCache dxvk.enableUnifiedImageLayouts dxvk.hideIntegratedGraphics
+dxvk.zeroMappedMemory
+""")
+SOURCE_TRISTATE_KEYS = _names("""
+d3d9.deviceLocalConstantBuffers d3d9.generalHazards d3d9.hideAmdGpu d3d9.hideIntelGpu d3d9.hideNvidiaGpu
+d3d9.hideNvkGpu d3d9.tearFree d3d9.useFP16 dxgi.hideAmdGpu dxgi.hideIntelGpu
+dxgi.hideNvidiaGpu dxgi.hideNvkGpu dxgi.tearFree dxvk.disableNvLowLatency2 dxvk.enableDescriptorBuffer
+dxvk.enableDescriptorHeap dxvk.enableGraphicsPipelineLibrary dxvk.enableMemoryDefrag dxvk.latencySleep dxvk.lowerSinCos
+dxvk.shrinkNvidiaHvvHeap dxvk.tearFree dxvk.tilerMode dxvk.trackPipelineLifetime dxvk.useRawSsbo
+""")
+SOURCE_INT_KEYS = _names("""
+d3d11.maxDynamicImageBufferSize d3d11.maxImplicitDiscardSize d3d11.maxTessFactor d3d11.samplerAnisotropy d3d8.scaleDref
+d3d9.forceRefreshRate d3d9.forceSwapchainMSAA d3d9.maxAvailableMemory d3d9.maxFrameLatency d3d9.maxFrameRate
+d3d9.numBackBuffers d3d9.presentInterval d3d9.samplerAnisotropy d3d9.shaderModel d3d9.textureMemory
+dxgi.forceRefreshRate dxgi.maxDeviceMemory dxgi.maxFrameLatency dxgi.maxFrameRate dxgi.maxSharedMemory
+dxgi.numBackBuffers dxgi.syncInterval dxvk.latencyTolerance dxvk.lowLatencyOffset dxvk.maxFrameRate
+dxvk.maxMemoryBudget dxvk.numCompilerThreads dxvk.numDyasyncThreads
+""")
+SOURCE_FLOAT_KEYS = _names("""
+d3d11.samplerLodBias d3d9.samplerLodBias ddraw.vertexOffset
+""")
+SOURCE_TEXT_KEYS = _names("""
+d3d11.cachedDynamicResources d3d11.maxFeatureLevel d3d8.forceVsDecl d3d9.customDeviceDesc d3d9.customDeviceId
+d3d9.customVendorId d3d9.floatEmulation d3d9.forceAspectRatio ddraw.emulateFSAA ddraw.legacyPresentGuard
+dxgi.customDeviceDesc dxgi.customDeviceId dxgi.customVendorId dxvk.deviceFilter dxvk.framePace
+dxvk.hud
+""")
+SAREK_MISSING_KEYS = _names("""
+d3d11.clampNegativeLodBias d3d11.disableDirectImageMapping d3d11.forceComputeUavBarriers d3d11.forceSampleRateShading
+d3d11.reproducibleCommandStream d3d11.samplerLodBias d3d9.clampNegativeLodBias d3d9.countLosableResources
+d3d9.deviceLossOnFocusLoss d3d9.extraFrontbuffer d3d9.forceDrawTimeBufferUpload d3d9.forceSampleRateShading
+d3d9.ignoreDefaultBufferLockRange d3d9.modeCountCompatibility d3d9.reproducibleCommandStream d3d9.samplerLodBias
+d3d9.textureMemory d3d9.useFP16 dxgi.enableDummyCompositionSwapchain dxgi.enableHDR dxgi.enableUe4Workarounds
+dxvk.allowFse dxvk.disableNvLowLatency2 dxvk.enableDescriptorBuffer dxvk.enableDescriptorHeap dxvk.enableDescriptorUpdateTemplates
+dxvk.enableGraphicsPipelineLibrary dxvk.enableImplicitResolves dxvk.enableMemoryDefrag dxvk.enableNvRawAccessChains
+dxvk.enableUnifiedImageLayouts dxvk.latencySleep dxvk.latencyTolerance dxvk.tearFree dxvk.trackPipelineLifetime
+""")
+SAREK_ONLY_SOURCE_KEYS = _names("""
+d3d11.constantBufferRangeCheck d3d11.dcSingleUseMode d3d11.enableRtOutputNanFixup d3d11.floatControls d3d11.forceTgsmBarriers
+d3d11.ignoreGraphicsBarriers d3d11.invariantPosition d3d11.maxDynamicImageBufferSize d3d11.maxImplicitDiscardSize d3d11.zeroInitWorkgroupMemory
+d3d9.allowDoNotWait d3d9.alphaTestWiggleRoom d3d9.cachedDynamicBuffers d3d9.enableDialogMode d3d9.evictManagedOnUnlock
+d3d9.forceSwapchainMSAA d3d9.generalHazards d3d9.invariantPosition d3d9.longMad d3d9.noExplicitFrontBuffer
+d3d9.numBackBuffers d3d9.strictConstantCopies d3d9.strictPow d3d9.supportD32 d3d9.supportVCache
+d3d9.tearFree ddraw.forceDCForwarding dxgi.emulateUMA dxgi.numBackBuffers dxgi.nvapiHack
+dxgi.tearFree dxvk.enableDyasync dxvk.enableStateCache dxvk.framePace dxvk.lowLatencyOffset
+dxvk.numDyasyncThreads dxvk.shrinkNvidiaHvvHeap
+""")
+
+
+def _source_renderers(key):
+    prefix = key.partition(".")[0]
+    return {
+        "ddraw": "d7vk",
+        "d3d8": "d3d9",
+        "d3d9": "d7vk d3d9",
+        "d3d11": "dxvk",
+        "dxgi": "dxvk",
+        "dxvk": "d7vk d3d9 dxvk",
+    }[prefix]
+
+
+def _source_label(key):
+    family, _, name = key.partition(".")
+    words = re.sub(r"(?<!^)(?=[A-Z])", " ", name).replace("_", " ")
+    return f"{words.capitalize()} ({family.upper()})"
+
+
+def _source_option(key, kind, choices=()):
+    return _option(
+        key,
+        _source_label(key),
+        f"Advanced {key.partition('.')[0].upper()} option read by the installed renderer. Leave this at Default unless a game-specific fix requires it.",
+        _source_renderers(key),
+        kind=kind,
+        choices=choices,
+        sarek_supported=key not in SAREK_MISSING_KEYS,
+        sarek_only=key in SAREK_ONLY_SOURCE_KEYS,
+        advanced=True,
+    )
+
+
+_curated_keys = {option.key for option in RENDERER_OPTIONS}
+_source_specs = (
+    ((key, "bool", ()) for key in sorted(SOURCE_BOOL_KEYS)),
+    (
+        (key, "choice", ("Auto", "True", "False"))
+        for key in sorted(SOURCE_TRISTATE_KEYS)
+    ),
+    ((key, "int", ()) for key in sorted(SOURCE_INT_KEYS)),
+    ((key, "float", ()) for key in sorted(SOURCE_FLOAT_KEYS)),
+    ((key, "text", ()) for key in sorted(SOURCE_TEXT_KEYS)),
+)
+RENDERER_OPTIONS += tuple(
+    _source_option(key, kind, choices)
+    for specs in _source_specs
+    for key, kind, choices in specs
+    if key not in _curated_keys
+)
+
+VKD3D_SOURCE_FLAGS = _names("""
+vk_debug skip_application_workarounds debug_utils force_static_cbv dxr single_queue descriptor_qa_checks nodxr fault
+no_upload_hvv log_memory_budget force_host_cached app_debug_marker_only no_invariant_position global_pipeline_cache
+pipeline_library_no_serialize_spirv pipeline_library_sanitize_spirv pipeline_library_log pipeline_library_ignore_spirv
+mutable_single_set memory_allocator_skip_clear recycle_command_pools pipeline_library_ignore_mismatch_driver breadcrumbs
+pipeline_library_app_cache shader_cache_sync force_raw_va_cbv dxr12 allow_sbt_collection host_import_fallback
+preallocate_srv_mip_clamps force_initial_transition disable_simultaneous_uav_compression skip_driver_workarounds retain_psos
+enable_experimental_features reject_padded_small_resource_alignment disable_uav_compression disable_depth_compression
+disable_color_compression memory_allocator_skip_image_heap_clear small_vram_rebar no_staggered_submit no_clear_uav_sync
+force_dynamic_msaa instruction_qa_checks no_nvx no_gpu_upload_heap one_time_submit skip_null_sparse_tiles queue_profile_extra
+damage_not_zeroed_allocations defer_resource_destruction prefer_thin_uav_tiling descriptor_heap avoid_image_buffer_aliasing
+extra_rtas_sync zero_fill_blp rtas_allow_blas_rebuild_sizes disallow_committed_texture_suballocation
+allow_image_heap_suballocation breadcrumbs_sync breadcrumbs_trace
+""")
+_known_keys = {option.key for option in RENDERER_OPTIONS}
+RENDERER_OPTIONS += tuple(
+    _option(
+        f"vkd3d.{flag}",
+        flag.replace("_", " ").capitalize() + " (VKD3D)",
+        f"Advanced VKD3D_CONFIG flag named {flag}. Leave this at Default unless a game-specific fix requires it.",
+        "vkd3d",
+        adapter="vkd3d_flag",
+        advanced=True,
+    )
+    for flag in sorted(VKD3D_SOURCE_FLAGS)
+    if f"vkd3d.{flag}" not in _known_keys
+)
+
+
 OPTION_BY_KEY = {option.key: option for option in RENDERER_OPTIONS}
 
 
-def options_for_renderer(renderer: Renderer, sarek=False, advanced=True):
+def options_for_renderer(
+    renderer: Renderer,
+    sarek: bool = False,
+    advanced: bool = True,
+    appid: str | int | None = None,
+) -> tuple[RendererOption, ...]:
     return tuple(
         option for option in RENDERER_OPTIONS
         if renderer in option.renderers
-        and (not sarek or option.sarek_supported)
+        and (not sarek or option_supported_by_sarek(option))
+        and (sarek or not option.sarek_only)
         and (advanced or not option.advanced)
+        and (not option.appids or str(appid) in option.appids)
     )
+
+
+def option_supported_by_sarek(option: RendererOption) -> bool:
+    return option.sarek_supported and option.key not in SAREK_MISSING_KEYS

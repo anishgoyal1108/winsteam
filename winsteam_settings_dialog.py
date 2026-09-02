@@ -75,11 +75,13 @@ class SettingsDialog(SettingsActionsBase):
         self.environment_section = EnvironmentSection(
             GLOBAL_ENV_CHOICES,
             current,
-            cfg.get("WINSTEAM_ENV_EDITOR", "table"),
+            cfg.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
+            cfg.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
         )
         self.env_boxes = self.environment_section.boxes
         self.env_extra = self.environment_section.extra
-        self.env_editor_mode = self.environment_section.editor_mode
+        self.allow_custom_env = self.environment_section.allow_custom
+        self.show_unsupported_env = self.environment_section.show_unsupported
         self.content_layout.addWidget(self.environment_section)
 
         self.display_section = DisplaySection(
@@ -188,9 +190,11 @@ class SettingsDialog(SettingsActionsBase):
         pairs = [
             box.property("pair") for box in self.env_boxes if box.isChecked()
         ]
-        pairs.extend(
-            value for value in self.env_extra.text().split() if "=" in value
-        )
+        if self.allow_custom_env.isChecked():
+            pairs.extend(
+                value for value in self.env_extra.toPlainText().split()
+                if "=" in value
+            )
 
         acceleration = self.gpu_section.acceleration.isChecked()
         cef_gpu = self.gpu_section.selector()
@@ -205,7 +209,12 @@ class SettingsDialog(SettingsActionsBase):
         updates = {
             "WINSTEAM_LIBRARIES": self.collect_libraries(),
             "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
-            "WINSTEAM_ENV_EDITOR": self.env_editor_mode.currentData() or "table",
+            "WINSTEAM_ALLOW_CUSTOM_ENV": (
+                "1" if self.allow_custom_env.isChecked() else "0"
+            ),
+            "WINSTEAM_SHOW_UNSUPPORTED_ENV": (
+                "1" if self.show_unsupported_env.isChecked() else "0"
+            ),
             "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
             "WINSTEAM_HIDRAW": self.hid_section.value(),
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",

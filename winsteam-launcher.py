@@ -29,10 +29,10 @@ from PyQt6.QtCore import Qt, QProcess, QSize, QTimer
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QDialog, QFrame, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QDialog, QFrame, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
 from winsteam_env import env
@@ -42,8 +42,6 @@ from winsteam_logs import (LogViewer, OutputDialog, Runner,
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE, apply_app_theme
 from winsteam_env_validation import (
     CONFLICT as ENV_CONFLICT,
-    UNKNOWN as ENV_UNKNOWN,
-    EnvEntry,
     effective_env_values,
     parse_environment,
     serialize_env_entries,
@@ -54,11 +52,18 @@ from winsteam_settings import (
     SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
     read_config, register_prefix, write_config,
 )
+from winsteam_renderer_ui import (
+    RendererContext,
+    RendererCompatibilityPanel,
+    RendererWarningsPanel,
+)
+from winsteam_game_env_ui import GameEnvironmentPanel
 from winsteam_ui import (
     EnvironmentWarningsPanel,
     confirm_close_with_running_steam,
     confirm_environment_issues,
     confirm_gpu_alignment,
+    confirm_renderer_issues,
 )
 
 # The art module locates Steam's own image caches from these.
@@ -298,6 +303,16 @@ def has_windows_exe(installdir):
     return any(_tree_has_windows_exe(root) for root in roots)
 
 
+def game_install_root(installdir):
+    """Return the installed tree WinSteam will use for per-game files."""
+    roots = [lib / "common" / installdir for lib in LIBRARIES]
+    existing = [root for root in roots if root.is_dir()]
+    return next(
+        (root for root in existing if _tree_has_windows_exe(root)),
+        existing[0] if existing else None,
+    )
+
+
 def _tree_has_windows_exe(root):
     base = str(root).count(os.sep)
     for cur, dirs, files in os.walk(root):
@@ -470,7 +485,7 @@ def steam_icon():
     return None
 
 
-def art_icon(appid, w=88, h=41, dim=False):
+def art_icon(appid, w=88, h=41, dim=False, warning=False):
     """List thumbnail, or None. Read straight from the Steam client's own
     image cache on disk, so it is instant and works offline."""
     try:
@@ -493,6 +508,11 @@ def art_icon(appid, w=88, h=41, dim=False):
             pt.drawPixmap(0, 0, pm)
             pt.end()
             pm = faded
+        if warning:
+            marker = svg_icon("warning", 18, WARN_ORANGE).pixmap(18, 18)
+            pt = QPainter(pm)
+            pt.drawPixmap(max(0, pm.width() - 20), 2, marker)
+            pt.end()
         return QIcon(pm)
     except Exception:
         return None
@@ -705,8 +725,8 @@ class Launcher(QMainWindow):
         self.gpu = QComboBox()
         self._fill_gpus()
         self.gpu.currentIndexChanged.connect(
-            lambda _index: self.validate_environment_rows()
-            if hasattr(self, "env") else None
+            lambda _index: self._refresh_environment_panel()
+            if hasattr(self, "env_panel") else None
         )
         self.renderer = QComboBox()
         for key, label, _ in RENDERERS:
@@ -729,7 +749,7 @@ class Launcher(QMainWindow):
             "CPU/GPU performance settings.")
         self.args = QLineEdit(placeholderText="trailing arguments, e.g. -novid")
         self.prelaunch = QLineEdit(placeholderText=(
-            "runs before the game starts; for a Windows tool: "
+            "runs before the game starts. For a Windows tool: "
             "./winsteam-run-in-prefix.sh 'C:\\tools\\x.exe'"))
         self.postlaunch = QLineEdit(placeholderText=(
             "runs once the game pid is known, with $GAMEPID set, "
@@ -771,53 +791,24 @@ class Launcher(QMainWindow):
         env_layout.setContentsMargins(0, 6, 0, 0)
         env_layout.setSpacing(7)
 
-        self.env = QTableWidget(0, 2)
-        self.env.setHorizontalHeaderLabels(["Variable", "Value"])
-        self.env.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Interactive)
-        self.env.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch)
-        self.env.verticalHeader().setVisible(False)
-        self.env.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.env.setSizePolicy(QSizePolicy.Policy.Expanding,
-                               QSizePolicy.Policy.Fixed)
-        self._env_rows_visible = 5
-        self._resize_env_table()
-        self.env.itemChanged.connect(self.validate_environment_rows)
-        table_page = QWidget()
-        table_layout = QVBoxLayout(table_page)
-        table_layout.setContentsMargins(0, 0, 0, 0)
-        table_layout.setSpacing(7)
-        table_layout.addWidget(self.env)
-        erow = QHBoxLayout()
-        b_add = QPushButton("  Add variable")
-        b_add.setIcon(svg_icon("plus", 14)); b_add.clicked.connect(self.add_row)
-        b_del = QPushButton("  Remove selected")
-        b_del.setIcon(svg_icon("minus", 14)); b_del.clicked.connect(self.del_row)
-        erow.addWidget(b_add); erow.addWidget(b_del); erow.addStretch(1)
-        table_layout.addLayout(erow)
-
-        text_page = QWidget()
-        text_layout = QVBoxLayout(text_page)
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(7)
-        self.env_text = QPlainTextEdit()
-        self.env_text.setAccessibleName("One environment variable per line")
-        self.env_text.setPlaceholderText("DXVK_HDR=1\nMANGOHUD=1")
-        self.env_text.setMaximumHeight(150)
-        self.env_text.textChanged.connect(self.validate_environment_rows)
-        text_layout.addWidget(self.env_text)
-
-        self.env_editor_stack = QStackedWidget()
-        self.env_editor_stack.addWidget(table_page)
-        self.env_editor_stack.addWidget(text_page)
-        env_layout.addWidget(self.env_editor_stack)
-        self._apply_env_editor_mode()
+        self.env_panel = GameEnvironmentPanel()
+        self.env_panel.changed.connect(self._environment_changed)
+        env_layout.addWidget(self.env_panel)
 
         self.environment_warnings = EnvironmentWarningsPanel()
+        self.compatibility = RendererCompatibilityPanel()
+        self.compatibility.changed.connect(self.validate_environment_rows)
+        warnings_page = QWidget()
+        warnings_layout = QVBoxLayout(warnings_page)
+        warnings_layout.setContentsMargins(0, 6, 0, 0)
+        warnings_layout.addWidget(self.environment_warnings)
+        self.renderer_warnings = RendererWarningsPanel()
+        warnings_layout.addWidget(self.renderer_warnings)
         self.env_tabs.addTab(env_page, "Variables")
-        self.env_tabs.addTab(self.environment_warnings, "Warnings")
+        self.env_tabs.addTab(self.compatibility, "Compatibility")
+        self._warnings_tab_index = self.env_tabs.addTab(
+            warnings_page, "Warnings"
+        )
         rv.addWidget(self.env_tabs)
 
         row = QHBoxLayout()
@@ -1018,9 +1009,11 @@ class Launcher(QMainWindow):
             # there is nothing wrong with it, it is simply not here yet.
             it = QListWidgetItem("   " + name)
             it.setData(Qt.ItemDataRole.UserRole, appid)
-            ic = art_icon(appid, dim=gone)
+            ic = art_icon(appid, dim=gone, warning=needs)
             if ic:
                 it.setIcon(ic)
+            elif needs:
+                it.setIcon(svg_icon("warning", 18, WARN_ORANGE))
             if needs:
                 it.setForeground(QBrush(QColor(WARN_ORANGE)))
                 it.setToolTip(f"appid {appid}\nThis game still has its Linux "
@@ -1107,21 +1100,18 @@ class Launcher(QMainWindow):
             self.hdr.item(i).setCheckState(
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
 
-        self.env.blockSignals(True)
-        self.env_text.blockSignals(True)
-        self.env.setRowCount(0)
         saved_environment = vals.get("ENV", "")
-        saved_entries = parse_environment(saved_environment, "game").entries
-        for entry in saved_entries:
-            self.add_row(entry.key, entry.value)
-        self.env_text.setPlainText("\n".join(
-            f"{entry.key}={entry.value}" for entry in saved_entries
-        ))
-        self.env.blockSignals(False)
-        self.env_text.blockSignals(False)
-        self._apply_env_editor_mode()
-        self._resize_env_table()
+        app_config = read_config()
+        self.env_panel.load(
+            saved_environment,
+            self.renderer.currentData() or self._auto_renderer,
+            self._game_gpu_vendor(),
+            app_config.get("WINSTEAM_GLOBAL_ENV", ""),
+            app_config.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
+            app_config.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
+        )
         self.validate_environment_rows()
+        self._load_renderer_compatibility(reset=True)
         self.check_warnings(appid, installdir, want)
 
     # ---- first-run gate ----------------------------------------------------
@@ -1231,7 +1221,7 @@ class Launcher(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.reload_env()
             if self.current:
-                self.validate_environment_rows()
+                self._refresh_environment_panel()
 
     def open_setup(self):
         SetupWizard(self).exec()
@@ -1281,7 +1271,7 @@ class Launcher(QMainWindow):
                                     "The new build is installed and patched.")
         else:
             QMessageBox.warning(self, "Update failed",
-                                "See the output above; the previous build is "
+                                "See the output above. The previous build is "
                                 "still in place.")
         self.update_status()
 
@@ -1355,8 +1345,47 @@ class Launcher(QMainWindow):
                        f"({RENDERER_LABEL.get(auto, auto)}). " + txt)
         self.rendernote.setText(txt)
         self._mark_override()
-        if hasattr(self, "env"):
-            self.validate_environment_rows()
+        if hasattr(self, "env_panel"):
+            self._refresh_environment_panel()
+
+    def _sarek_enabled(self):
+        value = self._effective_env_pairs().get("PROTON_DXVK_SAREK", "")
+        return value.strip().lower() not in {
+            "", "0", "false", "no", "off", "disable", "disabled"
+        }
+
+    def _load_renderer_compatibility(self, reset=False):
+        installdir = self.games.get(self.current, ("", ""))[1]
+        self.compatibility.load(
+            RendererContext(
+                str(self.current or ""),
+                self.renderer.currentData() or "",
+                self._sarek_enabled(),
+                game_install_root(installdir),
+                self._effective_env_pairs(),
+            ),
+            reset=reset,
+        )
+        self._update_environment_warnings(self.environment_issues())
+
+    def _refresh_environment_panel(self):
+        if not hasattr(self, "env_panel"):
+            return
+        app_config = read_config()
+        self.env_panel.refresh(
+            self.renderer.currentData() or self._auto_renderer,
+            self._game_gpu_vendor(),
+            app_config.get("WINSTEAM_GLOBAL_ENV", ""),
+            app_config.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
+            app_config.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
+        )
+        self.validate_environment_rows()
+        if hasattr(self, "compatibility") and self.current:
+            self._load_renderer_compatibility()
+
+    def _environment_changed(self):
+        self.validate_environment_rows()
+        self._load_renderer_compatibility()
 
     def check_warnings(self, appid, installdir, hdr_output):
         msgs = []
@@ -1400,68 +1429,13 @@ class Launcher(QMainWindow):
             "This game has to finish updating in Windows Steam first."
             if self._needs_update else "")
 
-    # ---- env table ---------------------------------------------------------
-    def _resize_env_table(self):
-        """Show at least five rows, then grow with the content up to a cap.
-
-        A table sized to its current contents starts one row tall, which reads
-        as "there is nowhere to type" and hides the scrollbar entirely.
-        """
-        rows = max(self._env_rows_visible, self.env.rowCount())
-        rows = min(rows, 12)
-        h = self.env.horizontalHeader().height()
-        rh = self.env.verticalHeader().defaultSectionSize() or 26
-        minimum = h + rh * self._env_rows_visible + 6
-        content = h + sum(self.env.rowHeight(i) for i in range(rows)) + 6
-        self.env.setMinimumHeight(minimum)
-        self.env.setMaximumHeight(max(minimum, content))
-
-    def add_row(self, k="", v=""):
-        r = self.env.rowCount()
-        self.env.insertRow(r)
-        self.env.setItem(r, 0, QTableWidgetItem(k))
-        self.env.setItem(r, 1, QTableWidgetItem(v))
-        self._resize_env_table()
-
-    def del_row(self):
-        rows = sorted({i.row() for i in self.env.selectedIndexes()}, reverse=True)
-        for r in rows:
-            self.env.removeRow(r)
-        self._resize_env_table()
-        self.validate_environment_rows()
-
+    # ---- environment -------------------------------------------------------
     def _game_environment_entries(self):
         """Return every present assignment from the active per-game editor."""
-        if Launcher._uses_text_env_editor(self):
-            return list(parse_environment(
-                self.env_text.toPlainText(), "game"
-            ).entries)
-        entries = []
-        for row in range(self.env.rowCount()):
-            key = (self.env.item(row, 0).text()
-                   if self.env.item(row, 0) else "").strip()
-            value = (self.env.item(row, 1).text()
-                     if self.env.item(row, 1) else "").strip()
-            if key:
-                entries.append(EnvEntry(key, value, "game", row))
-        return entries
-
-    def _uses_text_env_editor(self):
-        return (
-            hasattr(self, "env_editor_stack")
-            and self.env_editor_stack.currentIndex() == 1
-        )
-
-    def _apply_env_editor_mode(self):
-        mode = read_config().get("WINSTEAM_ENV_EDITOR", "table")
-        self.env_editor_stack.setCurrentIndex(1 if mode == "text" else 0)
+        return list(self.env_panel.entries())
 
     def _game_environment_syntax_issues(self):
-        if not Launcher._uses_text_env_editor(self):
-            return []
-        return list(parse_environment(
-            self.env_text.toPlainText(), "game"
-        ).issues)
+        return self.env_panel.syntax_issues()
 
     def _environment_entries(self):
         """Return global assignments followed by per-game assignments."""
@@ -1487,87 +1461,64 @@ class Launcher(QMainWindow):
         )
         return self._game_environment_syntax_issues() + issues
 
-    def _style_environment_row(self, row, issues):
-        severity = (
-            ENV_CONFLICT if any(i.severity == ENV_CONFLICT for i in issues)
-            else ENV_UNKNOWN if issues else ""
-        )
-        color = WARN_ORANGE if severity == ENV_CONFLICT else (
-            UNKNOWN_YELLOW if severity == ENV_UNKNOWN else ""
-        )
-        detail = "\n\n".join(
-            f"{issue.category}\n{issue.reason}"
-            for issue in issues
-        )
-        key_item = self.env.item(row, 0)
-        if key_item:
-            key_item.setIcon(
-                svg_icon("warning", 15, color) if color else QIcon()
-            )
-        for column in range(2):
-            cell = self.env.item(row, column)
-            if cell:
-                cell.setForeground(QBrush(QColor(color)) if color else QBrush())
-                cell.setToolTip(detail)
-
     def _update_environment_warnings(self, issues):
         groups = self.environment_warnings.set_issues(issues)
-        count = len(groups)
-        self.env_tabs.setTabText(
-            1, f"Warnings ({count})" if count else "Warnings"
+        renderer_issues = (
+            self.compatibility.issues()
+            if hasattr(self, "compatibility") else []
         )
-        if not groups:
-            self.env_tabs.setTabIcon(1, QIcon())
-            self.env_tabs.tabBar().setTabTextColor(1, QColor())
+        renderer_groups = (
+            self.renderer_warnings.set_issues(renderer_issues)
+            if hasattr(self, "renderer_warnings") else {}
+        )
+        count = len(groups) + len(renderer_groups)
+        index = self._warnings_tab_index
+        self.env_tabs.setTabText(
+            index, f"Warnings ({count})" if count else "Warnings"
+        )
+        if not groups and not renderer_groups:
+            self.env_tabs.setTabIcon(index, QIcon())
+            self.env_tabs.tabBar().setTabTextColor(index, QColor())
             return
         color = (
             WARN_ORANGE
-            if any(group.severity == ENV_CONFLICT for group in groups)
+            if (
+                any(group.severity == ENV_CONFLICT for group in groups)
+                or any(issue.severity == "conflict" for issue in renderer_issues)
+            )
             else UNKNOWN_YELLOW
         )
-        self.env_tabs.setTabIcon(1, svg_icon("warning", 15, color))
-        self.env_tabs.tabBar().setTabTextColor(1, QColor(color))
+        self.env_tabs.setTabIcon(index, svg_icon("warning", 15, color))
+        self.env_tabs.tabBar().setTabTextColor(index, QColor(color))
 
     def validate_environment_rows(self, _item=None):
-        """Apply the live orange and yellow issue states to the env table."""
-        if not hasattr(self, "env"):
+        """Refresh categorized issues and the custom editor warning state."""
+        if not hasattr(self, "env_panel"):
             return []
         issues = self.environment_issues()
-        by_row = {}
-        for issue in issues:
-            if issue.entry.source == "game" and issue.entry.row is not None:
-                by_row.setdefault(issue.entry.row, []).append(issue)
-
-        self.env.blockSignals(True)
-        try:
-            for row in range(self.env.rowCount()):
-                self._style_environment_row(row, by_row.get(row, []))
-        finally:
-            self.env.blockSignals(False)
-
         self._update_environment_warnings(issues)
 
-        text_issues = [
+        custom_issues = [
             issue for issue in issues
             if issue.entry.source == "game" and issue.entry.row is None
         ]
-        text_mode = Launcher._uses_text_env_editor(self)
-        if text_mode and text_issues:
+        if custom_issues:
             color = (
-                WARN_ORANGE
-                if any(i.severity == ENV_CONFLICT for i in text_issues)
+                WARN_ORANGE if any(
+                    issue.severity == ENV_CONFLICT for issue in custom_issues
+                )
                 else UNKNOWN_YELLOW
             )
-            self.env_text.setStyleSheet(f"border: 1px solid {color};")
-            self.env_text.setToolTip("\n\n".join(
-                f"{issue.category}\n{issue.reason}" for issue in text_issues
+            self.env_panel.custom.setStyleSheet(
+                f"border: 1px solid {color};"
+            )
+            self.env_panel.custom.setToolTip("\n\n".join(
+                f"{issue.category}\n{issue.reason}"
+                for issue in custom_issues
             ))
-        elif hasattr(self, "env_text"):
-            self.env_text.setStyleSheet("")
-            self.env_text.setToolTip("")
-
-        self.env.resizeRowsToContents()
-        self._resize_env_table()
+        else:
+            self.env_panel.custom.setStyleSheet("")
+            self.env_panel.custom.setToolTip("")
         self._env_issues = issues
         return issues
 
@@ -1601,6 +1552,15 @@ class Launcher(QMainWindow):
         if not self.conf.save():
             QMessageBox.warning(self, "Could not save",
                                 f"Writing {CONF} failed. Check its ownership.")
+            return False
+        try:
+            self.compatibility.save()
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                "Could not save compatibility settings",
+                str(error),
+            )
             return False
         self.toast.show_message("Settings saved", 3500, "good")
         return True
@@ -1747,11 +1707,7 @@ class Launcher(QMainWindow):
         return effective_env_values(self._environment_entries())
 
     def _set_env(self, key, value):
-        for r in range(self.env.rowCount()):
-            if self.env.item(r, 0) and self.env.item(r, 0).text().strip() == key:
-                self.env.setItem(r, 1, QTableWidgetItem(value))
-                return
-        self.add_row(key, value)
+        self.env_panel.set_assignment(key, value)
 
     def hdr_advice(self):
         """Warn about the combinations that produce washed-out or SDR output.
@@ -1900,6 +1856,11 @@ class Launcher(QMainWindow):
             return
         issues = self.validate_environment_rows()
         if issues and not confirm_environment_issues(self, issues):
+            return
+        renderer_issues = self.compatibility.issues()
+        if renderer_issues and not confirm_renderer_issues(
+            self, renderer_issues
+        ):
             return
         if not self.save():
             return

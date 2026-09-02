@@ -8,7 +8,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
 )
 
 from winsteam_icons import svg_icon
@@ -108,21 +108,29 @@ class LibrarySection(SettingsSection):
 
 
 class EnvironmentSection(SettingsSection):
-    def __init__(self, choices, current, editor_mode="table", parent=None):
+    def __init__(
+        self,
+        choices,
+        current,
+        allow_custom=False,
+        show_unsupported=False,
+        parent=None,
+    ):
         super().__init__("Environment applied to every game", parent)
         self.add_description(
             "Applied to the whole Steam session. A game's own ENV= value still "
             "wins, so this is a default rather than an override."
         )
-        form = QFormLayout()
-        self.editor_mode = QComboBox()
-        self.editor_mode.setAccessibleName("Per-game environment editor")
-        self.editor_mode.addItem("Table with two columns", "table")
-        self.editor_mode.addItem("One KEY=VALUE per line", "text")
-        index = self.editor_mode.findData(editor_mode)
-        self.editor_mode.setCurrentIndex(max(0, index))
-        form.addRow("Per-game editor:", self.editor_mode)
-        self.body.addLayout(form)
+        self.allow_custom = WrappingCheckBox(
+            "Allow custom environment variables"
+        )
+        self.allow_custom.setChecked(allow_custom)
+        self.body.addWidget(self.allow_custom)
+        self.show_unsupported = WrappingCheckBox(
+            "Show unsupported environment variables for the current rendering engine"
+        )
+        self.show_unsupported.setChecked(show_unsupported)
+        self.body.addWidget(self.show_unsupported)
         self.boxes = []
         for pair, blurb in choices:
             box = WrappingCheckBox(f"{pair}: {blurb}")
@@ -132,17 +140,28 @@ class EnvironmentSection(SettingsSection):
                 box.toggled.connect(self._warn_about_sarek)
             self.boxes.append(box)
             self.body.addWidget(box)
-        self.body.addWidget(WrappingLabel(
-            "Additional VAR=VALUE pairs, separated by spaces:"
-        ))
+        self.extra_label = WrappingLabel(
+            "Additional KEY=VALUE entries, one per line:"
+        )
+        self.body.addWidget(self.extra_label)
         known = {pair for pair, _blurb in choices}
-        self.extra = QLineEdit(" ".join(p for p in current if p not in known))
+        extras = [pair for pair in current if pair not in known]
+        if extras:
+            self.allow_custom.setChecked(True)
+        self.extra = QPlainTextEdit("\n".join(extras))
         self.extra.setAccessibleName("Additional environment variables")
+        self.extra.setMaximumHeight(120)
         self.body.addWidget(self.extra)
+        self.allow_custom.toggled.connect(self._sync_custom)
+        self._sync_custom(self.allow_custom.isChecked())
 
     def _warn_about_sarek(self, enabled):
         if enabled:
             QMessageBox.warning(self, "DXVK Sarek", SAREK_WARNING)
+
+    def _sync_custom(self, enabled):
+        self.extra_label.setVisible(enabled)
+        self.extra.setVisible(enabled)
 
 
 class DisplaySection(SettingsSection):

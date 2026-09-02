@@ -403,6 +403,44 @@ def confirm_environment_issues(
     return dialog.clickedButton() is launch_button
 
 
+def confirm_renderer_issues(parent, issues) -> bool:
+    """Let the user review renderer config issues before launching."""
+    groups = {}
+    for issue in issues:
+        groups.setdefault((issue.severity, issue.category), []).append(issue)
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Compatibility settings need attention")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText("Some renderer compatibility settings may not work")
+    conflict_count = sum(
+        severity == CONFLICT for severity, _category in groups
+    )
+    unknown_count = len(groups) - conflict_count
+    counts = []
+    if conflict_count:
+        counts.append(f"{conflict_count} conflict categories")
+    if unknown_count:
+        counts.append(f"{unknown_count} unknown categories")
+    dialog.setInformativeText(
+        f"WinSteam found {' and '.join(counts)}. Select Show Details to review "
+        "every option and reason. You can still launch the game."
+    )
+    details = []
+    for (_severity, category), grouped in groups.items():
+        keys = ", ".join(dict.fromkeys(issue.key for issue in grouped))
+        reasons = "\n\n".join(dict.fromkeys(issue.reason for issue in grouped))
+        details.append(f"{category}\n{keys}\n{reasons}")
+    dialog.setDetailedText("\n\n".join(details))
+    launch_button = dialog.addButton(
+        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+    return dialog.clickedButton() is launch_button
+
+
 def confirm_close_with_running_steam(parent):
     """Return the requested action when the launcher closes before Steam."""
     dialog = QMessageBox(parent)

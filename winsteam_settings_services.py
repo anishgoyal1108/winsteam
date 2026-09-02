@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from winsteam_env import assign_drive_letters, env, windows_path_for
+from winsteam_env_options import ENV_OPTIONS
 
 # There is one setup wizard and it lives in its own module: it is a guided
 # installer, not a settings dialog, and keeping both in one file made each
@@ -44,28 +45,7 @@ CONFIG = Path(
 # Application-wide environment offered as checkboxes. Anything not listed can
 # still be typed into the free-form box; these are just the common ones.
 GLOBAL_ENV_CHOICES = [
-    ("MANGOHUD=1", "MangoHud overlay in every game"),
-    ("PROTON_LOG=1", "Proton logging (writes $HOME/steam-<appid>.log)"),
-    ("WINEDEBUG=-all", "Silence wine debug output (slightly faster)"),
-    ("DXVK_LOG_LEVEL=none", "Silence DXVK logging"),
-    ("VKD3D_DEBUG=none", "Silence vkd3d-proton logging"),
-    ("DXVK_HDR=1", "Offer HDR to DXVK titles (needs an HDR output)"),
-    ("WINE_FULLSCREEN_FSR=1", "Enable Wine fullscreen scaling"),
-    ("WINE_FULLSCREEN_INTEGER_SCALING=1", "Use integer scaling when possible"),
-    ("WINE_CENTER_DISPLAY_MODES=1", "Center lower display modes instead of stretching"),
-    ("PROTON_NO_ESYNC=1", "Disable esync (only for titles that need it)"),
-    ("PROTON_NO_FSYNC=1", "Disable fsync (only for titles that need it)"),
-    (
-        "PROTON_CLOAK_OCCLUDERS=cover",
-        "Stop the client freezing while a game runs (cloak occluded windows)",
-    ),
-    (
-        "PROTON_DXVK_SAREK=1",
-        "For older GPU hardware",
-    ),
-    ("PROTON_DXVK_LOWLATENCY=1", "Use the low latency DXVK fork (D3D9/10/11)"),
-    ("PROTON_VKD3D_LOWLATENCY=1", "Use the low latency vkd3d-proton fork (D3D12)"),
-    ("LOW_LATENCY_LAYER=1", "Enable the low latency Vulkan layer"),
+    (option.pair, option.description) for option in ENV_OPTIONS
 ]
 
 
