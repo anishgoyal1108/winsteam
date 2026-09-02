@@ -59,6 +59,11 @@ GLOBAL_ENV_CHOICES = [
         "PROTON_CLOAK_OCCLUDERS=cover",
         "Stop the client freezing while a game runs (cloak occluded windows)",
     ),
+    (
+        "PROTON_DXVK_SAREK=1",
+        "DXVK Sarek is for legacy GPUs and not compatible with all rendering "
+        "engines or games. Only turn this on if you know what you're doing",
+    ),
     ("PROTON_DXVK_LOWLATENCY=1", "Use the low latency DXVK fork (D3D9/10/11)"),
     ("PROTON_VKD3D_LOWLATENCY=1", "Use the low latency vkd3d-proton fork (D3D12)"),
     ("LOW_LATENCY_LAYER=1", "Enable the low latency Vulkan layer"),

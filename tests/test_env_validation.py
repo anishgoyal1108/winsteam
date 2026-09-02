@@ -1,8 +1,10 @@
 import importlib.util
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -29,6 +31,7 @@ from winsteam_env_validation import (
 )
 from winsteam_env_issues import group_environment_issues
 from winsteam_settings_ui import EnvironmentSection
+from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 
@@ -116,6 +119,38 @@ class EnvironmentValidationTests(unittest.TestCase):
             renderer.prepare("123", "d7vk", apply=False),
             {"PROTON_D7VK_DDRAW": "1"},
         )
+
+    def test_ddraw_import_and_legacy_api_metadata_select_d7vk(self):
+        spec = importlib.util.spec_from_file_location(
+            "winsteam_renderer_detection_test",
+            Path(__file__).parents[1] / "winsteam-renderer.py",
+        )
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+
+        self.assertEqual(renderer.engine_from_apis({"d3d": "7"}), "d7vk")
+        self.assertEqual(renderer.engine_from_apis({"d3d": "8"}), "d3d9")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "legacy.exe").write_bytes(b"MZ\0ddraw.dll\0d3d9.dll\0")
+            with patch.object(renderer, "install_dir", return_value=root):
+                self.assertEqual(renderer.detect("123")[0], "d7vk")
+
+    def test_global_sarek_choice_warns_when_enabled(self):
+        warning = (
+            "DXVK Sarek is for legacy GPUs and not compatible with all "
+            "rendering engines or games. Only turn this on if you know what "
+            "you're doing"
+        )
+        self.assertIn(("PROTON_DXVK_SAREK=1", warning), GLOBAL_ENV_CHOICES)
+        section = EnvironmentSection(GLOBAL_ENV_CHOICES, [])
+        sarek = next(
+            box for box in section.boxes
+            if box.property("pair") == "PROTON_DXVK_SAREK=1"
+        )
+        with patch("winsteam_settings_ui.QMessageBox.warning") as show_warning:
+            sarek.setChecked(True)
+        show_warning.assert_called_once_with(section, "DXVK Sarek", warning)
 
     def test_closed_environment_protocols_reject_invalid_values(self):
         with self.assertRaisesRegex(ValueError, "environment source"):
@@ -248,6 +283,65 @@ class EnvironmentValidationTests(unittest.TestCase):
         issues = validate_environment(entries, "dxvk", "amd")
         self.assertTrue(any("read by D7VK" in issue.reason for issue in issues))
 
+    def test_sarek_supports_d7vk_but_rejects_other_renderer_families(self):
+        sarek = EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0)
+
+        self.assertEqual(validate_environment([sarek], "d7vk", "amd"), [])
+        issues = validate_environment([sarek], "opengl", "amd")
+        self.assertTrue(any(
+            issue.category == "Sarek renderer mismatch"
+            and "does not replace OpenGL" in issue.reason
+            for issue in issues
+        ))
+
+    def test_sarek_specific_options_require_sarek(self):
+        option = EnvEntry("DXVK_DISABLE_DYASYNC", "1", "game", 0)
+
+        issues = validate_environment([option], "dxvk", "amd")
+        self.assertTrue(any(issue.category == "Missing Sarek" for issue in issues))
+        self.assertEqual(validate_environment([
+            EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0),
+            option,
+        ], "dxvk", "amd"), [])
+
+    def test_sarek_documented_environment_names_are_known(self):
+        entries = [
+            EnvEntry("DXVK_STATE_CACHE", "0", "game", 0),
+            EnvEntry("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation", "game", 1),
+        ]
+
+        issues = validate_environment([
+            EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0),
+            *entries,
+        ], "dxvk", "amd")
+
+        self.assertFalse(any(issue.severity == UNKNOWN for issue in issues))
+
+    def test_sarek_rejects_nvapi_and_unsupported_pacing(self):
+        sarek = EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0)
+        nvapi = EnvEntry("DXVK_ENABLE_NVAPI", "1", "game", 1)
+        pacing = EnvEntry("DXVK_FRAME_PACE", "low-latency-vrr-120", "game", 2)
+
+        issues = validate_environment([sarek, nvapi, pacing], "dxvk", "nvidia")
+
+        self.assertTrue(any(issue.category == "Sarek NVAPI conflict" for issue in issues))
+        self.assertTrue(any(issue.category == "Sarek pacing limitation" for issue in issues))
+
+    def test_sarek_d7vk_reports_only_features_the_backport_lacks(self):
+        sarek = EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0)
+        dynamic_fsaa = EnvEntry(
+            "DXVK_CONFIG", "ddraw.emulateFSAA=True", "game", 1
+        )
+
+        issues = validate_environment([sarek, dynamic_fsaa], "d7vk", "amd")
+        self.assertTrue(any(
+            issue.category == "Sarek D7VK limitation" for issue in issues
+        ))
+        self.assertEqual(validate_environment([
+            sarek,
+            EnvEntry("DXVK_CONFIG", "ddraw.emulateFSAA=Forced", "game", 1),
+        ], "d7vk", "amd"), [])
+
     def test_retired_d7vk_alias_explains_the_supported_setting(self):
         issues = validate_environment(
             [EnvEntry("PROTON_USE_D7VK", "1", "game", 0)], "d7vk", "amd"
@@ -286,13 +380,13 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_api_specific_config_values_are_checked(self):
         entries = [
-            EnvEntry("DXVK_CONFIG", "ddraw.emulateFSAA=forced", "game", 0),
+            EnvEntry("DXVK_CONFIG", "ddraw.emulateFSAA=automatic", "game", 0),
             EnvEntry("WINE_D3D_CONFIG", "renderer=opengl", "game", 1),
         ]
 
         issues = validate_environment(entries, "d7vk", "amd")
 
-        self.assertTrue(any("Normal or Forced" in issue.reason for issue in issues))
+        self.assertTrue(any("False, True, or Forced" in issue.reason for issue in issues))
         self.assertTrue(any("vulkan, gl, gdi, or no3d" in issue.reason for issue in issues))
 
     def test_dxvk_config_warns_when_suboptions_target_another_api(self):

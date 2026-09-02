@@ -19,6 +19,7 @@ from winsteam_env_catalog import (
     MANAGED_GPU_NAMES,
     NVIDIA_ONLY,
     RETIRED,
+    SAREK_ONLY,
     SHARED_DXGI,
     VKD3D_ONLY,
     WINED3D_ONLY,
@@ -205,6 +206,14 @@ def _validate_renderer_family(
 ) -> None:
     target = _renderer_name(renderer)
     key = entry.key
+    if key == "PROTON_DXVK_SAREK" and renderer not in {"d7vk", "d3d9", "dxvk"}:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Sarek renderer mismatch",
+            f"PROTON_DXVK_SAREK only replaces the DXVK and D7VK libraries for DirectX 3 through 11. It does not replace {_renderer_name(renderer)}, so it cannot affect this game.",
+        )
+        return
     family_rules = (
         (DXVK_ONLY, {"d7vk", "d3d9", "dxvk"}, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
         (D7VK_ONLY, {"d7vk"}, f"{key} is read by D7VK, but this game is set to {target}. It will not control the selected renderer."),
@@ -234,6 +243,8 @@ def _validate_renderer_special(
         collector.add(entry, CONFLICT, "Renderer mismatch", f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.")
     if key == "PROTON_FRAME_RATE" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
+    if key in SAREK_ONLY and renderer not in {"d7vk", "d3d9", "dxvk"}:
+        collector.add(entry, CONFLICT, "Sarek renderer mismatch", f"{key} is implemented only by DXVK Sarek, but this game is set to {target}.")
     _validate_dxvk_config_renderer(entry, renderer, target, collector)
 
 
@@ -337,6 +348,8 @@ def _validate_pacing_value(
             valid_offset = False
         if not valid_offset:
             collector.add(entry, CONFLICT, "Invalid value", "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.")
+    if entry.key in SAREK_ONLY and entry.value.strip() not in {"0", "1"}:
+        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
 
 
 def _validate_log_value(
@@ -404,8 +417,8 @@ def _validate_dxvk_config(entry: EnvEntry, collector: _IssueCollector) -> None:
                 valid_rate = False
             if not valid_rate:
                 collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a non-negative frame rate. A value of 0 disables its limiter.")
-        if name == "ddraw.emulateFSAA" and value not in {"Normal", "Forced"}:
-            collector.add(entry, CONFLICT, "Invalid value", "ddraw.emulateFSAA needs the case-sensitive value Normal or Forced.")
+        if name == "ddraw.emulateFSAA" and value.lower() not in {"false", "true", "forced"}:
+            collector.add(entry, CONFLICT, "Invalid value", "ddraw.emulateFSAA needs False, True, or Forced.")
 
 
 def _validate_wined3d_config(
@@ -614,12 +627,84 @@ def _validate_nvapi_conflicts(
             collector.add(nvapi_feature, CONFLICT, "NVAPI conflict", detail)
 
 
+def _validate_sarek_conflicts(
+    active: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    sarek = active.get("PROTON_DXVK_SAREK")
+    if not sarek:
+        for key in SAREK_ONLY:
+            entry = active.get(key)
+            if entry:
+                collector.add(
+                    entry,
+                    CONFLICT,
+                    "Missing Sarek",
+                    f"{key} is implemented only by DXVK Sarek. Add PROTON_DXVK_SAREK=1 or remove this option.",
+                )
+        return
+
+    nvapi_entries = [
+        entry for key, entry in active.items() if _is_sarek_nvapi_option(key)
+    ]
+    if nvapi_entries:
+        reason = "The installed Proton build disables DXVK-NVAPI when PROTON_DXVK_SAREK is active. NVAPI, DLSS, and Reflex options cannot work on this path. Remove the NVAPI feature or turn off Sarek."
+        collector.add(sarek, CONFLICT, "Sarek NVAPI conflict", reason)
+        for entry in nvapi_entries:
+            collector.add(entry, CONFLICT, "Sarek NVAPI conflict", reason)
+
+    legacy_async = active.get("DXVK_ASYNC")
+    if legacy_async:
+        reason = "DXVK_ASYNC does not control Sarek's dyasync compiler. Sarek enables dyasync by default and DXVK_DISABLE_DYASYNC=1 is its supported off switch. Remove DXVK_ASYNC."
+        collector.add(sarek, CONFLICT, "Sarek compilation conflict", reason)
+        collector.add(legacy_async, CONFLICT, "Sarek compilation conflict", reason)
+
+    frame_pace = active.get("DXVK_FRAME_PACE")
+    if frame_pace and frame_pace.value.startswith("low-latency-vrr-"):
+        reason = "DXVK Sarek does not implement the VRR-aware frame pacing mode. Use low-latency, min-latency, or max-frame-latency with Sarek."
+        collector.add(sarek, CONFLICT, "Sarek pacing limitation", reason)
+        collector.add(frame_pace, CONFLICT, "Sarek pacing limitation", reason)
+
+    config = active.get("DXVK_CONFIG")
+    if not config:
+        return
+    limitations = _sarek_d7vk_limitations(config.value)
+    if limitations:
+        feature_list = " and ".join(limitations)
+        reason = f"The Sarek D7VK build does not support {feature_list}. Use ddraw.emulateFSAA=Forced for forced antialiasing, or use standard D7VK on a Vulkan 1.4 capable GPU."
+        collector.add(sarek, CONFLICT, "Sarek D7VK limitation", reason)
+        collector.add(config, CONFLICT, "Sarek D7VK limitation", reason)
+
+
+def _is_sarek_nvapi_option(key: str) -> bool:
+    return (
+        key in {"DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"}
+        or key.startswith("DXVK_NVAPI_")
+        or key.startswith("PROTON_DLSS_")
+        or "DLSS_" in key
+    )
+
+
+def _sarek_d7vk_limitations(config: str) -> list[str]:
+    limitations = []
+    for option in re.split(r"[;,]", config):
+        name, separator, value = option.partition("=")
+        if not separator:
+            continue
+        name = name.strip()
+        value = value.strip().lower()
+        if name == "ddraw.emulateFSAA" and value == "true":
+            limitations.append("application-controlled FSAA")
+        if name == "ddraw.supportR3G3B2" and value in {"1", "true"}:
+            limitations.append("R3G3B2 8-bit surfaces")
+    return limitations
+
+
 def _validate_prerequisites(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
     prerequisites = (
-        ("DXVK_FRAME_PACE", "PROTON_DXVK_LOWLATENCY", "DXVK_FRAME_PACE exists only in the low-latency DXVK fork. Add PROTON_DXVK_LOWLATENCY=1 or remove this pacing option."),
         ("VKD3D_LOW_LATENCY_OFFSET", "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the offset."),
         ("PROTON_MLFG_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE requires the FSR4 upgrade path. Add PROTON_FSR4_UPGRADE or remove MLFG."),
         ("PROTON_OPTISCALER_CONFIG", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_CONFIG is only used when PROTON_USE_OPTISCALER is enabled."),
@@ -631,6 +716,12 @@ def _validate_prerequisites(
     for dependent, requirement, reason in prerequisites:
         if dependent in active and requirement not in active:
             collector.add(active[dependent], CONFLICT, "Missing prerequisite", reason)
+
+    frame_pace = active.get("DXVK_FRAME_PACE")
+    if frame_pace and not {
+        "PROTON_DXVK_LOWLATENCY", "PROTON_DXVK_SAREK",
+    }.intersection(active):
+        collector.add(frame_pace, CONFLICT, "Missing prerequisite", "DXVK_FRAME_PACE is implemented by the low latency DXVK and Sarek builds. Add PROTON_DXVK_LOWLATENCY=1 or PROTON_DXVK_SAREK=1, or remove this pacing option.")
 
     no_32_bit = active.get("PROTON_NVIDIA_LIBS_NO_32BIT")
     library_keys = {
@@ -675,6 +766,7 @@ def _validate_active_conflicts(
         (("DXVK_HDR", "DXVK_NO_HDR"), "HDR conflict", "DXVK_HDR enables HDR while DXVK_NO_HDR disables it. Keep only the setting that matches the result you want."),
         (("PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI"), "NVAPI conflict", "PROTON_DISABLE_NVAPI disables NVAPI while PROTON_FORCE_NVAPI forces it on. These settings request opposite behavior."),
         (("PROTON_USE_WINED3D", "PROTON_DXVK_LOWLATENCY"), "Renderer conflict", "PROTON_USE_WINED3D replaces DXVK with WineD3D, while PROTON_DXVK_LOWLATENCY selects a DXVK build. Only one renderer can handle the game."),
+        (("PROTON_USE_WINED3D", "PROTON_DXVK_SAREK"), "Renderer conflict", "PROTON_USE_WINED3D replaces DXVK with WineD3D, while PROTON_DXVK_SAREK selects the Sarek DXVK build. Only one renderer can handle the game."),
         (("PROTON_USE_WINED3D", "PROTON_VKD3D_LOWLATENCY"), "Renderer conflict", "PROTON_USE_WINED3D selects WineD3D while PROTON_VKD3D_LOWLATENCY selects a VKD3D build. Only one renderer can handle the game."),
         (("PROTON_DXVK_SAREK", "PROTON_DXVK_LOWLATENCY"), "DXVK build conflict", "PROTON_DXVK_SAREK and PROTON_DXVK_LOWLATENCY select different DXVK builds for the same DLLs. Choose the build this game needs."),
         (("PROTON_DXVK_LOWLATENCY", "PROTON_VKD3D_LOWLATENCY", "LOW_LATENCY_LAYER"), "Low latency renderer conflict", "These options select low-latency paths for different renderers. Keep the option for this game's selected renderer so one Steam session does not install or enable unrelated pacing paths."),
@@ -684,6 +776,7 @@ def _validate_active_conflicts(
     for keys, category, reason in groups:
         collector.conflict_group(active, keys, category, reason)
     _validate_nvapi_conflicts(active, collector)
+    _validate_sarek_conflicts(active, collector)
     _validate_prerequisites(active, collector)
     _validate_frame_limiter_conflict(active, collector)
 

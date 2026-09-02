@@ -8,12 +8,18 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton,
+    QListWidgetItem, QMessageBox, QPushButton,
 )
 
 from winsteam_icons import svg_icon
 from winsteam_ui import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
+)
+
+
+SAREK_WARNING = (
+    "DXVK Sarek is for legacy GPUs and not compatible with all rendering "
+    "engines or games. Only turn this on if you know what you're doing"
 )
 
 
@@ -122,6 +128,8 @@ class EnvironmentSection(SettingsSection):
             box = WrappingCheckBox(f"{pair}: {blurb}")
             box.setChecked(pair in current)
             box.setProperty("pair", pair)
+            if pair == "PROTON_DXVK_SAREK=1":
+                box.toggled.connect(self._warn_about_sarek)
             self.boxes.append(box)
             self.body.addWidget(box)
         self.body.addWidget(WrappingLabel(
@@ -131,6 +139,10 @@ class EnvironmentSection(SettingsSection):
         self.extra = QLineEdit(" ".join(p for p in current if p not in known))
         self.extra.setAccessibleName("Additional environment variables")
         self.body.addWidget(self.extra)
+
+    def _warn_about_sarek(self, enabled):
+        if enabled:
+            QMessageBox.warning(self, "DXVK Sarek", SAREK_WARNING)
 
 
 class DisplaySection(SettingsSection):
