@@ -62,17 +62,23 @@ USAGE
     steam-overlay-hookfix.py --check <path>      # report only, do not write
 
 A .orig backup is made beside each file, and re-running is a no-op.
+
+The verifier resolves the actual IDXGIFactory2 vtable entry through MinGW RTTI.
+This matters for DXVK Sarek, whose target already begins with five ordinary push
+instructions even though an unrelated helper has the rbp-relative pattern.
+Checking only for that byte pattern incorrectly reported Sarek as unpatchable.
 """
 import argparse
 import os
 import shutil
 import stat
+import struct
 import sys
 
 try:
     import pefile
 except ImportError:
-    sys.exit("need pefile:  pip install --user pefile")
+    pefile = None
 
 # The exact 20 bytes we expect to find, with the rbp displacement and the je
 # displacement left as wildcards.
@@ -80,6 +86,14 @@ ORIG_LEN = 20
 PROLOGUE = bytes.fromhex('554889e5488b45')          # push rbp; mov rbp,rsp; mov rax,[rbp+d8]
 
 PATCHED_PROLOGUE = bytes.fromhex('5590 4889e5'.replace(' ', ''))
+HOOKABLE_PROLOGUES = (
+    PATCHED_PROLOGUE,
+    bytes.fromhex('0f1f440008'),
+    bytes.fromhex('9090909090'),
+    bytes.fromhex('5541545756'),
+)
+DXGI_FACTORY_TYPE = b'N4dxvk11DxgiFactoryE\0'
+CREATE_SWAPCHAIN_FOR_HWND_SLOT = 15
 
 
 def build_patch(orig):
@@ -107,7 +121,8 @@ def build_patch(orig):
            + b'\x74' + bytes([new_rel])  # je   (same target)
            + b'\x45\x31\xd2'             # xor  r10d, r10d
            + b'\x4c\x89\x10')            # mov  qword [rax], r10
-    assert len(out) == ORIG_LEN, len(out)
+    if len(out) != ORIG_LEN:
+        raise RuntimeError(f"internal patch length is {len(out)}, expected {ORIG_LEN}")
     return out
 
 
@@ -118,24 +133,85 @@ def raw_of(pe, rva):
     return None
 
 
+def _occurrences(data, needle):
+    start = 0
+    while True:
+        offset = data.find(needle, start)
+        if offset < 0:
+            return
+        yield offset
+        start = offset + 1
+
+
+def _factory_typeinfo_rvas(pe, data, image_base):
+    for name_offset in _occurrences(data, DXGI_FACTORY_TYPE):
+        name_rva = pe.get_rva_from_offset(name_offset)
+        name_pointer = struct.pack('<Q', image_base + name_rva)
+        for pointer_offset in _occurrences(data, name_pointer):
+            typeinfo_offset = pointer_offset - 8
+            if typeinfo_offset >= 0:
+                yield pe.get_rva_from_offset(typeinfo_offset)
+
+
+def _factory_vtable_offsets(pe, data, image_base):
+    for typeinfo_rva in _factory_typeinfo_rvas(pe, data, image_base):
+        typeinfo_pointer = struct.pack('<Q', image_base + typeinfo_rva)
+        yield from _occurrences(data, typeinfo_pointer)
+
+
+def find_factory_hwnd_entry(pe, data):
+    """Find DxgiFactory's IDXGIFactory2 slot through MinGW RTTI metadata."""
+    image_base = pe.OPTIONAL_HEADER.ImageBase
+    image_end = image_base + pe.OPTIONAL_HEADER.SizeOfImage
+    function_rvas = {
+        item.struct.BeginAddress
+        for item in getattr(pe, 'DIRECTORY_ENTRY_EXCEPTION', [])
+    }
+    for metadata_offset in _factory_vtable_offsets(pe, data, image_base):
+        if metadata_offset < 8:
+            continue
+        offset_to_top = struct.unpack_from('<Q', data, metadata_offset - 8)[0]
+        slot_offset = metadata_offset + 8 + CREATE_SWAPCHAIN_FOR_HWND_SLOT * 8
+        if offset_to_top != 0 or slot_offset + 8 > len(data):
+            continue
+        function_va = struct.unpack_from('<Q', data, slot_offset)[0]
+        if not image_base <= function_va < image_end:
+            continue
+        function_rva = function_va - image_base
+        if function_rva in function_rvas:
+            return function_rva
+    return None
+
+
+def hookable_prologue(window):
+    return any(window.startswith(prologue) for prologue in HOOKABLE_PROLOGUES)
+
+
 def process(path, check_only):
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(
         directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXCEPTION']])
     data = bytearray(pe.__data__)
     funcs = getattr(pe, 'DIRECTORY_ENTRY_EXCEPTION', [])
+    factory_rva = find_factory_hwnd_entry(pe, data)
+    candidates = (
+        [item for item in funcs if item.struct.BeginAddress == factory_rva]
+        if factory_rva is not None else funcs
+    )
 
     targets, already, unhandled = [], [], []
-    for f in funcs:
+    for f in candidates:
         rva = f.struct.BeginAddress
         off = raw_of(pe, rva)
         if off is None:
             continue
         win = bytes(data[off:off + ORIG_LEN])
-        if win.startswith(PATCHED_PROLOGUE):
+        if hookable_prologue(win):
             already.append(rva)
             continue
         if not win.startswith(PROLOGUE):
+            if factory_rva is not None:
+                unhandled.append((rva, win.hex(' ')))
             continue
         patch = build_patch(win)
         if patch is None:
@@ -147,8 +223,7 @@ def process(path, check_only):
     print(f"  functions: {len(funcs)}   already patched: {len(already)}   "
           f"to patch: {len(targets)}   unhandled shape: {len(unhandled)}")
     for rva, w in unhandled:
-        print(f"    !! rva 0x{rva:06x} matches the bad prologue but not the known "
-              f"body shape: {w}")
+        print(f"    !! rva 0x{rva:06x} has an unsupported entry shape: {w}")
     if not targets:
         print("  nothing to do." if not unhandled else
               "  nothing patched -- unhandled shapes need a hand-written rewrite.")
@@ -198,6 +273,9 @@ def process(path, check_only):
 
 
 def main():
+    if pefile is None:
+        print("need pefile: pip install --user pefile", file=sys.stderr)
+        return 2
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('files', nargs='+')

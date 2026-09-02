@@ -51,6 +51,7 @@ import re
 import urllib.parse
 import urllib.request
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -122,7 +123,8 @@ def exe_imports(path, names):
     either way.
     """
     try:
-        blob = open(path, "rb").read()
+        with open(path, "rb") as file:
+            blob = file.read()
     except OSError:
         return set()
     low = blob.lower()
@@ -243,8 +245,10 @@ def engine_from_apis(apis):
             return "vkd3d"
         if top >= 10:
             return "dxvk"
-        if top >= 6:
+        if top >= 8:
             return "d3d9"
+        if top >= 3:
+            return "d7vk"
     if gl:
         return "opengl"
     if vk:
@@ -313,8 +317,10 @@ def detect(appid):
     if any(root.rglob("FNA3D.dll")) or any(root.rglob("FNA.dll")):
         return "dxvk", root
 
-    names = ("vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "d3d9.dll",
-             "opengl32.dll")
+    names = (
+        "vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "ddraw.dll",
+        "d3d9.dll", "opengl32.dll",
+    )
     for exe in candidate_exes(root):
         found = exe_imports(exe, names)
         if not found:
@@ -329,6 +335,8 @@ def detect(appid):
             return "vkd3d", exe
         if "dxgi.dll" in found or "d3d11.dll" in found:
             return "dxvk", exe
+        if "ddraw.dll" in found:
+            return "d7vk", exe
         if "d3d9.dll" in found:
             return "d3d9", exe
         # OpenGL last among the exe imports. Source 1 and other titles of that
@@ -355,6 +363,8 @@ def detect(appid):
             return "dxvk", dll
         if "d3d12.dll" in found:
             return "vkd3d", dll
+        if "ddraw.dll" in found:
+            return "d7vk", dll
         if "d3d9.dll" in found:
             return "d3d9", dll
         if "opengl32.dll" in found:
@@ -443,17 +453,51 @@ def vulkan_exe(appid):
 # ---------------------------------------------------------------------------
 # preparation
 # ---------------------------------------------------------------------------
-def dxgi_patched():
-    """Is the overlay hookfix applied to the DXVK dxgi.dll the prefix uses?"""
-    dll = WINELAND / "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+def dxgi_overlay_ready():
+    """Is the selected DXVK build's DXGI overlay entry ready to hook?"""
+    build = (
+        "dxvk-sarek"
+        if effective_option_enabled("PROTON_DXVK_SAREK")
+        else "dxvk"
+    )
+    dll = WINELAND / f"files/lib/wine/{build}/x86_64-windows/dxgi.dll"
     if not dll.exists():
         return None
     try:
-        blob = open(dll, "rb").read()
-    except OSError:
+        result = subprocess.run(
+            [sys.executable, str(HOOKFIX), "--check", str(dll)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
         return None
-    # patched prologue: push rbp; nop; mov rbp,rsp
-    return b"\x55\x90\x48\x89\xe5\x48\x8b\x45" in blob
+    return result.returncode == 0 and "to patch: 0" in result.stdout
+
+
+def effective_option_enabled(key):
+    """Apply global-then-game ordering to one environment switch."""
+    value = None
+    for variable in ("WINSTEAM_GLOBAL_ENV", "WINSTEAM_GAME_ENV"):
+        for assignment in os.environ.get(variable, "").split():
+            name, separator, candidate = assignment.partition("=")
+            if separator and name == key:
+                value = candidate
+    return value is not None and value.strip().lower() not in {
+        "", "0", "false", "no", "off", "disable", "disabled", "none",
+    }
+
+
+def d7vk_components_present():
+    """Check the DDraw bridge and Steam's 32-bit overlay hook provider."""
+    build = (
+        "dxvk-sarek"
+        if effective_option_enabled("PROTON_DXVK_SAREK")
+        else "d7vk"
+    )
+    ddraw = WINELAND / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
+    overlay = PFX_STEAM / "GameOverlayRenderer.dll"
+    return ddraw.exists() and overlay.exists()
 
 
 def prepare_vulkan(appid, apply=True):
@@ -522,11 +566,19 @@ def prepare(appid, engine=None, apply=True):
         return prepare_vulkan(appid, apply)
 
     if engine == "d7vk":
-        log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
+        if not d7vk_components_present():
+            log(
+                "  WARNING: the D7VK DDraw bridge or Steam's 32-bit overlay "
+                "DLL is missing"
+            )
+        elif effective_option_enabled("PROTON_DXVK_SAREK"):
+            log("  renderer: enabling D7VK through the bundled Sarek build")
+        else:
+            log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
         return {"PROTON_D7VK_DDRAW": "1"}
 
     if engine in ("dxvk", "vkd3d"):
-        st = dxgi_patched()
+        st = dxgi_overlay_ready()
         if st is False:
             log("  WARNING: the DXVK dxgi.dll overlay hookfix is NOT applied: the "
                 "overlay will not render. Run ./reapply-wineland-patches.sh")
