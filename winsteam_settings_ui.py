@@ -118,7 +118,7 @@ class EnvironmentSection(SettingsSection):
         self.editor_mode = QComboBox()
         self.editor_mode.setAccessibleName("Per-game environment editor")
         self.editor_mode.addItem("Table with two columns", "table")
-        self.editor_mode.addItem("Steam-style KEY=VALUE text", "text")
+        self.editor_mode.addItem("One KEY=VALUE per line", "text")
         index = self.editor_mode.findData(editor_mode)
         self.editor_mode.setCurrentIndex(max(0, index))
         form.addRow("Per-game editor:", self.editor_mode)

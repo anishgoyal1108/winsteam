@@ -61,8 +61,7 @@ GLOBAL_ENV_CHOICES = [
     ),
     (
         "PROTON_DXVK_SAREK=1",
-        "DXVK Sarek is for legacy GPUs and not compatible with all rendering "
-        "engines or games. Only turn this on if you know what you're doing",
+        "For older GPU hardware",
     ),
     ("PROTON_DXVK_LOWLATENCY=1", "Use the low latency DXVK fork (D3D9/10/11)"),
     ("PROTON_VKD3D_LOWLATENCY=1", "Use the low latency vkd3d-proton fork (D3D12)"),

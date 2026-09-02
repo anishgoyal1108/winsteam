@@ -172,6 +172,7 @@ LIBRARIES = env.libraries
 # Steam's StateFlags bitfield. 4 is "fully installed"; 2 adds "update
 # required". Anything without 4 has not finished downloading.
 STATE_FULLY_INSTALLED = 4
+STATE_UPDATE_REQUIRED = 2
 
 
 def installed_games():
@@ -247,11 +248,38 @@ def install_state(installdir):
     """
     if not installdir:
         return "missing"
+    found_install = False
     for lib in LIBRARIES:
         d = lib / "common" / installdir
         if d.is_dir():
-            return "ready" if has_windows_exe(installdir) else "needs-update"
-    return "missing"
+            found_install = True
+            manifest_state = _manifest_install_state(lib, installdir)
+            if manifest_state == "needs-update":
+                continue
+            if _tree_has_windows_exe(d):
+                return "ready"
+    return "needs-update" if found_install else "missing"
+
+
+def _manifest_install_state(library, installdir):
+    """Return Steam's explicit state for one installed tree when available."""
+    for manifest in library.glob("appmanifest_*.acf"):
+        try:
+            text = manifest.read_text(errors="replace")
+        except OSError:
+            continue
+        directory = re.search(r'"installdir"\s+"(.*)"', text)
+        if not directory or directory.group(1) != installdir:
+            continue
+        state = re.search(r'"StateFlags"\s+"(\d+)"', text)
+        if not state:
+            return None
+        flags = int(state.group(1))
+        if (not flags & STATE_FULLY_INSTALLED
+                or flags & STATE_UPDATE_REQUIRED):
+            return "needs-update"
+        return "ready"
+    return None
 
 
 def has_windows_exe(installdir):
@@ -267,13 +295,16 @@ def has_windows_exe(installdir):
     roots = [r for r in roots if r.is_dir()]
     if not roots:
         return True  # unknown -- do not cry wolf
-    for root in roots:
-        base = str(root).count(os.sep)
-        for cur, dirs, files in os.walk(root):
-            if any(f.lower().endswith(".exe") for f in files):
-                return True
-            if cur.count(os.sep) - base > 3:
-                dirs[:] = []
+    return any(_tree_has_windows_exe(root) for root in roots)
+
+
+def _tree_has_windows_exe(root):
+    base = str(root).count(os.sep)
+    for cur, dirs, files in os.walk(root):
+        if any(filename.lower().endswith(".exe") for filename in files):
+            return True
+        if cur.count(os.sep) - base > 3:
+            dirs[:] = []
     return False
 
 
@@ -772,20 +803,11 @@ class Launcher(QMainWindow):
         text_layout.setContentsMargins(0, 0, 0, 0)
         text_layout.setSpacing(7)
         self.env_text = QPlainTextEdit()
-        self.env_text.setAccessibleName("Steam-style environment variables")
-        self.env_text.setPlaceholderText(
-            "DXVK_HDR=1 MANGOHUD=1 %command%"
-        )
+        self.env_text.setAccessibleName("One environment variable per line")
+        self.env_text.setPlaceholderText("DXVK_HDR=1\nMANGOHUD=1")
         self.env_text.setMaximumHeight(150)
         self.env_text.textChanged.connect(self.validate_environment_rows)
         text_layout.addWidget(self.env_text)
-        text_help = QLabel(
-            "Enter KEY=VALUE pairs separated by spaces or new lines. "
-            "%command% is optional and is not saved."
-        )
-        text_help.setWordWrap(True)
-        text_help.setStyleSheet("color:#8f98a0;")
-        text_layout.addWidget(text_help)
 
         self.env_editor_stack = QStackedWidget()
         self.env_editor_stack.addWidget(table_page)
@@ -1089,9 +1111,12 @@ class Launcher(QMainWindow):
         self.env_text.blockSignals(True)
         self.env.setRowCount(0)
         saved_environment = vals.get("ENV", "")
-        for entry in parse_environment(saved_environment, "game").entries:
+        saved_entries = parse_environment(saved_environment, "game").entries
+        for entry in saved_entries:
             self.add_row(entry.key, entry.value)
-        self.env_text.setPlainText(saved_environment)
+        self.env_text.setPlainText("\n".join(
+            f"{entry.key}={entry.value}" for entry in saved_entries
+        ))
         self.env.blockSignals(False)
         self.env_text.blockSignals(False)
         self._apply_env_editor_mode()

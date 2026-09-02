@@ -107,6 +107,17 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(table_section.editor_mode.currentData(), "table")
         self.assertEqual(text_section.editor_mode.currentData(), "text")
 
+    def test_text_editor_displays_saved_assignments_one_per_line(self):
+        entries = parse_environment(
+            "DXVK_HDR=1 MANGOHUD=1", "game"
+        ).entries
+
+        displayed = "\n".join(
+            f"{entry.key}={entry.value}" for entry in entries
+        )
+
+        self.assertEqual(displayed, "DXVK_HDR=1\nMANGOHUD=1")
+
     def test_d7vk_renderer_enables_the_supported_proton_switch(self):
         spec = importlib.util.spec_from_file_location(
             "winsteam_renderer_test",
@@ -142,7 +153,10 @@ class EnvironmentValidationTests(unittest.TestCase):
             "rendering engines or games. Only turn this on if you know what "
             "you're doing"
         )
-        self.assertIn(("PROTON_DXVK_SAREK=1", warning), GLOBAL_ENV_CHOICES)
+        self.assertIn(
+            ("PROTON_DXVK_SAREK=1", "For older GPU hardware"),
+            GLOBAL_ENV_CHOICES,
+        )
         section = EnvironmentSection(GLOBAL_ENV_CHOICES, [])
         sarek = next(
             box for box in section.boxes
