@@ -5,6 +5,7 @@ sources.  WinSteam keeps them in separate per-game, per-renderer files and
 adapts each family to the configuration mechanism that renderer reads.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import re
 from typing import Literal
@@ -43,6 +44,8 @@ class RendererOption:
     maximum: float | None = None
     sarek_supported: bool = True
     sarek_only: bool = False
+    requires_any_environment: frozenset[str] = frozenset()
+    blocked_by_environment: frozenset[str] = frozenset()
 
 
 def _option(
@@ -116,6 +119,8 @@ RENDERER_OPTIONS = (
     _option("vkd3d.force_static_cbv", "Use static constant buffers", "Enables an unsafe NVIDIA optimization that helps a small number of games.", "vkd3d", adapter="vkd3d_flag"),
     _option("VKD3D_SWAPCHAIN_PRESENT_MODE", "Swapchain presentation mode", "Forces a supported Vulkan presentation mode.", "vkd3d", kind="choice", adapter="env", choices=("IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED", "FIFO_LATEST_READY")),
     _option("VKD3D_SWAPCHAIN_IMAGES", "Swapchain image count", "Overrides the number of swapchain images.", "vkd3d", kind="int", adapter="env", minimum=2, maximum=8),
+    _option("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "Queued swapchain frames", "Tunes the low-latency fork's internal swapchain queue from one through three frames.", "vkd3d", kind="int", adapter="env", minimum=1, maximum=3, requires_any_environment=frozenset({"PROTON_VKD3D_LOWLATENCY"})),
+    _option("VKD3D_LOW_LATENCY_OFFSET", "Low latency offset", "Shifts predicted frame delivery by zero through 500 microseconds.", "vkd3d", kind="int", adapter="env", minimum=0, maximum=500, requires_any_environment=frozenset({"PROTON_VKD3D_LOWLATENCY"})),
 
     # WineD3D OpenGL settings read through WINE_D3D_CONFIG.
     _option("wined3d.csmt", "Multithread WineD3D", "Runs WineD3D's command stream on a worker thread.", "opengl", adapter="wined3d"),
@@ -139,6 +144,9 @@ RENDERER_OPTIONS = (
     _option("ENABLE_VKBASALT", "vkBasalt effects", "Enables the vkBasalt post-processing layer.", "vulkan", adapter="env"),
     _option("ENABLE_HDR_WSI", "HDR WSI layer", "Enables the HDR WSI compatibility layer when the driver needs it.", "vulkan", adapter="env"),
     _option("LOW_LATENCY_LAYER", "Low latency Vulkan layer", "Enables the installed Vulkan low-latency layer.", "vulkan", adapter="env"),
+    _option("LOW_LATENCY_LAYER_REFLEX", "Expose Reflex", "Exposes NVIDIA Reflex instead of AMD Anti-Lag 2 through the low latency layer.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
+    _option("LOW_LATENCY_LAYER_FORCE_DECOUPLED", "Force decoupled queue mitigation", "Debugs engines with separate simulation and rendering queues. This usually increases latency.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
+    _option("LOW_LATENCY_LAYER_SPOOF_NVIDIA", "Report an NVIDIA GPU", "Makes the low latency layer report NVIDIA hardware. This can break the FSR4 upgrade path.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
 )
 
 
@@ -337,7 +345,7 @@ d3d9.dpiAware d3d9.enableDialogMode d3d9.enumerateByDisplays d3d9.evictManagedOn
 d3d9.forceDrawTimeBufferUpload d3d9.forceSampleRateShading d3d9.forceSamplerTypeSpecConstants d3d9.ignoreDefaultBufferLockRange d3d9.invariantPosition
 d3d9.lenientClear d3d9.longMad d3d9.memoryTrackTest d3d9.modeCountCompatibility d3d9.noExplicitFrontBuffer
 d3d9.reproducibleCommandStream d3d9.seamlessCubes d3d9.strictConstantCopies d3d9.strictPow d3d9.supportCubeDepthFormats
-d3d9.supportD32 d3d9.supportDFFormats d3d9.supportVCache d3d9.supportX4R4G4B4 d3d9.useD32forD24
+d3d9.ffUbershaderFS d3d9.ffUbershaderVS d3d9.supportD32 d3d9.supportDFFormats d3d9.supportVCache d3d9.supportX4R4G4B4 d3d9.useD32forD24
 ddraw.apitraceMode ddraw.autoGenMipMaps ddraw.backBufferResize ddraw.colorKeyMasking ddraw.cpuProcessVertices
 ddraw.deviceResourceSharing ddraw.emulateFrontBuffer ddraw.forceDCForwarding ddraw.forceLegacyDiscard ddraw.forceLegacyPresent
 ddraw.forceMultiThreaded ddraw.forceRTFlip ddraw.forceSWVP ddraw.ignoreGammaRamp ddraw.legacyDeviceNames
@@ -345,7 +353,7 @@ ddraw.managedVertexBuffers ddraw.mask8BitModes ddraw.nonLocalVideoMemory ddraw.r
 ddraw.supportD16 ddraw.supportR3G3B2 ddraw.useD16forD24X8 ddraw.useD24X8forD32 ddraw.viewportZCorrection
 dxgi.deferSurfaceCreation dxgi.emulateUMA dxgi.enableDummyCompositionSwapchain dxgi.enableHDR dxgi.enableUe4Workarounds
 dxgi.nvapiHack dxvk.allowFse dxvk.enableDebugUtils dxvk.enableDescriptorUpdateTemplates dxvk.enableDyasync
-dxvk.enableImplicitResolves dxvk.enableNvRawAccessChains dxvk.enableStateCache dxvk.enableUnifiedImageLayouts dxvk.hideIntegratedGraphics
+dxvk.enableImplicitResolves dxvk.enableNvRawAccessChains dxvk.enableStateCache dxvk.enableUnifiedImageLayouts dxvk.hideIntegratedGraphics dxvk.lowLatencyAllowCpuFramesOverlap
 dxvk.zeroMappedMemory
 """)
 SOURCE_TRISTATE_KEYS = _names("""
@@ -375,12 +383,25 @@ dxvk.hud
 SAREK_MISSING_KEYS = _names("""
 d3d11.clampNegativeLodBias d3d11.disableDirectImageMapping d3d11.forceComputeUavBarriers d3d11.forceSampleRateShading
 d3d11.reproducibleCommandStream d3d11.samplerLodBias d3d9.clampNegativeLodBias d3d9.countLosableResources
-d3d9.deviceLossOnFocusLoss d3d9.extraFrontbuffer d3d9.forceDrawTimeBufferUpload d3d9.forceSampleRateShading
+d3d9.deviceLossOnFocusLoss d3d9.extraFrontbuffer d3d9.ffUbershaderFS d3d9.ffUbershaderVS d3d9.forceDrawTimeBufferUpload d3d9.forceSampleRateShading
 d3d9.ignoreDefaultBufferLockRange d3d9.modeCountCompatibility d3d9.reproducibleCommandStream d3d9.samplerLodBias
 d3d9.textureMemory d3d9.useFP16 dxgi.enableDummyCompositionSwapchain dxgi.enableHDR dxgi.enableUe4Workarounds
 dxvk.allowFse dxvk.disableNvLowLatency2 dxvk.enableDescriptorBuffer dxvk.enableDescriptorHeap dxvk.enableDescriptorUpdateTemplates
 dxvk.enableGraphicsPipelineLibrary dxvk.enableImplicitResolves dxvk.enableMemoryDefrag dxvk.enableNvRawAccessChains
-dxvk.enableUnifiedImageLayouts dxvk.latencySleep dxvk.latencyTolerance dxvk.tearFree dxvk.trackPipelineLifetime
+dxvk.enableUnifiedImageLayouts dxvk.latencySleep dxvk.latencyTolerance dxvk.lowLatencyAllowCpuFramesOverlap dxvk.tearFree dxvk.trackPipelineLifetime
+""")
+LOW_LATENCY_DXVK_KEYS = _names("""
+d3d9.ffUbershaderFS d3d9.ffUbershaderVS dxvk.framePace
+dxvk.lowLatencyAllowCpuFramesOverlap dxvk.lowLatencyOffset
+""")
+LOW_LATENCY_SAREK_SHARED_KEYS = _names("""
+dxvk.framePace dxvk.lowLatencyOffset
+""")
+LOW_LATENCY_DXVK_MISSING_KEYS = _names("""
+d3d8.textureUAFGuard d3d9.forceDrawTimeBufferUpload
+d3d9.ignoreDefaultBufferLockRange d3d9.supportCubeDepthFormats d3d9.useFP16
+dxvk.enableDescriptorUpdateTemplates dxvk.enableNvRawAccessChains
+dxvk.maxFrameRate
 """)
 SAREK_ONLY_SOURCE_KEYS = _names("""
 d3d11.constantBufferRangeCheck d3d11.dcSingleUseMode d3d11.enableRtOutputNanFixup d3d11.floatControls d3d11.forceTgsmBarriers
@@ -391,7 +412,7 @@ d3d9.numBackBuffers d3d9.strictConstantCopies d3d9.strictPow d3d9.supportD32 d3d
 d3d9.tearFree ddraw.forceDCForwarding dxgi.emulateUMA dxgi.numBackBuffers dxgi.nvapiHack
 dxgi.tearFree dxvk.enableDyasync dxvk.enableStateCache dxvk.framePace dxvk.lowLatencyOffset
 dxvk.numDyasyncThreads dxvk.shrinkNvidiaHvvHeap
-""")
+""") - LOW_LATENCY_SAREK_SHARED_KEYS
 
 D3D8_BACKEND_KEYS = _names("""
 d3d9.forceAspectRatio d3d9.forceRefreshRate d3d9.maxAvailableMemory
@@ -422,6 +443,14 @@ def _source_label(key):
 
 
 def _source_option(key, kind, choices=()):
+    requirements = frozenset()
+    if key in LOW_LATENCY_DXVK_KEYS:
+        requirements = frozenset({"PROTON_DXVK_LOWLATENCY"})
+        if key in LOW_LATENCY_SAREK_SHARED_KEYS:
+            requirements = requirements | {"PROTON_DXVK_SAREK"}
+    bounds = {}
+    if key == "dxvk.lowLatencyOffset":
+        bounds = {"minimum": -10000, "maximum": 10000}
     return _option(
         key,
         _source_label(key),
@@ -431,6 +460,12 @@ def _source_option(key, kind, choices=()):
         choices=choices,
         sarek_supported=key not in SAREK_MISSING_KEYS,
         sarek_only=key in SAREK_ONLY_SOURCE_KEYS,
+        requires_any_environment=requirements,
+        blocked_by_environment=(
+            frozenset({"PROTON_DXVK_LOWLATENCY"})
+            if key in LOW_LATENCY_DXVK_MISSING_KEYS else frozenset()
+        ),
+        **bounds,
     )
 
 
@@ -486,14 +521,41 @@ OPTION_BY_KEY = {option.key: option for option in RENDERER_OPTIONS}
 def options_for_renderer(
     renderer: Renderer,
     sarek: bool = False,
+    environment: Mapping[str, str] | None = None,
 ) -> tuple[RendererOption, ...]:
     return tuple(
         option for option in RENDERER_OPTIONS
         if renderer in option.renderers
         and (not sarek or option_supported_by_sarek(option))
         and (sarek or not option.sarek_only)
+        and option_supported_by_environment(option, environment, sarek)
     )
 
 
 def option_supported_by_sarek(option: RendererOption) -> bool:
     return option.sarek_supported and option.key not in SAREK_MISSING_KEYS
+
+
+def option_supported_by_environment(
+    option: RendererOption,
+    environment: Mapping[str, str] | None,
+    sarek: bool = False,
+) -> bool:
+    active = {
+        key for key, value in (environment or {}).items()
+        if _environment_enabled(value)
+    }
+    if sarek:
+        active.add("PROTON_DXVK_SAREK")
+    if (
+        option.requires_any_environment
+        and not option.requires_any_environment.intersection(active)
+    ):
+        return False
+    return not option.blocked_by_environment.intersection(active)
+
+
+def _environment_enabled(value: str) -> bool:
+    return value.strip().lower() not in {
+        "", "0", "false", "no", "off", "disable", "disabled", "none",
+    }

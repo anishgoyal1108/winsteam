@@ -399,6 +399,112 @@ class RendererConfigTests(unittest.TestCase):
         first_option, _control = next(iter(panel._controls.values()))
         self.assertTrue(first_option.key.startswith("d3d8."))
 
+    def test_dxvk_low_latency_options_follow_the_effective_environment(self):
+        standard = {option.key for option in options_for_renderer("dxvk")}
+        low_latency = {
+            option.key for option in options_for_renderer(
+                "dxvk",
+                environment={"PROTON_DXVK_LOWLATENCY": "1"},
+            )
+        }
+
+        self.assertNotIn("dxvk.framePace", standard)
+        self.assertIn("dxvk.framePace", low_latency)
+        self.assertIn("dxvk.lowLatencyOffset", low_latency)
+        self.assertIn("dxvk.lowLatencyAllowCpuFramesOverlap", low_latency)
+        self.assertNotIn("dxvk.enableNvRawAccessChains", low_latency)
+
+        d3d9 = {
+            option.key for option in options_for_renderer(
+                "d3d9",
+                environment={"PROTON_DXVK_LOWLATENCY": "1"},
+            )
+        }
+        self.assertIn("d3d9.ffUbershaderFS", d3d9)
+        self.assertIn("d3d9.ffUbershaderVS", d3d9)
+
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext("1", "dxvk", False, None, {}))
+        self.assertNotIn("dxvk.framePace", panel._controls)
+        panel.update_environment({"PROTON_DXVK_LOWLATENCY": "1"}, False)
+        self.assertIn("dxvk.framePace", panel._controls)
+
+    def test_sarek_only_shares_its_implemented_low_latency_controls(self):
+        keys = {
+            option.key for option in options_for_renderer(
+                "dxvk", sarek=True
+            )
+        }
+
+        self.assertIn("dxvk.framePace", keys)
+        self.assertIn("dxvk.lowLatencyOffset", keys)
+        self.assertNotIn("dxvk.lowLatencyAllowCpuFramesOverlap", keys)
+
+    def test_other_low_latency_builds_expose_their_tuning_controls(self):
+        vkd3d = {
+            option.key for option in options_for_renderer(
+                "vkd3d",
+                environment={"PROTON_VKD3D_LOWLATENCY": "1"},
+            )
+        }
+        vulkan = {
+            option.key for option in options_for_renderer(
+                "vulkan", environment={"LOW_LATENCY_LAYER": "1"}
+            )
+        }
+
+        self.assertIn("VKD3D_LOW_LATENCY_OFFSET", vkd3d)
+        self.assertIn("VKD3D_SWAPCHAIN_LATENCY_FRAMES", vkd3d)
+        self.assertIn("LOW_LATENCY_LAYER_REFLEX", vulkan)
+        self.assertIn("LOW_LATENCY_LAYER_FORCE_DECOUPLED", vulkan)
+        self.assertIn("LOW_LATENCY_LAYER_SPOOF_NVIDIA", vulkan)
+
+    def test_saved_build_specific_option_warns_when_build_is_disabled(self):
+        issues = validate_renderer_config(
+            {"dxvk.framePace": "low-latency"}, "dxvk"
+        )
+
+        self.assertEqual(
+            {issue.category for issue in issues},
+            {"Renderer build mismatch"},
+        )
+
+        invalid = validate_renderer_config(
+            {"dxvk.framePace": "fast"},
+            "dxvk",
+            environment={"PROTON_DXVK_LOWLATENCY": "1"},
+        )
+        self.assertEqual(
+            {issue.category for issue in invalid},
+            {"Invalid renderer value"},
+        )
+
+        sarek_vrr = validate_renderer_config(
+            {"dxvk.framePace": "low-latency-vrr-144"},
+            "dxvk",
+            sarek=True,
+        )
+        self.assertIn(
+            "Sarek limitation", {issue.category for issue in sarek_vrr}
+        )
+
+    def test_activation_uses_only_options_for_the_selected_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_renderer_config("1", "dxvk", {
+                "dxvk.framePace": "low-latency",
+                "dxvk.enableNvRawAccessChains": "True",
+            }, directory)
+            environment = activation_environment(
+                "1",
+                "dxvk",
+                root=directory,
+                selected_environment={"PROTON_DXVK_LOWLATENCY": "1"},
+            )
+
+            active = Path(environment["DXVK_CONFIG_FILE"]).read_text()
+            self.assertIn("dxvk.framePace = low-latency", active)
+            self.assertNotIn("dxvk.enableNvRawAccessChains", active)
+
     def test_dxwrapper_uses_an_ini_and_keeps_dxvk_config_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             write_renderer_config("1", "dxwrapper", {

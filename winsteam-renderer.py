@@ -539,6 +539,17 @@ def effective_option_value(key):
     return value
 
 
+def effective_environment_options():
+    """Return the final global-then-game environment assignment mapping."""
+    values = {}
+    for variable in ("WINSTEAM_GLOBAL_ENV", "WINSTEAM_GAME_ENV"):
+        for assignment in os.environ.get(variable, "").split():
+            name, separator, value = assignment.partition("=")
+            if separator:
+                values[name] = value
+    return values
+
+
 def merge_list_option(existing, configured):
     """Merge comma-separated renderer flags without changing their order."""
     merged = []
@@ -850,6 +861,7 @@ def prepare_renderer_config(appid, engine, apply=True):
             engine,
             root,
             sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+            selected_environment=effective_environment_options(),
         )
     except (ImportError, OSError, ValueError) as error:
         log(f"  renderer config: could not activate settings: {error}")

@@ -1437,8 +1437,12 @@ class Launcher(QMainWindow):
     def _environment_changed(self):
         if self._loading_game:
             return
+        effective = self._effective_env_pairs()
+        self.compatibility.update_environment(
+            effective,
+            self._sarek_enabled(),
+        )
         self.validate_environment_rows()
-        self._load_renderer_compatibility()
 
     def check_warnings(self, appid, installdir, hdr_output):
         msgs = []

@@ -1,7 +1,7 @@
 """Qt controls for per-game renderer compatibility settings."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal
@@ -172,6 +172,33 @@ class RendererCompatibilityPanel(QWidget):
             )
         self._rebuild(values)
 
+    def update_environment(
+        self,
+        environment: Mapping[str, str],
+        sarek: bool,
+    ) -> None:
+        """Refresh build-dependent controls without reloading the profile."""
+        previous_options = self._context_options(self.context)
+        self.context = replace(
+            self.context,
+            environment=environment,
+            sarek=sarek,
+        )
+        current_options = self._context_options(self.context)
+        if previous_options != current_options:
+            self._rebuild(self.values())
+
+    def _context_options(
+        self, context: RendererContext
+    ) -> tuple[RendererOption, ...]:
+        if not self._display_renderer:
+            return ()
+        return options_for_renderer(
+            self._display_renderer,
+            sarek=context.sarek,
+            environment=context.environment,
+        )
+
     def _configure_renderer_picker(self, context: RendererContext) -> None:
         self.renderer_picker.blockSignals(True)
         self.renderer_picker.clear()
@@ -228,6 +255,7 @@ class RendererCompatibilityPanel(QWidget):
         options = self._ordered_options(options_for_renderer(
             renderer,
             sarek=context.sarek,
+            environment=context.environment,
         ), renderer)
         visible_keys = {option.key for option in options}
         self._preserved = {
@@ -316,7 +344,10 @@ class RendererCompatibilityPanel(QWidget):
             return []
         values = self._profile_values(context.renderer)
         issues = validate_renderer_config(
-            values, context.renderer, sarek=context.sarek
+            values,
+            context.renderer,
+            sarek=context.sarek,
+            environment=context.environment,
         )
         issues.extend(renderer_file_issues(context.appid, context.renderer))
         external = {}
@@ -329,7 +360,10 @@ class RendererCompatibilityPanel(QWidget):
                 external = parse_config(external_text)
                 issues.extend(parse_config_issues(external_text))
             issues.extend(validate_renderer_config(
-                external, context.renderer, sarek=context.sarek
+                external,
+                context.renderer,
+                sarek=context.sarek,
+                environment=context.environment,
             ))
         issues.extend(validate_renderer_environment(
             values, context.renderer, context.environment, external

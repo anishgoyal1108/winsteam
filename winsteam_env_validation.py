@@ -242,9 +242,9 @@ def _validate_renderer_special(
     key = entry.key
     if key == "PROTON_DXVK_D3D8" and renderer != "d3d8":
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_DXVK_D3D8 selects DXVK's Direct3D 8 frontend, but this game is set to {target}.")
-    if key == "LOW_LATENCY_LAYER":
+    if key.startswith("LOW_LATENCY_LAYER"):
         if renderer != "vulkan" and _is_enabled(entry.value):
-            collector.add(entry, CONFLICT, "Renderer mismatch", f"LOW_LATENCY_LAYER is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
+            collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
         return
     if key.startswith("DXVK_NVAPI_") and key != "DXVK_NVAPI_VKREFLEX" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is part of DXVK-NVAPI for DirectX games, but this game is set to {target}.")
@@ -358,6 +358,15 @@ def _validate_pacing_value(
             valid_offset = False
         if not valid_offset:
             collector.add(entry, CONFLICT, "Invalid value", "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.")
+    if entry.key == "VKD3D_SWAPCHAIN_LATENCY_FRAMES":
+        try:
+            valid_frames = 1 <= int(entry.value) <= 16
+        except ValueError:
+            valid_frames = False
+        if not valid_frames:
+            collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.")
+    if entry.key.startswith("LOW_LATENCY_LAYER_") and entry.value.strip() not in {"0", "1"}:
+        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
     if entry.key in SAREK_ONLY and entry.value.strip() not in {"0", "1"}:
         collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
 
@@ -716,6 +725,9 @@ def _validate_prerequisites(
 ) -> None:
     prerequisites = (
         ("VKD3D_LOW_LATENCY_OFFSET", "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the offset."),
+        ("LOW_LATENCY_LAYER_REFLEX", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_REFLEX only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the Reflex option."),
+        ("LOW_LATENCY_LAYER_FORCE_DECOUPLED", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_FORCE_DECOUPLED only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the debugging option."),
+        ("LOW_LATENCY_LAYER_SPOOF_NVIDIA", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_SPOOF_NVIDIA only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the GPU spoofing option."),
         ("PROTON_MLFG_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE requires the FSR4 upgrade path. Add PROTON_FSR4_UPGRADE or remove MLFG."),
         ("PROTON_OPTISCALER_CONFIG", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_CONFIG is only used when PROTON_USE_OPTISCALER is enabled."),
         ("PROTON_OPTISCALER_NAME", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_NAME is only used when PROTON_USE_OPTISCALER is enabled."),

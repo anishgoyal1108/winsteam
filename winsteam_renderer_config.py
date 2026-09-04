@@ -19,6 +19,7 @@ from winsteam_renderer_options import (
     Renderer,
     RendererOption,
     option_supported_by_sarek,
+    option_supported_by_environment,
 )
 
 
@@ -195,6 +196,7 @@ def validate_renderer_config(
     values: Mapping[str, str],
     renderer: Renderer | str,
     sarek: bool = False,
+    environment: Mapping[str, str] | None = None,
 ) -> list[ConfigIssue]:
     issues = []
     for key, value in values.items():
@@ -229,10 +231,47 @@ def validate_renderer_config(
                 key,
                 f"{key} is only implemented by DXVK Sarek and is not read by the selected standard renderer.",
             ))
+        if not option_supported_by_environment(option, environment, sarek):
+            requirements = sorted(option.requires_any_environment)
+            if requirements:
+                reason = (
+                    f"{key} is only read when one of these environment "
+                    f"switches is enabled: {', '.join(requirements)}."
+                )
+            else:
+                blockers = ", ".join(sorted(
+                    option.blocked_by_environment
+                ))
+                reason = (
+                    f"{key} is not implemented by the renderer build "
+                    f"selected through {blockers}."
+                )
+            issues.append(ConfigIssue(
+                "conflict", "Renderer build mismatch", key, reason
+            ))
         invalid = _validate_value(option, value)
         if invalid:
             issues.append(ConfigIssue(
                 "conflict", "Invalid renderer value", key, invalid
+            ))
+        if key == "dxvk.framePace" and not re.fullmatch(
+            r"(?:max-frame-latency|min-latency|low-latency|low-latency-vrr-[1-9][0-9]*)",
+            value,
+        ):
+            issues.append(ConfigIssue(
+                "conflict",
+                "Invalid renderer value",
+                key,
+                "Use max-frame-latency, min-latency, low-latency, or low-latency-vrr followed by the refresh rate.",
+            ))
+        if sarek and key == "dxvk.framePace" and value.startswith(
+            "low-latency-vrr-"
+        ):
+            issues.append(ConfigIssue(
+                "conflict",
+                "Sarek limitation",
+                key,
+                "DXVK Sarek does not implement the VRR-aware frame pacing mode. Use max-frame-latency, min-latency, or low-latency.",
             ))
     if renderer == "dxwrapper":
         issues.extend(_validate_dxwrapper_combinations(values))
@@ -619,6 +658,7 @@ def activation_environment(
     game_root: str | Path | None = None,
     root: str | Path | None = None,
     sarek: bool = False,
+    selected_environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Materialize the selected config and return renderer environment values."""
     values = read_renderer_config(appid, renderer, root)
@@ -640,6 +680,10 @@ def activation_environment(
         if sarek and not option_supported_by_sarek(option):
             continue
         if not sarek and option.sarek_only:
+            continue
+        if not option_supported_by_environment(
+            option, selected_environment, sarek
+        ):
             continue
         if option.adapter == "dxvk":
             dxvk_lines.append(f"{key} = {value}")
