@@ -14,12 +14,12 @@ door needed a different fix:
          and the Steam overlay hooks the resulting D3D9 presentation path.
 
   dxwrapper  DirectDraw and Direct3D 1-7 are converted to D3D9 by dxwrapper,
-         then passed to DXVK. Steam does not always see the wrapper-created
-         D3D9 device, so the Vulkan overlay layer also hooks DXVK's swapchain.
+         then passed to DXVK. The system D3D9 backend gives Steam a normal
+         Direct3DCreate9 entry point to hook.
 
-  d7vk   Steam injects into legacy DirectDraw games, but its hook does not
-         support every old Direct3D interface. The Vulkan overlay layer hooks
-         the translated D7VK swapchain instead.
+  d7vk   D7VK converts legacy DirectDraw and Direct3D 3-7 to D3D9. Its frontend
+         and D3D9 backend must come from the same build so Steam can hook the
+         shared Direct3DCreate9 entry point without crossing D7VK ABIs.
 
   dxvk   D3D10/11 via DXVK.
   vkd3d  D3D12 via vkd3d-proton.
@@ -562,15 +562,16 @@ def merge_list_option(existing, configured):
 
 
 def d7vk_components_present():
-    """Check the DDraw bridge and Steam's 32-bit injection DLL."""
+    """Check the paired DDraw/D3D9 build and Steam's 32-bit injection DLL."""
     build = (
         "dxvk-sarek"
         if effective_option_enabled("PROTON_DXVK_SAREK")
         else "d7vk"
     )
     ddraw = WINELAND / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
+    d3d9 = WINELAND / f"files/lib/wine/{build}/i386-windows/d3d9.dll"
     overlay = PFX_STEAM / "GameOverlayRenderer.dll"
-    return ddraw.exists() and overlay.exists()
+    return ddraw.exists() and d3d9.exists() and overlay.exists()
 
 
 def legacy_vulkan_exe(appid):
@@ -647,6 +648,25 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     return environment
 
 
+def remove_managed_vulkan_loader(exe, apply=True, renderer="renderer"):
+    """Remove only a Vulkan loader previously staged by WinSteam."""
+    if exe is None:
+        return
+    marker = exe.parent / MARKER
+    loader = exe.parent / "vulkan-1.dll"
+    if not marker.is_file():
+        return
+    if not apply:
+        log(
+            f"  {renderer}: WinSteam Vulkan loader would be removed from "
+            f"{exe.parent}"
+        )
+        return
+    loader.unlink(missing_ok=True)
+    marker.unlink(missing_ok=True)
+    log(f"  {renderer}: removed the unneeded WinSteam Vulkan loader")
+
+
 def prepare_vulkan(appid, apply=True):
     environment = prepare_vulkan_overlay(vulkan_exe(appid), apply)
     if "WINEDLLOVERRIDES" in environment:
@@ -685,25 +705,17 @@ def dxwrapper_target(appid):
 def prepare_d7vk(appid, config_environment, apply):
     if not d7vk_components_present():
         log(
-            "  WARNING: the D7VK DDraw bridge or Steam's 32-bit overlay "
-            "DLL is missing"
+            "  WARNING: the paired D7VK DDraw and D3D9 libraries or Steam's "
+            "32-bit overlay DLL is missing"
         )
     elif effective_option_enabled("PROTON_DXVK_SAREK"):
         log("  renderer: enabling D7VK through the bundled Sarek build")
     else:
         log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-    overlay_environment = prepare_vulkan_overlay(
+    remove_managed_vulkan_loader(
         legacy_vulkan_exe(appid), apply, "d7vk overlay"
     )
-    if "WINEDLLOVERRIDES" in overlay_environment:
-        overlay_environment["WINEDLLOVERRIDES"] = merge_dlloverrides(
-            overlay_environment["WINEDLLOVERRIDES"]
-        )
-    return (
-        config_environment
-        | {"PROTON_D7VK_DDRAW": "1"}
-        | overlay_environment
-    )
+    return config_environment | {"PROTON_D7VK_DDRAW": "1"}
 
 
 def prepare_dxwrapper_renderer(appid, config_environment, apply):
@@ -728,16 +740,11 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply):
                 "  WARNING: game-owned files block dxwrapper: "
                 + ", ".join(path.name for path in conflicts)
             )
-        overlay_environment = prepare_vulkan_overlay(
+        remove_managed_vulkan_loader(
             legacy_vulkan_exe(appid), False, "dxwrapper overlay"
         )
-        overlay_overrides = overlay_environment.pop("WINEDLLOVERRIDES", "")
-        overrides = ";".join(filter(None, (
-            f"{stub}=n,b;d3d9=n,b",
-            overlay_overrides,
-        )))
-        return config_environment | overlay_environment | {
-            "WINEDLLOVERRIDES": overrides
+        return config_environment | {
+            "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
         }
     try:
         from winsteam_renderer_config import read_renderer_config
@@ -756,16 +763,11 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply):
         log(f"  WARNING: dxwrapper could not be prepared: {error}")
         return config_environment
     log(f"  renderer: dxwrapper {mode} conversion with the DXVK D3D9 backend")
-    overlay_environment = prepare_vulkan_overlay(
+    remove_managed_vulkan_loader(
         legacy_vulkan_exe(appid), apply, "dxwrapper overlay"
     )
-    overlay_overrides = overlay_environment.pop("WINEDLLOVERRIDES", "")
-    combined_overrides = ";".join(filter(None, (
-        overrides,
-        overlay_overrides,
-    )))
-    return config_environment | overlay_environment | {
-        "WINEDLLOVERRIDES": merge_dlloverrides(combined_overrides)
+    return config_environment | {
+        "WINEDLLOVERRIDES": merge_dlloverrides(overrides)
     }
 
 
