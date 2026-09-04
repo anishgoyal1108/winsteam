@@ -41,17 +41,20 @@ class DxwrapperTests(unittest.TestCase):
         values = {
             "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
             "dxwrapper.Dd7to9.DdrawMaintainAspectRatio": "True",
+            "dxwrapper.Compatibility.EnableD3d9Wrapper": "1",
         }
         text = render_ini(values, "ddraw")
 
         self.assertIn("Dd7to9=1", text)
+        self.assertIn("EnableD3d9Wrapper=0", text)
+        self.assertEqual(text.count("EnableD3d9Wrapper="), 1)
         self.assertIn("DdrawCustomWidth=2880", text)
         self.assertEqual(parse_ini(text), {
             "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
             "dxwrapper.Dd7to9.DdrawMaintainAspectRatio": "1",
         })
 
-    def test_prepare_stages_wrapper_and_matching_dxvk_backend(self):
+    def test_prepare_stages_wrapper_and_uses_proton_dxvk_backend(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cache = root / "cache"
@@ -66,13 +69,38 @@ class DxwrapperTests(unittest.TestCase):
             )
 
             self.assertEqual(overrides, "ddraw=n,b;d3d9=n,b")
-            self.assertEqual(
-                (target / "d3d9.dll").read_bytes(),
-                b"dxvk-sarek:i386-windows:d3d9.dll",
-            )
+            self.assertFalse((target / "d3d9.dll").exists())
             self.assertTrue((target / "ddraw.dll").is_file())
             self.assertTrue((target / "dxwrapper.dll").is_file())
             self.assertIn("Dd7to9=1", (target / "dxwrapper.ini").read_text())
+
+    def test_prepare_removes_only_an_old_managed_d3d9_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "cache"
+            self._runtime(cache)
+            tool = self._tool(root)
+            target = root / "game"
+            target.mkdir()
+            old_d3d9 = target / "d3d9.dll"
+            old_d3d9.write_bytes(b"managed")
+            marker = {
+                "version": VERSION,
+                "files": {
+                    old_d3d9.name: hashlib.sha256(b"managed").hexdigest(),
+                },
+            }
+            (target / MARKER_NAME).write_text(json.dumps(marker))
+
+            prepare(
+                target,
+                {},
+                DxvkSelection(tool, cache_root=cache),
+            )
+
+            self.assertFalse(old_d3d9.exists())
+            files = json.loads((target / MARKER_NAME).read_text())["files"]
+            self.assertNotIn("d3d9.dll", files)
 
     def test_prepare_never_replaces_game_owned_files(self):
         with tempfile.TemporaryDirectory() as directory:

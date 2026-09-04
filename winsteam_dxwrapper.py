@@ -130,7 +130,9 @@ def parse_ini(text: str) -> dict[str, str]:
         name, separator, value = line.partition("=")
         if separator and section:
             name = name.strip()
-            if section == "Compatibility" and name in {"Dd7to9", "D3d8to9"}:
+            if section == "Compatibility" and name in {
+                "Dd7to9", "D3d8to9", "EnableD3d9Wrapper",
+            }:
                 continue
             values[_config_key(section, name)] = value.strip()
     return values
@@ -182,10 +184,20 @@ def render_ini(values: Mapping[str, str], mode: str | None = None) -> str:
         sections["Compatibility"].append(("Dd7to9", "1"))
     elif mode == "d3d8":
         sections["Compatibility"].append(("D3d8to9", "1"))
+    if mode in {"ddraw", "d3d8"}:
+        # Older dxwrapper releases implicitly enable their D3D9 API hook when
+        # options such as FullscreenWindowMode are active. That hook replaces
+        # Direct3DCreate9 before Steam can wrap it, so the overlay never sees
+        # the translated device. The converter still calls D3D9 without it.
+        sections["Compatibility"].append(("EnableD3d9Wrapper", "0"))
     for key, value in values.items():
         prefix, separator, remainder = key.partition(".")
         section, nested, name = remainder.partition(".")
         if prefix != "dxwrapper" or not separator or not nested or not name:
+            continue
+        if mode in {"ddraw", "d3d8"} and (
+            section == "Compatibility" and name == "EnableD3d9Wrapper"
+        ):
             continue
         sections[section].append((name, _ini_value(value)))
     lines = [
@@ -270,7 +282,7 @@ def prepare(
     selection: DxvkSelection,
     mode: str = "ddraw",
 ) -> str:
-    """Stage the wrapper and matching 32-bit DXVK backend beside the game."""
+    """Stage dxwrapper and use Proton's selected 32-bit DXVK backend."""
     target = Path(target)
     conflicts = conflicting_files(target, mode)
     if conflicts:
@@ -283,12 +295,18 @@ def prepare(
     sources = {
         stub: runtime / stub,
         "dxwrapper.dll": runtime / "dxwrapper.dll",
-        "d3d9.dll": selected_dxvk_dir(selection) / "i386-windows" / "d3d9.dll",
     }
     missing = [path for path in sources.values() if not path.is_file()]
     if missing:
         raise FileNotFoundError(missing[0])
     target.mkdir(parents=True, exist_ok=True)
+    # App-local d3d9.dll files are not hooked by Steam's D3D9 overlay. Remove
+    # only a copy recorded by an older WinSteam marker. A game-owned file was
+    # rejected above and is never deleted here. Proton supplies the selected
+    # standard, Sarek, or low-latency DXVK build through its system DLL path.
+    wanted = set(sources) | {"dxwrapper.ini"}
+    for name in _owned_files(target) - wanted:
+        (target / name).unlink(missing_ok=True)
     files: dict[str, str] = {}
     for name, source in sources.items():
         destination = target / name
