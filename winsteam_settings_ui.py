@@ -8,9 +8,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+    QListWidgetItem, QMessageBox, QPushButton,
 )
 
+from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
+from winsteam_game_env_ui import EnvironmentTextEdit
 from winsteam_icons import svg_icon
 from winsteam_ui import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
@@ -148,7 +150,8 @@ class EnvironmentSection(SettingsSection):
         extras = [pair for pair in current if pair not in known]
         if extras:
             self.allow_custom.setChecked(True)
-        self.extra = QPlainTextEdit("\n".join(extras))
+        self.extra = EnvironmentTextEdit(KNOWN_NAMES | MANAGED_GPU_NAMES)
+        self.extra.setPlainText("\n".join(extras))
         self.extra.setAccessibleName("Additional environment variables")
         self.extra.setMaximumHeight(120)
         self.body.addWidget(self.extra)

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QMimeData, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -29,7 +29,7 @@ from winsteam_settings_ui import EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
-from winsteam_game_env_ui import GameEnvironmentPanel
+from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
 from winsteam_env_options import ENV_OPTIONS
 
 
@@ -461,7 +461,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertTrue(panel.custom_label.isVisibleTo(panel))
         self.assertFalse(hasattr(panel, "custom_toggle"))
 
-    def test_custom_editor_tracks_rows_and_cycles_known_names(self):
+    def test_custom_editor_tracks_rows_and_commits_selected_completion(self):
         panel = GameEnvironmentPanel()
         panel.load("", "dxvk", "amd", "", allow_custom=True)
         panel.show()
@@ -470,15 +470,19 @@ class EnvironmentValidationTests(unittest.TestCase):
         cursor = panel.custom.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
         panel.custom.setTextCursor(cursor)
+        QApplication.processEvents()
 
+        before = panel.custom.toPlainText()
         QTest.keyClick(panel.custom, Qt.Key.Key_Tab)
-        first = panel.custom.toPlainText()
+        first_selection = panel.custom.completer.popup().currentIndex().data()
         QTest.keyClick(panel.custom, Qt.Key.Key_Tab)
-        second = panel.custom.toPlainText()
+        second_selection = panel.custom.completer.popup().currentIndex().data()
 
-        self.assertTrue(first.startswith("DXVK_F"))
-        self.assertTrue(second.startswith("DXVK_F"))
-        self.assertNotEqual(first, second)
+        self.assertEqual(panel.custom.toPlainText(), before)
+        self.assertNotEqual(first_selection, second_selection)
+        QTest.keyClick(panel.custom, Qt.Key.Key_Return)
+        self.assertEqual(panel.custom.toPlainText(), second_selection)
+        self.assertFalse(panel.custom.completer.popup().isVisible())
         panel.custom.setPlainText("UNKNOWN_TEST=1\nDXVK_HDR=1")
         entries = panel.entries()
         self.assertEqual([entry.row for entry in entries], [0, 1])
@@ -491,6 +495,49 @@ class EnvironmentValidationTests(unittest.TestCase):
             1: CONFLICT,
         })
         panel.close()
+
+    def test_environment_editor_splits_assignments_onto_lines(self):
+        editor = EnvironmentTextEdit({"DXVK_HDR", "MANGOHUD", "PROTON_LOG"})
+        editor.setPlainText("DXVK_HDR=1 MANGOHUD=1")
+
+        self.assertEqual(editor.toPlainText(), "DXVK_HDR=1\nMANGOHUD=1")
+
+        editor.moveCursor(editor.textCursor().MoveOperation.End)
+        QTest.keyClick(editor, Qt.Key.Key_Space)
+        QTest.keyClicks(editor, "PROTON_LOG=1")
+        self.assertEqual(
+            editor.toPlainText(),
+            "DXVK_HDR=1\nMANGOHUD=1\nPROTON_LOG=1",
+        )
+
+        mime = QMimeData()
+        mime.setText(" DXVK_HDR=0 MANGOHUD=0")
+        editor.insertFromMimeData(mime)
+        self.assertTrue(editor.toPlainText().endswith(
+            "\nDXVK_HDR=0\nMANGOHUD=0"
+        ))
+
+    def test_exact_environment_name_closes_completion_popup(self):
+        editor = EnvironmentTextEdit({"DXVK_HDR", "DXVK_HUD"})
+        editor.show()
+        editor.setFocus()
+        QTest.keyClicks(editor, "DXVK_H")
+        QApplication.processEvents()
+        self.assertGreater(editor.completer.completionCount(), 0)
+
+        QTest.keyClicks(editor, "DR")
+        QApplication.processEvents()
+        self.assertEqual(editor.toPlainText(), "DXVK_HDR")
+        self.assertEqual(editor.completer.completionPrefix(), "")
+        self.assertFalse(editor.completer.popup().isVisible())
+        editor.close()
+
+    def test_global_custom_environment_uses_the_shared_editor(self):
+        section = EnvironmentSection([], [], allow_custom=True)
+
+        self.assertIsInstance(section.extra, EnvironmentTextEdit)
+        section.extra.setPlainText("DXVK_HDR=1 MANGOHUD=1")
+        self.assertEqual(section.extra.toPlainText(), "DXVK_HDR=1\nMANGOHUD=1")
 
     def test_highlighter_formatting_does_not_emit_an_environment_edit(self):
         panel = GameEnvironmentPanel()

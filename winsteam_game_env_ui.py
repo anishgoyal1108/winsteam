@@ -1,6 +1,7 @@
 """Renderer-aware per-game environment controls."""
 
 from dataclasses import replace
+import re
 
 from PyQt6.QtCore import Qt, QStringListModel, pyqtSignal
 from PyQt6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextCursor
@@ -67,13 +68,15 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
 class EnvironmentTextEdit(QPlainTextEdit):
     """One-assignment-per-line editor with known-name completion."""
 
+    _ASSIGNMENT_BOUNDARY = re.compile(
+        r"[ \t]+(?=[A-Za-z_][A-Za-z0-9_]*=)"
+    )
+
     def __init__(self, keys, parent=None):
         super().__init__(parent)
         self._keys = tuple(sorted(set(keys)))
-        self._cycle_matches = ()
-        self._cycle_index = -1
-        self._cycle_block = -1
-        self._last_completion = ""
+        self._folded_keys = frozenset(key.casefold() for key in self._keys)
+        self._completion_row = -1
 
         self.completer = QCompleter(self)
         model = QStringListModel(self._keys, self.completer)
@@ -88,13 +91,47 @@ class EnvironmentTextEdit(QPlainTextEdit):
         self.textChanged.connect(self._show_completions)
 
     def keyPressEvent(self, event) -> None:
-        if event.key() in {Qt.Key.Key_Tab, Qt.Key.Key_Backtab}:
+        popup = self.completer.popup()
+        completion_active = self._completion_is_active()
+        if completion_active and event.key() in {
+            Qt.Key.Key_Tab,
+            Qt.Key.Key_Backtab,
+        }:
             direction = -1 if event.key() == Qt.Key.Key_Backtab else 1
-            if self._cycle_completion(direction):
-                event.accept()
-                return
-        self._reset_cycle()
+            self._move_completion_selection(direction)
+            event.accept()
+            return
+        if completion_active and event.key() in {
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        }:
+            self._accept_selected_completion()
+            event.accept()
+            return
+        if (
+            event.key() == Qt.Key.Key_Space
+            and "=" in self.textCursor().block().text()
+        ):
+            popup.hide()
+            self.textCursor().insertText("\n")
+            event.accept()
+            return
         super().keyPressEvent(event)
+
+    def setPlainText(self, text: str) -> None:
+        super().setPlainText(self._one_assignment_per_line(text))
+
+    def insertFromMimeData(self, source) -> None:
+        if source.hasText():
+            self.textCursor().insertText(
+                self._one_assignment_per_line(source.text())
+            )
+            return
+        super().insertFromMimeData(source)
+
+    @classmethod
+    def _one_assignment_per_line(cls, text: str) -> str:
+        return cls._ASSIGNMENT_BOUNDARY.sub("\n", text)
 
     def _line_key(self) -> tuple[str, int, int]:
         cursor = self.textCursor()
@@ -117,53 +154,63 @@ class EnvironmentTextEdit(QPlainTextEdit):
 
     def _insert_completion(self, completion: str) -> None:
         self._replace_key(completion)
-        self._reset_cycle()
+        self._completion_row = -1
+        self.completer.popup().hide()
 
-    def _cycle_completion(self, direction: int) -> bool:
+    def _move_completion_selection(self, direction: int) -> None:
+        popup = self.completer.popup()
+        model = self.completer.completionModel()
+        count = model.rowCount()
+        if not count:
+            return
+        if self._completion_row < 0:
+            self._completion_row = -1 if direction > 0 else 0
+        self._completion_row = (self._completion_row + direction) % count
+        popup.setCurrentIndex(model.index(self._completion_row, 0))
+
+    def _completion_is_active(self) -> bool:
         key, _start, _end = self._line_key()
-        block = self.textCursor().blockNumber()
-        continuing = (
-            block == self._cycle_block
-            and key == self._last_completion
-            and self._cycle_matches
-        )
-        if not continuing:
-            if not key:
-                return False
-            matches = tuple(
-                candidate for candidate in self._keys
-                if candidate.lower().startswith(key.lower())
-            )
-            if not matches:
-                return False
-            self._cycle_matches = matches
-            self._cycle_index = -1 if direction > 0 else 0
-            self._cycle_block = block
-        self._cycle_index = (
-            self._cycle_index + direction
-        ) % len(self._cycle_matches)
-        completion = self._cycle_matches[self._cycle_index]
-        self._replace_key(completion)
-        self._last_completion = completion
-        return True
+        if not key or key.casefold() in self._folded_keys:
+            return False
+        if self.completer.completionPrefix() != key:
+            self.completer.setCompletionPrefix(key)
+            self._completion_row = -1
+        return self.completer.completionCount() > 0
+
+    def _accept_selected_completion(self) -> None:
+        popup = self.completer.popup()
+        index = popup.currentIndex()
+        completion = str(index.data()) if index.isValid() else ""
+        if not completion:
+            completion = self.completer.currentCompletion()
+        if completion:
+            self._insert_completion(completion)
+        else:
+            popup.hide()
 
     def _show_completions(self) -> None:
         key, _start, _end = self._line_key()
-        if not self.hasFocus() or not key or key == self._last_completion:
+        popup = self.completer.popup()
+        if (
+            not self.hasFocus()
+            or not key
+            or key.casefold() in self._folded_keys
+        ):
+            popup.hide()
+            self.completer.setCompletionPrefix("")
+            self._completion_row = -1
             return
-        self.completer.setCompletionPrefix(key)
+        if self.completer.completionPrefix() != key:
+            self.completer.setCompletionPrefix(key)
+            self._completion_row = -1
         if self.completer.completionCount():
             rectangle = self.cursorRect()
             rectangle.setWidth(
                 max(260, self.completer.popup().sizeHintForColumn(0) + 24)
             )
             self.completer.complete(rectangle)
-
-    def _reset_cycle(self) -> None:
-        self._cycle_matches = ()
-        self._cycle_index = -1
-        self._cycle_block = -1
-        self._last_completion = ""
+            return
+        popup.hide()
 
 
 class GameEnvironmentPanel(QWidget):

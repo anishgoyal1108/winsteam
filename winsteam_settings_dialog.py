@@ -198,8 +198,9 @@ class SettingsDialog(SettingsActionsBase):
         ]
         if self.allow_custom_env.isChecked():
             pairs.extend(
-                value for value in self.env_extra.toPlainText().split()
-                if "=" in value
+                line.strip()
+                for line in self.env_extra.toPlainText().splitlines()
+                if "=" in line
             )
 
         acceleration = self.gpu_section.acceleration.isChecked()
