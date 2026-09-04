@@ -122,6 +122,8 @@ class RendererCompatibilityPanel(QWidget):
         self._dirty_profiles = set()
         self._display_renderer = ""
         self._loading = False
+        self._search_rows = []
+        self._search_groups = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
@@ -134,6 +136,12 @@ class RendererCompatibilityPanel(QWidget):
         picker_row.addWidget(self.renderer_picker_label)
         picker_row.addWidget(self.renderer_picker, 1)
         layout.addLayout(picker_row)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Search advanced renderer options")
+        self.search.setAccessibleName("Search advanced renderer options")
+        self.search.textChanged.connect(self._filter_options)
+        layout.addWidget(self.search)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.content = QWidget()
@@ -240,6 +248,8 @@ class RendererCompatibilityPanel(QWidget):
         while self.form.rowCount():
             self.form.removeRow(0)
         self._controls.clear()
+        self._search_rows.clear()
+        self._search_groups.clear()
 
     def _rebuild(self, values: Mapping[str, str]) -> None:
         self._loading = True
@@ -269,14 +279,23 @@ class RendererCompatibilityPanel(QWidget):
             if group != previous_group:
                 heading = QLabel(group)
                 heading.setStyleSheet("font-weight:bold;padding-top:8px;")
+                heading_row = self.form.rowCount()
                 self.form.addRow(heading)
+                self._search_groups[group] = heading_row
                 previous_group = group
             control = self._make_control(option, value)
             label = QLabel(option.label)
             label.setToolTip(option.description)
             control.setToolTip(option.description)
+            option_row = self.form.rowCount()
             self.form.addRow(label, control)
             self._controls[option.key] = (option, control)
+            searchable = " ".join(
+                (option.key, option.label, option.description, group)
+            ).casefold()
+            self._search_rows.append((option_row, searchable, group))
+
+        self._filter_options(self.search.text())
 
         count = len(self._preserved)
         self.preserved_note.setText(
@@ -285,6 +304,17 @@ class RendererCompatibilityPanel(QWidget):
             if count else ""
         )
         self._loading = False
+
+    def _filter_options(self, text: str) -> None:
+        query = text.strip().casefold()
+        visible_groups = set()
+        for row, searchable, group in self._search_rows:
+            visible = not query or query in searchable
+            self.form.setRowVisible(row, visible)
+            if visible:
+                visible_groups.add(group)
+        for group, row in self._search_groups.items():
+            self.form.setRowVisible(row, not query or group in visible_groups)
 
     @staticmethod
     def _option_group(option: RendererOption) -> str:

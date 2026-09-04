@@ -93,6 +93,27 @@ class RendererConfigTests(unittest.TestCase):
                 ]
                 self.assertNotIn("Default", labels)
 
+    def test_advanced_search_filters_options_and_group_headings(self):
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext("search-test", "d7vk", False, None, {}))
+
+        panel.search.setText("front buffer")
+
+        matching_row = next(
+            row for row, searchable, _group in panel._search_rows
+            if "extra front buffer" in searchable
+        )
+        hidden_row = next(
+            row for row, searchable, _group in panel._search_rows
+            if "legacy presentation" in searchable
+        )
+        self.assertTrue(panel.form.isRowVisible(matching_row))
+        self.assertFalse(panel.form.isRowVisible(hidden_row))
+        self.assertFalse(panel.form.isRowVisible(panel._search_groups["DXVK"]))
+        self.assertEqual(
+            len(panel._search_rows), len(options_for_renderer("d7vk"))
+        )
+
     def test_other_renderer_profiles_are_available_only_when_enabled(self):
         panel = RendererCompatibilityPanel()
         panel.load(RendererContext(

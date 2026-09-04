@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QCompleter,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QScrollArea,
     QVBoxLayout,
@@ -226,12 +227,19 @@ class GameEnvironmentPanel(QWidget):
         self._hidden_entries = []
         self._global_entries = []
         self._custom_enabled = False
+        self._option_rows = {}
         self.renderer = ""
         self.vendor = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(7)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Search environment variables")
+        self.search.setAccessibleName("Search environment variables")
+        self.search.textChanged.connect(self._filter_options)
+        layout.addWidget(self.search)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.options_widget = QWidget()
@@ -294,6 +302,7 @@ class GameEnvironmentPanel(QWidget):
             if item.widget():
                 item.widget().deleteLater()
         self._boxes.clear()
+        self._option_rows.clear()
 
     def _rebuild(
         self,
@@ -365,7 +374,9 @@ class GameEnvironmentPanel(QWidget):
                 row_layout.addWidget(warning)
             self.options_layout.addWidget(row)
             self._boxes[option.pair] = (box, inherited, supported)
+            self._option_rows[option.pair] = row
         self.options_layout.addStretch(1)
+        self._filter_options(self.search.text())
 
         custom_text = "\n".join(
             f"{entry.key}={entry.value}" for entry in self._custom_entries
@@ -377,6 +388,13 @@ class GameEnvironmentPanel(QWidget):
         self.custom_label.setVisible(self._custom_enabled)
         self.custom.setVisible(self._custom_enabled)
         self._loading = False
+
+    def _filter_options(self, text: str) -> None:
+        query = text.strip().casefold()
+        for pair, row in self._option_rows.items():
+            box = self._boxes[pair][0]
+            searchable = f"{pair} {box.text()}".casefold()
+            row.setVisible(not query or query in searchable)
 
     def _changed(self, *_args: object) -> None:
         if not self._loading:

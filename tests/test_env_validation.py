@@ -109,6 +109,24 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertTrue(enabled_section.allow_custom.isChecked())
         self.assertFalse(default_section.extra.isVisible())
 
+    def test_environment_search_filters_curated_rows_without_changing_values(self):
+        panel = GameEnvironmentPanel()
+        panel.load(
+            "DXVK_HDR=1",
+            "dxvk",
+            "amd",
+            "",
+        )
+
+        panel.search.setText("hdr")
+
+        self.assertTrue(panel._option_rows["MANGOHUD=1"].isHidden())
+        self.assertFalse(panel._option_rows["DXVK_HDR=1"].isHidden())
+        self.assertEqual(
+            serialize_env_entries(panel.entries()),
+            "DXVK_HDR=1",
+        )
+
     def test_text_editor_displays_saved_assignments_one_per_line(self):
         entries = parse_environment(
             "DXVK_HDR=1 MANGOHUD=1", "game"
