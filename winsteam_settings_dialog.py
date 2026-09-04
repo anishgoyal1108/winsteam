@@ -13,9 +13,9 @@ from winsteam_settings_services import (
     hid_devices, read_config, write_config,
 )
 from winsteam_settings_ui import (
-    DisplaySection, EnvironmentSection, GpuAccelerationSection, HidSection,
-    InstallationSection, LibrarySection, MaintenanceSection, PrefixSection,
-    ProtonSection,
+    DisplaySection, EnvironmentSection, GameEditorSection,
+    GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
+    MaintenanceSection, PrefixSection, ProtonSection,
 )
 from winsteam_ui import (
     WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
@@ -89,6 +89,12 @@ class SettingsDialog(SettingsActionsBase):
         )
         self.wayland = self.display_section.wayland
         self.content_layout.addWidget(self.display_section)
+
+        self.game_editor_section = GameEditorSection(
+            cfg.get("WINSTEAM_SHOW_GAME_BANNER", "1") == "1",
+            cfg.get("WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS", "0") == "1",
+        )
+        self.content_layout.addWidget(self.game_editor_section)
 
         gpu_rows = gpus()
         display = display_gpu()
@@ -214,6 +220,16 @@ class SettingsDialog(SettingsActionsBase):
             ),
             "WINSTEAM_SHOW_UNSUPPORTED_ENV": (
                 "1" if self.show_unsupported_env.isChecked() else "0"
+            ),
+            "WINSTEAM_SHOW_GAME_BANNER": (
+                "1"
+                if self.game_editor_section.show_banner.isChecked()
+                else "0"
+            ),
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": (
+                "1"
+                if self.game_editor_section.show_other_renderers.isChecked()
+                else "0"
             ),
             "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
             "WINSTEAM_HIDRAW": self.hid_section.value(),

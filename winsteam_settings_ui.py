@@ -176,6 +176,26 @@ class DisplaySection(SettingsSection):
         )
 
 
+class GameEditorSection(SettingsSection):
+    def __init__(
+        self,
+        show_banner=True,
+        show_other_renderers=False,
+        parent=None,
+    ):
+        super().__init__("Game editor", parent)
+        self.show_banner = WrappingCheckBox(
+            "Show game artwork above the title"
+        )
+        self.show_banner.setChecked(show_banner)
+        self.body.addWidget(self.show_banner)
+        self.show_other_renderers = WrappingCheckBox(
+            "Show advanced options for other game renderers"
+        )
+        self.show_other_renderers.setChecked(show_other_renderers)
+        self.body.addWidget(self.show_other_renderers)
+
+
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None, parent=None):
         super().__init__("Steam interface rendering", parent)

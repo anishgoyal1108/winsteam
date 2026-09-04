@@ -28,7 +28,11 @@ from winsteam_renderer_config import (
     validate_renderer_environment,
     write_renderer_config,
 )
-from winsteam_renderer_options import RendererOption, options_for_renderer
+from winsteam_renderer_options import (
+    RENDERER_LABELS,
+    RendererOption,
+    options_for_renderer,
+)
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,7 @@ class RendererContext:
     sarek: bool
     game_root: Path | None
     environment: Mapping[str, str]
+    show_other_renderers: bool = False
 
 
 class OverrideControl(QWidget):
@@ -114,10 +119,21 @@ class RendererCompatibilityPanel(QWidget):
         self._controls = {}
         self._preserved = {}
         self._drafts = {}
+        self._dirty_profiles = set()
+        self._display_renderer = ""
         self._loading = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
+        picker_row = QHBoxLayout()
+        self.renderer_picker_label = QLabel("Renderer options")
+        self.renderer_picker = QComboBox()
+        self.renderer_picker.currentIndexChanged.connect(
+            self._renderer_selected
+        )
+        picker_row.addWidget(self.renderer_picker_label)
+        picker_row.addWidget(self.renderer_picker, 1)
+        layout.addLayout(picker_row)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.content = QWidget()
@@ -138,18 +154,59 @@ class RendererCompatibilityPanel(QWidget):
         reset: bool = False,
     ) -> None:
         previous = self.context
-        if previous.appid and previous.renderer and not self._loading:
-            self._drafts[(previous.appid, previous.renderer)] = self.values()
+        if previous.appid and self._display_renderer and not self._loading:
+            previous_key = (previous.appid, self._display_renderer)
+            self._drafts[previous_key] = self.values()
         self.context = context
+        self._configure_renderer_picker(context)
         key = (context.appid, context.renderer)
         if reset:
             self._drafts.pop(key, None)
+            self._dirty_profiles.discard(key)
+        self._display_renderer = context.renderer
         values = self._drafts.get(key)
         if values is None:
             values = (
                 read_renderer_config(context.appid, context.renderer)
                 if context.appid and context.renderer else {}
             )
+        self._rebuild(values)
+
+    def _configure_renderer_picker(self, context: RendererContext) -> None:
+        self.renderer_picker.blockSignals(True)
+        self.renderer_picker.clear()
+        if context.renderer:
+            label = RENDERER_LABELS.get(context.renderer, context.renderer)
+            self.renderer_picker.addItem(
+                f"{label} (selected)",
+                context.renderer,
+            )
+        if context.show_other_renderers:
+            for renderer, label in RENDERER_LABELS.items():
+                if renderer != context.renderer:
+                    self.renderer_picker.addItem(label, renderer)
+        index = 0 if self.renderer_picker.count() else -1
+        self.renderer_picker.setCurrentIndex(index)
+        visible = (
+            context.show_other_renderers
+            and self.renderer_picker.count() > 1
+        )
+        self.renderer_picker_label.setVisible(visible)
+        self.renderer_picker.setVisible(visible)
+        self.renderer_picker.blockSignals(False)
+
+    def _renderer_selected(self, _index: int) -> None:
+        if self._loading:
+            return
+        appid = self.context.appid
+        if appid and self._display_renderer:
+            self._drafts[(appid, self._display_renderer)] = self.values()
+        renderer = self.renderer_picker.currentData() or ""
+        self._display_renderer = renderer
+        key = (appid, renderer)
+        values = self._drafts.get(key)
+        if values is None:
+            values = read_renderer_config(appid, renderer) if appid else {}
         self._rebuild(values)
 
     def _clear_form(self) -> None:
@@ -161,16 +218,17 @@ class RendererCompatibilityPanel(QWidget):
         self._loading = True
         self._clear_form()
         context = self.context
-        if not context.renderer:
+        renderer = self._display_renderer
+        if not renderer:
             self.preserved_note.clear()
             self._preserved = dict(values)
             self._loading = False
             return
 
         options = self._ordered_options(options_for_renderer(
-            context.renderer,
+            renderer,
             sarek=context.sarek,
-        ), context.renderer)
+        ), renderer)
         visible_keys = {option.key for option in options}
         self._preserved = {
             key: value for key, value in values.items()
@@ -238,6 +296,10 @@ class RendererCompatibilityPanel(QWidget):
 
     def _changed(self, *_args: object) -> None:
         if not self._loading:
+            if self.context.appid and self._display_renderer:
+                self._dirty_profiles.add(
+                    (self.context.appid, self._display_renderer)
+                )
             self.changed.emit()
 
     def values(self) -> dict[str, str]:
@@ -252,7 +314,7 @@ class RendererCompatibilityPanel(QWidget):
         context = self.context
         if not context.renderer:
             return []
-        values = self.values()
+        values = self._profile_values(context.renderer)
         issues = validate_renderer_config(
             values, context.renderer, sarek=context.sarek
         )
@@ -274,13 +336,38 @@ class RendererCompatibilityPanel(QWidget):
         ))
         return issues
 
+    def _profile_values(self, renderer: str) -> dict[str, str]:
+        if renderer == self._display_renderer:
+            return self.values()
+        key = (self.context.appid, renderer)
+        values = self._drafts.get(key)
+        if values is not None:
+            return dict(values)
+        if self.context.appid:
+            return read_renderer_config(self.context.appid, renderer)
+        return {}
+
     def save(self) -> Path | None:
         context = self.context
         if not context.appid or not context.renderer:
             return None
-        values = self.values()
-        self._drafts[(context.appid, context.renderer)] = values
-        return write_renderer_config(context.appid, context.renderer, values)
+        if self._display_renderer:
+            display_key = (context.appid, self._display_renderer)
+            self._drafts[display_key] = self.values()
+        active_key = (context.appid, context.renderer)
+        self._drafts[active_key] = self._profile_values(context.renderer)
+        keys = {
+            key for key in self._dirty_profiles if key[0] == context.appid
+        } | {active_key}
+        active_path = None
+        for appid, renderer in keys:
+            path = write_renderer_config(
+                appid, renderer, self._drafts[(appid, renderer)]
+            )
+            if renderer == context.renderer:
+                active_path = path
+            self._dirty_profiles.discard((appid, renderer))
+        return active_path
 
 
 class RendererWarningsPanel(QWidget):

@@ -72,6 +72,9 @@ class LaunchAdviceTests(unittest.TestCase):
 
         schedule.assert_not_called()
         window.renderer_hint.assert_called_once_with()
+        self.assertFalse(
+            launcher.renderer_overrides_detection("d7vk", "dxwrapper")
+        )
 
     def test_renderer_list_contains_only_real_values(self):
         self.assertNotIn("default", {
@@ -80,6 +83,20 @@ class LaunchAdviceTests(unittest.TestCase):
         self.assertNotIn("auto", {
             key.lower() for key, _label, _description in launcher.RENDERERS
         })
+
+    def test_hidden_game_banner_is_not_loaded(self):
+        banner = Mock()
+        window = SimpleNamespace(banner=banner)
+
+        with patch.object(
+            launcher,
+            "read_config",
+            return_value={"WINSTEAM_SHOW_GAME_BANNER": "0"},
+        ):
+            launcher.Launcher.show_banner(window, "123")
+
+        banner.setVisible.assert_called_once_with(False)
+        banner.clear.assert_called_once_with()
 
     def test_saved_global_settings_refresh_current_environment_warnings(self):
         window = SimpleNamespace(

@@ -18,6 +18,17 @@ OptionKind = Literal["bool", "choice", "int", "float", "text"]
 Adapter = Literal["dxvk", "dxwrapper", "vkd3d_flag", "wined3d", "env"]
 MAX_RATE = 1000
 
+RENDERER_LABELS = {
+    "d7vk": "DirectX 3-7",
+    "dxwrapper": "DirectX 1-7 through dxwrapper",
+    "d3d8": "DirectX 8",
+    "d3d9": "DirectX 9",
+    "opengl": "OpenGL",
+    "dxvk": "DirectX 10/11",
+    "vkd3d": "DirectX 12",
+    "vulkan": "Vulkan",
+}
+
 
 @dataclass(frozen=True)
 class RendererOption:

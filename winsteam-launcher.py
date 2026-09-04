@@ -57,6 +57,7 @@ from winsteam_renderer_ui import (
     RendererCompatibilityPanel,
     RendererWarningsPanel,
 )
+from winsteam_renderer_options import RENDERER_LABELS
 from winsteam_game_env_ui import GameEnvironmentPanel
 from winsteam_ui import (
     EnvironmentWarningsPanel,
@@ -402,24 +403,32 @@ def detect_renderer(appid):
 # No "auto" or "default" entry. Detection selects the matching real renderer,
 # and the note below the list explains when the user has changed it.
 RENDERERS = [
-    ("d7vk",   "DirectX 3-7",
+    ("d7vk", RENDERER_LABELS["d7vk"],
      "Legacy Direct3D through D7VK. If a game fails here, try dxwrapper."),
-    ("dxwrapper", "DirectX 1-7 through dxwrapper",
+    ("dxwrapper", RENDERER_LABELS["dxwrapper"],
      "Converts DirectDraw and legacy Direct3D to Direct3D 9, then uses DXVK."),
-    ("d3d8",   "DirectX 8",
+    ("d3d8", RENDERER_LABELS["d3d8"],
      "DXVK's Direct3D 8 frontend with its Direct3D 9 backend."),
-    ("d3d9",   "DirectX 9",
+    ("d3d9", RENDERER_LABELS["d3d9"],
      "Typically older or 32-bit titles."),
-    ("opengl", "OpenGL",
+    ("opengl", RENDERER_LABELS["opengl"],
      "Typically Unity, Source 1, or titles with Linux-native roots."),
-    ("dxvk",   "DirectX 10/11",
+    ("dxvk", RENDERER_LABELS["dxvk"],
      "The most common choice for modern titles."),
-    ("vkd3d",  "DirectX 12",
+    ("vkd3d", RENDERER_LABELS["vkd3d"],
      "Recent titles that ship a DirectX 12 renderer."),
-    ("vulkan", "Vulkan",
+    ("vulkan", RENDERER_LABELS["vulkan"],
      "Titles that render with Vulkan directly, such as id Tech games."),
 ]
 RENDERER_LABEL = {k: v for k, v, _ in RENDERERS}
+
+
+def renderer_overrides_detection(detected: str, selected: str) -> bool:
+    """Return whether a renderer is a meaningful detection override."""
+    if not detected or not selected or selected == detected:
+        return False
+    return not {detected, selected} <= {"d7vk", "dxwrapper"}
+
 
 def render_logo(height=92):
     """The WinSteam logo, rasterised from the SVG beside this script.
@@ -682,17 +691,24 @@ class Launcher(QMainWindow):
         rv.setContentsMargins(12, 10, 12, 10)
         rv.setSpacing(8)
 
+        self.editor_split = QSplitter(Qt.Orientation.Vertical)
+        self.editor_split.setChildrenCollapsible(False)
+        upper = QWidget()
+        upper_layout = QVBoxLayout(upper)
+        upper_layout.setContentsMargins(0, 0, 0, 0)
+        upper_layout.setSpacing(8)
+
         self.banner = QLabel()
         self.banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.banner.setMinimumHeight(0)
-        rv.addWidget(self.banner)
+        upper_layout.addWidget(self.banner)
 
         self.title = QLabel("Select a game")
         self.title.setObjectName("title")
         tf = QFont(); tf.setPointSize(16); tf.setBold(True)
         self.title.setFont(tf)
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        rv.addWidget(self.title)
+        upper_layout.addWidget(self.title)
 
         self.warn_box = QWidget()
         _wl = QHBoxLayout(self.warn_box)
@@ -708,7 +724,7 @@ class Launcher(QMainWindow):
             f"color:#ffffff; background:{WARN_ORANGE}; border-radius:5px;"
             "padding:9px 12px; font-weight:bold;")
         self.warn_box.setVisible(False)
-        rv.addWidget(self.warn_box)
+        upper_layout.addWidget(self.warn_box)
 
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
@@ -781,11 +797,23 @@ class Launcher(QMainWindow):
         form.addRow(icon_label("terminal", "Arguments"), self.args)
         form.addRow(icon_label("arrow-in", "Pre-launch"), self.prelaunch)
         form.addRow(icon_label("arrow-out", "Post-launch"), self.postlaunch)
-        rv.addLayout(form)
+        upper_layout.addLayout(form)
+
+        upper_scroll = QScrollArea()
+        upper_scroll.setWidget(upper)
+        upper_scroll.setWidgetResizable(True)
+        upper_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        upper_scroll.setMinimumHeight(180)
+        self.editor_split.addWidget(upper_scroll)
+
+        configuration = QWidget()
+        configuration_layout = QVBoxLayout(configuration)
+        configuration_layout.setContentsMargins(0, 0, 0, 0)
+        configuration_layout.setSpacing(8)
 
         envlbl = QLabel("Game Configuration")
         envlbl.setObjectName("section")
-        rv.addWidget(envlbl)
+        configuration_layout.addWidget(envlbl)
 
         self.env_tabs = QTabWidget()
         env_page = QWidget()
@@ -811,7 +839,13 @@ class Launcher(QMainWindow):
         self._warnings_tab_index = self.env_tabs.addTab(
             warnings_page, "Warnings"
         )
-        rv.addWidget(self.env_tabs)
+        configuration_layout.addWidget(self.env_tabs)
+        configuration.setMinimumHeight(180)
+        self.editor_split.addWidget(configuration)
+        self.editor_split.setStretchFactor(0, 1)
+        self.editor_split.setStretchFactor(1, 1)
+        self.editor_split.setSizes([390, 330])
+        rv.addWidget(self.editor_split, 1)
 
         row = QHBoxLayout()
         b_rev = QPushButton("  Revert"); b_rev.setIcon(svg_icon("undo", 14))
@@ -923,6 +957,11 @@ class Launcher(QMainWindow):
             self.show_banner(self.current)
 
     def show_banner(self, appid):
+        enabled = read_config().get("WINSTEAM_SHOW_GAME_BANNER", "1") == "1"
+        self.banner.setVisible(enabled)
+        if not enabled:
+            self.banner.clear()
+            return
         try:
             from winsteam_art import art_path
             p = art_path(appid, "header")
@@ -1279,9 +1318,8 @@ class Launcher(QMainWindow):
     # ---- renderer ----------------------------------------------------------
     def _mark_override(self):
         """Tint the combo when the engine is not the detected one."""
-        cur = self.renderer.currentData() or ""
-        auto = self._auto_renderer
-        if auto and cur and cur != auto:
+        selected = self.renderer.currentData() or ""
+        if renderer_overrides_detection(self._auto_renderer, selected):
             self.renderer.setStyleSheet(
                 f"QComboBox {{ background: rgba(255,140,26,0.20);"
                 f"border:1px solid {WARN_ORANGE}; }}")
@@ -1295,8 +1333,7 @@ class Launcher(QMainWindow):
         chosen = self.renderer.currentData() or ""
         auto = self._auto_renderer
         effective = chosen or auto
-        equivalent_legacy_paths = {auto, effective} <= {"d7vk", "dxwrapper"}
-        if auto and effective != auto and not equivalent_legacy_paths:
+        if renderer_overrides_detection(auto, effective):
             # Deferred to the next event-loop turn on purpose. Running a modal
             # dialog directly inside currentIndexChanged executes it while the
             # combo's popup is still tearing itself down, and dismissing that
@@ -1333,7 +1370,7 @@ class Launcher(QMainWindow):
             txt = "No engine detected for this game. Pick one to launch it."
         else:
             txt = dict((k, d) for k, _l, d in RENDERERS).get(r, "")
-            if auto and r != auto:
+            if renderer_overrides_detection(auto, r):
                 txt = (f"Overriding the detected engine "
                        f"({RENDERER_LABEL.get(auto, auto)}). " + txt)
         self.rendernote.setText(txt)
@@ -1356,6 +1393,9 @@ class Launcher(QMainWindow):
                 self._sarek_enabled(),
                 game_install_root(installdir),
                 self._effective_env_pairs(),
+                read_config().get(
+                    "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS", "0"
+                ) == "1",
             ),
             reset=reset,
         )
@@ -1493,25 +1533,9 @@ class Launcher(QMainWindow):
 
         custom_issues = [
             issue for issue in issues
-            if issue.entry.source == "game" and issue.entry.row is None
+            if issue.entry.source == "game" and issue.entry.row is not None
         ]
-        if custom_issues:
-            color = (
-                WARN_ORANGE if any(
-                    issue.severity == ENV_CONFLICT for issue in custom_issues
-                )
-                else UNKNOWN_YELLOW
-            )
-            self.env_panel.custom.setStyleSheet(
-                f"border: 1px solid {color};"
-            )
-            self.env_panel.custom.setToolTip("\n\n".join(
-                f"{issue.category}\n{issue.reason}"
-                for issue in custom_issues
-            ))
-        else:
-            self.env_panel.custom.setStyleSheet("")
-            self.env_panel.custom.setToolTip("")
+        self.env_panel.set_custom_issues(custom_issues)
         self._env_issues = issues
         return issues
 
@@ -1717,7 +1741,7 @@ class Launcher(QMainWindow):
                   if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
         envs = self._effective_env_pairs()
         engine = self.renderer.currentData() or self._auto_renderer
-        is_dx = engine in ("d3d9", "dxvk", "vkd3d")
+        is_dx = engine in ("dxvk", "vkd3d")
 
         # NVIDIA before native HDR WSI needs the layer, or the swapchain has
         # nowhere to go regardless of what else is set.

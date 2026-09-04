@@ -71,6 +71,7 @@ class RendererConfigTests(unittest.TestCase):
         panel.load(RendererContext("1", "d7vk", False, None, {}))
 
         self.assertEqual(len(panel._controls), len(options_for_renderer("d7vk")))
+        self.assertTrue(panel.renderer_picker.isHidden())
         self.assertEqual(panel.values(), {})
         for _option, control in panel._controls.values():
             if hasattr(control.editor, "count"):
@@ -79,6 +80,65 @@ class RendererConfigTests(unittest.TestCase):
                     for index in range(control.editor.count())
                 ]
                 self.assertNotIn("Default", labels)
+
+    def test_other_renderer_profiles_are_available_only_when_enabled(self):
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext(
+            "renderer-profile-test", "d7vk", False, None, {}, True
+        ))
+
+        self.assertTrue(panel.renderer_picker.isVisibleTo(panel))
+        self.assertEqual(panel.renderer_picker.count(), 8)
+        dxwrapper = panel.renderer_picker.findData("dxwrapper")
+        panel.renderer_picker.setCurrentIndex(dxwrapper)
+
+        self.assertEqual(panel._display_renderer, "dxwrapper")
+        self.assertIn(
+            "dxwrapper.Dd7to9.DdrawCustomWidth", panel._controls
+        )
+
+    def test_other_renderer_edits_save_to_their_own_profile(self):
+        panel = RendererCompatibilityPanel()
+        panel.load(RendererContext(
+            "profile-save-test", "d7vk", False, None, {}, True
+        ))
+        panel.renderer_picker.setCurrentIndex(
+            panel.renderer_picker.findData("dxwrapper")
+        )
+        _option, control = panel._controls[
+            "dxwrapper.Dd7to9.DdrawCustomWidth"
+        ]
+        control.enabled.setChecked(True)
+        control.editor.setText("2880")
+
+        with patch("winsteam_renderer_ui.write_renderer_config") as write:
+            panel.save()
+
+        saved = {
+            call.args[1]: call.args[2] for call in write.call_args_list
+        }
+        self.assertIn("d7vk", saved)
+        self.assertEqual(
+            saved["dxwrapper"]["dxwrapper.Dd7to9.DdrawCustomWidth"],
+            "2880",
+        )
+
+    def test_renderer_config_reports_overlapping_caps_and_scalers(self):
+        issues = validate_renderer_config({
+            "dxvk.maxFrameRate": "60",
+            "dxgi.maxFrameRate": "120",
+        }, "dxvk")
+        self.assertTrue(any(
+            issue.category == "Frame limiter conflict" for issue in issues
+        ))
+
+        issues = validate_renderer_environment({
+            "dxwrapper.Dd7to9.DdrawUseNativeResolution": "True",
+        }, "dxwrapper", {"WINE_FULLSCREEN_FSR": "1"})
+        self.assertTrue(any(
+            issue.category == "Competing resolution scaling"
+            for issue in issues
+        ))
 
     def test_renderer_files_are_separate_and_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:
