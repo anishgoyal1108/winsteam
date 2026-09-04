@@ -236,7 +236,60 @@ def validate_renderer_config(
             ))
     if renderer == "dxwrapper":
         issues.extend(_validate_dxwrapper_combinations(values))
+    issues.extend(_validate_shared_renderer_combinations(values))
     return issues
+
+
+def _validate_shared_renderer_combinations(
+    values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
+    limiter_keys = (
+        "dxvk.maxFrameRate",
+        "d3d9.maxFrameRate",
+        "dxgi.maxFrameRate",
+        "dxwrapper.d3d9.LimitPerFrameFPS",
+    )
+    active_limiters = [
+        key for key in limiter_keys
+        if key in values and _nonzero_number(values[key])
+    ]
+    if len(active_limiters) > 1:
+        reason = (
+            f"{', '.join(active_limiters)} all limit frame rate. Use one "
+            "renderer limiter so their waits do not interfere with each other."
+        )
+        issues.extend(
+            ConfigIssue("conflict", "Frame limiter conflict", key, reason)
+            for key in active_limiters
+        )
+
+    tear_free_keys = (
+        "dxvk.tearFree", "dxgi.tearFree", "d3d9.tearFree"
+    )
+    explicit = {
+        key: values[key].strip().lower()
+        for key in tear_free_keys
+        if key in values and values[key].strip().lower() != "auto"
+    }
+    if len(set(explicit.values())) > 1:
+        keys = ", ".join(explicit)
+        reason = (
+            f"{keys} request different tear-free behavior. Keep one explicit "
+            "value for the active presentation path."
+        )
+        issues.extend(
+            ConfigIssue("conflict", "Presentation conflict", key, reason)
+            for key in explicit
+        )
+    return issues
+
+
+def _nonzero_number(value: str) -> bool:
+    try:
+        return float(value) != 0
+    except ValueError:
+        return False
 
 
 def _validate_dxwrapper_combinations(
@@ -365,8 +418,26 @@ def validate_renderer_environment(
     external_values: Mapping[str, str] | None = None,
 ) -> list[ConfigIssue]:
     """Find settings expressed twice through environment and config files."""
-    issues = []
     external_values = external_values or {}
+    issues = _renderer_config_source_issues(
+        values, renderer, environment, external_values
+    )
+    issues.extend(_direct_environment_issues(values, environment))
+    if renderer == "dxwrapper":
+        issues.extend(_validate_dxwrapper_environment(values, environment))
+    issues.extend(_adapter_environment_issues(
+        values, renderer, environment
+    ))
+    return issues
+
+
+def _renderer_config_source_issues(
+    values: Mapping[str, str],
+    renderer: Renderer | str,
+    environment: Mapping[str, str],
+    external_values: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
     dxvk_values = {
         key: value for key, value in values.items()
         if (option := OPTION_BY_KEY.get(key)) and option.adapter == "dxvk"
@@ -392,13 +463,21 @@ def validate_renderer_environment(
             key,
             f"{key} is set in both the game's dxvk.conf and WinSteam's {renderer} compatibility file. The WinSteam value currently wins.",
         ))
+    return issues
 
+
+def _direct_environment_issues(
+    values: Mapping[str, str],
+    environment: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
     direct_pairs = {
         "DXVK_FRAME_RATE": {
-            "dxvk.maxFrameRate", "d3d9.maxFrameRate", "dxgi.maxFrameRate"
+            "dxvk.maxFrameRate", "d3d9.maxFrameRate", "dxgi.maxFrameRate",
+            "dxwrapper.d3d9.LimitPerFrameFPS",
         },
         "DXVK_HDR": {"dxgi.enableHDR"},
-        "DXVK_HUD": {"dxvk.hud"},
+        "DXVK_HUD": {"dxvk.hud", "dxwrapper.d3d9.ShowFPSCounter"},
     }
     for env_key, config_keys in direct_pairs.items():
         overlap = sorted(config_keys & set(values))
@@ -409,8 +488,16 @@ def validate_renderer_environment(
                 env_key,
                 f"{env_key} overlaps {', '.join(overlap)} in the Advanced tab. Keep the setting in one place.",
             ))
+    return issues
 
-    for key, value in values.items():
+
+def _adapter_environment_issues(
+    values: Mapping[str, str],
+    renderer: Renderer | str,
+    environment: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
+    for key in values:
         option = OPTION_BY_KEY.get(key)
         if option and option.adapter == "env" and key in environment:
             issues.append(ConfigIssue(
@@ -431,6 +518,50 @@ def validate_renderer_environment(
             f"{family_variable} and the Advanced tab both configure {renderer}. Keep these options in one place.",
         ))
     return issues
+
+
+def _validate_dxwrapper_environment(
+    values: Mapping[str, str],
+    environment: Mapping[str, str],
+) -> list[ConfigIssue]:
+    issues = []
+    integer_key = "dxwrapper.Dd7to9.DdrawIntegerScalingClamp"
+    if (
+        _environment_enabled(environment.get("WINE_FULLSCREEN_INTEGER_SCALING"))
+        and _enabled(values.get(integer_key, ""))
+    ):
+        issues.append(ConfigIssue(
+            "conflict",
+            "Duplicate scaling setting",
+            "WINE_FULLSCREEN_INTEGER_SCALING",
+            "Wine and dxwrapper are both set to apply integer scaling. Keep it in one layer so the image is not scaled twice.",
+        ))
+
+    native = "dxwrapper.Dd7to9.DdrawUseNativeResolution"
+    wrapper_scaling = {
+        key for key in (
+            "dxwrapper.Dd7to9.DdrawOverrideWidth",
+            "dxwrapper.Dd7to9.DdrawOverrideHeight",
+        )
+        if key in values
+    }
+    if _enabled(values.get(native, "")):
+        wrapper_scaling.add(native)
+    fsr_enabled = _environment_enabled(environment.get("WINE_FULLSCREEN_FSR"))
+    if fsr_enabled and wrapper_scaling:
+        issues.append(ConfigIssue(
+            "conflict",
+            "Competing resolution scaling",
+            "WINE_FULLSCREEN_FSR",
+            "Wine fullscreen FSR and dxwrapper output scaling can both resize the same frame. Keep scaling in one layer to avoid double scaling and incorrect mouse coordinates.",
+        ))
+    return issues
+
+
+def _environment_enabled(value: str | None) -> bool:
+    return bool(value) and value.strip().lower() not in {
+        "0", "false", "no", "off", "disable", "disabled", "none"
+    }
 
 
 def write_renderer_config(

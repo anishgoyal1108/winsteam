@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
 )
@@ -432,6 +433,64 @@ class EnvironmentValidationTests(unittest.TestCase):
             ], "opengl", "amd"),
             [],
         )
+
+    def test_disabling_fullscreen_hack_rejects_scaling_controls(self):
+        issues = validate_environment([
+            EnvEntry("WINE_DISABLE_FULLSCREEN_HACK", "1", "game", 0),
+            EnvEntry("WINE_FULLSCREEN_FSR", "1", "game", 1),
+            EnvEntry("WINE_FULLSCREEN_INTEGER_SCALING", "1", "game", 2),
+        ], "dxvk", "amd")
+
+        self.assertEqual(
+            {issue.category for issue in issues},
+            {"Fullscreen handling conflict"},
+        )
+
+    def test_hdr_switch_is_limited_to_dxgi_renderers(self):
+        entry = EnvEntry("DXVK_HDR", "1", "game", 0)
+
+        self.assertEqual(validate_environment([entry], "dxvk", "amd"), [])
+        self.assertEqual(validate_environment([entry], "vkd3d", "amd"), [])
+        self.assertTrue(validate_environment([entry], "d3d9", "amd"))
+
+    def test_per_game_custom_editor_uses_global_opt_in_directly(self):
+        panel = GameEnvironmentPanel()
+        panel.load("", "dxvk", "amd", "", allow_custom=True)
+
+        self.assertTrue(panel.custom.isVisibleTo(panel))
+        self.assertTrue(panel.custom_label.isVisibleTo(panel))
+        self.assertFalse(hasattr(panel, "custom_toggle"))
+
+    def test_custom_editor_tracks_rows_and_cycles_known_names(self):
+        panel = GameEnvironmentPanel()
+        panel.load("", "dxvk", "amd", "", allow_custom=True)
+        panel.show()
+        panel.custom.setFocus()
+        panel.custom.setPlainText("DXVK_F")
+        cursor = panel.custom.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        panel.custom.setTextCursor(cursor)
+
+        QTest.keyClick(panel.custom, Qt.Key.Key_Tab)
+        first = panel.custom.toPlainText()
+        QTest.keyClick(panel.custom, Qt.Key.Key_Tab)
+        second = panel.custom.toPlainText()
+
+        self.assertTrue(first.startswith("DXVK_F"))
+        self.assertTrue(second.startswith("DXVK_F"))
+        self.assertNotEqual(first, second)
+        panel.custom.setPlainText("UNKNOWN_TEST=1\nDXVK_HDR=1")
+        entries = panel.entries()
+        self.assertEqual([entry.row for entry in entries], [0, 1])
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entries[0], "Unknown name"),
+            EnvIssue(CONFLICT, "Renderer mismatch", entries[1], "Wrong renderer"),
+        ])
+        self.assertEqual(panel._highlighter._severities, {
+            0: UNKNOWN,
+            1: CONFLICT,
+        })
+        panel.close()
 
     def test_known_values_are_checked_against_installed_source(self):
         entries = [

@@ -1,8 +1,12 @@
 """Renderer-aware per-game environment controls."""
 
-from PyQt6.QtCore import pyqtSignal
+from dataclasses import replace
+
+from PyQt6.QtCore import Qt, QStringListModel, pyqtSignal
+from PyQt6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QCompleter,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -11,18 +15,148 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam_env_options import (
     OPTION_BY_PAIR,
     option_supported,
     options_for_renderer,
 )
-from winsteam_env_validation import EnvEntry, EnvIssue, parse_environment
+from winsteam_env_validation import (
+    EnvEntry,
+    EnvIssue,
+    EnvParseResult,
+    parse_environment,
+)
 from winsteam_icons import svg_icon
-from winsteam_theme import WARN_ORANGE
+from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
+
+
+class EnvironmentLineHighlighter(QSyntaxHighlighter):
+    """Color custom assignments using the same severity colors as warnings."""
+
+    def __init__(self, document):
+        super().__init__(document)
+        self._severities = {}
+
+    def set_severities(self, severities: dict[int, str]) -> None:
+        self._severities = severities
+        self.rehighlight()
+
+    def highlightBlock(self, text: str) -> None:
+        severity = self._severities.get(self.currentBlock().blockNumber())
+        if not severity:
+            return
+        color = QColor(WARN_ORANGE if severity == "conflict" else UNKNOWN_YELLOW)
+        color.setAlpha(64)
+        formatting = QTextCharFormat()
+        formatting.setBackground(color)
+        self.setFormat(0, len(text), formatting)
+
+
+class EnvironmentTextEdit(QPlainTextEdit):
+    """One-assignment-per-line editor with known-name completion."""
+
+    def __init__(self, keys, parent=None):
+        super().__init__(parent)
+        self._keys = tuple(sorted(set(keys)))
+        self._cycle_matches = ()
+        self._cycle_index = -1
+        self._cycle_block = -1
+        self._last_completion = ""
+
+        self.completer = QCompleter(self)
+        model = QStringListModel(self._keys, self.completer)
+        self.completer.setModel(model)
+        self.completer.setWidget(self)
+        self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchFlag.MatchStartsWith)
+        self.completer.setCompletionMode(
+            QCompleter.CompletionMode.PopupCompletion
+        )
+        self.completer.activated[str].connect(self._insert_completion)
+        self.textChanged.connect(self._show_completions)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in {Qt.Key.Key_Tab, Qt.Key.Key_Backtab}:
+            direction = -1 if event.key() == Qt.Key.Key_Backtab else 1
+            if self._cycle_completion(direction):
+                event.accept()
+                return
+        self._reset_cycle()
+        super().keyPressEvent(event)
+
+    def _line_key(self) -> tuple[str, int, int]:
+        cursor = self.textCursor()
+        block = cursor.block()
+        text = block.text()
+        separator = text.find("=")
+        key_end = separator if separator >= 0 else len(text)
+        return text[:key_end].strip(), block.position(), key_end
+
+    def _replace_key(self, completion: str) -> None:
+        _key, block_start, key_end = self._line_key()
+        cursor = self.textCursor()
+        cursor.setPosition(block_start)
+        cursor.setPosition(
+            block_start + key_end,
+            QTextCursor.MoveMode.KeepAnchor,
+        )
+        cursor.insertText(completion)
+        self.setTextCursor(cursor)
+
+    def _insert_completion(self, completion: str) -> None:
+        self._replace_key(completion)
+        self._reset_cycle()
+
+    def _cycle_completion(self, direction: int) -> bool:
+        key, _start, _end = self._line_key()
+        block = self.textCursor().blockNumber()
+        continuing = (
+            block == self._cycle_block
+            and key == self._last_completion
+            and self._cycle_matches
+        )
+        if not continuing:
+            if not key:
+                return False
+            matches = tuple(
+                candidate for candidate in self._keys
+                if candidate.lower().startswith(key.lower())
+            )
+            if not matches:
+                return False
+            self._cycle_matches = matches
+            self._cycle_index = -1 if direction > 0 else 0
+            self._cycle_block = block
+        self._cycle_index = (
+            self._cycle_index + direction
+        ) % len(self._cycle_matches)
+        completion = self._cycle_matches[self._cycle_index]
+        self._replace_key(completion)
+        self._last_completion = completion
+        return True
+
+    def _show_completions(self) -> None:
+        key, _start, _end = self._line_key()
+        if not self.hasFocus() or not key or key == self._last_completion:
+            return
+        self.completer.setCompletionPrefix(key)
+        if self.completer.completionCount():
+            rectangle = self.cursorRect()
+            rectangle.setWidth(
+                max(260, self.completer.popup().sizeHintForColumn(0) + 24)
+            )
+            self.completer.complete(rectangle)
+
+    def _reset_cycle(self) -> None:
+        self._cycle_matches = ()
+        self._cycle_index = -1
+        self._cycle_block = -1
+        self._last_completion = ""
 
 
 class GameEnvironmentPanel(QWidget):
-    """Curated switches with an opt-in one-assignment-per-line editor."""
+    """Curated switches with a one-assignment-per-line custom editor."""
 
     changed = pyqtSignal()
 
@@ -33,6 +167,7 @@ class GameEnvironmentPanel(QWidget):
         self._custom_entries = []
         self._hidden_entries = []
         self._global_entries = []
+        self._custom_enabled = False
         self.renderer = ""
         self.vendor = ""
 
@@ -48,14 +183,16 @@ class GameEnvironmentPanel(QWidget):
         self.scroll.setMaximumHeight(230)
         layout.addWidget(self.scroll)
 
-        self.custom_toggle = QCheckBox("Custom environment variables")
-        self.custom_toggle.toggled.connect(self._toggle_custom)
-        layout.addWidget(self.custom_toggle)
-        self.custom = QPlainTextEdit()
+        self.custom_label = QLabel("Custom environment variables")
+        self.custom_label.setStyleSheet("font-weight:bold;")
+        layout.addWidget(self.custom_label)
+        completion_keys = KNOWN_NAMES | MANAGED_GPU_NAMES
+        self.custom = EnvironmentTextEdit(completion_keys)
         self.custom.setAccessibleName("Custom environment variables, one per line")
         self.custom.setMaximumHeight(130)
         self.custom.textChanged.connect(self._changed)
         layout.addWidget(self.custom)
+        self._highlighter = EnvironmentLineHighlighter(self.custom.document())
 
     def load(
         self,
@@ -178,17 +315,10 @@ class GameEnvironmentPanel(QWidget):
         self.custom.blockSignals(True)
         self.custom.setPlainText(custom_text)
         self.custom.blockSignals(False)
-        custom_available = allow_custom or bool(self._custom_entries)
-        self.custom_toggle.setVisible(custom_available)
-        self.custom_toggle.setChecked(bool(self._custom_entries))
-        self.custom.setVisible(
-            custom_available and self.custom_toggle.isChecked()
-        )
+        self._custom_enabled = allow_custom or bool(self._custom_entries)
+        self.custom_label.setVisible(self._custom_enabled)
+        self.custom.setVisible(self._custom_enabled)
         self._loading = False
-
-    def _toggle_custom(self, enabled: bool) -> None:
-        self.custom.setVisible(enabled)
-        self._changed()
 
     def _changed(self, *_args: object) -> None:
         if not self._loading:
@@ -200,16 +330,49 @@ class GameEnvironmentPanel(QWidget):
             if box.isChecked() and not inherited:
                 key, _, value = pair.partition("=")
                 entries.append(EnvEntry(key, value, "game"))
-        if self.custom_toggle.isVisible() and self.custom_toggle.isChecked():
-            entries.extend(
-                parse_environment(self.custom.toPlainText(), "game").entries
-            )
+        if self._custom_enabled:
+            entries.extend(self._parse_custom().entries)
         return entries
 
     def syntax_issues(self) -> list[EnvIssue]:
-        if not self.custom_toggle.isVisible() or not self.custom_toggle.isChecked():
+        if not self._custom_enabled:
             return []
-        return list(parse_environment(self.custom.toPlainText(), "game").issues)
+        return list(self._parse_custom().issues)
+
+    def _parse_custom(self) -> EnvParseResult:
+        entries: list[EnvEntry] = []
+        issues: list[EnvIssue] = []
+        for row, line in enumerate(self.custom.toPlainText().splitlines()):
+            parsed = parse_environment(line, "game")
+            row_entries = [
+                replace(entry, row=row) for entry in parsed.entries
+            ]
+            entries.extend(row_entries)
+            issues.extend(
+                replace(issue, entry=replace(issue.entry, row=row))
+                for issue in parsed.issues
+            )
+            if len(row_entries) > 1:
+                issues.append(EnvIssue(
+                    "conflict",
+                    "Multiple assignments on one line",
+                    row_entries[0],
+                    "Put each KEY=VALUE assignment on its own line.",
+                ))
+        return EnvParseResult(tuple(entries), tuple(issues))
+
+    def set_custom_issues(self, issues: list[EnvIssue]) -> None:
+        severities: dict[int, str] = {}
+        for issue in issues:
+            row = issue.entry.row
+            if row is None:
+                continue
+            if issue.severity == "conflict" or row not in severities:
+                severities[row] = issue.severity
+        self._highlighter.set_severities(severities)
+        self.custom.setToolTip("\n\n".join(dict.fromkeys(
+            f"{issue.category}\n{issue.reason}" for issue in issues
+        )))
 
     def set_assignment(self, key: str, value: str) -> None:
         pair = f"{key}={value}"
@@ -227,6 +390,7 @@ class GameEnvironmentPanel(QWidget):
                 break
         if not replaced:
             current.append(replacement)
-        self.custom_toggle.setVisible(True)
-        self.custom_toggle.setChecked(True)
+        self._custom_enabled = True
+        self.custom_label.setVisible(True)
+        self.custom.setVisible(True)
         self.custom.setPlainText("\n".join(current))

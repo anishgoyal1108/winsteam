@@ -225,7 +225,7 @@ def _validate_renderer_family(
         (DXVK_ONLY, dxvk_renderers, f"{key} is read by DXVK, but this game is set to {target}. It will not control the selected renderer."),
         (D7VK_ONLY, {"d7vk"}, f"{key} is read by D7VK, but this game is set to {target}. It will not control the selected renderer."),
         (VKD3D_ONLY, {"vkd3d"}, f"{key} is read by VKD3D, but this game is set to {target}. It will not control the selected renderer."),
-        (SHARED_DXGI, {"d3d9", "dxvk", "vkd3d"}, f"{key} belongs to the DXVK DXGI layer used by DirectX games. This game is set to {target}, so the selected renderer will not read it."),
+        (SHARED_DXGI, {"dxvk", "vkd3d"}, f"{key} belongs to the DXVK DXGI layer used by DirectX 10 through 12. This game is set to {target}, so the selected renderer will not read it."),
         (WINED3D_ONLY, {"opengl"}, f"{key} selects or configures WineD3D, but this game is set to {target}. It conflicts with the renderer selected above."),
     )
     for names, allowed, reason in family_rules:
@@ -789,6 +789,7 @@ def _validate_active_conflicts(
     _validate_sarek_conflicts(active, collector)
     _validate_prerequisites(active, collector)
     _validate_frame_limiter_conflict(active, collector)
+    _validate_fullscreen_hack_conflicts(active, collector)
 
     low_latency = active.get("PROTON_DXVK_LOWLATENCY")
     async_entry = active.get("DXVK_ASYNC")
@@ -805,6 +806,38 @@ def _validate_active_conflicts(
             collector.add(async_entry, CONFLICT, "DXVK compilation conflict", reason)
         if config_enables_async:
             collector.add(config_entry, CONFLICT, "DXVK compilation conflict", reason)
+
+
+def _validate_fullscreen_hack_conflicts(
+    active: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    disabled = active.get("WINE_DISABLE_FULLSCREEN_HACK")
+    if not disabled:
+        return
+    dependents = [
+        active[key] for key in (
+            "WINE_FULLSCREEN_FSR",
+            "WINE_FULLSCREEN_INTEGER_SCALING",
+            "WINE_CENTER_DISPLAY_MODES",
+        )
+        if key in active
+    ]
+    if not dependents:
+        return
+    names = ", ".join(entry.key for entry in dependents)
+    reason = (
+        "WINE_DISABLE_FULLSCREEN_HACK turns off Wine's virtual fullscreen "
+        f"path, but {names} configures that path. Keep the fullscreen hack "
+        "enabled or remove the dependent setting."
+    )
+    collector.add(
+        disabled, CONFLICT, "Fullscreen handling conflict", reason
+    )
+    for entry in dependents:
+        collector.add(
+            entry, CONFLICT, "Fullscreen handling conflict", reason
+        )
 
 
 def validate_environment(

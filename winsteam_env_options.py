@@ -69,7 +69,7 @@ ENV_OPTIONS = (
     ),
     _option("DXVK_LOG_LEVEL=none", "Silence DXVK logging", DXVK_RENDERERS),
     _option("DXVK_HUD=fps", "Show the DXVK frame rate counter", DXVK_RENDERERS),
-    _option("DXVK_HDR=1", "Expose HDR color spaces", {"d3d9", "dxvk", "vkd3d"}),
+    _option("DXVK_HDR=1", "Expose HDR color spaces", {"dxvk", "vkd3d"}),
     _option("DXVK_SHADER_CACHE=1", "Enable the DXVK shader cache", DXVK_RENDERERS),
     _option("DXVK_ASYNC=1", "Enable asynchronous DXVK shader compilation", DXVK_RENDERERS),
     _option("PROTON_DXVK_SAREK=1", "For older GPU hardware", DXVK_RENDERERS),
