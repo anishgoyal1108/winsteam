@@ -543,7 +543,9 @@ class EnvironmentValidationTests(unittest.TestCase):
         panel = GameEnvironmentPanel()
         panel.load("UNKNOWN_TEST=1", "dxvk", "amd", "", allow_custom=True)
         changes = []
+        document_changes = []
         panel.changed.connect(lambda: changes.append(True))
+        panel.custom.textChanged.connect(lambda: document_changes.append(True))
         entry = panel.entries()[0]
 
         panel.set_custom_issues([
@@ -554,6 +556,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         ])
 
         self.assertEqual(changes, [])
+        self.assertEqual(document_changes, [])
 
     def test_known_values_are_checked_against_installed_source(self):
         entries = [

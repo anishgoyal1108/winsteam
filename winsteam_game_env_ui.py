@@ -3,7 +3,7 @@
 from dataclasses import replace
 import re
 
-from PyQt6.QtCore import Qt, QStringListModel, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, QStringListModel, pyqtSignal
 from PyQt6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -431,7 +431,12 @@ class GameEnvironmentPanel(QWidget):
                 continue
             if issue.severity == "conflict" or row not in severities:
                 severities[row] = issue.severity
-        self._highlighter.set_severities(severities)
+        # QSyntaxHighlighter updates the document's character formats. Qt can
+        # surface that as a textChanged notification even though no text was
+        # edited. Keep completion and validation slots out of that internal
+        # document update so they cannot rebuild widgets re-entrantly.
+        with QSignalBlocker(self.custom):
+            self._highlighter.set_severities(severities)
         self.custom.setToolTip("\n\n".join(dict.fromkeys(
             f"{issue.category}\n{issue.reason}" for issue in issues
         )))
