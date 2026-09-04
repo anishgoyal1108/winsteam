@@ -14,7 +14,12 @@ door needed a different fix:
          and the Steam overlay hooks the resulting D3D9 presentation path.
 
   dxwrapper  DirectDraw and Direct3D 1-7 are converted to D3D9 by dxwrapper,
-         then passed to DXVK. This gives Steam a D3D9 path it can hook.
+         then passed to DXVK. Steam does not always see the wrapper-created
+         D3D9 device, so the Vulkan overlay layer also hooks DXVK's swapchain.
+
+  d7vk   Steam injects into legacy DirectDraw games, but its hook does not
+         support every old Direct3D interface. The Vulkan overlay layer hooks
+         the translated D7VK swapchain instead.
 
   dxvk   D3D10/11 via DXVK.
   vkd3d  D3D12 via vkd3d-proton.
@@ -35,11 +40,13 @@ door needed a different fix:
          winevulkan.dll already exports the full ICD interface
          (vk_icdGetInstanceProcAddr, vk_icdNegotiateLoaderICDInterfaceVersion)
          and ships winevulkan.json, i.e. it is built to sit *under* a real
-         loader. Steam itself ships a genuine Khronos loader in
-         bin/cef/cef.win64/vulkan-1.dll. Dropping that next to the game's
-         executable and setting WINEDLLOVERRIDES=vulkan-1=n,b makes wine prefer
-         it, and the real loader then reads the registry and loads the overlay
-         layer. The layer is gated behind its own enable_environment key.
+         loader. Steam ships a genuine 64-bit Khronos loader with CEF. WinSteam
+         uses that when possible and downloads a pinned, verified LunarG runtime
+         for the 32-bit loader that current Steam builds no longer ship.
+         Dropping the matching loader next to the game's executable and setting
+         WINEDLLOVERRIDES=vulkan-1=n,b makes wine prefer it. The real loader then
+         reads the registry and loads the overlay layer, which is gated behind
+         its own enable_environment key.
 
 USAGE
 -----
@@ -54,11 +61,11 @@ shell can do:  eval "$(winsteam-renderer.py prepare 275850 vulkan)"
 import json
 import os
 import re
-import urllib.parse
-import urllib.request
-import shutil
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
+import zipfile
 from pathlib import Path
 
 from winsteam_env import env
@@ -70,6 +77,7 @@ from winsteam_dxwrapper import (
     prepare as prepare_dxwrapper,
     runtime_ready as dxwrapper_runtime_ready,
 )
+from winsteam_vulkan_runtime import copy_loader, ensure_loader, loader_path
 
 DIR = env.home
 PFX_STEAM = env.steam_dir
@@ -83,9 +91,9 @@ ENGINES = (
     "vulkan",
 )
 
-# Genuine Khronos Windows Vulkan loaders that Steam ships with CEF. Picked by the
-# bitness of the executable that actually imports vulkan-1.dll.
-KHRONOS_LOADER = {
+# Steam currently ships only the 64-bit CEF loader. Keep the legacy 32-bit path
+# as a fast local source for installations that still have it.
+STEAM_KHRONOS_LOADER = {
     64: PFX_STEAM / "bin" / "cef" / "cef.win64" / "vulkan-1.dll",
     32: PFX_STEAM / "bin" / "cef" / "cef.win7" / "vulkan-1.dll",
 }
@@ -543,7 +551,7 @@ def merge_list_option(existing, configured):
 
 
 def d7vk_components_present():
-    """Check the DDraw bridge and Steam's 32-bit overlay hook provider."""
+    """Check the DDraw bridge and Steam's 32-bit injection DLL."""
     build = (
         "dxvk-sarek"
         if effective_option_enabled("PROTON_DXVK_SAREK")
@@ -554,43 +562,87 @@ def d7vk_components_present():
     return ddraw.exists() and overlay.exists()
 
 
-def prepare_vulkan(appid, apply=True):
-    exe = vulkan_exe(appid)
+def legacy_vulkan_exe(appid):
+    """Return the process image for a Vulkan-backed legacy renderer."""
+    _engine, detected_path = detect(appid)
+    if detected_path is not None and detected_path.suffix.lower() == ".exe":
+        return detected_path
+    root = install_dir(appid)
+    executables = candidate_exes(root) if root is not None else ()
+    return executables[0] if executables else None
+
+
+def _khronos_loader(bits, apply):
+    steam_loader = STEAM_KHRONOS_LOADER.get(bits)
+    if steam_loader is not None and steam_loader.is_file():
+        return steam_loader
+    cached_loader = loader_path(bits)
+    if cached_loader.is_file() or not apply:
+        return cached_loader
+    return ensure_loader(bits)
+
+
+def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
+    """Stage a real loader so Steam's implicit Vulkan layer can render."""
     if exe is None:
-        log("  vulkan: no executable importing vulkan-1.dll found, cannot place "
-            "the Khronos loader; the overlay will not render")
+        log(f"  {renderer}: no game executable found for the Vulkan overlay")
         return {}
-    bits = pe_bitness(exe) or 64
-    src = KHRONOS_LOADER.get(bits)
-    if src is None or not src.exists():
-        log(f"  vulkan: no {bits}-bit Khronos loader at {src}")
+    bits = pe_bitness(exe)
+    if bits not in (32, 64):
+        log(f"  {renderer}: cannot determine the bitness of {exe.name}")
         return {}
     dst = exe.parent / "vulkan-1.dll"
-    if not apply:
-        here = dst.exists() and dst.stat().st_size == src.stat().st_size
-        log(f"  vulkan: {bits}-bit target {exe.name}")
-        log(f"  vulkan: Khronos loader {'present' if here else 'NOT installed'} "
-            f"at {dst}")
-        return {"WINEDLLOVERRIDES": "vulkan-1=n,b",
-                "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"}
-    if (not dst.exists()) or dst.stat().st_size != src.stat().st_size:
-        try:
-            shutil.copyfile(src, dst)
-            (exe.parent / MARKER).write_text(
-                "vulkan-1.dll placed by winsteam-renderer.py: the real "
-                "Khronos loader, so Steam's Vulkan overlay layer loads.\n")
-            log(f"  vulkan: installed Khronos loader -> {dst}")
-        except OSError as e:
-            log(f"  vulkan: could not install loader: {e}")
-            return {}
-    else:
-        log(f"  vulkan: Khronos loader already in place ({dst.parent.name}/)")
-    return {
-        # n,b: prefer our native PE next to the exe, fall back to wine's builtin
-        "WINEDLLOVERRIDES": merge_dlloverrides("vulkan-1=n,b"),
-        # the layer's own enable_environment gate, from its JSON manifest
+    marker = exe.parent / MARKER
+    environment = {
+        "WINEDLLOVERRIDES": "vulkan-1=n,b",
         "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1",
     }
+    if dst.is_file():
+        try:
+            is_wine_builtin = b"Wine builtin DLL" in dst.read_bytes()
+        except OSError:
+            is_wine_builtin = False
+        if is_wine_builtin:
+            log(
+                f"  {renderer}: the Wine Vulkan loader at {dst} cannot load "
+                "Steam's overlay layer"
+            )
+            return {}
+        ownership = "WinSteam" if marker.exists() else "the game"
+        log(f"  {renderer}: using {ownership}'s {bits}-bit Vulkan loader at {dst}")
+        return environment
+    try:
+        src = _khronos_loader(bits, apply)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        log(f"  {renderer}: could not install the {bits}-bit Vulkan loader: {error}")
+        return {}
+    if not src.is_file():
+        log(f"  {renderer}: {bits}-bit Vulkan loader is not installed")
+        return {}
+    if not apply:
+        log(f"  {renderer}: {bits}-bit target {exe.name}")
+        log(f"  {renderer}: Khronos loader NOT installed at {dst}")
+        return environment
+    try:
+        copy_loader(src, dst)
+        marker.write_text(
+            "vulkan-1.dll placed by winsteam-renderer.py so Steam's "
+            "Vulkan overlay layer can load.\n"
+        )
+        log(f"  {renderer}: installed {bits}-bit Khronos loader -> {dst}")
+    except OSError as error:
+        log(f"  {renderer}: could not install the Vulkan loader: {error}")
+        return {}
+    return environment
+
+
+def prepare_vulkan(appid, apply=True):
+    environment = prepare_vulkan_overlay(vulkan_exe(appid), apply)
+    if "WINEDLLOVERRIDES" in environment:
+        environment["WINEDLLOVERRIDES"] = merge_dlloverrides(
+            environment["WINEDLLOVERRIDES"]
+        )
+    return environment
 
 
 def merge_dlloverrides(ours):
@@ -619,6 +671,93 @@ def dxwrapper_target(appid):
     return executables[0].parent if executables else root
 
 
+def prepare_d7vk(appid, config_environment, apply):
+    if not d7vk_components_present():
+        log(
+            "  WARNING: the D7VK DDraw bridge or Steam's 32-bit overlay "
+            "DLL is missing"
+        )
+    elif effective_option_enabled("PROTON_DXVK_SAREK"):
+        log("  renderer: enabling D7VK through the bundled Sarek build")
+    else:
+        log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
+    overlay_environment = prepare_vulkan_overlay(
+        legacy_vulkan_exe(appid), apply, "d7vk overlay"
+    )
+    if "WINEDLLOVERRIDES" in overlay_environment:
+        overlay_environment["WINEDLLOVERRIDES"] = merge_dlloverrides(
+            overlay_environment["WINEDLLOVERRIDES"]
+        )
+    return (
+        config_environment
+        | {"PROTON_D7VK_DDRAW": "1"}
+        | overlay_environment
+    )
+
+
+def prepare_dxwrapper_renderer(appid, config_environment, apply):
+    detected, detected_path = detect(appid)
+    target = (
+        detected_path.parent
+        if detected_path is not None and detected_path.suffix.lower() == ".exe"
+        else dxwrapper_target(appid)
+    )
+    if target is None:
+        log("  dxwrapper: no game executable directory found")
+        return config_environment
+    mode = "d3d8" if detected == "d3d8" else "ddraw"
+    stub = "d3d8" if mode == "d3d8" else "ddraw"
+    if not apply:
+        conflicts = dxwrapper_conflicting_files(target, mode)
+        log(f"  dxwrapper: target {target}")
+        state = "ready" if dxwrapper_runtime_ready() else "downloads on first use"
+        log(f"  dxwrapper: runtime {state}")
+        if conflicts:
+            log(
+                "  WARNING: game-owned files block dxwrapper: "
+                + ", ".join(path.name for path in conflicts)
+            )
+        overlay_environment = prepare_vulkan_overlay(
+            legacy_vulkan_exe(appid), False, "dxwrapper overlay"
+        )
+        overlay_overrides = overlay_environment.pop("WINEDLLOVERRIDES", "")
+        overrides = ";".join(filter(None, (
+            f"{stub}=n,b;d3d9=n,b",
+            overlay_overrides,
+        )))
+        return config_environment | overlay_environment | {
+            "WINEDLLOVERRIDES": overrides
+        }
+    try:
+        from winsteam_renderer_config import read_renderer_config
+
+        overrides = prepare_dxwrapper(
+            target,
+            read_renderer_config(appid, "dxwrapper"),
+            DxvkSelection(
+                WINELAND,
+                sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+                low_latency=effective_option_enabled("PROTON_DXVK_LOWLATENCY"),
+            ),
+            mode=mode,
+        )
+    except (OSError, ValueError) as error:
+        log(f"  WARNING: dxwrapper could not be prepared: {error}")
+        return config_environment
+    log(f"  renderer: dxwrapper {mode} conversion with the DXVK D3D9 backend")
+    overlay_environment = prepare_vulkan_overlay(
+        legacy_vulkan_exe(appid), apply, "dxwrapper overlay"
+    )
+    overlay_overrides = overlay_environment.pop("WINEDLLOVERRIDES", "")
+    combined_overrides = ";".join(filter(None, (
+        overrides,
+        overlay_overrides,
+    )))
+    return config_environment | overlay_environment | {
+        "WINEDLLOVERRIDES": merge_dlloverrides(combined_overrides)
+    }
+
+
 def prepare(appid, engine=None, apply=True):
     if not engine or engine == "auto":
         engine, _ = detect(appid)
@@ -641,64 +780,10 @@ def prepare(appid, engine=None, apply=True):
         return config_environment | prepare_vulkan(appid, apply)
 
     if engine == "d7vk":
-        if not d7vk_components_present():
-            log(
-                "  WARNING: the D7VK DDraw bridge or Steam's 32-bit overlay "
-                "DLL is missing"
-            )
-        elif effective_option_enabled("PROTON_DXVK_SAREK"):
-            log("  renderer: enabling D7VK through the bundled Sarek build")
-        else:
-            log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-        return config_environment | {"PROTON_D7VK_DDRAW": "1"}
+        return prepare_d7vk(appid, config_environment, apply)
 
     if engine == "dxwrapper":
-        detected, detected_path = detect(appid)
-        target = (
-            detected_path.parent
-            if detected_path is not None and detected_path.suffix.lower() == ".exe"
-            else dxwrapper_target(appid)
-        )
-        if target is None:
-            log("  dxwrapper: no game executable directory found")
-            return config_environment
-        mode = "d3d8" if detected == "d3d8" else "ddraw"
-        stub = "d3d8" if mode == "d3d8" else "ddraw"
-        if not apply:
-            conflicts = dxwrapper_conflicting_files(target, mode)
-            log(f"  dxwrapper: target {target}")
-            log(
-                "  dxwrapper: runtime "
-                + ("ready" if dxwrapper_runtime_ready() else "downloads on first use")
-            )
-            if conflicts:
-                log("  WARNING: game-owned files block dxwrapper: "
-                    + ", ".join(path.name for path in conflicts))
-            return config_environment | {
-                "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
-            }
-        try:
-            from winsteam_renderer_config import read_renderer_config
-
-            overrides = prepare_dxwrapper(
-                target,
-                read_renderer_config(appid, "dxwrapper"),
-                DxvkSelection(
-                    WINELAND,
-                    sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
-                    low_latency=effective_option_enabled(
-                        "PROTON_DXVK_LOWLATENCY"
-                    ),
-                ),
-                mode=mode,
-            )
-        except (OSError, ValueError) as error:
-            log(f"  WARNING: dxwrapper could not be prepared: {error}")
-            return config_environment
-        log(f"  renderer: dxwrapper {mode} conversion with the DXVK D3D9 backend")
-        return config_environment | {
-            "WINEDLLOVERRIDES": merge_dlloverrides(overrides)
-        }
+        return prepare_dxwrapper_renderer(appid, config_environment, apply)
 
     if engine == "d3d8":
         if apply:

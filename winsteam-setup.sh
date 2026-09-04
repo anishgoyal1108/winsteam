@@ -447,6 +447,13 @@ run_setup() {
     else
         say "WARNING: winsteam_dxwrapper.py is missing. dxwrapper is unavailable"
     fi
+    if [ -f "$WINSTEAM_HOME/winsteam_vulkan_runtime.py" ]; then
+        python3 "$WINSTEAM_HOME/winsteam_vulkan_runtime.py" install \
+            >>"$SETUP_LOG" 2>&1 \
+            || say "WARNING: Vulkan overlay runtime install failed. See $SETUP_LOG"
+    else
+        say "WARNING: Vulkan overlay runtime helper is missing"
+    fi
     fi
     pct 88
 

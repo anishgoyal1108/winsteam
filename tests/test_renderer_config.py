@@ -37,6 +37,18 @@ renderer_helper = importlib.util.module_from_spec(RENDERER_SPEC)
 RENDERER_SPEC.loader.exec_module(renderer_helper)
 
 
+def legacy_overlay_fixture(root):
+    executable = root / "game.exe"
+    executable.write_bytes(
+        b"MZ" + b"\0" * 58 + (64).to_bytes(4, "little")
+        + b"PE\0\0" + (0x14C).to_bytes(2, "little")
+    )
+    loader = root / "source" / "vulkan-1.dll"
+    loader.parent.mkdir()
+    loader.write_bytes(b"khronos loader")
+    return executable, loader
+
+
 class RendererConfigTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -271,11 +283,87 @@ class RendererConfigTests(unittest.TestCase):
             with patch(
                 "winsteam_renderer_config.config_root",
                 return_value=Path(directory),
+            ), patch.object(
+                renderer_helper,
+                "prepare_vulkan_overlay",
+                return_value={},
             ):
                 environment = renderer_helper.prepare("6310", "d7vk")
 
         self.assertEqual(environment["PROTON_D7VK_DDRAW"], "1")
         self.assertIn("DXVK_CONFIG_FILE", environment)
+
+    def test_d7vk_routes_the_overlay_through_its_vulkan_swapchain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable, loader = legacy_overlay_fixture(root)
+            with (
+                patch.object(
+                    renderer_helper,
+                    "STEAM_KHRONOS_LOADER",
+                    {32: loader},
+                ),
+                patch.object(
+                    renderer_helper,
+                    "legacy_vulkan_exe",
+                    return_value=executable,
+                ),
+                patch.object(
+                    renderer_helper,
+                    "d7vk_components_present",
+                    return_value=True,
+                ),
+            ):
+                environment = renderer_helper.prepare("6310", "d7vk")
+
+            self.assertEqual(
+                environment["ENABLE_VK_LAYER_VALVE_steam_overlay_1"], "1"
+            )
+            self.assertIn("vulkan-1=n,b", environment["WINEDLLOVERRIDES"])
+            self.assertEqual(
+                (root / "vulkan-1.dll").read_bytes(), b"khronos loader"
+            )
+
+    def test_dxwrapper_combines_wrapper_and_vulkan_overlay_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable, loader = legacy_overlay_fixture(root)
+            with (
+                patch.object(
+                    renderer_helper,
+                    "STEAM_KHRONOS_LOADER",
+                    {32: loader},
+                ),
+                patch.object(
+                    renderer_helper,
+                    "install_dir",
+                    return_value=root,
+                ),
+                patch.object(
+                    renderer_helper,
+                    "detect",
+                    return_value=("d7vk", executable),
+                ),
+                patch.object(
+                    renderer_helper,
+                    "legacy_vulkan_exe",
+                    return_value=executable,
+                ),
+                patch.object(
+                    renderer_helper,
+                    "prepare_dxwrapper",
+                    return_value="ddraw=n,b;d3d9=n,b",
+                ),
+            ):
+                environment = renderer_helper.prepare("6310", "dxwrapper")
+
+            self.assertEqual(
+                environment["ENABLE_VK_LAYER_VALVE_steam_overlay_1"], "1"
+            )
+            self.assertEqual(
+                environment["WINEDLLOVERRIDES"],
+                "ddraw=n,b;d3d9=n,b;vulkan-1=n,b",
+            )
 
     def test_prepare_merges_existing_vkd3d_flags(self):
         with tempfile.TemporaryDirectory() as directory:
