@@ -693,6 +693,7 @@ class Launcher(QMainWindow):
 
         self.editor_split = QSplitter(Qt.Orientation.Vertical)
         self.editor_split.setChildrenCollapsible(False)
+        self.editor_split.setHandleWidth(6)
         upper = QWidget()
         upper_layout = QVBoxLayout(upper)
         upper_layout.setContentsMargins(0, 0, 0, 0)
@@ -839,14 +840,6 @@ class Launcher(QMainWindow):
         self._warnings_tab_index = self.env_tabs.addTab(
             warnings_page, "Warnings"
         )
-        configuration_layout.addWidget(self.env_tabs)
-        configuration.setMinimumHeight(180)
-        self.editor_split.addWidget(configuration)
-        self.editor_split.setStretchFactor(0, 1)
-        self.editor_split.setStretchFactor(1, 1)
-        self.editor_split.setSizes([390, 330])
-        rv.addWidget(self.editor_split, 1)
-
         row = QHBoxLayout()
         b_rev = QPushButton("  Revert"); b_rev.setIcon(svg_icon("undo", 14))
         b_rev.clicked.connect(self.load_current)
@@ -859,12 +852,29 @@ class Launcher(QMainWindow):
         self.launch_btn.setObjectName("accent")
         self.launch_btn.clicked.connect(self.launch)
         row.addWidget(self.launch_btn)
-        rv.addLayout(row)
+        configuration_layout.addWidget(self.env_tabs)
+        configuration_layout.addLayout(row)
+        configuration.setMinimumHeight(180)
+        self.editor_split.addWidget(configuration)
 
+        run_log = QWidget()
+        run_log_layout = QVBoxLayout(run_log)
+        run_log_layout.setContentsMargins(0, 0, 0, 0)
+        run_log_layout.setSpacing(8)
+        run_log_label = QLabel("Run Log")
+        run_log_label.setObjectName("section")
+        run_log_layout.addWidget(run_log_label)
         self.out = QPlainTextEdit(readOnly=True, maximumBlockCount=500)
-        self.out.setFixedHeight(110)
+        self.out.setMinimumHeight(70)
         self.out.setPlaceholderText("Launch output appears here...")
-        rv.addWidget(self.out)
+        run_log_layout.addWidget(self.out)
+        self.editor_split.addWidget(run_log)
+
+        self.editor_split.setStretchFactor(0, 2)
+        self.editor_split.setStretchFactor(1, 2)
+        self.editor_split.setStretchFactor(2, 1)
+        self.editor_split.setSizes([360, 300, 130])
+        rv.addWidget(self.editor_split, 1)
 
         # The editor is taller than most windows once the env table has room,
         # so the pane itself scrolls rather than squeezing every widget.
