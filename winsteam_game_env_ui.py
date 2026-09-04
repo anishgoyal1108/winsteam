@@ -37,10 +37,21 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
     def __init__(self, document):
         super().__init__(document)
         self._severities = {}
+        self._rehighlighting = False
 
     def set_severities(self, severities: dict[int, str]) -> None:
+        if severities == self._severities:
+            return
         self._severities = severities
-        self.rehighlight()
+        self._rehighlighting = True
+        try:
+            self.rehighlight()
+        finally:
+            self._rehighlighting = False
+
+    @property
+    def is_rehighlighting(self) -> bool:
+        return self._rehighlighting
 
     def highlightBlock(self, text: str) -> None:
         severity = self._severities.get(self.currentBlock().blockNumber())
@@ -190,9 +201,9 @@ class GameEnvironmentPanel(QWidget):
         self.custom = EnvironmentTextEdit(completion_keys)
         self.custom.setAccessibleName("Custom environment variables, one per line")
         self.custom.setMaximumHeight(130)
-        self.custom.textChanged.connect(self._changed)
         layout.addWidget(self.custom)
         self._highlighter = EnvironmentLineHighlighter(self.custom.document())
+        self.custom.textChanged.connect(self._custom_text_changed)
 
     def load(
         self,
@@ -323,6 +334,10 @@ class GameEnvironmentPanel(QWidget):
     def _changed(self, *_args: object) -> None:
         if not self._loading:
             self.changed.emit()
+
+    def _custom_text_changed(self) -> None:
+        if not self._highlighter.is_rehighlighting:
+            self._changed()
 
     def entries(self) -> list[EnvEntry]:
         entries = list(self._hidden_entries)

@@ -59,6 +59,27 @@ class FakeGpuCombo:
 
 
 class LaunchAdviceTests(unittest.TestCase):
+    def test_game_load_guard_is_active_and_always_cleared(self):
+        states = []
+        window = SimpleNamespace(_loading_game=False)
+        window._load_current = lambda: states.append(window._loading_game)
+
+        launcher.Launcher.load_current(window)
+
+        self.assertEqual(states, [True])
+        self.assertFalse(window._loading_game)
+
+    def test_game_load_guard_is_cleared_after_an_error(self):
+        window = SimpleNamespace(
+            _loading_game=False,
+            _load_current=Mock(side_effect=RuntimeError("load failed")),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "load failed"):
+            launcher.Launcher.load_current(window)
+
+        self.assertFalse(window._loading_game)
+
     def test_legacy_renderer_alternatives_do_not_prompt(self):
         window = SimpleNamespace(
             _loading_renderer=False,

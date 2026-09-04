@@ -589,6 +589,7 @@ class Launcher(QMainWindow):
         self._auto_renderer = ""
         self._no_windows_build = False
         self._loading_renderer = False
+        self._loading_game = False
         self._force_stop_process = None
         self._force_stop_output = bytearray()
         self._restart_for_gpu_alignment = False
@@ -1091,6 +1092,13 @@ class Launcher(QMainWindow):
         self.load_current()
 
     def load_current(self):
+        self._loading_game = True
+        try:
+            self._load_current()
+        finally:
+            self._loading_game = False
+
+    def _load_current(self):
         appid = self.current
         if not appid:
             return
@@ -1385,7 +1393,7 @@ class Launcher(QMainWindow):
                        f"({RENDERER_LABEL.get(auto, auto)}). " + txt)
         self.rendernote.setText(txt)
         self._mark_override()
-        if hasattr(self, "env_panel"):
+        if hasattr(self, "env_panel") and not self._loading_game:
             self._refresh_environment_panel()
 
     def _sarek_enabled(self):
@@ -1412,7 +1420,7 @@ class Launcher(QMainWindow):
         self._update_environment_warnings(self.environment_issues())
 
     def _refresh_environment_panel(self):
-        if not hasattr(self, "env_panel"):
+        if self._loading_game or not hasattr(self, "env_panel"):
             return
         app_config = read_config()
         self.env_panel.refresh(
@@ -1427,6 +1435,8 @@ class Launcher(QMainWindow):
             self._load_renderer_compatibility()
 
     def _environment_changed(self):
+        if self._loading_game:
+            return
         self.validate_environment_rows()
         self._load_renderer_compatibility()
 

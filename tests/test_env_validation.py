@@ -492,6 +492,22 @@ class EnvironmentValidationTests(unittest.TestCase):
         })
         panel.close()
 
+    def test_highlighter_formatting_does_not_emit_an_environment_edit(self):
+        panel = GameEnvironmentPanel()
+        panel.load("UNKNOWN_TEST=1", "dxvk", "amd", "", allow_custom=True)
+        changes = []
+        panel.changed.connect(lambda: changes.append(True))
+        entry = panel.entries()[0]
+
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "Unknown name"),
+        ])
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "Unknown name"),
+        ])
+
+        self.assertEqual(changes, [])
+
     def test_known_values_are_checked_against_installed_source(self):
         entries = [
             EnvEntry("D7VK_LOG_LEVEL", "quiet", "game", 0),
