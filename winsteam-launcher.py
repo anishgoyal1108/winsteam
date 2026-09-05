@@ -819,14 +819,8 @@ class Launcher(QMainWindow):
         configuration_layout.addWidget(envlbl)
 
         self.env_tabs = QTabWidget()
-        env_page = QWidget()
-        env_layout = QVBoxLayout(env_page)
-        env_layout.setContentsMargins(0, 6, 0, 0)
-        env_layout.setSpacing(7)
-
         self.env_panel = GameEnvironmentPanel()
         self.env_panel.changed.connect(self._environment_changed)
-        env_layout.addWidget(self.env_panel)
 
         self.environment_warnings = EnvironmentWarningsPanel()
         self.compatibility = RendererCompatibilityPanel()
@@ -837,7 +831,7 @@ class Launcher(QMainWindow):
         warnings_layout.addWidget(self.environment_warnings)
         self.renderer_warnings = RendererWarningsPanel()
         warnings_layout.addWidget(self.renderer_warnings)
-        self.env_tabs.addTab(env_page, "Variables")
+        self.env_tabs.addTab(self.env_panel, "Variables")
         self.env_tabs.addTab(self.compatibility, "Advanced")
         self._warnings_tab_index = self.env_tabs.addTab(
             warnings_page, "Warnings"
