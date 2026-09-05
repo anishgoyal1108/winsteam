@@ -14,16 +14,76 @@ from PyQt6.QtWidgets import (
 from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
 from winsteam_game_env_ui import EnvironmentTextEdit
-from winsteam_icons import svg_icon
+from winsteam_icons import set_themed_icon
 from winsteam_ui import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
 )
+from winsteam_theme import ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES
 
 
 SAREK_WARNING = (
     "DXVK Sarek is for legacy GPUs and not compatible with all rendering "
     "engines or games. Only turn this on if you know what you're doing"
 )
+
+
+class ThemeSection(SettingsSection):
+    """Live appearance controls backed by semantic application palettes."""
+
+    changed = pyqtSignal()
+
+    def __init__(self, config, parent=None):
+        super().__init__("Appearance", parent)
+        self.add_description(
+            "Follow your desktop colors or choose a light or dark palette. "
+            "Changes preview immediately and Cancel restores the previous look."
+        )
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.mode = self._combo(THEME_MODES, config.get("WINSTEAM_THEME_MODE", "system"))
+        self.palette = self._combo(
+            PALETTE_CHOICES, config.get("WINSTEAM_THEME_PALETTE", "system")
+        )
+        self.accent = self._combo(
+            ACCENT_CHOICES, config.get("WINSTEAM_THEME_ACCENT", "system")
+        )
+        form.addRow("Brightness:", self.mode)
+        form.addRow("Color palette:", self.palette)
+        form.addRow("Accent color:", self.accent)
+        self.body.addLayout(form)
+        self.high_contrast = WrappingCheckBox(
+            "High contrast text, controls, focus outlines, and contours"
+        )
+        self.high_contrast.setChecked(
+            config.get("WINSTEAM_HIGH_CONTRAST", "0") == "1"
+        )
+        self.body.addWidget(self.high_contrast)
+        self.add_description(
+            "Rosé Pine adapts between Dawn and Moon. Catppuccin adapts "
+            "between Latte and Mocha.",
+            secondary=True,
+        )
+        self.mode.currentIndexChanged.connect(self.changed)
+        self.palette.currentIndexChanged.connect(self.changed)
+        self.accent.currentIndexChanged.connect(self.changed)
+        self.high_contrast.toggled.connect(self.changed)
+
+    @staticmethod
+    def _combo(choices, selected):
+        combo = QComboBox()
+        for value, label in choices:
+            combo.addItem(label, value)
+        index = combo.findData(selected)
+        combo.setCurrentIndex(max(0, index))
+        return combo
+
+    def values(self):
+        return {
+            "WINSTEAM_THEME_MODE": self.mode.currentData(),
+            "WINSTEAM_THEME_PALETTE": self.palette.currentData(),
+            "WINSTEAM_THEME_ACCENT": self.accent.currentData(),
+            "WINSTEAM_HIGH_CONTRAST": "1" if self.high_contrast.isChecked() else "0",
+        }
 
 
 class InstallationSection(SettingsSection):
@@ -97,10 +157,10 @@ class LibrarySection(SettingsSection):
 
         row = QHBoxLayout()
         add = QPushButton("Add folder…")
-        add.setIcon(svg_icon("plus", 14))
+        set_themed_icon(add, "plus", 14)
         add.clicked.connect(self.addRequested)
         remove = QPushButton("Remove selected")
-        remove.setIcon(svg_icon("minus", 14))
+        set_themed_icon(remove, "minus", 14)
         remove.clicked.connect(self.removeRequested)
         row.addWidget(add)
         row.addWidget(remove)
@@ -352,13 +412,13 @@ class MaintenanceSection(SettingsSection):
         super().__init__("Maintenance", parent)
         first = QHBoxLayout()
         logs = QPushButton("View logs")
-        logs.setIcon(svg_icon("terminal", 14))
+        set_themed_icon(logs, "terminal", 14)
         logs.clicked.connect(self.logsRequested)
         shortcuts = QPushButton("Regenerate desktop shortcuts")
-        shortcuts.setIcon(svg_icon("refresh", 14))
+        set_themed_icon(shortcuts, "refresh", 14)
         shortcuts.clicked.connect(self.shortcutsRequested)
         wineland = QPushButton("Check for Wineland updates")
-        wineland.setIcon(svg_icon("download", 14))
+        set_themed_icon(wineland, "download", 14)
         wineland.clicked.connect(self.winelandUpdateRequested)
         first.addWidget(logs)
         first.addWidget(shortcuts)
@@ -367,10 +427,10 @@ class MaintenanceSection(SettingsSection):
 
         second = QHBoxLayout()
         winsteam = QPushButton("Check for WinSteam updates")
-        winsteam.setIcon(svg_icon("download", 14))
+        set_themed_icon(winsteam, "download", 14)
         winsteam.clicked.connect(self.winsteamUpdateRequested)
         reset = QPushButton("Reset WinSteam…")
-        reset.setIcon(svg_icon("warning", 14, "#ff8c1a"))
+        set_themed_icon(reset, "warning", 14, "warning")
         reset.clicked.connect(self.resetRequested)
         second.addWidget(winsteam)
         second.addWidget(reset)

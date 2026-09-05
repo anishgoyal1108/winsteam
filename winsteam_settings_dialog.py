@@ -4,7 +4,7 @@ Operational actions live in :mod:`winsteam_settings_services`. This module
 assembles small section components and owns the current save workflow.
 """
 from PyQt6.QtCore import QProcess
-from PyQt6.QtWidgets import QDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from winsteam_env import env
 from winsteam_gpu import display_gpu, gpus
@@ -15,8 +15,9 @@ from winsteam_settings_services import (
 from winsteam_settings_ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
-    MaintenanceSection, PrefixSection, ProtonSection,
+    MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
+from winsteam_theme import apply_app_theme, theme_preferences
 from winsteam_ui import (
     WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
     setup_settings_window,
@@ -33,6 +34,7 @@ class SettingsDialog(SettingsActionsBase):
         setup_settings_window(self)
         self.setWindowTitle("WinSteam Settings")
         cfg = read_config()
+        self._original_theme = theme_preferences(cfg)
 
         tag = env.installed_tag() or "not installed"
         client = "installed" if any(
@@ -46,6 +48,10 @@ class SettingsDialog(SettingsActionsBase):
             ("Windows Steam:", client),
         ])
         self.content_layout.addWidget(self.installation_section)
+
+        self.theme_section = ThemeSection(cfg)
+        self.theme_section.changed.connect(self._preview_theme)
+        self.content_layout.addWidget(self.theme_section)
 
         self.prefix_section = PrefixSection(cfg.get(
             "WINSTEAM_PREFIX_ROOT", str(env.prefix_root)
@@ -191,6 +197,13 @@ class SettingsDialog(SettingsActionsBase):
         apply_screen_aware_size(self)
         super().showEvent(event)
 
+    def _preview_theme(self):
+        apply_app_theme(QApplication.instance(), self.theme_section.values())
+
+    def reject(self):
+        apply_app_theme(QApplication.instance(), self._original_theme)
+        super().reject()
+
     def save(self):
         """Validate the current choices, then atomically write the config."""
         pairs = [
@@ -237,6 +250,7 @@ class SettingsDialog(SettingsActionsBase):
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
             "WINSTEAM_CEF_GPU": cef_gpu,
         }
+        updates.update(self.theme_section.values())
         prefix = self.prefix_edit.text().strip()
         if prefix:
             updates["WINSTEAM_PREFIX_ROOT"] = prefix
@@ -244,6 +258,7 @@ class SettingsDialog(SettingsActionsBase):
         if not self.review_critical_changes(updates):
             return
         write_config(updates)
+        self._original_theme = theme_preferences(updates)
         self.apply_proton_choice()
         QMessageBox.information(
             self,
