@@ -228,8 +228,165 @@ FullScreen.IgnoreWindowName
 """)
 
 DXWRAPPER_DESCRIPTIONS = {
+    "General.DisableLogging": (
+        "Stops dxwrapper from writing diagnostic logs. Leave this off while "
+        "troubleshooting."
+    ),
+    "General.WaitForProcess": (
+        "Pauses game startup until the process launched by dxwrapper exits."
+    ),
+    "Compatibility.DisableGDIGammaRamp": (
+        "Prevents the game from changing the desktop gamma ramp through GDI."
+    ),
+    "Compatibility.DisableGameUX": (
+        "Turns off legacy Windows Game Explorer integration that can interfere "
+        "with older games."
+    ),
+    "Compatibility.DisableHighDPIScaling": (
+        "Stops Windows DPI scaling from changing the game's requested window "
+        "size."
+    ),
+    "Compatibility.EnableDumpFileCreation": (
+        "Creates a crash dump when dxwrapper captures an exception, which can "
+        "help diagnose a failed launch."
+    ),
+    "Compatibility.EnableOpenDialogHook": (
+        "Adjusts incompatible file-open dialogs used by some older games."
+    ),
+    "Compatibility.FixPerfCounterUptime": (
+        "Corrects the uptime value returned by the performance counter to old "
+        "games."
+    ),
+    "Compatibility.ForceTermination": (
+        "Forces the wrapped game process to terminate when normal shutdown "
+        "leaves it running."
+    ),
+    "Compatibility.HandleExceptions": (
+        "Lets dxwrapper handle selected game exceptions instead of passing "
+        "them directly to Windows."
+    ),
+    "Compatibility.ResetScreenRes": (
+        "Restores the desktop display mode after the game changes the screen "
+        "resolution."
+    ),
+    "Compatibility.SingleProcAffinity": (
+        "Selects the processor affinity mask used by the wrapped game process."
+    ),
+    "Compatibility.WinVersionLieSP": (
+        "Reports a selected Windows service-pack version to games that check it."
+    ),
     "Compatibility.D3d9to9Ex": (
         "Uses Direct3D 9Ex to improve lost-surface handling after Alt+Tab."
+    ),
+    "ddraw.DdrawResolutionHack": (
+        "Removes DirectDraw's old 2K resolution limit so supported higher "
+        "modes can be used."
+    ),
+    "ddraw.DdrawUseDirect3D9Caps": (
+        "Reports Direct3D 9 capabilities to DirectDraw instead of its legacy "
+        "capability set."
+    ),
+    "ddraw.DirectShowEmulation": (
+        "Hooks DirectShow calls to bypass video playback that prevents a game "
+        "from starting."
+    ),
+    "ddraw.DdrawOverrideBitMode": (
+        "Reports the selected color depth to the game for legacy DirectDraw "
+        "surfaces."
+    ),
+    "Dd7to9.DdrawAllowMultiSampling": (
+        "Allows multisample antialiasing during DirectDraw-to-Direct3D 9 "
+        "conversion."
+    ),
+    "Dd7to9.DdrawAlternatePixelCenter": (
+        "Uses alternate pixel-center coordinates to correct texture or sprite "
+        "alignment. This option is inactive in some dxwrapper builds."
+    ),
+    "Dd7to9.DdrawAutoFrameSkip": (
+        "Skips redundant updates within one frame when vertical sync causes "
+        "slowdowns."
+    ),
+    "Dd7to9.DdrawClampVertexZDepth": (
+        "Clamps legacy vertex depth values to avoid invalid depth output."
+    ),
+    "Dd7to9.DdrawDisableDirect3DCaps": (
+        "Hides converted 3D capabilities so a game can fall back to software "
+        "rendering."
+    ),
+    "Dd7to9.DdrawEmulateLock": (
+        "Emulates legacy surface locks for games that depend on old lock "
+        "behavior."
+    ),
+    "Dd7to9.DdrawEnableByteAlignment": (
+        "Enables byte-aligned surface handling for games with unaligned data."
+    ),
+    "Dd7to9.DdrawEnableMouseHook": (
+        "Keeps the mouse cursor inside the game window while it is running."
+    ),
+    "Dd7to9.DdrawFillSurfaceColor": (
+        "Fills newly created surfaces with a visible color to expose surfaces "
+        "that the game leaves blank."
+    ),
+    "Dd7to9.DdrawFilterActivateApp": (
+        "Filters application-activation events to reduce focus changes during "
+        "legacy presentation."
+    ),
+    "Dd7to9.DdrawFixByteAlignment": (
+        "Corrects byte alignment when reading or writing legacy surfaces."
+    ),
+    "Dd7to9.DdrawFlipFillColor": (
+        "Fills a surface with the configured color when it is flipped."
+    ),
+    "Dd7to9.DdrawForceMipMapAutoGen": (
+        "Forces mipmap generation for textures that do not request it "
+        "correctly."
+    ),
+    "Dd7to9.DdrawIntroVideoFix": (
+        "Adjusts intro-video surface handling for games with broken opening "
+        "videos."
+    ),
+    "Dd7to9.DdrawKeepAllInterfaceCache": (
+        "Keeps DirectDraw interface objects cached to prevent invalid reuse."
+    ),
+    "Dd7to9.DdrawLimitDisplayModeCount": (
+        "Limits the display modes reported to the game to avoid invalid or "
+        "crashing choices."
+    ),
+    "Dd7to9.DdrawLimitTextureFormats": (
+        "Reports a smaller set of texture formats for games that reject modern "
+        "formats."
+    ),
+    "Dd7to9.DdrawLinearTextureFilter": (
+        "Uses linear filtering instead of blocky nearest-neighbor filtering "
+        "for converted textures."
+    ),
+    "Dd7to9.DdrawNoDrawBufferSysLock": (
+        "Avoids system-memory locks on draw buffers that can stall rendering."
+    ),
+    "Dd7to9.DdrawNoMultiThreaded": (
+        "Disables multithreaded DirectDraw access for games that are unsafe "
+        "with concurrent calls."
+    ),
+    "Dd7to9.DdrawReadFromGDI": (
+        "Copies pixels from GDI surfaces when a mixed GDI and DirectDraw game "
+        "reads them."
+    ),
+    "Dd7to9.DdrawRemoveInterlacing": (
+        "Removes interlaced output from legacy video surfaces."
+    ),
+    "Dd7to9.DdrawRemoveScanlines": (
+        "Removes scanline effects from legacy output."
+    ),
+    "Dd7to9.DdrawUseShadowSurface": (
+        "Uses an intermediate surface to keep CPU and GPU copies synchronized."
+    ),
+    "Dd7to9.DdrawVertexLockDiscard": (
+        "Uses discard-style vertex locking to avoid waiting for old buffer "
+        "contents."
+    ),
+    "Dd7to9.DdrawWriteToGDI": (
+        "Copies converted frames into GDI surfaces for mixed GDI and DirectDraw "
+        "games."
     ),
     "Dd7to9.DdrawEmulateSurface": (
         "Preserves legacy surface memory for games that fail after Alt+Tab."
@@ -257,12 +414,168 @@ DXWRAPPER_DESCRIPTIONS = {
     "Dd7to9.DdrawMaintainAspectRatio": (
         "Preserves the game's aspect ratio and adds borders where needed."
     ),
+    "Dd7to9.DdrawExtraEmulationSize": (
+        "Allocates extra emulated surface memory when a game needs more than "
+        "the reported amount."
+    ),
+    "Dd7to9.DdrawClippedWidth": (
+        "Clips the converted output to this width. Content beyond it is cut "
+        "off."
+    ),
+    "Dd7to9.DdrawClippedHeight": (
+        "Clips the converted output to this height. Content beyond it is cut "
+        "off."
+    ),
+    "Dd7to9.DdrawOverrideStencilFormat": (
+        "Selects the Direct3D 9 depth and stencil format used during conversion."
+    ),
     "d3d9.EnableWindowMode": "Runs the converted Direct3D 9 output in a window.",
     "d3d9.FullscreenWindowMode": (
         "Uses a borderless fullscreen window instead of exclusive fullscreen."
     ),
     "d3d9.ForceExclusiveFullscreen": (
         "Forces exclusive fullscreen and cannot be combined with window modes."
+    ),
+    "d3d9.AnisotropicFiltering": (
+        "Enables Direct3D 9 anisotropic filtering at the selected level."
+    ),
+    "d3d9.AntiAliasing": (
+        "Enables Direct3D 9 multisample antialiasing at the selected level. "
+        "Some games may show artifacts."
+    ),
+    "d3d9.CacheClipPlane": (
+        "Caches clip-plane state to work around driver and Windows rendering "
+        "regressions."
+    ),
+    "d3d9.DisableMaxWindowedMode": (
+        "Stops DirectDraw and Direct3D from exposing maximum windowed mode."
+    ),
+    "d3d9.EnableImgui": (
+        "Shows dxwrapper's diagnostic ImGui overlay on the game window."
+    ),
+    "d3d9.EnableMultisamplingATOC": (
+        "Enables alpha-to-coverage with multisampling for foliage and other "
+        "transparent surfaces."
+    ),
+    "d3d9.EnableVSync": "Enables vertical sync for the converted renderer.",
+    "d3d9.EnvironmentCubeMapFix": (
+        "Corrects environment cube maps that render with incorrect faces or "
+        "coordinates."
+    ),
+    "d3d9.FlipEx": "Uses flip-ex presentation for the Direct3D 9 window.",
+    "d3d9.ForceMipMapAutoGen": (
+        "Forces automatic mipmap generation for textures that need it."
+    ),
+    "d3d9.ForceMixedVertexProcessing": (
+        "Uses mixed hardware and software vertex processing instead of software "
+        "processing alone."
+    ),
+    "d3d9.ForceSingleBeginEndScene": (
+        "Skips extra BeginScene and EndScene calls so each frame has one valid "
+        "pair."
+    ),
+    "d3d9.ForceSystemMemVertexCache": (
+        "Stores vertex buffers in system memory for games that cannot use GPU "
+        "vertex memory reliably."
+    ),
+    "d3d9.ForceVsyncMode": (
+        "Forces dxwrapper's vertical-sync behavior instead of the game's "
+        "request."
+    ),
+    "d3d9.HideWindowFocusChanges": (
+        "Suppresses focus transitions while the game window changes state."
+    ),
+    "d3d9.LimitDisplayModeCount": (
+        "Limits the display modes reported to the game to avoid invalid choices."
+    ),
+    "d3d9.LimitStateBlocks": (
+        "Releases stale state blocks to prevent memory growth in games that "
+        "create them every frame."
+    ),
+    "d3d9.SetInitialWindowPosition": (
+        "Moves the game window to the configured starting coordinates."
+    ),
+    "d3d9.SetSwapEffectShim": (
+        "Uses the compatibility swap effect expected by converted DirectDraw "
+        "and Direct3D 8 games."
+    ),
+    "d3d9.ShowFPSCounter": "Draws an FPS counter on the game window.",
+    "d3d9.UseShadowBackbuffer": (
+        "Uses an intermediate back buffer for games with invalid back-buffer "
+        "access."
+    ),
+    "d3d9.WindowModeBorder": (
+        "Keeps a normal window border when forced window mode is enabled."
+    ),
+    "d3d9.WindowModeGammaShader": (
+        "Applies gamma with a shader instead of changing the desktop gamma "
+        "control."
+    ),
+    "d3d9.DepthBiasFactor": (
+        "Adjusts polygon depth bias to reduce z-fighting between nearby surfaces."
+    ),
+    "d3d9.DepthBiasDropOffValue": (
+        "Controls the depth at which the polygon depth bias stops applying."
+    ),
+    "d3d9.OverrideRefreshRate": (
+        "Reports this refresh rate to the game instead of the display's default."
+    ),
+    "d3d9.CustomDisplayWidth": (
+        "Adds this width to the Direct3D 9 display modes available to the game."
+    ),
+    "d3d9.CustomDisplayHeight": (
+        "Adds this height to the Direct3D 9 display modes available to the game."
+    ),
+    "d3d9.LimitPerFrameFPS": (
+        "Caps the converted Direct3D 9 frame rate on every frame."
+    ),
+    "d3d9.InitialWindowPositionLeft": (
+        "Sets the starting horizontal position of the game window."
+    ),
+    "d3d9.InitialWindowPositionTop": (
+        "Sets the starting vertical position of the game window."
+    ),
+    "d3d9.OverrideStencilFormat": (
+        "Selects the Direct3D 9 depth and stencil format used by the game."
+    ),
+    "d3d9.SetPOW2Caps": (
+        "Controls which power-of-two texture capability flags the game sees."
+    ),
+    "d3d9.GraphicsHybridAdapter": (
+        "Selects the graphics adapter used on systems with hybrid GPUs."
+    ),
+    "FullScreen.FullScreen": (
+        "Makes the main game window fill the screen and updates the display "
+        "resolution to match it."
+    ),
+    "FullScreen.ForceWindowResize": (
+        "Allows dxwrapper to resize the game window or display to the requested "
+        "fullscreen dimensions."
+    ),
+    "FullScreen.SendAltEnter": (
+        "Sends Alt+Enter when the game window does not fill the screen."
+    ),
+    "FullScreen.SetFullScreenLayer": (
+        "Selects which window layer dxwrapper treats as the fullscreen game."
+    ),
+    "FullScreen.WaitForWindowChanges": (
+        "Waits for resize and window-state updates to finish before continuing."
+    ),
+    "FullScreen.LoopSleepTime": (
+        "Sets the delay between fullscreen window checks in milliseconds."
+    ),
+    "FullScreen.WindowSleepTime": (
+        "Sets the delay for window and display updates in milliseconds."
+    ),
+    "FullScreen.IgnoreWindowName": (
+        "Excludes matching window classes from fullscreen handling."
+    ),
+    "FullScreen.SetNamedLayer": (
+        "Selects a matching named window layer for fullscreen handling."
+    ),
+    "Compatibility.WinVersionLie": (
+        "Reports a selected older Windows version to the game for compatibility "
+        "checks."
     ),
 }
 
@@ -305,7 +618,8 @@ def _dxwrapper_option(
         _dxwrapper_label(section, name),
         DXWRAPPER_DESCRIPTIONS.get(
             f"{section}.{name}",
-            f"Writes {name} in the [{section}] section of dxwrapper.ini.",
+            f"Changes how {_dxwrapper_label(section, name).lower()} is "
+            "handled for compatibility with older games.",
         ),
         "dxwrapper",
         kind=kind,

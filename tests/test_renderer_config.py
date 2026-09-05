@@ -61,6 +61,25 @@ class RendererConfigTests(unittest.TestCase):
         ):
             self.assertTrue(options_for_renderer(renderer), renderer)
 
+    def test_dxwrapper_descriptions_explain_behavior_not_storage(self):
+        options = options_for_renderer("dxwrapper")
+
+        self.assertFalse(any(
+            "dxwrapper.ini" in option.description
+            or option.description.startswith("Writes ")
+            for option in options
+        ))
+        custom_width = next(
+            option for option in options
+            if option.key == "dxwrapper.Dd7to9.DdrawCustomWidth"
+        )
+        self.assertIn("resolutions", custom_width.description)
+        window_resize = next(
+            option for option in options
+            if option.key == "dxwrapper.FullScreen.ForceWindowResize"
+        )
+        self.assertIn("resize", window_resize.description)
+
     def test_installed_renderer_source_catalog_is_complete(self):
         dxvk_keys = (
             SOURCE_BOOL_KEYS
