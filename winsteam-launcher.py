@@ -29,7 +29,7 @@ from PyQt6.QtCore import Qt, QProcess, QSize, QTimer
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QDialog, QFrame, QLabel, QLineEdit, QListWidget,
+    QDialog, QFrame, QLabel, QLineEdit, QListWidget, QMenu,
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
     QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
     QVBoxLayout, QWidget,
@@ -180,6 +180,11 @@ LIBRARIES = env.libraries
 # required". Anything without 4 has not finished downloading.
 STATE_FULLY_INSTALLED = 4
 STATE_UPDATE_REQUIRED = 2
+SORT_LABELS = {
+    "alphabetical": "Alphabetical",
+    "release-date": "Release date",
+    "recently-played": "Recently played",
+}
 
 
 def installed_games():
@@ -205,7 +210,35 @@ def installed_games():
     return games
 
 
-def owned_games():
+def steam_client_roots():
+    """Steam installations that can contribute local library metadata."""
+    roots = [env.steam_dir]
+    if env.steam_root:
+        roots.append(env.steam_root)
+    return tuple(dict.fromkeys(roots))
+
+
+def steam_game_metadata():
+    """Cached names and release dates from every available Steam client."""
+    merged = {}
+    try:
+        from winsteam_appinfo import load_appinfo
+        for root in steam_client_roots():
+            appinfo = load_appinfo(root)
+            if not appinfo:
+                continue
+            for appid, values in appinfo.metadata().items():
+                current = merged.get(appid)
+                if current is None:
+                    merged[appid] = dict(values)
+                elif not current.get("release_date") and values.get("release_date"):
+                    current["release_date"] = values["release_date"]
+    except Exception:
+        pass
+    return merged
+
+
+def owned_games(metadata=None):
     """{appid: name} for the whole signed-in library, installed or not.
 
     Read from the Steam client's own appcache/appinfo.vdf, which it maintains
@@ -213,21 +246,14 @@ def owned_games():
     involved. Returns {} when the cache cannot be read, in which case the
     caller still has the installed games from the manifests.
     """
-    try:
-        from winsteam_appinfo import load_appinfo
-        for root in (env.prefix / "drive_c" / "Program Files (x86)" / "Steam",
-                     env.steam_root):
-            if not root:
-                continue
-            ai = load_appinfo(root)
-            if ai and ai.apps:
-                return ai.names(types=("game",))
-    except Exception:
-        pass
-    return {}
+    metadata = steam_game_metadata() if metadata is None else metadata
+    return {
+        appid: values["name"] for appid, values in metadata.items()
+        if values.get("name")
+    }
 
 
-def all_games():
+def all_games(metadata=None):
     """Installed games merged with the rest of the library.
 
     Installed entries win: their manifest carries the install directory, which
@@ -235,10 +261,96 @@ def all_games():
     with an empty directory and resolve to the 'missing' state.
     """
     games = installed_games()
-    for appid, name in owned_games().items():
+    for appid, name in owned_games(metadata).items():
         if appid not in games:
             games[appid] = (name, "")
     return games
+
+
+def _localconfig_last_played(path):
+    """Read app timestamps from Steam's text VDF without changing it."""
+    played = {}
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return played
+    depth = 0
+    in_apps = False
+    apps_depth = None
+    current_app = None
+    for line in lines:
+        text = line.strip()
+        if text == "{":
+            depth += 1
+            continue
+        if text == "}":
+            depth -= 1
+            if in_apps and apps_depth is not None and depth < apps_depth:
+                in_apps = False
+            current_app = None
+            continue
+        key = re.fullmatch(r'"([^"]+)"', text)
+        if key:
+            name = key.group(1)
+            if name.lower() == "apps":
+                in_apps = True
+                apps_depth = depth + 1
+            elif in_apps and name.isdigit():
+                current_app = name
+            continue
+        last_played = re.fullmatch(r'"LastPlayed"\s+"(\d+)"', text)
+        if last_played and current_app:
+            played[current_app] = int(last_played.group(1))
+    return played
+
+
+def steam_last_played():
+    """Newest local LastPlayed timestamp for each app across Steam clients."""
+    played = {}
+    for root in steam_client_roots():
+        for path in root.glob("userdata/*/config/localconfig.vdf"):
+            for appid, timestamp in _localconfig_last_played(path).items():
+                played[appid] = max(timestamp, played.get(appid, 0))
+    return played
+
+
+def sorted_game_items(
+    games,
+    mode="alphabetical",
+    descending=False,
+    metadata=None,
+    last_played=None,
+):
+    """Sort games while keeping entries with missing dates at the bottom."""
+    items = list(games.items())
+    if mode == "alphabetical":
+        return sorted(
+            items,
+            key=lambda item: item[1][0].casefold(),
+            reverse=descending,
+        )
+    metadata = metadata or {}
+    last_played = last_played or {}
+    if mode == "release-date":
+        def sort_value(item):
+            return metadata.get(item[0], {}).get("release_date", 0)
+    elif mode == "recently-played":
+        def sort_value(item):
+            return last_played.get(item[0], 0)
+    else:
+        raise ValueError(f"unknown game sort mode: {mode}")
+    valued_items = [(sort_value(item), item) for item in items]
+    known = [pair for pair in valued_items if pair[0]]
+    missing = [item for value, item in valued_items if not value]
+    known.sort(
+        key=lambda pair: (pair[0], pair[1][1][0].casefold()),
+        reverse=descending,
+    )
+    missing.sort(
+        key=lambda item: item[1][0].casefold(),
+        reverse=descending,
+    )
+    return [item for _value, item in known] + missing
 
 
 def install_state(installdir):
@@ -602,7 +714,11 @@ class Launcher(QMainWindow):
         self.setWindowTitle("WinSteam Launcher")
         self.resize(1180, 780)
         self.conf = Conf(CONF)
-        self.games = all_games()
+        self.game_metadata = steam_game_metadata()
+        self.games = all_games(self.game_metadata)
+        self.last_played = steam_last_played()
+        self._sort_mode = "alphabetical"
+        self._sort_descending = False
         self.current = None
         self.proc = None
         self._auto_renderer = ""
@@ -686,6 +802,27 @@ class Launcher(QMainWindow):
         self.filter = QLineEdit(placeholderText="Filter games...")
         self.filter.textChanged.connect(self.refill)
         lv.addWidget(self.filter)
+
+        sort_row = QHBoxLayout()
+        self.sort_btn = QPushButton()
+        self.sort_btn.setIcon(system_icon("view-sort"))
+        self.sort_menu = QMenu(self.sort_btn)
+        self.sort_actions = {}
+        for mode, label in SORT_LABELS.items():
+            action = self.sort_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(
+                lambda _checked=False, selected=mode: self.set_sort_mode(selected)
+            )
+            self.sort_actions[mode] = action
+        self.sort_btn.setMenu(self.sort_menu)
+        sort_row.addWidget(self.sort_btn, 1)
+        self.sort_direction_btn = QPushButton()
+        self.sort_direction_btn.setFixedWidth(38)
+        self.sort_direction_btn.clicked.connect(self.toggle_sort_direction)
+        sort_row.addWidget(self.sort_direction_btn)
+        lv.addLayout(sort_row)
+        self._update_sort_controls()
 
         self.installed_only = QCheckBox("Show installed games only")
         self.installed_only.setToolTip(
@@ -933,12 +1070,46 @@ class Launcher(QMainWindow):
         finishes an update and what was unrunnable a minute ago is now ready.
         """
         keep = self.current
-        self.games = all_games()
+        self.reload_game_data()
         _RENDERER_CACHE.clear()
         _GAME_BITNESS_CACHE.clear()
         self.refill()
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
+
+    def reload_game_data(self):
+        self.game_metadata = steam_game_metadata()
+        self.games = all_games(self.game_metadata)
+        self.last_played = steam_last_played()
+
+    def set_sort_mode(self, mode):
+        if mode not in SORT_LABELS:
+            return
+        self._sort_mode = mode
+        self._update_sort_controls()
+        self.refill()
+
+    def toggle_sort_direction(self):
+        self._sort_descending = not self._sort_descending
+        self._update_sort_controls()
+        self.refill()
+
+    def _update_sort_controls(self):
+        label = SORT_LABELS[self._sort_mode]
+        self.sort_btn.setText(f"  Sort: {label}")
+        for mode, action in self.sort_actions.items():
+            action.setChecked(mode == self._sort_mode)
+        direction = "Descending" if self._sort_descending else "Ascending"
+        icon_name = (
+            "view-sort-descending"
+            if self._sort_descending else "view-sort-ascending"
+        )
+        self.sort_direction_btn.setText("")
+        self.sort_direction_btn.setAccessibleName(f"Sort {direction.lower()}")
+        self.sort_direction_btn.setIcon(system_icon(icon_name))
+        self.sort_direction_btn.setToolTip(
+            f"Sort {direction.lower()}. Click to reverse the order."
+        )
 
     def _restore_current_game(self, appid):
         if not appid:
@@ -1059,8 +1230,15 @@ class Launcher(QMainWindow):
         self.list.blockSignals(True)
         self.list.clear()
         shown = 0
-        for appid, (name, _d) in sorted(self.games.items(),
-                                        key=lambda kv: kv[1][0].lower()):
+        ordered_games = sorted_game_items(
+            self.games,
+            getattr(self, "_sort_mode", "alphabetical"),
+            getattr(self, "_sort_descending", False),
+            getattr(self, "game_metadata", {}),
+            getattr(self, "last_played", {}),
+        )
+        selected_appid = getattr(self, "current", None)
+        for appid, (name, _d) in ordered_games:
             if want and want not in name.lower() and want not in appid:
                 continue
             state = install_state(_d)
@@ -1093,6 +1271,8 @@ class Launcher(QMainWindow):
             else:
                 it.setToolTip(f"appid {appid}")
             self.list.addItem(it)
+            if appid == selected_appid:
+                self.list.setCurrentItem(it)
             shown += 1
         self.list.blockSignals(False)
         self.count_lbl.setText(f"{shown} of {len(self.games)} games")
@@ -1281,7 +1461,7 @@ class Launcher(QMainWindow):
     def reload_env(self, note=""):
         keep = self.current
         env.__init__()
-        self.games = all_games()
+        self.reload_game_data()
         self.refill()
         self._restore_current_game(keep)
         if self.show_gate() and note:

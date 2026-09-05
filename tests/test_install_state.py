@@ -80,6 +80,72 @@ class InstallStateTests(unittest.TestCase):
         self.assertFalse(item.icon().isNull())
         self.assertIn("Linux files", item.toolTip())
 
+    def test_game_sort_modes_and_directions_use_local_metadata(self):
+        games = {
+            "1": ("Beta", ""),
+            "2": ("Alpha", ""),
+            "3": ("Gamma", ""),
+        }
+        metadata = {
+            "1": {"release_date": 200},
+            "2": {"release_date": 100},
+        }
+        last_played = {"1": 300, "3": 400}
+
+        self.assertEqual(
+            [appid for appid, _game in launcher.sorted_game_items(games)],
+            ["2", "1", "3"],
+        )
+        self.assertEqual(
+            [
+                appid for appid, _game in launcher.sorted_game_items(
+                    games, "release-date", True, metadata, last_played
+                )
+            ],
+            ["1", "2", "3"],
+        )
+        self.assertEqual(
+            [
+                appid for appid, _game in launcher.sorted_game_items(
+                    games, "recently-played", False, metadata, last_played
+                )
+            ],
+            ["1", "3", "2"],
+        )
+
+    def test_games_without_sort_dates_remain_at_the_bottom(self):
+        games = {
+            "1": ("Dated", ""),
+            "2": ("Unknown", ""),
+        }
+
+        ascending = launcher.sorted_game_items(
+            games, "release-date", False, {"1": {"release_date": 100}}, {}
+        )
+        descending = launcher.sorted_game_items(
+            games, "release-date", True, {"1": {"release_date": 100}}, {}
+        )
+
+        self.assertEqual([item[0] for item in ascending], ["1", "2"])
+        self.assertEqual([item[0] for item in descending], ["1", "2"])
+
+    def test_last_played_parser_reads_the_apps_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            localconfig = Path(directory) / "localconfig.vdf"
+            localconfig.write_text(
+                '"UserLocalConfigStore"\n{\n'
+                '\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n'
+                '\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n'
+                '\t\t\t\t{\n\t\t\t\t\t"6310"\n'
+                '\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t"1234"\n'
+                '\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n'
+                '\t\t}\n\t}\n}\n'
+            )
+
+            played = launcher._localconfig_last_played(localconfig)
+
+        self.assertEqual(played, {"6310": 1234})
+
 
 if __name__ == "__main__":
     unittest.main()

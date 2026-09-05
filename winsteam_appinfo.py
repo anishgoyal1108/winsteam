@@ -30,8 +30,8 @@ key strings with u32 indices into it, which is why scanning for a literal
                 0x06 colour, 0x07 uint64, 0x08 end of table, 0x0a int64
                 Keys are u32 string-table indices from v29 onward.
 
-Only the common/name and common/type fields are pulled out; walking the rest of
-each app's tree would cost time for data nothing here uses.
+Only the common fields used by the launcher are pulled out. Walking the rest
+of each app's tree would cost time for data nothing here uses.
 """
 import struct
 from pathlib import Path
@@ -135,7 +135,12 @@ class AppInfo:
                 sv, pos = self._cstr(b, pos)
                 self.strings.append(sv)
 
-        want = {("common", "name"), ("common", "type")}
+        want = {
+            ("common", "name"),
+            ("common", "type"),
+            ("common", "steam_release_date"),
+            ("common", "original_release_date"),
+        }
         while i + 8 <= len(b):
             appid, size = struct.unpack_from("<II", b, i)
             if appid == 0:
@@ -152,9 +157,19 @@ class AppInfo:
                 found, _ = self._walk(b, off, end, want)
                 nm = found.get(("common", "name"))
                 if nm:
+                    release_date = (
+                        found.get(("common", "original_release_date"))
+                        or found.get(("common", "steam_release_date"))
+                        or 0
+                    )
+                    try:
+                        release_date = int(release_date)
+                    except (TypeError, ValueError):
+                        release_date = 0
                     self.apps[str(appid)] = {
                         "name": nm,
                         "type": (found.get(("common", "type")) or "").lower(),
+                        "release_date": release_date,
                     }
             except Exception:
                 pass                      # one bad app must not lose the rest
@@ -168,6 +183,13 @@ class AppInfo:
         padded with them."""
         return {a: v["name"] for a, v in self.apps.items()
                 if not types or v["type"] in types}
+
+    def metadata(self, types=("game",)):
+        """Return the cached fields used to present and sort the library."""
+        return {
+            appid: dict(values) for appid, values in self.apps.items()
+            if not types or values["type"] in types
+        }
 
 
 def load_appinfo(steam_root):
