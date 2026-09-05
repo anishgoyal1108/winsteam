@@ -13,7 +13,9 @@ from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
+
+from winsteam_theme import color
 
 
 def _icons_dir():
@@ -53,13 +55,14 @@ def system_icon(name):
     return icon
 
 
-def svg_icon(name, size=16, colour="#c7d5e0"):
+def svg_icon(name, size=16, colour=None, *, role="text"):
     """A QIcon from icons/<name>.svg, tinted.
 
     Every icon is drawn with stroke="currentColor", so one file serves every
     state: the token is substituted before rendering rather than keeping a
     separate file per colour.
     """
+    colour = colour or color(role)
     key = (name, size, colour)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
@@ -88,7 +91,104 @@ def svg_icon(name, size=16, colour="#c7d5e0"):
     return ic
 
 
-def icon_label(name, text, colour="#c7d5e0"):
+def set_themed_icon(widget, name, size=16, role="text"):
+    """Set an icon and remember its semantic role for live theme changes."""
+    widget.setProperty("winsteam-icon-name", name)
+    widget.setProperty("winsteam-icon-size", size)
+    widget.setProperty("winsteam-icon-role", role)
+    widget.setIcon(svg_icon(name, size, role=role))
+    return widget
+
+
+def set_themed_pixmap(label, name, size=16, role="text"):
+    label.setProperty("winsteam-icon-name", name)
+    label.setProperty("winsteam-icon-size", size)
+    label.setProperty("winsteam-icon-role", role)
+    label.setPixmap(svg_icon(name, size, role=role).pixmap(size, size))
+    return label
+
+
+def _themed_svg_text(path):
+    data = Path(path).read_text()
+    for role in (
+        "background", "background_deep", "surface", "surface_alt", "border",
+        "text", "text_strong", "accent", "warning", "peach",
+    ):
+        data = data.replace("{{" + role + "}}", color(role))
+    return data
+
+
+def themed_svg_pixmap(path, *, height=None, width=None):
+    """Rasterize a tokenized SVG using the active palette."""
+    try:
+        from PyQt6.QtSvg import QSvgRenderer
+        renderer = QSvgRenderer(QByteArray(_themed_svg_text(path).encode()))
+        if not renderer.isValid():
+            return None
+        natural = renderer.defaultSize()
+        if height is None and width is None:
+            height, width = natural.height(), natural.width()
+        elif width is None:
+            width = round(height * natural.width() / natural.height())
+        elif height is None:
+            height = round(width * natural.height() / natural.width())
+        screen = QApplication.primaryScreen()
+        dpr = screen.devicePixelRatio() if screen else 1.0
+        pixmap = QPixmap(round(width * dpr), round(height * dpr))
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        renderer.render(painter)
+        painter.end()
+        pixmap.setDevicePixelRatio(dpr)
+        return pixmap
+    except (OSError, ValueError):
+        return None
+
+
+def set_themed_svg(label, path, *, height=None, width=None):
+    label.setProperty("winsteam-svg-path", str(path))
+    label.setProperty("winsteam-svg-height", height or 0)
+    label.setProperty("winsteam-svg-width", width or 0)
+    pixmap = themed_svg_pixmap(path, height=height, width=width)
+    if pixmap is not None:
+        label.setPixmap(pixmap)
+    return pixmap
+
+
+def themed_svg_icon(path, size=256):
+    pixmap = themed_svg_pixmap(path, width=size, height=size)
+    return QIcon(pixmap) if pixmap is not None else QIcon()
+
+
+def refresh_themed_assets(root):
+    """Repaint registered icons and logos after a live palette change."""
+    _ICON_CACHE.clear()
+    widgets = root.allWidgets() if isinstance(root, QApplication) else root.findChildren(QWidget)
+    for widget in widgets:
+        name = widget.property("winsteam-icon-name")
+        if name and isinstance(widget, QAbstractButton):
+            size = int(widget.property("winsteam-icon-size") or 16)
+            role = widget.property("winsteam-icon-role") or "text"
+            widget.setIcon(svg_icon(name, size, role=role))
+        elif name and isinstance(widget, QLabel):
+            size = int(widget.property("winsteam-icon-size") or 16)
+            role = widget.property("winsteam-icon-role") or "text"
+            widget.setPixmap(svg_icon(name, size, role=role).pixmap(size, size))
+        path = widget.property("winsteam-svg-path")
+        if path and isinstance(widget, QLabel):
+            height = int(widget.property("winsteam-svg-height") or 0) or None
+            width = int(widget.property("winsteam-svg-width") or 0) or None
+            pixmap = themed_svg_pixmap(path, height=height, width=width)
+            if pixmap is not None:
+                widget.setPixmap(pixmap)
+    if isinstance(root, QApplication):
+        app_icon_path = root.property("winsteam-app-icon-svg")
+        if app_icon_path:
+            root.setWindowIcon(themed_svg_icon(app_icon_path))
+
+
+def icon_label(name, text, colour=None):
     """A form-row label: icon then text, as one widget.
 
     QFormLayout takes a string or a widget for the label; a widget is the only
@@ -101,11 +201,13 @@ def icon_label(name, text, colour="#c7d5e0"):
     lay.setSpacing(7)
     lay.addStretch(1)
     pic = QLabel()
-    ic = svg_icon(name, 15, colour)
-    if not ic.isNull():
-        pic.setPixmap(ic.pixmap(15, 15))
+    if colour is None:
+        set_themed_pixmap(pic, name, 15)
+    else:
+        ic = svg_icon(name, 15, colour)
+        if not ic.isNull():
+            pic.setPixmap(ic.pixmap(15, 15))
     lay.addWidget(pic)
     lab = QLabel(text)
     lay.addWidget(lab)
     return w
-

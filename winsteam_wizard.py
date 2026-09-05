@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_env import assign_drive_letters, env, windows_path_for
-from winsteam_icons import svg_icon
+from winsteam_icons import set_themed_svg, svg_icon
 from winsteam_logs import LogViewer, OutputDialog, Runner, failure_message
 import winsteam_perms as perms
 import winsteam_wizard_ui as ui
@@ -128,7 +128,7 @@ class CommandRow(QWidget):
         box = QLineEdit(command)
         box.setReadOnly(True)
         box.setCursorPosition(0)
-        box.setStyleSheet("font-family:monospace; background:#10171e;")
+        box.setStyleSheet("font-family:monospace;")
         h.addWidget(box, 1)
         self.btn = QPushButton("Copy")
         self.btn.setObjectName("copy")
@@ -149,7 +149,7 @@ class SetupWizard(QDialog):
         super().__init__(parent)
         self.setWindowTitle("WinSteam setup")
         self.resize(960, 660)
-        self.setStyleSheet(ui.WIZARD_QSS)
+        self.setStyleSheet(ui.wizard_qss())
         self.proc = None
         self._anim = None
         # Set before the pages are built: a page can validate itself during
@@ -171,14 +171,14 @@ class SetupWizard(QDialog):
         rv.setContentsMargins(0, 22, 0, 18)
         logo = QLabel()
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pm = self._logo(168)
+        pm = set_themed_svg(logo, env.home / "winsteam-logo.svg", width=168)
         if pm is not None:
             logo.setPixmap(pm)
         else:
             logo.setText("WinSteam")
             f = QFont(); f.setPointSize(15); f.setBold(True)
             logo.setFont(f)
-            logo.setStyleSheet(f"color:{ui.ACCENT};")
+            ui.set_tone(logo, "accent")
         rv.addWidget(logo)
         rv.addSpacing(18)
         self.rail = ui.StepRail(STEP_TITLES)
@@ -199,7 +199,7 @@ class SetupWizard(QDialog):
         self.back_btn.clicked.connect(self.go_back)
         self.next_btn = QPushButton("Next")
         self.next_btn.setObjectName("next")
-        self.next_btn.setIcon(svg_icon("chevron-right", 15, "#ffffff"))
+        self.next_btn.setIcon(svg_icon("chevron-right", 15, role="accent_text"))
         self.next_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.next_btn.clicked.connect(self.go_next)
         nav.addWidget(self.back_btn)
@@ -220,31 +220,6 @@ class SetupWizard(QDialog):
         QTimer.singleShot(80, self.detect_steam_install)
 
     # ---- chrome -----------------------------------------------------------
-    def _logo(self, width):
-        path = env.home / "winsteam-logo.svg"
-        if not path.is_file():
-            return None
-        try:
-            from PyQt6.QtSvg import QSvgRenderer
-            from PyQt6.QtGui import QPainter, QPixmap
-            r = QSvgRenderer(str(path))
-            if not r.isValid():
-                return None
-            scr = QApplication.primaryScreen()
-            dpr = scr.devicePixelRatio() if scr else 1.0
-            size = r.defaultSize()
-            h = int(round(width * size.height() / size.width()))
-            pm = QPixmap(int(width * dpr), int(h * dpr))
-            pm.fill(Qt.GlobalColor.transparent)
-            pt = QPainter(pm)
-            pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            r.render(pt)
-            pt.end()
-            pm.setDevicePixelRatio(dpr)
-            return pm
-        except Exception:
-            return None
-
     def _scroll(self, inner):
         sa = QScrollArea()
         sa.setWidget(inner)
@@ -296,9 +271,7 @@ class SetupWizard(QDialog):
         v.addWidget(ui.heading("How WinSteam relates to your Steam"))
         card = QLabel(ACK_TEXT)
         card.setWordWrap(True)
-        card.setStyleSheet(
-            f"background:#16202d; border:1px solid #2a475e; border-left:4px "
-            f"solid {ui.WARN}; border-radius:6px; padding:16px; color:{ui.INK};")
+        card.setProperty("tone", "warning-banner")
         v.addWidget(card)
         self.ack_box = QCheckBox("I understand, and I will keep my existing "
                                  "Steam installed")
@@ -393,7 +366,7 @@ class SetupWizard(QDialog):
         t = self.prefix_edit.text().strip()
         if not t:
             self.prefix_note.setText("A location is required.")
-            self.prefix_note.setStyleSheet(f"color:{ui.WARN};")
+            ui.set_tone(self.prefix_note, "warning")
             self._refresh_nav()
             return
         p = Path(t)
@@ -608,14 +581,14 @@ class SetupWizard(QDialog):
             # The title is the thing being chosen, so it outranks its own
             # explanation. Without this the label sat dimmer than the blurb
             # beneath it and the hierarchy read backwards.
-            cb.setStyleSheet("QCheckBox { color:#ffffff; font-weight:600; }")
+            cb.setProperty("tone", "strong")
             if key in REQUIRED_STAGES:
                 cb.setEnabled(False)
                 cb.setText(title + "   (required)")
             self.boxes[key] = cb
             iv.addWidget(cb)
             note = ui.body("      " + blurb, ui.DIM)
-            note.setStyleSheet(f"color:{ui.DIM}; margin-bottom:6px;")
+            ui.set_tone(note, "muted")
             iv.addWidget(note)
         iv.addStretch(1)
         v.addWidget(self._scroll(inner), 1)
@@ -684,7 +657,7 @@ class SetupWizard(QDialog):
             self.perm_status.setText(
                 "Could not verify sandbox access, so the install is not safe "
                 f"to start.\n{err}")
-            self.perm_status.setStyleSheet(f"color:{ui.WARN};")
+            ui.set_tone(self.perm_status, "warning")
             self.perm_layout.addWidget(ui.body(
                 "Press Re-check to try again. If this keeps happening, run "
                 "'python3 winsteam_perms.py' in a terminal for the details.",
@@ -692,7 +665,7 @@ class SetupWizard(QDialog):
         elif not missing and not caps:
             self._perm_ok = True
             self.perm_status.setText("The sandbox can reach everything it needs.")
-            self.perm_status.setStyleSheet(f"color:{ui.GO};")
+            ui.set_tone(self.perm_status, "success")
             for r in reqs:
                 self.perm_layout.addWidget(ui.body(
                     f"ok    {r.mode:<6} {r.label}", ui.DIM))
@@ -704,7 +677,7 @@ class SetupWizard(QDialog):
             if caps:
                 bits.append(f"{len(caps)} capability issue(s)")
             self.perm_status.setText(", ".join(bits) + ".")
-            self.perm_status.setStyleSheet(f"color:{ui.WARN};")
+            ui.set_tone(self.perm_status, "warning")
             for r in missing:
                 self.perm_layout.addWidget(ui.body(
                     f"<b>{r.label}</b><br>cannot {r.mode}: {r.target}", ui.INK))
@@ -884,7 +857,7 @@ class SetupWizard(QDialog):
         warn = ui.body(
             "Please do NOT start downloading or updating anything in your Steam "
             "library yet. Just log in for now.")
-        warn.setStyleSheet(f"color:{ui.WARN}; font-weight:bold;")
+        ui.set_tone(warn, "warning")
         v.addWidget(warn)
         v.addSpacing(10)
         row = QHBoxLayout()
@@ -913,7 +886,7 @@ class SetupWizard(QDialog):
         script = env.home / "run-winsteam-safe.sh"
         if not script.is_file():
             self.login_note.setText(f"{script} is missing.")
-            self.login_note.setStyleSheet(f"color:{ui.WARN};")
+            ui.set_tone(self.login_note, "warning")
             return
         # Output is kept. This used to go to /dev/null, so a client that failed
         # left the wizard reading "Starting..." forever with nothing to look at.
@@ -925,7 +898,7 @@ class SetupWizard(QDialog):
         self._client_runner.start("sh", [str(script)],
                                   label="The Windows Steam client")
         self.login_note.setText("Starting the Windows Steam client\u2026")
-        self.login_note.setStyleSheet(f"color:{ui.DIM};")
+        ui.set_tone(self.login_note, "muted")
 
     def _client_launch_finished(self, ok, code, ran_for, output):
         if ok:
@@ -934,7 +907,7 @@ class SetupWizard(QDialog):
             "The Windows Steam client", code, ran_for, output,
             log_path=env.log_dir / "winsteam-safe.log")
         self.login_note.setText("The Windows Steam client did not start.")
-        self.login_note.setStyleSheet(f"color:{ui.WARN};")
+        ui.set_tone(self.login_note, "warning")
         OutputDialog(self, "Windows Steam did not start", summary, tail,
                      log_path=env.log_dir / "winsteam-safe.log").exec()
 
@@ -954,12 +927,12 @@ class SetupWizard(QDialog):
             self.login_note.setText(
                 "We couldn't find an account signed in. Please log in and try "
                 "again.")
-            self.login_note.setStyleSheet(f"color:{ui.WARN};")
+            ui.set_tone(self.login_note, "warning")
             return
         a = (st.get("matched") or [{}])[0]
         who = a.get("persona") or a.get("account") or "your account"
         self.login_note.setText(f"Signed in as {who}.")
-        self.login_note.setStyleSheet(f"color:{ui.GO};")
+        ui.set_tone(self.login_note, "success")
         self.signed_btn.setEnabled(False)
         self.login_bar.setVisible(True)
         self.login_bar.setBusy(True)

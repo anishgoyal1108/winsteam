@@ -21,7 +21,7 @@ from winsteam_env_validation import (
 )
 from winsteam_env_issues import EnvIssueGroup, group_environment_issues
 from winsteam_icons import svg_icon
-from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
+from winsteam_theme import color
 
 
 class WrappingLabel(QLabel):
@@ -96,13 +96,13 @@ class EnvironmentWarningsPanel(QWidget):
         )
         self.list.setVisible(True)
         for group in self.groups:
-            color = WARN_ORANGE if group.severity == CONFLICT else UNKNOWN_YELLOW
+            issue_color = color("warning" if group.severity == CONFLICT else "unknown")
             explanation = "\n\n".join(group.reasons)
             item = QListWidgetItem(
-                svg_icon("warning", 15, color),
+                svg_icon("warning", 15, issue_color),
                 f"{group.category}\n{_environment_entry_label(group)}",
             )
-            item.setForeground(QColor(color))
+            item.setForeground(QColor(issue_color))
             item.setToolTip(explanation)
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, explanation)
             self.list.addItem(item)

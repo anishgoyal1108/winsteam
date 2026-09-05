@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 from winsteam_env import assign_drive_letters, env, windows_path_for
 from winsteam_env_options import ENV_OPTIONS
+from winsteam_theme import set_tone
 
 # There is one setup wizard and it lives in its own module: it is a guided
 # installer, not a settings dialog, and keeping both in one file made each
@@ -770,13 +771,13 @@ class SettingsActions(QDialog):
             return
         root, msg = normalize_prefix_root(t)
         if root is None:
-            self.prefix_note.setStyleSheet("color:#f57c00;")
+            set_tone(self.prefix_note, "warning")
             self.prefix_note.setText(msg)
         elif msg:
-            self.prefix_note.setStyleSheet("color:#f57c00;")
+            set_tone(self.prefix_note, "warning")
             self.prefix_note.setText(msg)
         else:
-            self.prefix_note.setStyleSheet("color:#2e7d32;")
+            set_tone(self.prefix_note, "success")
             self.prefix_note.setText("Windows Steam client found here.")
 
 

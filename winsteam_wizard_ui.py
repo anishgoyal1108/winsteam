@@ -16,15 +16,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PyQt6.QtWidgets import (QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                              QSizePolicy, QVBoxLayout, QWidget)
-
-# The palette the rest of the application already uses.
-BG = "#1b2838"
-BG_DEEP = "#0f171e"
-INK = "#c7d5e0"
-DIM = "#7d8b99"
-ACCENT = "#66c0f4"
-GO = "#75b022"
-WARN = "#ff8c1a"
+from winsteam_theme import color as theme_color, set_tone
 
 
 class Sheen(QWidget):
@@ -69,7 +61,7 @@ class Sheen(QWidget):
 
         track = QPainterPath()
         track.addRoundedRect(r, radius, radius)
-        p.fillPath(track, QColor("#22303f"))
+        p.fillPath(track, QColor(theme_color("surface_alt")))
 
         frac = 1.0 if self._busy else self._value
         if frac <= 0:
@@ -81,19 +73,25 @@ class Sheen(QWidget):
 
         grad = QLinearGradient(fill.left(), 0, fill.right(), 0)
         if self._busy:
-            grad.setColorAt(0.0, QColor("#2a475e"))
-            grad.setColorAt(1.0, QColor("#2a475e"))
+            grad.setColorAt(0.0, QColor(theme_color("border")))
+            grad.setColorAt(1.0, QColor(theme_color("border")))
         else:
-            grad.setColorAt(0.0, QColor(ACCENT))
-            grad.setColorAt(1.0, QColor(GO))
+            grad.setColorAt(0.0, QColor(theme_color("accent")))
+            grad.setColorAt(1.0, QColor(theme_color("success")))
         p.fillRect(fill, grad)
 
         # The sweep: a soft band travelling left to right, clipped to the fill.
         x = (self._phase - 0.3) * r.width()
         band = QLinearGradient(x, 0, x + r.width() * 0.3, 0)
-        band.setColorAt(0.0, QColor(255, 255, 255, 0))
-        band.setColorAt(0.5, QColor(255, 255, 255, 70))
-        band.setColorAt(1.0, QColor(255, 255, 255, 0))
+        sheen = QColor(theme_color("text_strong"))
+        sheen.setAlpha(0)
+        band.setColorAt(0.0, sheen)
+        sheen = QColor(theme_color("text_strong"))
+        sheen.setAlpha(70)
+        band.setColorAt(0.5, sheen)
+        sheen = QColor(theme_color("text_strong"))
+        sheen.setAlpha(0)
+        band.setColorAt(1.0, sheen)
         p.fillRect(fill, band)
         p.end()
 
@@ -158,14 +156,14 @@ class StepRail(QWidget):
             if i >= len(self.titles):
                 continue
             if i < idx:
-                dot.setStyleSheet(_dot(GO, 8))
-                lab.setStyleSheet(f"color:{DIM};")
+                dot.setStyleSheet(_dot(theme_color("success"), 8))
+                set_tone(lab, "muted")
             elif i == idx:
-                dot.setStyleSheet(_dot(ACCENT, 12))
-                lab.setStyleSheet("color:#ffffff; font-weight:bold;")
+                dot.setStyleSheet(_dot(theme_color("accent"), 12))
+                set_tone(lab, "strong")
             else:
-                dot.setStyleSheet(_dot("#33414f", 8))
-                lab.setStyleSheet(f"color:{DIM};")
+                dot.setStyleSheet(_dot(theme_color("border"), 8))
+                set_tone(lab, "muted")
 
 
 def fade_in(widget, ms=260, dx=18):
@@ -202,58 +200,47 @@ def heading(text, size=21):
     f.setPointSize(size)
     f.setBold(True)
     lab.setFont(f)
-    lab.setStyleSheet("color:#ffffff;")
+    set_tone(lab, "strong")
     lab.setWordWrap(True)
     return lab
 
 
-def body(text, colour=INK, size=None):
+def body(text, colour=None, size=None):
     lab = QLabel(text)
     lab.setWordWrap(True)
-    lab.setStyleSheet(f"color:{colour};" + (f"font-size:{size}pt;" if size else ""))
+    semantic = next(
+        (role for role in ("text", "muted", "accent", "success", "warning")
+         if colour == theme_color(role)),
+        None,
+    ) if colour else None
+    if semantic:
+        set_tone(lab, semantic)
+    elif colour:
+        lab.setStyleSheet(f"color:{colour};")
+    if size:
+        lab.setStyleSheet(f"font-size:{size}pt;")
     lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lab
 
 
-WIZARD_QSS = f"""
-QDialog {{ background: {BG}; }}
-QWidget#rail {{ background: {BG_DEEP}; }}
-QWidget#page {{ background: transparent; }}
-QLabel {{ color: {INK}; }}
-QPushButton#next {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #75b022, stop:1 #588a1b);
-    border: none; border-radius: 5px; color: #ffffff;
-    font-weight: bold; padding: 9px 26px;
-}}
-QPushButton#next:hover {{ background: #8ed629; }}
-QPushButton#next:disabled {{ background: #3a463a; color: #7f8c7f; }}
-QPushButton#back {{
-    background: transparent; border: 1px solid #2a475e; border-radius: 5px;
-    color: {INK}; padding: 9px 20px;
-}}
-QPushButton#back:hover {{ border-color: {ACCENT}; color: #ffffff; }}
-QPushButton#copy {{
-    background: #2a475e; border: 1px solid #37546d; border-radius: 4px;
-    color: {INK}; padding: 5px 12px;
-}}
-QPushButton#copy:hover {{ border-color: {ACCENT}; color: #ffffff; }}
-QPlainTextEdit, QTextEdit {{
-    background: #10171e; border: 1px solid #2a475e; border-radius: 5px;
-    color: #9fb4c7; font-family: monospace;
-}}
-QCheckBox {{ color: {INK}; }}
-QCheckBox::indicator {{
-    width: 16px; height: 16px; border: 1px solid #2a475e;
-    border-radius: 3px; background: #16202d;
-}}
-QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
-QComboBox, QLineEdit, QListWidget {{
-    background: #16202d; border: 1px solid #2a475e; border-radius: 5px;
-    padding: 6px; color: {INK};
-}}
-QComboBox:focus, QLineEdit:focus {{ border-color: {ACCENT}; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: #2a475e; border-radius: 5px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+def wizard_qss():
+    """Wizard-specific geometry without a second, fixed colour palette."""
+    return """
+QWidget#rail { background: palette(base); }
+QWidget#page { background: transparent; }
+QPushButton#next { font-weight: bold; padding: 9px 26px; }
+QPushButton#back { padding: 9px 20px; }
+QPushButton#copy { padding: 5px 12px; }
+QPlainTextEdit, QTextEdit { font-family: monospace; }
 """
+
+
+def __getattr__(name):
+    """Keep concise semantic names available to wizard page composition."""
+    roles = {
+        "INK": "text", "DIM": "muted", "ACCENT": "accent",
+        "GO": "success", "WARN": "warning",
+    }
+    if name in roles:
+        return theme_color(roles[name])
+    raise AttributeError(name)

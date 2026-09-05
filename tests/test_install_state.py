@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
 )
 
-from winsteam_theme import WARN_ORANGE
+from winsteam_theme import color
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -76,7 +76,7 @@ class InstallStateTests(unittest.TestCase):
             launcher.Launcher.refill(window)
 
         item = window.list.item(0)
-        self.assertEqual(item.foreground().color().name(), WARN_ORANGE)
+        self.assertEqual(item.foreground().color().name(), color("warning"))
         self.assertFalse(item.icon().isNull())
         self.assertIn("Linux files", item.toolTip())
 

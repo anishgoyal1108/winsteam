@@ -5,65 +5,65 @@
 
   <defs>
     <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2f5170"/>
-      <stop offset="1" stop-color="#16202d"/>
+      <stop offset="0" stop-color="{{surface_alt}}"/>
+      <stop offset="1" stop-color="{{surface}}"/>
     </linearGradient>
     <linearGradient id="wordA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#9fdcff"/>
-      <stop offset="1" stop-color="#4fa3d9"/>
+      <stop offset="0" stop-color="{{accent}}"/>
+      <stop offset="1" stop-color="{{accent}}"/>
     </linearGradient>
     <linearGradient id="wordB" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#bccddc"/>
+      <stop offset="0" stop-color="{{text_strong}}"/>
+      <stop offset="1" stop-color="{{text}}"/>
     </linearGradient>
   </defs>
 
   <!-- triforce mark: game controller, Tux and Windows -->
   <g>
-    <path d="M78 20 L134 116 L22 116 Z" fill="none" stroke="#2a475e"
+    <path d="M78 20 L134 116 L22 116 Z" fill="none" stroke="{{border}}"
           stroke-width="2.5" stroke-linejoin="round" opacity="0.65"/>
 
     <!-- Generic game controller. This is original geometry, using the familiar
          gamepad silhouette without any platform logo or branded button marks. -->
     <g transform="translate(78,42)">
-      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
-      <g fill="none" stroke="#66c0f4" stroke-width="3"
+      <circle r="30" fill="url(#badge)" stroke="{{accent}}" stroke-width="2.5"/>
+      <g fill="none" stroke="{{accent}}" stroke-width="3"
          stroke-linecap="round" stroke-linejoin="round">
         <path d="M-17 10 C-20 4 -17 -8 -11 -11 C-7 -13 -4 -9 0 -9
                  C4 -9 7 -13 11 -11 C17 -8 20 4 17 10
                  C15 15 11 14 8 9 L5 5 H-5 L-8 9 C-11 14 -15 15 -17 10 Z"/>
         <path d="M-11 -1 H-3 M-7 -5 V3"/>
-        <circle cx="8" cy="-3" r="1.6" fill="#66c0f4" stroke="none"/>
-        <circle cx="12" cy="1" r="1.6" fill="#66c0f4" stroke="none"/>
+        <circle cx="8" cy="-3" r="1.6" fill="{{accent}}" stroke="none"/>
+        <circle cx="12" cy="1" r="1.6" fill="{{accent}}" stroke="none"/>
         <path d="M-1 -2 H1 M4 -2 H6" stroke-width="2.2"/>
       </g>
     </g>
 
     <!-- Tux (bottom left) -->
     <g transform="translate(44,104)">
-      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
-      <ellipse cx="-7.2" cy="17" rx="6.6" ry="3.4" fill="#f5a623"
+      <circle r="30" fill="url(#badge)" stroke="{{accent}}" stroke-width="2.5"/>
+      <ellipse cx="-7.2" cy="17" rx="6.6" ry="3.4" fill="{{peach}}"
                transform="rotate(-12 -7.2 17)"/>
-      <ellipse cx="7.8" cy="17" rx="6.6" ry="3.4" fill="#f5a623"
+      <ellipse cx="7.8" cy="17" rx="6.6" ry="3.4" fill="{{peach}}"
                transform="rotate(12 7.8 17)"/>
       <path d="M0 -18 C10.8 -18 15.6 -8.4 15.6 1.2 C15.6 10.8 9.6 15.6 0 15.6
                C-9.6 15.6 -15.6 10.8 -15.6 1.2 C-15.6 -8.4 -10.8 -18 0 -18 Z"
-            fill="#12181f"/>
+            fill="{{background_deep}}"/>
       <path d="M0 -6 C7.2 -6 10.8 0 10.8 5.4 C10.8 10.8 6 14.4 0 14.4
                C-6 14.4 -10.8 10.8 -10.8 5.4 C-10.8 0 -7.2 -6 0 -6 Z"
-            fill="#f2f2f2"/>
-      <circle cy="-13.2" r="10.1" fill="#12181f"/>
-      <ellipse cx="-3.4" cy="-14.4" rx="3" ry="3.6" fill="#ffffff"/>
-      <ellipse cx="3.4" cy="-14.4" rx="3" ry="3.6" fill="#ffffff"/>
-      <circle cx="-3.1" cy="-13.9" r="1.4" fill="#12181f"/>
-      <circle cx="3.1" cy="-13.9" r="1.4" fill="#12181f"/>
-      <path d="M-3.8 -7.9 L3.8 -7.9 L0 -4.1 Z" fill="#f5a623"/>
+            fill="{{text_strong}}"/>
+      <circle cy="-13.2" r="10.1" fill="{{background_deep}}"/>
+      <ellipse cx="-3.4" cy="-14.4" rx="3" ry="3.6" fill="{{text_strong}}"/>
+      <ellipse cx="3.4" cy="-14.4" rx="3" ry="3.6" fill="{{text_strong}}"/>
+      <circle cx="-3.1" cy="-13.9" r="1.4" fill="{{background_deep}}"/>
+      <circle cx="3.1" cy="-13.9" r="1.4" fill="{{background_deep}}"/>
+      <path d="M-3.8 -7.9 L3.8 -7.9 L0 -4.1 Z" fill="{{peach}}"/>
     </g>
 
     <!-- Windows (bottom right) -->
     <g transform="translate(112,104)">
-      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
-      <g fill="#66c0f4">
+      <circle r="30" fill="url(#badge)" stroke="{{accent}}" stroke-width="2.5"/>
+      <g fill="{{accent}}">
         <path d="M-15 -10.3 L-1.4 -12.5 L-1.4 -1.1 L-15 -1.1 Z"/>
         <path d="M1.2 -12.9 L15.1 -15.1 L15.1 -1.1 L1.2 -1.1 Z"/>
         <path d="M-15 1.1 L-1.4 1.1 L-1.4 12.5 L-15 10.3 Z"/>
@@ -81,5 +81,5 @@
       <tspan fill="url(#wordA)">Win</tspan><tspan fill="url(#wordB)">Steam</tspan>
     </text>
   </g>
-  <rect x="168" y="110" width="367" height="4" rx="2" fill="#66c0f4" opacity="0.5"/>
+  <rect x="168" y="110" width="367" height="4" rx="2" fill="{{accent}}" opacity="0.5"/>
 </svg>

@@ -1,136 +1,407 @@
-"""Application-wide Qt widget styling for WinSteam.
+"""Adaptive, semantic colour themes for every WinSteam surface.
 
-The stylesheet is installed on QApplication, not an individual window.  Qt
-implements combo-box popups and menus as separate top-level windows, so a
-window-local stylesheet never reached them and their text fell back to the
-desktop palette (black in several dark-theme combinations).
+Widgets ask for roles such as ``accent`` or ``warning``.  Source colours live
+only in this module, which keeps presentation code independent of a specific
+palette and lets Qt's desktop palette remain the default.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+
+from PyQt6.QtCore import QObject
+from PyQt6.QtGui import QColor, QPalette
+
+
+THEME_DEFAULTS = {
+    "WINSTEAM_THEME_MODE": "system",
+    "WINSTEAM_THEME_PALETTE": "system",
+    "WINSTEAM_THEME_ACCENT": "system",
+    "WINSTEAM_HIGH_CONTRAST": "0",
+}
+
+THEME_MODES = (
+    ("system", "Follow system"),
+    ("light", "Light"),
+    ("dark", "Dark"),
+)
+
+PALETTE_CHOICES = (
+    ("system", "System colors"),
+    ("rose-pine", "Rosé Pine"),
+    ("catppuccin", "Catppuccin"),
+    ("monochrome", "Monochrome"),
+    ("winsteam", "WinSteam Classic"),
+)
+
+ACCENT_CHOICES = (
+    ("system", "System accent"),
+    ("palette", "Palette accent"),
+    ("rose", "Rose"),
+    ("mauve", "Mauve"),
+    ("blue", "Blue"),
+    ("teal", "Teal"),
+    ("green", "Green"),
+    ("peach", "Peach"),
+    ("red", "Red"),
+)
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str
+    mode: str
+    colors: dict[str, str]
+
+    def __getitem__(self, role):
+        return self.colors[role]
+
+
+# Canonical source palettes. Rosé Pine uses Dawn for light and Moon for dark.
+# Catppuccin uses Latte for light and Mocha for dark, matching the selector
+# combinations formerly documented by Jessica Journals.
+_SOURCES = {
+    ("rose-pine", "dark"): {
+        "background": "#232136", "background_deep": "#191724",
+        "surface": "#2a273f", "surface_alt": "#393552",
+        "border": "#44415a", "border_strong": "#6e6a86",
+        "text": "#e0def4", "text_strong": "#f4f0ff", "muted": "#908caa",
+        "accent": "#c4a7e7", "rose": "#ea9a97", "mauve": "#c4a7e7",
+        "blue": "#9ccfd8", "teal": "#9ccfd8", "green": "#3e8fb0",
+        "peach": "#f6c177", "red": "#eb6f92", "warning": "#f6c177",
+        "unknown": "#f6c177", "success": "#9ccfd8", "danger": "#eb6f92",
+    },
+    ("rose-pine", "light"): {
+        "background": "#faf4ed", "background_deep": "#f2e9e1",
+        "surface": "#fffaf3", "surface_alt": "#dfdad9",
+        "border": "#cecacd", "border_strong": "#9893a5",
+        "text": "#575279", "text_strong": "#29233d", "muted": "#797593",
+        "accent": "#907aa9", "rose": "#d7827e", "mauve": "#907aa9",
+        "blue": "#286983", "teal": "#56949f", "green": "#286983",
+        "peach": "#ea9d34", "red": "#b4637a", "warning": "#9b5c00",
+        "unknown": "#8a6500", "success": "#28775e", "danger": "#b42343",
+    },
+    ("catppuccin", "dark"): {
+        "background": "#1e1e2e", "background_deep": "#11111b",
+        "surface": "#181825", "surface_alt": "#313244",
+        "border": "#45475a", "border_strong": "#6c7086",
+        "text": "#cdd6f4", "text_strong": "#ffffff", "muted": "#a6adc8",
+        "accent": "#cba6f7", "rose": "#f5e0dc", "mauve": "#cba6f7",
+        "blue": "#89b4fa", "teal": "#94e2d5", "green": "#a6e3a1",
+        "peach": "#fab387", "red": "#f38ba8", "warning": "#f9e2af",
+        "unknown": "#f9e2af", "success": "#a6e3a1", "danger": "#f38ba8",
+    },
+    ("catppuccin", "light"): {
+        "background": "#eff1f5", "background_deep": "#e6e9ef",
+        "surface": "#ffffff", "surface_alt": "#dce0e8",
+        "border": "#bcc0cc", "border_strong": "#8c8fa1",
+        "text": "#4c4f69", "text_strong": "#202139", "muted": "#6c6f85",
+        "accent": "#8839ef", "rose": "#dc8a78", "mauve": "#8839ef",
+        "blue": "#1e66f5", "teal": "#179299", "green": "#408400",
+        "peach": "#b95800", "red": "#d20f39", "warning": "#8c5b00",
+        "unknown": "#806600", "success": "#287700", "danger": "#c0002f",
+    },
+    ("monochrome", "dark"): {
+        "background": "#202020", "background_deep": "#101010",
+        "surface": "#282828", "surface_alt": "#383838",
+        "border": "#555555", "border_strong": "#888888",
+        "text": "#e8e8e8", "text_strong": "#ffffff", "muted": "#b0b0b0",
+        "accent": "#ffffff", "rose": "#dddddd", "mauve": "#cccccc",
+        "blue": "#eeeeee", "teal": "#dddddd", "green": "#eeeeee",
+        "peach": "#dddddd", "red": "#ffffff", "warning": "#ffffff",
+        "unknown": "#dddddd", "success": "#ffffff", "danger": "#ffffff",
+    },
+    ("monochrome", "light"): {
+        "background": "#f4f4f4", "background_deep": "#ffffff",
+        "surface": "#ffffff", "surface_alt": "#dddddd",
+        "border": "#aaaaaa", "border_strong": "#666666",
+        "text": "#202020", "text_strong": "#000000", "muted": "#555555",
+        "accent": "#000000", "rose": "#333333", "mauve": "#222222",
+        "blue": "#111111", "teal": "#222222", "green": "#111111",
+        "peach": "#333333", "red": "#000000", "warning": "#000000",
+        "unknown": "#333333", "success": "#000000", "danger": "#000000",
+    },
+    ("winsteam", "dark"): {
+        "background": "#1b2838", "background_deep": "#0f171e",
+        "surface": "#16202d", "surface_alt": "#22303f",
+        "border": "#2a475e", "border_strong": "#37546d",
+        "text": "#c7d5e0", "text_strong": "#ffffff", "muted": "#8f98a0",
+        "accent": "#66c0f4", "rose": "#d35d8c", "mauve": "#a970ff",
+        "blue": "#66c0f4", "teal": "#5fd3bc", "green": "#75b022",
+        "peach": "#f5a623", "red": "#da4453", "warning": "#ff8c1a",
+        "unknown": "#e5c07b", "success": "#75b022", "danger": "#da4453",
+    },
+    ("winsteam", "light"): {
+        "background": "#eef4f8", "background_deep": "#ffffff",
+        "surface": "#ffffff", "surface_alt": "#dce8ef",
+        "border": "#aabfcd", "border_strong": "#68869a",
+        "text": "#243645", "text_strong": "#10202c", "muted": "#536b7a",
+        "accent": "#086a9f", "rose": "#a63160", "mauve": "#6841a5",
+        "blue": "#086a9f", "teal": "#08766b", "green": "#397500",
+        "peach": "#a65c00", "red": "#b3263e", "warning": "#9a5200",
+        "unknown": "#806300", "success": "#397500", "danger": "#b3263e",
+    },
+}
+
+_active_theme: Theme | None = None
+_system_palette: QPalette | None = None
+_theme_config = dict(THEME_DEFAULTS)
+
+
+def theme_preferences(config=None):
+    values = dict(THEME_DEFAULTS)
+    if config:
+        values.update({key: str(config.get(key, default)) for key, default in values.items()})
+    return values
+
+
+def saved_theme_preferences():
+    """Read only appearance keys without importing the settings backend."""
+    path = Path(
+        os.environ.get("WINSTEAM_CONFIG")
+        or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        / "winsteam"
+        / "config"
+    )
+    values = {}
+    try:
+        for raw_line in path.read_text().splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                if key.strip() in THEME_DEFAULTS:
+                    values[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return theme_preferences(values)
+
+
+def _hex(value):
+    return QColor(value).name(QColor.NameFormat.HexRgb)
+
+
+def _system_is_dark(palette):
+    color = palette.color(QPalette.ColorRole.Window)
+    return color.lightnessF() < 0.5
+
+
+def _system_colors(palette, mode):
+    role = QPalette.ColorRole
+    result = {
+        "background": _hex(palette.color(role.Window)),
+        "background_deep": _hex(palette.color(role.Base)),
+        "surface": _hex(palette.color(role.Base)),
+        "surface_alt": _hex(palette.color(role.AlternateBase)),
+        "border": _hex(palette.color(role.Mid)),
+        "border_strong": _hex(palette.color(role.Dark)),
+        "text": _hex(palette.color(role.WindowText)),
+        "text_strong": _hex(palette.color(role.Text)),
+        "muted": _hex(palette.color(QPalette.ColorGroup.Disabled, role.Text)),
+        "accent": _hex(palette.color(role.Highlight)),
+        "blue": _hex(palette.color(role.Link)),
+        "mauve": _hex(palette.color(role.LinkVisited)),
+    }
+    fallback = _SOURCES[("winsteam", mode)]
+    for name in ("rose", "teal", "green", "peach", "red", "warning", "unknown", "success", "danger"):
+        result[name] = fallback[name]
+    return result
+
+
+def _contrast_text(background):
+    return "#000000" if QColor(background).lightnessF() > 0.5 else "#ffffff"
+
+
+def _mix(left, right, amount):
+    a, b = QColor(left), QColor(right)
+    return QColor.fromRgbF(
+        a.redF() * (1 - amount) + b.redF() * amount,
+        a.greenF() * (1 - amount) + b.greenF() * amount,
+        a.blueF() * (1 - amount) + b.blueF() * amount,
+    ).name()
+
+
+def resolve_theme(config=None, system_palette=None):
+    preferences = theme_preferences(config)
+    palette = QPalette(system_palette or _system_palette or QPalette())
+    mode = preferences["WINSTEAM_THEME_MODE"]
+    if mode not in {"light", "dark"}:
+        mode = "dark" if _system_is_dark(palette) else "light"
+    family = preferences["WINSTEAM_THEME_PALETTE"]
+    if family == "system" or (family, mode) not in _SOURCES:
+        colors = _system_colors(palette, mode)
+        family = "system"
+    else:
+        colors = dict(_SOURCES[(family, mode)])
+
+    accent_choice = preferences["WINSTEAM_THEME_ACCENT"]
+    if accent_choice == "system":
+        colors["accent"] = _hex(palette.color(QPalette.ColorRole.Highlight))
+    elif accent_choice != "palette" and accent_choice in colors:
+        colors["accent"] = colors[accent_choice]
+
+    colors["accent_text"] = _contrast_text(colors["accent"])
+    colors["selection"] = colors["accent"]
+    colors["selection_text"] = colors["accent_text"]
+    colors["disabled"] = _mix(colors["muted"], colors["background"], 0.35)
+    colors["hover"] = _mix(colors["surface_alt"], colors["accent"], 0.18)
+    colors["warning_surface"] = _mix(colors["background"], colors["warning"], 0.16)
+    colors["danger_surface"] = _mix(colors["background"], colors["danger"], 0.20)
+    colors["success_surface"] = _mix(colors["background"], colors["success"], 0.16)
+
+    if preferences["WINSTEAM_HIGH_CONTRAST"] == "1":
+        colors["text"] = colors["text_strong"] = _contrast_text(colors["background"])
+        colors["muted"] = _mix(colors["text"], colors["background"], 0.22)
+        colors["disabled"] = _mix(colors["text"], colors["background"], 0.38)
+        colors["border"] = colors["border_strong"] = colors["text"]
+        colors["accent_text"] = _contrast_text(colors["accent"])
+        colors["selection_text"] = colors["accent_text"]
+    return Theme(family, mode, colors)
+
+
+def current_theme():
+    global _active_theme
+    if _active_theme is None:
+        _active_theme = resolve_theme()
+    return _active_theme
+
+
+def color(role):
+    """Return the active semantic colour as a stylesheet-ready string."""
+    return current_theme()[role]
+
+
+def qcolor(role):
+    return QColor(color(role))
+
+
+def set_tone(widget, tone):
+    """Apply a semantic state property and refresh its stylesheet."""
+    widget.setProperty("tone", tone)
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
+
+
+def _qss(theme):
+    c = theme.colors
+    return f"""
+QMainWindow, QDialog, QWidget#pane, QScrollArea, QStackedWidget {{ background: {c['background']}; }}
+QWidget {{ color: {c['text']}; font-size: 10.5pt; }}
+QSplitter::handle {{ background: {c['border']}; width: 2px; }}
+QScrollArea {{ border: none; }}
+QScrollArea > QWidget > QWidget#pane {{ background: {c['background']}; }}
+QTabWidget::pane {{ background: {c['background']}; border: 1px solid {c['border']}; border-radius: 4px; }}
+QTabBar::tab {{ background: {c['surface_alt']}; color: {c['muted']}; border: 1px solid {c['border']}; border-bottom: none; padding: 6px 12px; margin-right: 2px; }}
+QTabBar::tab:selected {{ background: {c['background']}; color: {c['text_strong']}; }}
+QTabBar::tab:hover:!selected {{ background: {c['hover']}; color: {c['text_strong']}; }}
+QLineEdit, QComboBox, QPlainTextEdit, QTextEdit, QTableWidget {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: 4px; padding: 5px; selection-background-color: {c['selection']}; selection-color: {c['selection_text']}; }}
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border: 1px solid {c['accent']}; }}
+QLineEdit:disabled, QComboBox:disabled {{ background: {c['surface_alt']}; color: {c['disabled']}; }}
+QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox QAbstractItemView {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; outline: none; selection-background-color: {c['selection']}; selection-color: {c['selection_text']}; }}
+QComboBox QAbstractItemView::item {{ color: {c['text']}; padding: 5px; }}
+QComboBox QAbstractItemView::item:selected {{ background: {c['selection']}; color: {c['selection_text']}; }}
+QListWidget {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: 4px; outline: none; }}
+QListWidget::item {{ color: {c['text']}; padding: 5px 7px; border-radius: 4px; }}
+QListWidget::item:selected {{ background: {c['selection']}; color: {c['selection_text']}; }}
+QListWidget::item:hover:!selected {{ background: {c['hover']}; color: {c['text_strong']}; }}
+QPushButton {{ background: {c['surface_alt']}; border: 1px solid {c['border_strong']}; border-radius: 4px; padding: 6px 14px; color: {c['text']}; }}
+QPushButton:hover {{ background: {c['hover']}; border-color: {c['accent']}; color: {c['text_strong']}; }}
+QPushButton:pressed {{ background: {c['accent']}; color: {c['accent_text']}; }}
+QPushButton:disabled {{ color: {c['disabled']}; background: {c['surface_alt']}; border-color: {c['border']}; }}
+QPushButton#accent, QPushButton#next {{ background: {c['accent']}; border-color: {c['accent']}; color: {c['accent_text']}; font-weight: bold; padding: 8px 20px; }}
+QPushButton#accent:hover, QPushButton#next:hover {{ background: {c['hover']}; border-color: {c['accent']}; color: {c['text_strong']}; }}
+QPushButton#accent:disabled, QPushButton#next:disabled {{ background: {c['surface_alt']}; border-color: {c['border']}; color: {c['disabled']}; }}
+QPushButton#steam {{ background: {c['surface_alt']}; border: 1px solid {c['accent']}; color: {c['accent']}; font-weight: bold; padding: 8px 12px; }}
+QPushButton#danger {{ background: {c['danger_surface']}; border-color: {c['danger']}; color: {c['text_strong']}; font-weight: bold; }}
+QPushButton#danger:hover {{ background: {c['danger']}; color: {c['accent_text']}; }}
+QPushButton#danger:disabled {{ background: {c['surface_alt']}; border-color: {c['border']}; color: {c['disabled']}; }}
+QGroupBox {{ border: 1px solid {c['border']}; border-radius: 6px; margin-top: 9px; padding-top: 9px; font-weight: bold; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 5px; color: {c['accent']}; }}
+QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QLineEdit, QGroupBox QComboBox, QGroupBox QListWidget, QGroupBox QPushButton {{ font-weight: normal; }}
+QHeaderView::section {{ background: {c['surface_alt']}; color: {c['text']}; border: none; padding: 5px; }}
+QTableWidget {{ gridline-color: {c['border']}; }}
+QMenuBar {{ background: {c['background_deep']}; color: {c['text']}; }}
+QMenuBar::item:selected {{ background: {c['hover']}; color: {c['text_strong']}; }}
+QMenu {{ background: {c['background']}; color: {c['text']}; border: 1px solid {c['border']}; }}
+QMenu::item {{ color: {c['text']}; padding: 5px 24px; }}
+QMenu::item:selected {{ background: {c['selection']}; color: {c['selection_text']}; }}
+QMenu::item:disabled, QCheckBox:disabled {{ color: {c['disabled']}; }}
+QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {c['border']}; border-radius: 3px; background: {c['surface']}; }}
+QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
+QScrollBar:vertical {{ background: {c['surface']}; width: 11px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {c['border']}; border-radius: 5px; min-height: 26px; }}
+QScrollBar::handle:vertical:hover {{ background: {c['accent']}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QLabel#title, QLabel[tone="strong"] {{ color: {c['text_strong']}; }}
+QLabel#section, QLabel[tone="accent"] {{ color: {c['accent']}; font-weight: bold; }}
+QLabel[tone="muted"] {{ color: {c['muted']}; }}
+QLabel[tone="warning"], QCheckBox[tone="warning"] {{ color: {c['warning']}; }}
+QLabel[tone="unknown"], QCheckBox[tone="unknown"] {{ color: {c['unknown']}; }}
+QCheckBox[tone="inherited"] {{ color: {c['warning']}; }}
+QCheckBox[tone="inherited"]::indicator:checked {{ background: {c['warning']}; border-color: {c['warning']}; }}
+QLabel[tone="success"] {{ color: {c['success']}; }}
+QPushButton[tone="accent"] {{ color: {c['accent']}; background: transparent; border: none; text-decoration: underline; }}
+QComboBox[tone="warning"] {{ background: {c['warning_surface']}; border-color: {c['warning']}; }}
+QWidget[tone="warning"] QLabel {{ color: {c['warning']}; background: transparent; }}
+QFrame#toast {{ background: {c['surface_alt']}; border: 1px solid {c['accent']}; border-left: 4px solid {c['accent']}; border-radius: 6px; }}
+QFrame#toast[tone="warning"] {{ background: {c['warning_surface']}; border-color: {c['warning']}; }}
+QFrame#toast[tone="success"] {{ background: {c['success_surface']}; border-color: {c['success']}; }}
+QWidget[tone="warning-banner"] {{ background: {c['warning_surface']}; border: 1px solid {c['warning']}; border-radius: 5px; }}
+QWidget[tone="warning-banner"] QLabel {{ color: {c['text_strong']}; background: transparent; font-weight: bold; }}
 """
 
-WARN_ORANGE = "#ff8c1a"
-UNKNOWN_YELLOW = "#e5c07b"
+
+def _qt_palette(theme):
+    c, palette = theme.colors, QPalette()
+    role = QPalette.ColorRole
+    mapping = {
+        role.Window: "background", role.WindowText: "text", role.Base: "surface",
+        role.AlternateBase: "surface_alt", role.ToolTipBase: "surface",
+        role.ToolTipText: "text", role.Text: "text", role.Button: "surface_alt",
+        role.ButtonText: "text", role.BrightText: "text_strong",
+        role.Highlight: "selection", role.HighlightedText: "selection_text",
+        role.PlaceholderText: "muted", role.Link: "accent", role.LinkVisited: "mauve",
+    }
+    for qt_role, semantic_role in mapping.items():
+        palette.setColor(qt_role, QColor(c[semantic_role]))
+    palette.setColor(QPalette.ColorGroup.Disabled, role.Text, QColor(c["disabled"]))
+    palette.setColor(QPalette.ColorGroup.Disabled, role.ButtonText, QColor(c["disabled"]))
+    return palette
 
 
-STEAM_QSS = """
-QMainWindow, QDialog { background: #1b2838; }
-QWidget { color: #c7d5e0; font-size: 10.5pt; }
-QSplitter::handle { background: #2a475e; width: 2px; }
+class _SystemThemeWatcher(QObject):
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
 
-QWidget#pane { background: #1b2838; }
-QScrollArea { background: #1b2838; border: none; }
-QScrollArea > QWidget > QWidget#pane { background: #1b2838; }
-QStackedWidget { background: #1b2838; }
-QTabWidget::pane {
-    background: #1b2838; border: 1px solid #2a475e;
-    border-radius: 4px;
-}
-QTabBar::tab {
-    background: #22303f; color: #8f98a0;
-    border: 1px solid #2a475e; border-bottom: none;
-    padding: 6px 12px; margin-right: 2px;
-}
-QTabBar::tab:selected { background: #1b2838; color: #ffffff; }
-QTabBar::tab:hover:!selected { background: #2a475e; color: #ffffff; }
-
-QLineEdit, QComboBox, QPlainTextEdit, QTableWidget {
-    background: #16202d; color: #c7d5e0;
-    border: 1px solid #2a475e; border-radius: 4px;
-    padding: 5px; selection-background-color: #1a9fff;
-    selection-color: #ffffff;
-}
-QLineEdit:focus, QComboBox:focus { border: 1px solid #66c0f4; }
-QLineEdit:disabled, QComboBox:disabled {
-    background: #22303f; color: #6a7d8f;
-}
-QComboBox::drop-down { border: none; width: 18px; }
-QComboBox QAbstractItemView {
-    background: #16202d; color: #c7d5e0;
-    border: 1px solid #2a475e; outline: none;
-    selection-background-color: #1a9fff; selection-color: #ffffff;
-}
-QComboBox QAbstractItemView::item { color: #c7d5e0; padding: 5px; }
-QComboBox QAbstractItemView::item:selected {
-    background: #1a9fff; color: #ffffff;
-}
-
-QListWidget {
-    background: #16202d; color: #c7d5e0;
-    border: 1px solid #2a475e; border-radius: 4px; outline: none;
-}
-QListWidget::item { color: #c7d5e0; padding: 5px 7px; border-radius: 4px; }
-QListWidget::item:selected { background: #1a9fff; color: #ffffff; }
-QListWidget::item:hover:!selected { background: #2a475e; color: #ffffff; }
-
-QPushButton {
-    background: #2a475e; border: 1px solid #37546d; border-radius: 4px;
-    padding: 6px 14px; color: #c7d5e0;
-}
-QPushButton:hover { background: #37546d; border-color: #66c0f4; color: #ffffff; }
-QPushButton:pressed { background: #1a9fff; color: #ffffff; }
-QPushButton:disabled { color: #6a7d8f; background: #22303f; }
-QPushButton#accent {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #75b022, stop:1 #588a1b);
-    border: none; color: #ffffff; font-weight: bold; padding: 8px 20px;
-}
-QPushButton#accent:hover { background: #8ed629; }
-QPushButton#accent:disabled { background: #3d4a3a; color: #8a9a8a; }
-QPushButton#steam {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #2a475e, stop:1 #1b3549);
-    border: 1px solid #66c0f4; color: #66c0f4; font-weight: bold;
-    padding: 8px 12px;
-}
-QPushButton#steam:hover { background: #37546d; color: #ffffff; }
-QPushButton#danger {
-    background: #8b2635; border-color: #da4453; color: #ffffff;
-    font-weight: bold;
-}
-QPushButton#danger:hover { background: #b32d42; border-color: #ff6478; }
-QPushButton#danger:pressed { background: #6f1d2a; }
-QPushButton#danger:disabled {
-    background: #22303f; border-color: #37546d; color: #6a7d8f;
-}
-
-QGroupBox {
-    border: 1px solid #2a475e; border-radius: 6px;
-    margin-top: 9px; padding-top: 9px; font-weight: bold;
-}
-QGroupBox::title {
-    subcontrol-origin: margin; left: 10px; padding: 0 5px;
-    color: #66c0f4;
-}
-QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QLineEdit,
-QGroupBox QComboBox, QGroupBox QListWidget, QGroupBox QPushButton {
-    font-weight: normal;
-}
-
-QHeaderView::section {
-    background: #2a475e; color: #c7d5e0; border: none; padding: 5px;
-}
-QTableWidget { gridline-color: #2a475e; }
-QMenuBar { background: #171a21; color: #c7d5e0; }
-QMenuBar::item { color: #c7d5e0; }
-QMenuBar::item:selected { background: #2a475e; color: #ffffff; }
-QMenu { background: #1b2838; color: #c7d5e0; border: 1px solid #2a475e; }
-QMenu::item { color: #c7d5e0; padding: 5px 24px; }
-QMenu::item:selected { background: #1a9fff; color: #ffffff; }
-QMenu::item:disabled { color: #6a7d8f; }
-QCheckBox { color: #c7d5e0; }
-QCheckBox:disabled { color: #6a7d8f; }
-QCheckBox::indicator {
-    width: 15px; height: 15px; border: 1px solid #2a475e;
-    border-radius: 3px; background: #16202d;
-}
-QCheckBox::indicator:checked { background: #66c0f4; border-color: #66c0f4; }
-QScrollBar:vertical { background: #16202d; width: 11px; margin: 0; }
-QScrollBar::handle:vertical { background: #2a475e; border-radius: 5px; min-height: 26px; }
-QScrollBar::handle:vertical:hover { background: #66c0f4; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-QLabel#title { color: #ffffff; }
-QLabel#section { color: #66c0f4; font-weight: bold; }
-"""
+    def refresh(self, *_args):
+        if _theme_config.get("WINSTEAM_THEME_MODE") == "system" or _theme_config.get("WINSTEAM_THEME_PALETTE") == "system":
+            apply_app_theme(self.app, _theme_config, capture_system=True)
 
 
-def apply_app_theme(app):
-    """Apply the theme to every widget, including popup windows."""
-    app.setStyleSheet(STEAM_QSS)
+def apply_app_theme(app, config=None, *, capture_system=False):
+    """Resolve and apply a theme to widgets, popup windows, and themed SVGs."""
+    global _active_theme, _system_palette, _theme_config
+    if _system_palette is None or capture_system:
+        _system_palette = QPalette(app.style().standardPalette() if capture_system else app.palette())
+    if config is None:
+        config = saved_theme_preferences()
+    _theme_config = theme_preferences(config)
+    _active_theme = resolve_theme(_theme_config, _system_palette)
+    app.setPalette(_qt_palette(_active_theme))
+    app.setStyleSheet(_qss(_active_theme))
+    try:
+        from winsteam_icons import refresh_themed_assets
+        refresh_themed_assets(app)
+    except ImportError:
+        pass
+    if not hasattr(app, "_winsteam_theme_watcher"):
+        watcher = _SystemThemeWatcher(app)
+        hints = app.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(watcher.refresh)
+        app._winsteam_theme_watcher = watcher
+    return _active_theme

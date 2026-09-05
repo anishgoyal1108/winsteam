@@ -87,15 +87,17 @@ def install(verbose=True):
 
     theme = data_home() / "icons" / "hicolor"
     scalable = theme / "scalable" / "apps"
+    installed_svg = scalable / f"{ICON_NAME}.svg"
     try:
+        from winsteam_icons import _themed_svg_text
         scalable.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(svg, scalable / f"{ICON_NAME}.svg")
+        installed_svg.write_text(_themed_svg_text(svg))
         svg_ok = True
         if verbose:
-            print(f"  installed {scalable / (ICON_NAME + '.svg')}")
-    except OSError as e:
+            print(f"  installed {installed_svg}")
+    except (ImportError, OSError) as e:
         svg_ok = False
-        errors.append(f"could not install the SVG: {e.strerror}")
+        errors.append(f"could not install the SVG: {e}")
 
     made = 0
     for size in SIZES:
@@ -106,7 +108,10 @@ def install(verbose=True):
         except OSError as e:
             errors.append(f"{d}: {e.strerror}")
             continue
-        if _render_external(svg, png, size) or _render_qt(svg, png, size):
+        if svg_ok and (
+            _render_external(installed_svg, png, size)
+            or _render_qt(installed_svg, png, size)
+        ):
             made += 1
         else:
             errors.append(f"could not render {size}x{size}")

@@ -32,7 +32,7 @@ from winsteam_env_validation import (
     parse_environment,
 )
 from winsteam_icons import svg_icon
-from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
+from winsteam_theme import color, set_tone
 
 
 class EnvironmentLineHighlighter(QSyntaxHighlighter):
@@ -61,10 +61,10 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
         severity = self._severities.get(self.currentBlock().blockNumber())
         if not severity:
             return
-        color = QColor(WARN_ORANGE if severity == "conflict" else UNKNOWN_YELLOW)
-        color.setAlpha(64)
+        highlight = QColor(color("warning" if severity == "conflict" else "unknown"))
+        highlight.setAlpha(64)
         formatting = QTextCharFormat()
-        formatting.setBackground(color)
+        formatting.setBackground(highlight)
         self.setFormat(0, len(text), formatting)
 
 
@@ -389,15 +389,12 @@ class GameEnvironmentPanel(QWidget):
         box.setChecked(inherited or local)
         box.setEnabled(not inherited)
         if inherited:
-            box.setStyleSheet(
-                f"QCheckBox {{ color:{WARN_ORANGE}; }}"
-                f"QCheckBox::indicator:checked {{ background:{WARN_ORANGE}; }}"
-            )
+            set_tone(box, "inherited")
             box.setToolTip(
                 "Inherited from global settings. Change it in Settings."
             )
         elif not supported:
-            box.setStyleSheet("color:#e5c07b;")
+            set_tone(box, "unknown")
             box.setToolTip(
                 "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
             )
@@ -406,7 +403,7 @@ class GameEnvironmentPanel(QWidget):
         if not supported:
             warning = QLabel()
             warning.setPixmap(
-                svg_icon("warning", 15, "#e5c07b").pixmap(15, 15)
+                svg_icon("warning", 15, role="unknown").pixmap(15, 15)
             )
             warning.setToolTip(box.toolTip())
             row_layout.addWidget(warning)

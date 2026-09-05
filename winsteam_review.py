@@ -28,10 +28,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
                              QWidget)
 
 import winsteam_perms as perms
-
-WARN = "#ff8c1a"
-GO = "#75b022"
-DIM = "#8f98a0"
+from winsteam_theme import color, set_tone
 
 
 # ---------------------------------------------------------------------------
@@ -191,19 +188,19 @@ class ChangeReview(QDialog):
 
         for what, before, after in changes:
             row = QLabel(f"<b>{what}</b><br>"
-                         f"<span style='color:{DIM}'>from</span> {before or '(none)'}<br>"
-                         f"<span style='color:{DIM}'>to</span> <b>{after or '(none)'}</b>")
+                         f"<span style='color:{color('muted')}'>from</span> {before or '(none)'}<br>"
+                         f"<span style='color:{color('muted')}'>to</span> <b>{after or '(none)'}</b>")
             row.setWordWrap(True)
             row.setStyleSheet("padding:6px 0;")
             v.addWidget(row)
 
         for level, text in notes:
-            colour = {"danger": WARN, "caution": WARN, "ok": GO}.get(level, DIM)
+            colour = color({"danger": "danger", "caution": "warning", "ok": "success"}.get(level, "muted"))
             lab = QLabel(text)
             lab.setWordWrap(True)
-            style = f"color:{'#ffffff' if level == 'danger' else colour};padding:9px 12px;"
+            style = f"color:{color('text_strong') if level == 'danger' else colour};padding:9px 12px;"
             if level == "danger":
-                style += f"background:{WARN};border-radius:5px;font-weight:bold;"
+                style += f"background:{color('danger_surface')};border-radius:5px;font-weight:bold;"
             lab.setStyleSheet(style)
             v.addWidget(lab)
 
@@ -245,7 +242,7 @@ class ChangeReview(QDialog):
             self.status.setText(
                 "Steam is not a Flatpak here, so there are no permissions to "
                 "grant.")
-            self.status.setStyleSheet(f"color:{DIM};")
+            set_tone(self.status, "muted")
         self._sync()
 
     def _clear_perms(self):
@@ -258,7 +255,7 @@ class ChangeReview(QDialog):
         """Verify the sandbox against the NEW settings, not the saved ones."""
         self._clear_perms()
         self.status.setText("Checking what the Steam sandbox can reach...")
-        self.status.setStyleSheet(f"color:{DIM};")
+        set_tone(self.status, "muted")
         QGuiApplication.processEvents()
         try:
             reqs = perms.check(self.env_after)
@@ -278,19 +275,19 @@ class ChangeReview(QDialog):
                 "Verified: the Steam sandbox can reach everything these "
                 "settings need."
                 + (f" ({len(unknown)} check(s) could not be run.)" if unknown else ""))
-            self.status.setStyleSheet(f"color:{GO};")
+            set_tone(self.status, "success")
             lab = QLabel("No permission changes are needed.")
-            lab.setStyleSheet(f"color:{DIM};")
+            set_tone(lab, "muted")
             self.perm_layout.addWidget(lab)
         else:
             self._verified = False
             self.status.setText(
                 f"{len(failed) + len(caps)} thing(s) the sandbox cannot reach. "
                 "Run the commands below in a terminal, then press Re-check.")
-            self.status.setStyleSheet(f"color:{WARN};")
+            set_tone(self.status, "warning")
             for r in failed:
                 lab = QLabel(f"<b>{r.label}</b><br>"
-                             f"<span style='color:{DIM}'>cannot {r.mode}</span> {r.target}")
+                             f"<span style='color:{color('muted')}'>cannot {r.mode}</span> {r.target}")
                 lab.setWordWrap(True)
                 self.perm_layout.addWidget(lab)
             for cmd in perms.override_commands(failed):

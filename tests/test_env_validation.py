@@ -27,7 +27,6 @@ from winsteam_env_validation import (
 from winsteam_env_issues import group_environment_issues
 from winsteam_settings_ui import EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
-from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
 from winsteam_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
@@ -801,8 +800,8 @@ class EnvironmentValidationTests(unittest.TestCase):
 
         inherited = panel._boxes["DXVK_HDR=1"][0]
         unsupported = panel._boxes["PROTON_VKD3D_LOWLATENCY=1"][0]
-        self.assertIn(WARN_ORANGE, inherited.styleSheet())
-        self.assertIn(UNKNOWN_YELLOW, unsupported.styleSheet())
+        self.assertEqual(inherited.property("tone"), "inherited")
+        self.assertEqual(unsupported.property("tone"), "unknown")
         self.assertFalse(inherited.isEnabled())
 
     def test_conflicts_are_grouped_by_type_without_repeated_reasons(self):

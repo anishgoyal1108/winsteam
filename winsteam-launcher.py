@@ -36,10 +36,13 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_env import env
-from winsteam_icons import icon_label, svg_icon, system_icon
+from winsteam_icons import (
+    icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
+    system_icon, themed_svg_icon,
+)
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
-from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE, apply_app_theme
+from winsteam_theme import apply_app_theme, color, set_tone
 from winsteam_env_validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
@@ -561,38 +564,6 @@ def renderer_overrides_detection(detected: str, selected: str) -> bool:
     return not {detected, selected} <= {"d7vk", "dxwrapper"}
 
 
-def render_logo(height=92):
-    """The WinSteam logo, rasterised from the SVG beside this script.
-
-    Rendered at the screen's device pixel ratio rather than upscaled from a
-    fixed bitmap, so it stays sharp on a HiDPI display.
-    """
-    path = env.home / "winsteam-logo.svg"
-    if not path.is_file():
-        return None
-    try:
-        from PyQt6.QtSvg import QSvgRenderer
-        r = QSvgRenderer(str(path))
-        if not r.isValid():
-            return None
-        scr = QApplication.primaryScreen()
-        dpr = scr.devicePixelRatio() if scr else 1.0
-        size = r.defaultSize()
-        if size.height() <= 0:
-            return None
-        w = int(round(height * size.width() / size.height()))
-        pm = QPixmap(int(w * dpr), int(height * dpr))
-        pm.fill(Qt.GlobalColor.transparent)
-        pt = QPainter(pm)
-        pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r.render(pt)
-        pt.end()
-        pm.setDevicePixelRatio(dpr)
-        return pm
-    except Exception:
-        return None
-
-
 def steam_icon():
     """The Steam logo, looked up the way any desktop app finds an icon.
 
@@ -651,7 +622,7 @@ def art_icon(appid, w=88, h=41, dim=False, warning=False):
             pt.end()
             pm = faded
         if warning:
-            marker = svg_icon("warning", 18, WARN_ORANGE).pixmap(18, 18)
+            marker = svg_icon("warning", 18, role="warning").pixmap(18, 18)
             pt = QPainter(pm)
             pt.drawPixmap(max(0, pm.width() - 20), 2, marker)
             pt.end()
@@ -675,7 +646,6 @@ class Toast(QFrame):
         lay.setContentsMargins(14, 10, 14, 10)
         self.label = QLabel("")
         self.label.setWordWrap(True)
-        self.label.setStyleSheet("background:transparent;")
         lay.addWidget(self.label)
         self.setVisible(False)
         self._timer = QTimer(self)
@@ -683,14 +653,7 @@ class Toast(QFrame):
         self._timer.timeout.connect(self.hide)
 
     def show_message(self, text, msecs=4000, kind="info"):
-        colours = {"info": ("#2a475e", "#66c0f4"),
-                   "good": ("#2a475e", "#8ed629"),
-                   "warn": ("#5a3a1a", WARN_ORANGE)}
-        bg, accent = colours.get(kind, colours["info"])
-        self.setStyleSheet(
-            f"QFrame#toast {{ background:{bg}; border:1px solid {accent};"
-            f"border-left:4px solid {accent}; border-radius:6px; }}"
-            f"QLabel {{ color:#ffffff; }}")
+        set_tone(self, {"good": "success", "warn": "warning"}.get(kind, "info"))
         self.label.setText(text)
         self.adjustSize()
         self.setFixedWidth(min(420, max(220, self.sizeHint().width())))
@@ -740,7 +703,7 @@ class Launcher(QMainWindow):
 
         brand = QLabel()
         brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _logo = render_logo(92)
+        _logo = set_themed_svg(brand, env.home / "winsteam-logo.svg", height=92)
         if _logo is not None:
             brand.setPixmap(_logo)
         else:
@@ -748,7 +711,7 @@ class Launcher(QMainWindow):
             # be the reason the window fails to come up.
             bf = QFont(); bf.setPointSize(15); bf.setBold(True)
             brand.setFont(bf)
-            brand.setStyleSheet("color:#66c0f4;")
+            set_tone(brand, "accent")
             brand.setText("WinSteam")
         brand.setContentsMargins(0, 4, 0, 4)
         lv.addWidget(brand)
@@ -759,7 +722,7 @@ class Launcher(QMainWindow):
         # single line of this length clips before the splitter hits its minimum.
         self.client_btn = QPushButton(
             "  Launch Windows Steam\n(No specific games, client only)")
-        self.client_btn.setIcon(svg_icon("play", 16, "#ffffff"))
+        set_themed_icon(self.client_btn, "play", 16, "accent_text")
         # Same accent styling and glyph as "Save & Launch Game": both start
         # something, and the difference is what they start, not how important
         # they are.
@@ -782,17 +745,17 @@ class Launcher(QMainWindow):
         # used to live under Tools now is: a single place to look, rather than
         # a menu duplicating the settings window.
         self.cog_btn = QPushButton("  Settings")
-        self.cog_btn.setIcon(svg_icon("cog", 15, "#c7d5e0"))
+        set_themed_icon(self.cog_btn, "cog", 15)
         self.cog_btn.setToolTip("Settings, maintenance and updates")
         self.cog_btn.clicked.connect(self.open_settings)
         frow.addWidget(self.cog_btn)
         self.logs_btn = QPushButton("  Logs")
-        self.logs_btn.setIcon(svg_icon("terminal", 15, "#c7d5e0"))
+        set_themed_icon(self.logs_btn, "terminal", 15)
         self.logs_btn.setToolTip("Read the setup and launch logs")
         self.logs_btn.clicked.connect(lambda: LogViewer(self).exec())
         frow.addWidget(self.logs_btn)
         self.refresh_btn = QPushButton("  Refresh")
-        self.refresh_btn.setIcon(svg_icon("refresh", 15, "#c7d5e0"))
+        set_themed_icon(self.refresh_btn, "refresh", 15)
         self.refresh_btn.setToolTip(
             "Re-scan the libraries and re-check which games are ready to run.")
         self.refresh_btn.clicked.connect(self.refresh_library)
@@ -837,7 +800,7 @@ class Launcher(QMainWindow):
 
         self.count_lbl = QLabel("")
         self.count_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.count_lbl.setStyleSheet("color:#8f98a0;")
+        set_tone(self.count_lbl, "muted")
         lv.addWidget(self.count_lbl)
         split.addWidget(left)
 
@@ -878,9 +841,7 @@ class Launcher(QMainWindow):
         self.warn = QLabel("")
         self.warn.setWordWrap(True)
         _wl.addWidget(self.warn, 1)
-        self.warn.setStyleSheet(
-            f"color:#ffffff; background:{WARN_ORANGE}; border-radius:5px;"
-            "padding:9px 12px; font-weight:bold;")
+        set_tone(self.warn, "warning")
         self.warn_box.setVisible(False)
         upper_layout.addWidget(self.warn_box)
 
@@ -910,7 +871,7 @@ class Launcher(QMainWindow):
         self.renderer.currentIndexChanged.connect(self.renderer_changed)
         self.rendernote = QLabel("")
         self.rendernote.setWordWrap(True)
-        self.rendernote.setStyleSheet("color:#8f98a0;")
+        set_tone(self.rendernote, "muted")
         self.rendernote.setSizePolicy(QSizePolicy.Policy.Ignored,
                                       QSizePolicy.Policy.Preferred)
         self.rendernote.setAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -1000,7 +961,7 @@ class Launcher(QMainWindow):
         row.addWidget(b_rev); row.addWidget(b_save)
         row.addStretch(1)
         self.launch_btn = QPushButton("  Save && Launch Game")
-        self.launch_btn.setIcon(svg_icon("play", 16, "#ffffff"))
+        set_themed_icon(self.launch_btn, "play", 16, "accent_text")
         self.launch_btn.setObjectName("accent")
         self.launch_btn.clicked.connect(self.launch)
         row.addWidget(self.launch_btn)
@@ -1131,7 +1092,7 @@ class Launcher(QMainWindow):
         head = QLabel("Ready to launch a game")
         hf = QFont(); hf.setPointSize(19); hf.setBold(True)
         head.setFont(hf)
-        head.setStyleSheet("color:#ffffff;")
+        set_tone(head, "strong")
         head.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(head)
         v.addStretch(2)
@@ -1218,7 +1179,7 @@ class Launcher(QMainWindow):
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Unchecked)
             if not (o["connected"] and o["hdr_capable"]):
-                it.setForeground(QBrush(QColor("#6a7d8f")))
+                it.setForeground(QBrush(QColor(color("disabled"))))
             self.hdr.addItem(it)
         self.hdr_backend = display.backend()
 
@@ -1258,14 +1219,14 @@ class Launcher(QMainWindow):
             if ic:
                 it.setIcon(ic)
             elif needs:
-                it.setIcon(svg_icon("warning", 18, WARN_ORANGE))
+                it.setIcon(svg_icon("warning", 18, role="warning"))
             if needs:
-                it.setForeground(QBrush(QColor(WARN_ORANGE)))
+                it.setForeground(QBrush(QColor(color("warning"))))
                 it.setToolTip(f"appid {appid}\nThis game still has its Linux "
                               "files. Steam has to update it before it can run "
                               "here.")
             elif gone:
-                it.setForeground(QBrush(QColor("#6a7d8f")))
+                it.setForeground(QBrush(QColor(color("disabled"))))
                 it.setToolTip(f"appid {appid}\nNot installed. Install it in "
                               "Windows Steam, then press Refresh.")
             else:
@@ -1345,7 +1306,7 @@ class Launcher(QMainWindow):
                 it = QListWidgetItem(f"{name}  (not currently detected)")
                 it.setData(Qt.ItemDataRole.UserRole, name)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                it.setForeground(QBrush(QColor("#6a7d8f")))
+                it.setForeground(QBrush(QColor(color("disabled"))))
                 self.hdr.addItem(it)
                 have[name] = self.hdr.count() - 1
         for i in range(self.hdr.count()):
@@ -1376,7 +1337,7 @@ class Launcher(QMainWindow):
         f = QFont(); f.setPointSize(24); f.setBold(True)
         head.setFont(f)
         head.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        head.setStyleSheet("color:#ffffff;")
+        set_tone(head, "strong")
         head.setMinimumHeight(head.fontMetrics().height() + 8)
         v.addWidget(head)
         sub = QLabel("No Windows Steam client was found yet. Setup builds the "
@@ -1401,15 +1362,14 @@ class Launcher(QMainWindow):
         v.addSpacing(10)
         loc = QPushButton("Already set up? Locate an existing wine prefix...")
         loc.setFlat(True)
-        loc.setStyleSheet("color:#66c0f4;text-decoration:underline;border:none;"
-                          "background:transparent;")
+        set_tone(loc, "accent")
         loc.setCursor(Qt.CursorShape.PointingHandCursor)
         loc.clicked.connect(self.locate_prefix)
         v.addWidget(loc, alignment=Qt.AlignmentFlag.AlignCenter)
         self.gate_path = QLabel("")
         self.gate_path.setWordWrap(True)
         self.gate_path.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.gate_path.setStyleSheet("color:#8f98a0;")
+        set_tone(self.gate_path, "muted")
         self.gate_path.setFixedWidth(_sub_w)
         v.addSpacing(16)
         v.addWidget(self.gate_path, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -1533,11 +1493,9 @@ class Launcher(QMainWindow):
         """Tint the combo when the engine is not the detected one."""
         selected = self.renderer.currentData() or ""
         if renderer_overrides_detection(self._auto_renderer, selected):
-            self.renderer.setStyleSheet(
-                f"QComboBox {{ background: rgba(255,140,26,0.20);"
-                f"border:1px solid {WARN_ORANGE}; }}")
+            set_tone(self.renderer, "warning")
         else:
-            self.renderer.setStyleSheet("")
+            set_tone(self.renderer, "")
 
     def renderer_changed(self, _index=None):
         if self._loading_renderer:
@@ -1663,17 +1621,13 @@ class Launcher(QMainWindow):
         # because it stops the game starting; an advisory like a stale HDR
         # output is worth saying but must not shout on every game.
         if self._needs_update:
-            self.warn_box.setStyleSheet(
-                f"QWidget {{ background:{WARN_ORANGE}; border-radius:5px; }}"
-                "QLabel { color:#ffffff; font-weight:bold; background:transparent; }")
+            set_tone(self.warn_box, "warning-banner")
             self.warn_box.setContentsMargins(12, 9, 12, 9)
-            self.warn_icon.setPixmap(svg_icon("warning", 17, "#ffffff").pixmap(17, 17))
+            set_themed_pixmap(self.warn_icon, "warning", 17, "accent_text")
         else:
-            self.warn_box.setStyleSheet(
-                f"QWidget {{ background:transparent; }}"
-                f"QLabel {{ color:{WARN_ORANGE}; background:transparent; }}")
+            set_tone(self.warn_box, "warning")
             self.warn_box.setContentsMargins(0, 2, 0, 2)
-            self.warn_icon.setPixmap(svg_icon("warning", 15, WARN_ORANGE).pixmap(15, 15))
+            set_themed_pixmap(self.warn_icon, "warning", 15, "warning")
         # Nothing in this window can make the game start, so do not offer a
         # button that cannot work.
         self.launch_btn.setEnabled(not self._needs_update)
@@ -1741,16 +1695,16 @@ class Launcher(QMainWindow):
             self.env_tabs.setTabIcon(index, QIcon())
             self.env_tabs.tabBar().setTabTextColor(index, QColor())
             return
-        color = (
-            WARN_ORANGE
+        issue_color = (
+            color("warning")
             if (
                 any(group.severity == ENV_CONFLICT for group in groups)
                 or any(issue.severity == "conflict" for issue in renderer_issues)
             )
-            else UNKNOWN_YELLOW
+            else color("unknown")
         )
-        self.env_tabs.setTabIcon(index, svg_icon("warning", 15, color))
-        self.env_tabs.tabBar().setTabTextColor(index, QColor(color))
+        self.env_tabs.setTabIcon(index, svg_icon("warning", 15, issue_color))
+        self.env_tabs.tabBar().setTabTextColor(index, QColor(issue_color))
 
     def validate_environment_rows(self, _item=None):
         """Refresh categorized issues and the custom editor warning state."""
@@ -2241,7 +2195,7 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName("WinSteam")
-    apply_app_theme(app)
+    apply_app_theme(app, read_config())
 
     # Make the running window carry the WinSteam mark too, not just the menu
     # entry. Two separate mechanisms, because they fail in different places:
@@ -2254,14 +2208,10 @@ def main():
     #   setWindowIcon       used by X11, and by anything reading the window's
     #                       own icon rather than its desktop entry.
     app.setDesktopFileName("winsteam-launcher")
-    icon = QIcon.fromTheme("winsteam")
-    if icon.isNull():
-        # Not installed into the icon theme yet (setup's desktop stage does
-        # that). Fall back to the file shipped beside this script so the icon
-        # is right even before the entries are written.
-        mark = env.home / "winsteam-mark.svg"
-        if mark.is_file():
-            icon = QIcon(str(mark))
+    mark = env.home / "winsteam-mark.svg"
+    icon = themed_svg_icon(mark) if mark.is_file() else QIcon.fromTheme("winsteam")
+    if mark.is_file():
+        app.setProperty("winsteam-app-icon-svg", str(mark))
     if not icon.isNull():
         app.setWindowIcon(icon)
     w = Launcher()

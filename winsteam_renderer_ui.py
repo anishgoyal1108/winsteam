@@ -33,6 +33,7 @@ from winsteam_renderer_options import (
     RendererOption,
     options_for_renderer,
 )
+from winsteam_theme import set_tone
 
 
 @dataclass(frozen=True)
@@ -153,7 +154,7 @@ class RendererCompatibilityPanel(QWidget):
         layout.addWidget(self.scroll)
         self.preserved_note = QLabel()
         self.preserved_note.setWordWrap(True)
-        self.preserved_note.setStyleSheet("color:#8f98a0;")
+        set_tone(self.preserved_note, "muted")
         layout.addWidget(self.preserved_note)
 
     def load(
@@ -455,11 +456,7 @@ class RendererWarningsPanel(QWidget):
         for (severity, category), grouped in groups.items():
             heading = QLabel(category)
             heading.setToolTip("\n\n".join(issue.reason for issue in grouped))
-            heading.setStyleSheet(
-                "font-weight:bold;color:#ff8c1a;"
-                if severity == "conflict" else
-                "font-weight:bold;color:#e5c07b;"
-            )
+            set_tone(heading, "warning" if severity == "conflict" else "unknown")
             self.layout.addWidget(heading)
             keys = QLabel("\n".join(dict.fromkeys(issue.key for issue in grouped)))
             keys.setWordWrap(True)
