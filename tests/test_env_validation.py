@@ -30,7 +30,7 @@ from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
-from winsteam_env_options import ENV_OPTIONS
+from winsteam_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -53,6 +53,12 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_curated_catalog_has_at_least_forty_options(self):
         self.assertGreaterEqual(len(ENV_OPTIONS), 40)
+
+    def test_environment_options_have_ordered_categories_with_logging_last(self):
+        categories = {option.category for option in ENV_OPTIONS}
+
+        self.assertTrue(categories <= set(ENV_CATEGORY_ORDER))
+        self.assertEqual(ENV_CATEGORY_ORDER[-1], "Logging")
 
     def test_opengl_renderer_offers_wined3d_without_controller_conflict(self):
         pairs = {option.pair for option in ENV_OPTIONS}
@@ -139,6 +145,27 @@ class EnvironmentValidationTests(unittest.TestCase):
             serialize_env_entries(panel.entries()),
             "DXVK_HDR=1",
         )
+
+    def test_per_game_environment_groups_hide_when_search_has_no_match(self):
+        panel = GameEnvironmentPanel()
+        panel.load("", "dxvk", "nvidia", "")
+
+        self.assertIn("Logging", panel._option_groups)
+        panel.search.setText("smooth motion")
+
+        self.assertFalse(panel._option_groups["NVIDIA features"][0].isHidden())
+        self.assertTrue(panel._option_groups["Logging"][0].isHidden())
+
+    def test_global_environment_uses_the_same_category_order(self):
+        section = EnvironmentSection(GLOBAL_ENV_CHOICES, [])
+
+        categories = list(section.category_labels)
+        expected = [
+            category for category in ENV_CATEGORY_ORDER
+            if any(option.category == category for option in ENV_OPTIONS)
+        ]
+        self.assertEqual(categories, expected)
+        self.assertEqual(categories[-1], "Logging")
 
     def test_environment_option_list_can_expand_with_its_tab(self):
         panel = GameEnvironmentPanel()

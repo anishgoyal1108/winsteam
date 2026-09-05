@@ -19,7 +19,9 @@ from PyQt6.QtWidgets import (
 
 from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam_env_options import (
+    ENV_CATEGORY_ORDER,
     OPTION_BY_PAIR,
+    EnvOption,
     option_supported,
     options_for_renderer,
 )
@@ -228,6 +230,7 @@ class GameEnvironmentPanel(QWidget):
         self._global_entries = []
         self._custom_enabled = False
         self._option_rows = {}
+        self._option_groups = {}
         self.renderer = ""
         self.vendor = ""
 
@@ -302,6 +305,7 @@ class GameEnvironmentPanel(QWidget):
                 item.widget().deleteLater()
         self._boxes.clear()
         self._option_rows.clear()
+        self._option_groups.clear()
 
     def _rebuild(
         self,
@@ -338,42 +342,22 @@ class GameEnvironmentPanel(QWidget):
             if f"{entry.key}={entry.value}" in curated_pairs
             and f"{entry.key}={entry.value}" not in visible_pairs
         ]
-        for option in visible_options:
-            inherited = option.pair in global_pairs
-            local = option.pair in local_pairs
-            supported = option_supported(option, self.renderer, self.vendor)
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            box = QCheckBox(f"{option.pair}  {option.description}")
-            box.setProperty("pair", option.pair)
-            box.setChecked(inherited or local)
-            box.setEnabled(not inherited)
-            if inherited:
-                box.setStyleSheet(
-                    f"QCheckBox {{ color:{WARN_ORANGE}; }}"
-                    f"QCheckBox::indicator:checked {{ background:{WARN_ORANGE}; }}"
-                )
-                box.setToolTip(
-                    "Inherited from global settings. Change it in Settings."
-                )
-            elif not supported:
-                box.setStyleSheet("color:#e5c07b;")
-                box.setToolTip(
-                    "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
-                )
-            box.toggled.connect(self._changed)
-            row_layout.addWidget(box, 1)
-            if not supported:
-                warning = QLabel()
-                warning.setPixmap(
-                    svg_icon("warning", 15, "#e5c07b").pixmap(15, 15)
-                )
-                warning.setToolTip(box.toolTip())
-                row_layout.addWidget(warning)
-            self.options_layout.addWidget(row)
-            self._boxes[option.pair] = (box, inherited, supported)
-            self._option_rows[option.pair] = row
+        categorized = {
+            category: [
+                option for option in visible_options
+                if option.category == category
+            ]
+            for category in ENV_CATEGORY_ORDER
+        }
+        for category, options in categorized.items():
+            if not options:
+                continue
+            heading = QLabel(category)
+            heading.setObjectName("section")
+            self.options_layout.addWidget(heading)
+            self._option_groups[category] = (heading, [])
+            for option in options:
+                self._add_option_row(option, global_pairs, local_pairs)
         self.options_layout.addStretch(1)
         self._filter_options(self.search.text())
 
@@ -388,12 +372,58 @@ class GameEnvironmentPanel(QWidget):
         self.custom.setVisible(self._custom_enabled)
         self._loading = False
 
+    def _add_option_row(
+        self,
+        option: EnvOption,
+        global_pairs: set[str],
+        local_pairs: set[str],
+    ) -> None:
+        inherited = option.pair in global_pairs
+        local = option.pair in local_pairs
+        supported = option_supported(option, self.renderer, self.vendor)
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        box = QCheckBox(f"{option.pair}  {option.description}")
+        box.setProperty("pair", option.pair)
+        box.setChecked(inherited or local)
+        box.setEnabled(not inherited)
+        if inherited:
+            box.setStyleSheet(
+                f"QCheckBox {{ color:{WARN_ORANGE}; }}"
+                f"QCheckBox::indicator:checked {{ background:{WARN_ORANGE}; }}"
+            )
+            box.setToolTip(
+                "Inherited from global settings. Change it in Settings."
+            )
+        elif not supported:
+            box.setStyleSheet("color:#e5c07b;")
+            box.setToolTip(
+                "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
+            )
+        box.toggled.connect(self._changed)
+        row_layout.addWidget(box, 1)
+        if not supported:
+            warning = QLabel()
+            warning.setPixmap(
+                svg_icon("warning", 15, "#e5c07b").pixmap(15, 15)
+            )
+            warning.setToolTip(box.toolTip())
+            row_layout.addWidget(warning)
+        self.options_layout.addWidget(row)
+        self._boxes[option.pair] = (box, inherited, supported)
+        self._option_rows[option.pair] = row
+        self._option_groups[option.category][1].append(row)
+
     def _filter_options(self, text: str) -> None:
         query = text.strip().casefold()
         for pair, row in self._option_rows.items():
             box = self._boxes[pair][0]
-            searchable = f"{pair} {box.text()}".casefold()
+            category = OPTION_BY_PAIR[pair].category
+            searchable = f"{category} {pair} {box.text()}".casefold()
             row.setVisible(not query or query in searchable)
+        for heading, rows in self._option_groups.values():
+            heading.setVisible(any(not row.isHidden() for row in rows))
 
     def _changed(self, *_args: object) -> None:
         if not self._loading:

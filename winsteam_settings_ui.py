@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
+from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
 from winsteam_game_env_ui import EnvironmentTextEdit
 from winsteam_icons import svg_icon
 from winsteam_ui import (
@@ -134,14 +135,27 @@ class EnvironmentSection(SettingsSection):
         self.show_unsupported.setChecked(show_unsupported)
         self.body.addWidget(self.show_unsupported)
         self.boxes = []
+        self.category_labels = {}
+        categorized = {category: [] for category in ENV_CATEGORY_ORDER}
         for pair, blurb in choices:
-            box = WrappingCheckBox(f"{pair}: {blurb}")
-            box.setChecked(pair in current)
-            box.setProperty("pair", pair)
-            if pair == "PROTON_DXVK_SAREK=1":
-                box.toggled.connect(self._warn_about_sarek)
-            self.boxes.append(box)
-            self.body.addWidget(box)
+            option = OPTION_BY_PAIR.get(pair)
+            category = option.category if option else "Compatibility"
+            categorized.setdefault(category, []).append((pair, blurb))
+        for category, category_choices in categorized.items():
+            if not category_choices:
+                continue
+            heading = WrappingLabel(category)
+            heading.setObjectName("section")
+            self.category_labels[category] = heading
+            self.body.addWidget(heading)
+            for pair, blurb in category_choices:
+                box = WrappingCheckBox(f"{pair}: {blurb}")
+                box.setChecked(pair in current)
+                box.setProperty("pair", pair)
+                if pair == "PROTON_DXVK_SAREK=1":
+                    box.toggled.connect(self._warn_about_sarek)
+                self.boxes.append(box)
+                self.body.addWidget(box)
         self.extra_label = WrappingLabel(
             "Additional KEY=VALUE entries, one per line:"
         )
