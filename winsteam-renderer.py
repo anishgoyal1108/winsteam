@@ -51,6 +51,7 @@ door needed a different fix:
 USAGE
 -----
     winsteam-renderer.py detect  <appid>          # print the detected engine
+    winsteam-renderer.py bitness <appid>          # print 32, 64, or unknown
     winsteam-renderer.py prepare <appid> [engine] # set it up; print env to export
     winsteam-renderer.py status  <appid> [engine] # human-readable report
     winsteam-renderer.py revert  <appid>          # remove what prepare installed
@@ -574,14 +575,19 @@ def d7vk_components_present():
     return ddraw.exists() and d3d9.exists() and overlay.exists()
 
 
-def legacy_vulkan_exe(appid):
-    """Return the process image for a Vulkan-backed legacy renderer."""
+def detected_game_executable(appid):
+    """Return the best detected process image for a game."""
     _engine, detected_path = detect(appid)
     if detected_path is not None and detected_path.suffix.lower() == ".exe":
         return detected_path
     root = install_dir(appid)
     executables = candidate_exes(root) if root is not None else ()
     return executables[0] if executables else None
+
+
+def legacy_vulkan_exe(appid):
+    """Return the process image for a Vulkan-backed legacy renderer."""
+    return detected_game_executable(appid)
 
 
 def _khronos_loader(bits, apply):
@@ -916,6 +922,11 @@ def main():
         print(eng or "unknown")
         if exe:
             log(f"  from {exe}")
+        return 0
+    if cmd == "bitness":
+        executable = detected_game_executable(appid)
+        bits = pe_bitness(executable) if executable is not None else None
+        print(bits if bits is not None else "unknown")
         return 0
     if cmd == "prepare":
         for k, v in prepare(appid, engine, apply=True).items():

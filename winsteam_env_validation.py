@@ -40,6 +40,10 @@ VALID_RENDERERS = frozenset({
 })
 VALID_SOURCES = frozenset({"global", "game"})
 VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
+SMOOTH_MOTION_KEYS = frozenset({
+    "NVPRESENT_ENABLE_SMOOTH_MOTION", "NVPRESENT_QUEUE_FAMILY",
+})
+SMOOTH_MOTION_RENDERERS = frozenset({"dxvk", "vkd3d", "vulkan"})
 
 
 @dataclass(frozen=True)
@@ -250,6 +254,13 @@ def _validate_renderer_special(
         collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is part of DXVK-NVAPI for DirectX games, but this game is set to {target}.")
     if key == "DXVK_NVAPI_VKREFLEX" and renderer not in {"d3d9", "dxvk", "vkd3d", "vulkan"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.")
+    if key in SMOOTH_MOTION_KEYS and renderer not in SMOOTH_MOTION_RENDERERS:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Smooth Motion renderer requirement",
+            f"{key} supports 64-bit DirectX 11, DirectX 12, and Vulkan games. This game is set to {target}.",
+        )
     if key == "PROTON_FRAME_RATE" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
     if key in SAREK_ONLY and renderer not in {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}:
@@ -366,6 +377,8 @@ def _validate_pacing_value(
         if not valid_frames:
             collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.")
     if entry.key.startswith("LOW_LATENCY_LAYER_") and entry.value.strip() not in {"0", "1"}:
+        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
+    if entry.key in SMOOTH_MOTION_KEYS and entry.value.strip() not in {"0", "1"}:
         collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
     if entry.key in SAREK_ONLY and entry.value.strip() not in {"0", "1"}:
         collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
@@ -613,14 +626,44 @@ def _validate_duplicates(
 def _validate_nvapi_conflicts(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
+    game_bitness: int | None,
 ) -> None:
     smooth = active.get("NVPRESENT_ENABLE_SMOOTH_MOTION")
+    queue_family = active.get("NVPRESENT_QUEUE_FAMILY")
+    if smooth:
+        collector.add(
+            smooth,
+            CONFLICT,
+            "Smooth Motion guidance",
+            "Smooth Motion is intended for games without native DLSS Frame Generation. Do not use both at once because that can reduce performance and create visual artifacts. If the game provides DLSS Frame Generation, enable it in the game's settings instead. A non-DirectX 12 title may also need PROTON_DLSS_UPGRADE=1. Smooth Motion requires a 64-bit DirectX 11, DirectX 12, or Vulkan game. DXVK and VKD3D are supported.",
+        )
+        if game_bitness == 32:
+            collector.add(
+                smooth,
+                CONFLICT,
+                "Smooth Motion architecture",
+                "WinSteam detected a 32-bit game executable. NVIDIA Smooth Motion supports only 64-bit applications, so it will not work for this game.",
+            )
+    if smooth and not queue_family:
+        collector.add(
+            smooth,
+            CONFLICT,
+            "Smooth Motion overlay setup",
+            "NVPRESENT_QUEUE_FAMILY=1 improves Smooth Motion compatibility with third-party overlays by presenting from a graphics queue. You should probably enable both options at the same time.",
+        )
+    if queue_family and not smooth:
+        collector.add(
+            queue_family,
+            CONFLICT,
+            "Smooth Motion overlay setup",
+            "NVPRESENT_QUEUE_FAMILY only changes how NvPresent submits frames. Enable NVPRESENT_ENABLE_SMOOTH_MOTION=1 as well or remove the queue option. You should probably enable both options at the same time.",
+        )
     dlss_fg = next(
         (entry for key, entry in active.items() if "DLSS_FG_OVERRIDE" in key),
         None,
     )
     if smooth and dlss_fg:
-        reason = "NVIDIA Smooth Motion and native DLSS Frame Generation should not run together. This combination can lower performance and create visual artifacts. Choose one frame generation method."
+        reason = "NVIDIA Smooth Motion and native DLSS Frame Generation should not run together. This combination can lower performance and create visual artifacts. Turn off Smooth Motion and enable DLSS Frame Generation in the game's settings instead."
         collector.add(smooth, CONFLICT, "Frame generation conflict", reason)
         collector.add(dlss_fg, CONFLICT, "Frame generation conflict", reason)
 
@@ -783,6 +826,7 @@ def _validate_frame_limiter_conflict(
 def _validate_active_conflicts(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
+    game_bitness: int | None,
 ) -> None:
     groups = (
         (("DXVK_HDR", "DXVK_NO_HDR"), "HDR conflict", "DXVK_HDR enables HDR while DXVK_NO_HDR disables it. Keep only the setting that matches the result you want."),
@@ -797,7 +841,7 @@ def _validate_active_conflicts(
     )
     for keys, category, reason in groups:
         collector.conflict_group(active, keys, category, reason)
-    _validate_nvapi_conflicts(active, collector)
+    _validate_nvapi_conflicts(active, collector, game_bitness)
     _validate_sarek_conflicts(active, collector)
     _validate_prerequisites(active, collector)
     _validate_frame_limiter_conflict(active, collector)
@@ -856,6 +900,7 @@ def validate_environment(
     entries: Sequence[EnvEntry],
     renderer: Renderer,
     gpu_vendor: str = "",
+    game_bitness: int | None = None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment."""
     if renderer not in VALID_RENDERERS:
@@ -871,5 +916,5 @@ def validate_environment(
         for key, matching in by_key.items()
         if _is_enabled(matching[-1].value)
     }
-    _validate_active_conflicts(active, collector)
+    _validate_active_conflicts(active, collector, game_bitness)
     return collector.issues

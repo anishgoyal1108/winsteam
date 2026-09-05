@@ -61,6 +61,18 @@ class RendererConfigTests(unittest.TestCase):
         ):
             self.assertTrue(options_for_renderer(renderer), renderer)
 
+    def test_detected_game_executable_exposes_pe_bitness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable, _loader = legacy_overlay_fixture(root)
+            with patch.object(
+                renderer_helper, "detect", return_value=("d7vk", executable)
+            ):
+                detected = renderer_helper.detected_game_executable("6310")
+
+            self.assertEqual(detected, executable)
+            self.assertEqual(renderer_helper.pe_bitness(detected), 32)
+
     def test_dxwrapper_descriptions_explain_behavior_not_storage(self):
         options = options_for_renderer("dxwrapper")
 

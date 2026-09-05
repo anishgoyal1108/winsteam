@@ -71,6 +71,19 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
         self.assertEqual(effective_env_values(entries), {"DXVK_HDR": "0"})
 
+    def test_launcher_detects_and_caches_game_bitness(self):
+        launcher._GAME_BITNESS_CACHE.clear()
+        completed = SimpleNamespace(stdout="32\n")
+
+        with patch.object(
+            launcher.subprocess, "run", return_value=completed
+        ) as run:
+            self.assertEqual(launcher.detect_game_bitness("6310"), 32)
+            self.assertEqual(launcher.detect_game_bitness("6310"), 32)
+
+        run.assert_called_once()
+        self.assertIn("bitness", run.call_args.args[0])
+
     def test_steam_style_parser_accepts_command_and_reports_bad_tokens(self):
         result = parse_environment(
             "DXVK_HDR=1 BAD_TOKEN\nMANGOHUD=1 %command%", "game"
@@ -296,6 +309,127 @@ class EnvironmentValidationTests(unittest.TestCase):
         issues = validate_environment([entry], "vulkan", "amd")
 
         self.assertTrue(any("requires an NVIDIA" in issue.reason for issue in issues))
+
+    def test_smooth_motion_and_queue_family_are_global_options(self):
+        options = {option.pair: option for option in ENV_OPTIONS}
+
+        self.assertIn("NVPRESENT_QUEUE_FAMILY=1", options)
+        self.assertIn(
+            (
+                "NVPRESENT_QUEUE_FAMILY=1",
+                options["NVPRESENT_QUEUE_FAMILY=1"].description,
+            ),
+            GLOBAL_ENV_CHOICES,
+        )
+        self.assertEqual(
+            options["NVPRESENT_QUEUE_FAMILY=1"].renderers,
+            frozenset({"dxvk", "vkd3d", "vulkan"}),
+        )
+
+    def test_smooth_motion_warns_when_queue_family_is_missing(self):
+        smooth = EnvEntry(
+            "NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0
+        )
+
+        issues = validate_environment([smooth], "dxvk", "nvidia", 64)
+
+        categories = {issue.category for issue in issues}
+        self.assertIn("Smooth Motion guidance", categories)
+        self.assertIn("Smooth Motion overlay setup", categories)
+        self.assertTrue(any(
+            "probably enable both options" in issue.reason
+            for issue in issues
+        ))
+
+    def test_queue_family_warns_when_smooth_motion_is_missing(self):
+        queue = EnvEntry("NVPRESENT_QUEUE_FAMILY", "1", "global")
+
+        issues = validate_environment([queue], "vkd3d", "nvidia", 64)
+
+        self.assertTrue(any(
+            issue.category == "Smooth Motion overlay setup"
+            and "Enable NVPRESENT_ENABLE_SMOOTH_MOTION=1" in issue.reason
+            for issue in issues
+        ))
+
+    def test_smooth_motion_pair_has_no_overlay_setup_warning(self):
+        entries = [
+            EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "global"),
+            EnvEntry("NVPRESENT_QUEUE_FAMILY", "1", "game", 0),
+        ]
+
+        issues = validate_environment(entries, "vulkan", "nvidia", 64)
+
+        self.assertFalse(any(
+            issue.category == "Smooth Motion overlay setup"
+            for issue in issues
+        ))
+        self.assertTrue(any(
+            issue.category == "Smooth Motion guidance" for issue in issues
+        ))
+
+    def test_smooth_motion_warns_for_detected_32_bit_game(self):
+        smooth = EnvEntry(
+            "NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0
+        )
+
+        issues = validate_environment([smooth], "dxvk", "nvidia", 32)
+
+        self.assertTrue(any(
+            issue.category == "Smooth Motion architecture"
+            and "32-bit" in issue.reason
+            for issue in issues
+        ))
+
+    def test_smooth_motion_rejects_unsupported_renderer(self):
+        smooth = EnvEntry(
+            "NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0
+        )
+
+        issues = validate_environment([smooth], "d3d9", "nvidia", 64)
+
+        self.assertTrue(any(
+            issue.category == "Smooth Motion renderer requirement"
+            for issue in issues
+        ))
+
+    def test_smooth_motion_and_queue_family_require_boolean_values(self):
+        entries = [
+            EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "auto", "game", 0),
+            EnvEntry("NVPRESENT_QUEUE_FAMILY", "2", "game", 1),
+        ]
+
+        issues = validate_environment(entries, "dxvk", "nvidia", 64)
+
+        invalid = {
+            issue.entry.key for issue in issues
+            if issue.category == "Invalid value"
+        }
+        self.assertEqual(
+            invalid,
+            {"NVPRESENT_ENABLE_SMOOTH_MOTION", "NVPRESENT_QUEUE_FAMILY"},
+        )
+
+    def test_smooth_motion_and_dlss_frame_generation_conflict(self):
+        entries = [
+            EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0),
+            EnvEntry(
+                "DXVK_NVAPI_DRS_NGX_DLSS_FG_OVERRIDE", "on", "game", 1
+            ),
+        ]
+
+        issues = validate_environment(entries, "dxvk", "nvidia", 64)
+
+        frame_generation = [
+            issue for issue in issues
+            if issue.category == "Frame generation conflict"
+        ]
+        self.assertEqual(
+            {issue.entry for issue in frame_generation}, set(entries)
+        )
+        self.assertTrue(all(
+            "game's settings" in issue.reason for issue in frame_generation
+        ))
 
     def test_low_latency_dxvk_options_require_the_fork(self):
         entry = EnvEntry("DXVK_FRAME_PACE", "low-latency-vrr-240", "game", 0)

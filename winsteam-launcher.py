@@ -42,6 +42,7 @@ from winsteam_logs import (LogViewer, OutputDialog, Runner,
 from winsteam_theme import UNKNOWN_YELLOW, WARN_ORANGE, apply_app_theme
 from winsteam_env_validation import (
     CONFLICT as ENV_CONFLICT,
+    FALSE_VALUES as ENV_FALSE_VALUES,
     effective_env_values,
     parse_environment,
     serialize_env_entries,
@@ -367,6 +368,7 @@ def session_appid():
 
 
 _RENDERER_CACHE = {}
+_GAME_BITNESS_CACHE = {}
 
 
 def detect_renderer(appid):
@@ -392,6 +394,23 @@ def detect_renderer(appid):
     return eng
 
 
+def detect_game_bitness(appid):
+    """Return the detected game executable's PE bitness, or None."""
+    if appid in _GAME_BITNESS_CACHE:
+        return _GAME_BITNESS_CACHE[appid]
+    bits = None
+    try:
+        result = subprocess.run(
+            ["python3", str(env.home / "winsteam-renderer.py"), "bitness", appid],
+            capture_output=True, text=True, timeout=30,
+        )
+        value = (result.stdout or "").strip().splitlines()
+        if value and value[0] in {"32", "64"}:
+            bits = int(value[0])
+    except Exception:
+        pass
+    _GAME_BITNESS_CACHE[appid] = bits
+    return bits
 
 
 # --------------------------------------------------------------------------
@@ -916,6 +935,7 @@ class Launcher(QMainWindow):
         keep = self.current
         self.games = all_games()
         _RENDERER_CACHE.clear()
+        _GAME_BITNESS_CACHE.clear()
         self.refill()
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
@@ -1508,8 +1528,17 @@ class Launcher(QMainWindow):
         renderer = self.renderer.currentData() or getattr(
             self, "_auto_renderer", ""
         )
+        entries = self._environment_entries()
+        effective = effective_env_values(entries)
+        smooth_motion = effective.get(
+            "NVPRESENT_ENABLE_SMOOTH_MOTION", ""
+        ).strip().lower() not in ENV_FALSE_VALUES
+        game_bitness = (
+            detect_game_bitness(self.current)
+            if smooth_motion and self.current else None
+        )
         issues = validate_environment(
-            self._environment_entries(), renderer, self._game_gpu_vendor()
+            entries, renderer, self._game_gpu_vendor(), game_bitness
         )
         return self._game_environment_syntax_issues() + issues
 

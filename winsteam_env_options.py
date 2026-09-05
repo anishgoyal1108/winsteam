@@ -84,7 +84,8 @@ ENV_OPTIONS = (
     _option("ENABLE_VKBASALT=1", "Enable vkBasalt effects", {"vulkan"}),
     _option("ENABLE_HDR_WSI=1", "Enable the HDR WSI layer", {"vulkan"}),
     _option("DXVK_NVAPI_VKREFLEX=1", "Enable NVIDIA Reflex support", {"d3d9", "dxvk", "vkd3d", "vulkan"}, {"nvidia"}),
-    _option("NVPRESENT_ENABLE_SMOOTH_MOTION=1", "Enable NVIDIA Smooth Motion", {"d3d9", "dxvk", "vkd3d", "vulkan"}, {"nvidia"}),
+    _option("NVPRESENT_ENABLE_SMOOTH_MOTION=1", "Enable NVIDIA Smooth Motion", {"dxvk", "vkd3d", "vulkan"}, {"nvidia"}),
+    _option("NVPRESENT_QUEUE_FAMILY=1", "Improve Smooth Motion compatibility with third-party overlays", {"dxvk", "vkd3d", "vulkan"}, {"nvidia"}),
     _option("PROTON_DLSS_UPGRADE=1", "Use the bundled DLSS upgrade", {"dxvk", "vkd3d"}, {"nvidia"}),
     _option("PROTON_NATIVE_AGS=1", "Use native AMD AGS", DIRECTX_RENDERERS, {"amd"}),
 )
