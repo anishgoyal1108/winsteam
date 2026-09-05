@@ -246,8 +246,7 @@ class GameEnvironmentPanel(QWidget):
         self.options_layout = QVBoxLayout(self.options_widget)
         self.options_layout.setContentsMargins(4, 4, 4, 4)
         self.scroll.setWidget(self.options_widget)
-        self.scroll.setMaximumHeight(230)
-        layout.addWidget(self.scroll)
+        layout.addWidget(self.scroll, 1)
 
         self.custom_label = QLabel("Custom environment variables")
         self.custom_label.setStyleSheet("font-weight:bold;")

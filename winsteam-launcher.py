@@ -800,6 +800,7 @@ class Launcher(QMainWindow):
         form.addRow(icon_label("arrow-in", "Pre-launch"), self.prelaunch)
         form.addRow(icon_label("arrow-out", "Post-launch"), self.postlaunch)
         upper_layout.addLayout(form)
+        upper_layout.addStretch(1)
 
         upper_scroll = QScrollArea()
         upper_scroll.setWidget(upper)

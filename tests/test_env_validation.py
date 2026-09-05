@@ -127,6 +127,14 @@ class EnvironmentValidationTests(unittest.TestCase):
             "DXVK_HDR=1",
         )
 
+    def test_environment_option_list_can_expand_with_its_tab(self):
+        panel = GameEnvironmentPanel()
+        layout = panel.layout()
+        scroll_index = layout.indexOf(panel.scroll)
+
+        self.assertGreater(panel.scroll.maximumHeight(), 230)
+        self.assertEqual(layout.stretch(scroll_index), 1)
+
     def test_text_editor_displays_saved_assignments_one_per_line(self):
         entries = parse_environment(
             "DXVK_HDR=1 MANGOHUD=1", "game"
