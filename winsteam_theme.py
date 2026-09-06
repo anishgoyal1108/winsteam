@@ -37,7 +37,6 @@ PALETTE_CHOICES = (
 
 ACCENT_CHOICES = (
     ("system", "System accent"),
-    ("palette", "Palette accent"),
     ("rose", "Rose"),
     ("mauve", "Mauve"),
     ("blue", "Blue"),
@@ -46,6 +45,9 @@ ACCENT_CHOICES = (
     ("peach", "Peach"),
     ("red", "Red"),
 )
+
+
+_ACCENT_VALUES = frozenset(value for value, _label in ACCENT_CHOICES)
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,8 @@ def theme_preferences(config=None):
     values = dict(THEME_DEFAULTS)
     if config:
         values.update({key: str(config.get(key, default)) for key, default in values.items()})
+    if values["WINSTEAM_THEME_ACCENT"] not in _ACCENT_VALUES:
+        values["WINSTEAM_THEME_ACCENT"] = THEME_DEFAULTS["WINSTEAM_THEME_ACCENT"]
     return values
 
 
@@ -237,7 +241,7 @@ def resolve_theme(config=None, system_palette=None):
     accent_choice = preferences["WINSTEAM_THEME_ACCENT"]
     if accent_choice == "system":
         colors["accent"] = _hex(palette.color(QPalette.ColorRole.Highlight))
-    elif accent_choice != "palette" and accent_choice in colors:
+    elif accent_choice in colors:
         colors["accent"] = colors[accent_choice]
 
     colors["accent_text"] = _contrast_text(colors["accent"])

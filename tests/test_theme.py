@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QApplication
 from winsteam_icons import _themed_svg_text
 from winsteam_settings_ui import ThemeSection
 from winsteam_theme import (
+    ACCENT_CHOICES,
     PALETTE_CHOICES,
     THEME_MODES,
     resolve_theme,
@@ -66,13 +67,14 @@ def test_every_palette_resolves_in_light_and_dark_modes():
         for mode, _label in THEME_MODES:
             if mode == "system":
                 continue
-            theme = resolve_theme({
-                "WINSTEAM_THEME_MODE": mode,
-                "WINSTEAM_THEME_PALETTE": family,
-                "WINSTEAM_THEME_ACCENT": "palette",
-            }, QPalette())
-            assert required <= theme.colors.keys()
-            assert all(QColor(theme.colors[role]).isValid() for role in required)
+            for accent, _label in ACCENT_CHOICES:
+                theme = resolve_theme({
+                    "WINSTEAM_THEME_MODE": mode,
+                    "WINSTEAM_THEME_PALETTE": family,
+                    "WINSTEAM_THEME_ACCENT": accent,
+                }, QPalette())
+                assert required <= theme.colors.keys()
+                assert all(QColor(theme.colors[role]).isValid() for role in required)
 
 
 def test_high_contrast_text_meets_enhanced_contrast_target():
@@ -81,7 +83,6 @@ def test_high_contrast_text_meets_enhanced_contrast_target():
             theme = resolve_theme({
                 "WINSTEAM_THEME_MODE": mode,
                 "WINSTEAM_THEME_PALETTE": family,
-                "WINSTEAM_THEME_ACCENT": "palette",
                 "WINSTEAM_HIGH_CONTRAST": "1",
             }, QPalette())
             assert _contrast(theme["text"], theme["background"]) >= 7
