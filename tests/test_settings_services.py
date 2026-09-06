@@ -1,0 +1,2001 @@
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+)
+
+import winsteam_perms
+import winsteam_review
+import winsteam_settings_services as services
+from winsteam_settings_services import (
+    SettingsActions,
+    _PendingEnv,
+    detect_steam,
+    hid_devices,
+    login_status,
+    normalize_prefix_root,
+    prefix_registered,
+    read_config,
+    register_prefix,
+    wineland_releases,
+    write_config,
+)
+
+
+def completed(stdout="", stderr="", returncode=0):
+    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+class ServiceTestCase(unittest.TestCase):
+    """Shared temp-directory scaffolding.
+
+    Everything the module reaches for -- the config file and the paths hanging
+    off the shared env object -- is redirected into a throwaway directory, so a
+    test never sees the real installation.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+        self.config = self.tmp / "config" / "winsteam" / "config"
+        patcher = patch.object(services, "CONFIG", self.config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # No test may put a modal box on screen; one that does would wait for a
+        # click that never comes. Individual tests re-patch what they assert on.
+        self.boxes = {}
+        for name in ("question", "information", "warning", "critical", "exec"):
+            box = patch.object(services.QMessageBox, name)
+            self.boxes[name] = box.start()
+            self.addCleanup(box.stop)
+
+    def make_env(self, **overrides):
+        """An env-like stand-in whose every path lives under the temp dir."""
+        home = self.tmp / "home"
+        state = self.tmp / "state"
+        steam_root = self.tmp / "disk1" / "Steam"
+        prefix_root = self.tmp / "prefix-9999998"
+        values = dict(
+            home=home,
+            state=state,
+            cache=self.tmp / "cache",
+            steam_root=steam_root,
+            compat_dir=steam_root / "compatibilitytools.d",
+            tool_dir=steam_root / "compatibilitytools.d" / "proton",
+            prefix_root=prefix_root,
+            steam_dir=prefix_root
+            / "pfx"
+            / "drive_c"
+            / "Program Files (x86)"
+            / "Steam",
+            extra_libraries=[],
+            flatpak=False,
+            installed_tag=lambda: None,
+        )
+        values.update(overrides)
+        fake = SimpleNamespace(**values)
+        patcher = patch.object(services, "env", fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def make_prefix(self, name="prefix-9999998", client="steam.exe"):
+        root = self.tmp / name
+        steam = root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        steam.mkdir(parents=True, exist_ok=True)
+        if client:
+            (steam / client).write_bytes(b"MZ")
+        return root
+
+    def make_library(self, path, games=()):
+        path = Path(path)
+        common = path / "steamapps" / "common"
+        common.mkdir(parents=True, exist_ok=True)
+        for game in games:
+            (common / game).mkdir(exist_ok=True)
+        return path
+
+
+# ---------------------------------------------------------------------------
+# config file
+# ---------------------------------------------------------------------------
+class ReadConfigTests(ServiceTestCase):
+    def write(self, text):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(text)
+
+    def test_missing_file_reads_as_no_settings_rather_than_failing(self):
+        self.assertEqual(read_config(), {})
+
+    def test_unreadable_config_reads_as_no_settings(self):
+        self.config.mkdir(parents=True)
+
+        self.assertEqual(read_config(), {})
+
+    def test_empty_file_reads_as_no_settings(self):
+        self.write("")
+
+        self.assertEqual(read_config(), {})
+
+    def test_comments_blank_lines_and_keyless_lines_are_skipped(self):
+        self.write(
+            "# a comment\n"
+            "\n"
+            "   \n"
+            "not a setting at all\n"
+            "WINSTEAM_WAYLAND=1\n"
+        )
+
+        self.assertEqual(read_config(), {"WINSTEAM_WAYLAND": "1"})
+
+    def test_only_a_leading_hash_marks_a_comment(self):
+        # An indented comment is still a comment; a '#' after the value is not.
+        self.write("   # indented\nA=1 # trailing\n")
+
+        self.assertEqual(read_config(), {"A": "1 # trailing"})
+
+    def test_key_and_value_are_stripped_of_surrounding_whitespace(self):
+        self.write("  A  =   1   \n")
+
+        self.assertEqual(read_config(), {"A": "1"})
+
+    def test_everything_after_the_first_equals_belongs_to_the_value(self):
+        self.write("WINSTEAM_GLOBAL_ENV=DXVK_HUD=fps PROTON_LOG=1\n")
+
+        self.assertEqual(
+            read_config(),
+            {"WINSTEAM_GLOBAL_ENV": "DXVK_HUD=fps PROTON_LOG=1"},
+        )
+
+    def test_a_key_with_no_value_reads_as_an_empty_string(self):
+        self.write("WINSTEAM_LIBRARIES=\n")
+
+        self.assertEqual(read_config(), {"WINSTEAM_LIBRARIES": ""})
+
+    def test_a_repeated_key_takes_the_last_value_in_the_file(self):
+        # Matches how winsteam_env loads the same file, so the two halves of
+        # the tooling agree about what the config says.
+        self.write("A=first\nA=second\n")
+
+        self.assertEqual(read_config(), {"A": "second"})
+
+    def test_carriage_returns_and_unicode_values_survive_the_parse(self):
+        self.write("A=café\r\nB=naïve\n")
+
+        self.assertEqual(read_config(), {"A": "café", "B": "naïve"})
+
+    def test_reading_twice_gives_the_same_answer(self):
+        self.write("A=1\nB=2\n")
+
+        self.assertEqual(read_config(), read_config())
+
+
+class WriteConfigTests(ServiceTestCase):
+    def write(self, text):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(text)
+
+    def test_missing_directories_are_created_along_with_a_header(self):
+        self.assertFalse(self.config.parent.exists())
+
+        write_config({"A": "1"})
+
+        self.assertTrue(self.config.is_file())
+        text = self.config.read_text()
+        self.assertTrue(text.startswith("#"))
+        self.assertIn("A=1", text.splitlines())
+
+    def test_comments_and_unrelated_keys_survive_an_update(self):
+        self.write(
+            "# header\n"
+            "WINSTEAM_PREFIX_ROOT=/old\n"
+            "\n"
+            "# about libraries\n"
+            "WINSTEAM_LIBRARIES=/games\n"
+        )
+
+        write_config({"WINSTEAM_PREFIX_ROOT": "/new"})
+
+        self.assertEqual(
+            self.config.read_text(),
+            "# header\n"
+            "WINSTEAM_PREFIX_ROOT=/new\n"
+            "\n"
+            "# about libraries\n"
+            "WINSTEAM_LIBRARIES=/games\n",
+        )
+
+    def test_an_updated_key_keeps_its_position_in_the_file(self):
+        self.write("A=1\nB=2\nC=3\n")
+
+        write_config({"B": "changed"})
+
+        self.assertEqual(
+            self.config.read_text().splitlines(), ["A=1", "B=changed", "C=3"]
+        )
+
+    def test_a_key_the_file_does_not_have_is_appended(self):
+        self.write("A=1\n")
+
+        write_config({"B": "2"})
+
+        self.assertEqual(self.config.read_text().splitlines(), ["A=1", "B=2"])
+
+    def test_a_key_hiding_in_a_comment_is_not_treated_as_a_setting(self):
+        self.write("# A=commented-out\n")
+
+        write_config({"A": "1"})
+
+        lines = self.config.read_text().splitlines()
+        self.assertEqual(lines, ["# A=commented-out", "A=1"])
+
+    def test_writing_no_updates_leaves_the_file_alone(self):
+        self.write("# header\nA=1\nB=2\n")
+        before = self.config.read_text()
+
+        write_config({})
+
+        self.assertEqual(self.config.read_text(), before)
+
+    def test_the_file_ends_with_exactly_one_newline(self):
+        self.write("A=1\n\n\n")
+
+        write_config({"B": "2"})
+
+        text = self.config.read_text()
+        self.assertTrue(text.endswith("\n"))
+        self.assertFalse(text.endswith("\n\n"))
+
+    def test_writing_the_same_update_twice_changes_nothing_the_second_time(self):
+        write_config({"A": "1", "B": "2"})
+        once = self.config.read_text()
+
+        write_config({"A": "1", "B": "2"})
+
+        self.assertEqual(self.config.read_text(), once)
+
+    def test_values_come_back_unchanged_through_a_save_and_reload(self):
+        values = {
+            "WINSTEAM_PREFIX_ROOT": "/home/someone/My Games/prefix-9999998",
+            "WINSTEAM_GLOBAL_ENV": "DXVK_HUD=fps MANGOHUD=1",
+            "WINSTEAM_LIBRARIES": "/disk1/Steam:/disk2/Games",
+            "WINSTEAM_THEME": "café",
+            "WINSTEAM_WAYLAND": "0",
+        }
+
+        write_config(values)
+
+        self.assertEqual(read_config(), values)
+
+    def test_an_emptied_value_replaces_the_old_one_on_reload(self):
+        write_config({"WINSTEAM_LIBRARIES": "/disk1/Steam"})
+
+        write_config({"WINSTEAM_LIBRARIES": ""})
+
+        self.assertEqual(read_config()["WINSTEAM_LIBRARIES"], "")
+
+    def test_a_later_write_does_not_disturb_an_earlier_unrelated_key(self):
+        write_config({"A": "1"})
+        write_config({"B": "2"})
+        write_config({"A": "3"})
+
+        self.assertEqual(read_config(), {"A": "3", "B": "2"})
+
+
+class RegisterPrefixTests(ServiceTestCase):
+    def test_registering_a_prefix_is_readable_back_as_the_prefix_setting(self):
+        root = self.make_prefix()
+
+        register_prefix(root)
+
+        self.assertEqual(read_config()["WINSTEAM_PREFIX_ROOT"], str(root))
+
+    def test_registering_a_prefix_leaves_other_settings_in_place(self):
+        write_config({"WINSTEAM_LIBRARIES": "/disk2/Games"})
+
+        register_prefix(self.make_prefix())
+
+        self.assertEqual(read_config()["WINSTEAM_LIBRARIES"], "/disk2/Games")
+
+    def test_registering_twice_records_only_the_second_prefix(self):
+        first = self.make_prefix("prefix-1111111")
+        second = self.make_prefix("prefix-2222222")
+
+        register_prefix(first)
+        register_prefix(second)
+
+        self.assertEqual(read_config()["WINSTEAM_PREFIX_ROOT"], str(second))
+        self.assertEqual(
+            self.config.read_text().count("WINSTEAM_PREFIX_ROOT"), 1
+        )
+
+
+# ---------------------------------------------------------------------------
+# prefix discovery
+# ---------------------------------------------------------------------------
+class PrefixRegisteredTests(ServiceTestCase):
+    def test_a_prefix_without_a_client_is_not_a_working_install(self):
+        root = self.make_prefix(client=None)
+        self.make_env(
+            steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        )
+
+        self.assertFalse(prefix_registered())
+
+    def test_a_missing_prefix_is_not_a_working_install(self):
+        self.make_env(steam_dir=self.tmp / "nowhere" / "Steam")
+
+        self.assertFalse(prefix_registered())
+
+    def test_a_lowercase_client_counts_as_installed(self):
+        root = self.make_prefix(client="steam.exe")
+        self.make_env(
+            steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        )
+
+        self.assertTrue(prefix_registered())
+
+    def test_the_setup_exe_spelling_of_the_client_counts_too(self):
+        # SteamSetup.exe writes "Steam.exe"; Linux will not match that against
+        # "steam.exe", and reporting a working install as missing pushes the
+        # user back into the wizard.
+        root = self.make_prefix(client="Steam.exe")
+        self.make_env(
+            steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        )
+
+        self.assertTrue(prefix_registered())
+
+    def test_a_directory_named_like_the_client_is_not_a_client(self):
+        root = self.make_prefix(client=None)
+        steam = root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        (steam / "steam.exe").mkdir()
+        self.make_env(steam_dir=steam)
+
+        self.assertFalse(prefix_registered())
+
+
+class NormalizePrefixRootTests(ServiceTestCase):
+    def test_the_prefix_root_itself_is_accepted_without_complaint(self):
+        root = self.make_prefix()
+
+        self.assertEqual(normalize_prefix_root(root), (root, None))
+
+    def test_picking_the_pfx_directory_resolves_to_its_parent(self):
+        root = self.make_prefix()
+
+        self.assertEqual(normalize_prefix_root(root / "pfx"), (root, None))
+
+    def test_picking_the_steam_folder_deep_inside_resolves_to_the_root(self):
+        root = self.make_prefix()
+        deep = root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+
+        self.assertEqual(normalize_prefix_root(deep), (root, None))
+
+    def test_picking_drive_c_resolves_to_the_root(self):
+        root = self.make_prefix()
+
+        self.assertEqual(
+            normalize_prefix_root(root / "pfx" / "drive_c"), (root, None)
+        )
+
+    def test_the_result_is_stable_when_fed_back_in(self):
+        root = self.make_prefix()
+
+        first, _ = normalize_prefix_root(root / "pfx" / "drive_c")
+        second, warning = normalize_prefix_root(first)
+
+        self.assertEqual(second, first)
+        self.assertIsNone(warning)
+
+    def test_a_relative_or_dotted_path_is_normalised_to_the_real_root(self):
+        root = self.make_prefix()
+
+        result, _ = normalize_prefix_root(f"{root}/./pfx/..")
+
+        self.assertEqual(result, root)
+
+    def test_a_symlinked_prefix_resolves_to_the_directory_it_points_at(self):
+        root = self.make_prefix()
+        link = self.tmp / "link-9999998"
+        link.symlink_to(root)
+
+        result, _ = normalize_prefix_root(link)
+
+        self.assertEqual(result, root)
+
+    def test_a_path_that_does_not_exist_is_refused(self):
+        root, message = normalize_prefix_root(self.tmp / "nowhere")
+
+        self.assertIsNone(root)
+        self.assertIn("not a directory", message)
+
+    def test_a_file_is_refused(self):
+        target = self.tmp / "afile"
+        target.write_text("x")
+
+        root, message = normalize_prefix_root(target)
+
+        self.assertIsNone(root)
+        self.assertIn("not a directory", message)
+
+    def test_an_ordinary_directory_is_refused_with_the_expected_layout(self):
+        plain = self.tmp / "documents-1"
+        plain.mkdir()
+
+        root, message = normalize_prefix_root(plain)
+
+        self.assertIsNone(root)
+        self.assertIn("pfx/drive_c", message)
+
+    def test_a_bare_prefix_is_refused_with_advice_about_the_pfx_wrapper(self):
+        # A prefix built by something else may be <root>/drive_c with no pfx
+        # level. It is recognisably a prefix, so say so instead of claiming
+        # there is nothing there.
+        bare = self.tmp / "bare-1"
+        (bare / "drive_c").mkdir(parents=True)
+
+        root, message = normalize_prefix_root(bare)
+
+        self.assertIsNone(root)
+        self.assertIn("wine prefix", message)
+        self.assertIn("pfx", message)
+        self.assertNotEqual(
+            message, "no wine prefix found there (expected pfx/drive_c inside)"
+        )
+
+    def test_a_root_name_without_digits_is_accepted_but_warned_about(self):
+        root = self.tmp / "MyPrefix"
+        (root / "pfx" / "drive_c").mkdir(parents=True)
+
+        result, warning = normalize_prefix_root(root)
+
+        self.assertEqual(result, root)
+        self.assertIn("MyPrefix", warning)
+        self.assertIn("app id", warning)
+
+    def test_a_prefix_with_no_windows_client_is_accepted_but_warned_about(self):
+        root = self.make_prefix(client=None)
+
+        result, warning = normalize_prefix_root(root)
+
+        self.assertEqual(result, root)
+        self.assertIn("no Windows Steam", warning)
+
+    def test_either_spelling_of_the_client_silences_the_missing_client_warning(self):
+        for spelling in ("steam.exe", "Steam.exe"):
+            with self.subTest(spelling=spelling):
+                root = self.make_prefix(f"prefix-{len(spelling)}0", spelling)
+
+                self.assertEqual(normalize_prefix_root(root), (root, None))
+
+    def test_a_unicode_prefix_name_is_handled_like_any_other(self):
+        root = self.tmp / "préfixe-9999998"
+        (root / "pfx" / "drive_c").mkdir(parents=True)
+
+        result, warning = normalize_prefix_root(root)
+
+        self.assertEqual(result, root)
+        self.assertIn("no Windows Steam", warning)
+
+    def test_a_path_with_spaces_is_handled_like_any_other(self):
+        root = self.make_prefix("My Wine Prefix 9999998")
+
+        self.assertEqual(normalize_prefix_root(root), (root, None))
+
+    def test_a_plain_string_is_accepted_as_well_as_a_path(self):
+        root = self.make_prefix()
+
+        self.assertEqual(normalize_prefix_root(str(root)), (root, None))
+
+
+# ---------------------------------------------------------------------------
+# helper processes
+# ---------------------------------------------------------------------------
+class HelperProcessTests(ServiceTestCase):
+    def run_with(self, result):
+        """Patch the process boundary, returning the recorded invocations."""
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        patcher = patch.object(services.subprocess, "run", fake_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    # ---- hid_devices ----
+    def test_hid_devices_returns_the_helpers_parsed_json(self):
+        self.make_env()
+        self.run_with(completed(stdout='[{"name": "Pad", "path": "/dev/hidraw0"}]'))
+
+        self.assertEqual(
+            hid_devices(), [{"name": "Pad", "path": "/dev/hidraw0"}]
+        )
+
+    def test_hid_devices_asks_the_helper_beside_the_tool_for_json(self):
+        fake = self.make_env()
+        calls = self.run_with(completed(stdout="[]"))
+
+        hid_devices()
+
+        argv, kwargs = calls[0]
+        self.assertEqual(argv[0], "python3")
+        self.assertEqual(argv[1], str(fake.home / "winsteam-hid.py"))
+        self.assertIn("--json", argv)
+        self.assertTrue(kwargs["capture_output"])
+        self.assertTrue(kwargs["text"])
+        self.assertGreater(kwargs["timeout"], 0)
+
+    def test_hid_devices_ignores_output_from_a_failed_helper(self):
+        self.make_env()
+        self.run_with(completed(stdout='[{"name": "Pad"}]', returncode=1))
+
+        self.assertEqual(hid_devices(), [])
+
+    def test_hid_devices_survives_output_that_is_not_json(self):
+        self.make_env()
+        self.run_with(completed(stdout="Traceback (most recent call last):"))
+
+        self.assertEqual(hid_devices(), [])
+
+    def test_hid_devices_survives_truncated_json(self):
+        self.make_env()
+        self.run_with(completed(stdout='[{"name": "Pa'))
+
+        self.assertEqual(hid_devices(), [])
+
+    def test_hid_devices_survives_a_helper_that_never_returns(self):
+        self.make_env()
+        self.run_with(subprocess.TimeoutExpired("python3", 10))
+
+        self.assertEqual(hid_devices(), [])
+
+    def test_hid_devices_survives_a_missing_helper(self):
+        self.make_env()
+        self.run_with(FileNotFoundError(2, "No such file or directory"))
+
+        self.assertEqual(hid_devices(), [])
+
+    # ---- wineland_releases ----
+    def test_release_tags_are_returned_in_the_order_the_updater_printed_them(self):
+        self.make_env()
+        self.run_with(completed(stdout="v3\nv2\nv1\n"))
+
+        self.assertEqual(wineland_releases(), ["v3", "v2", "v1"])
+
+    def test_release_tags_are_trimmed_and_blank_lines_dropped(self):
+        self.make_env()
+        self.run_with(completed(stdout="  v3  \n\n\tv2\t\n   \n"))
+
+        self.assertEqual(wineland_releases(), ["v3", "v2"])
+
+    def test_no_releases_when_the_updater_prints_nothing(self):
+        self.make_env()
+        self.run_with(completed(stdout=""))
+
+        self.assertEqual(wineland_releases(), [])
+
+    def test_no_releases_when_github_cannot_be_reached(self):
+        self.make_env()
+        self.run_with(subprocess.TimeoutExpired("sh", 25))
+
+        self.assertEqual(wineland_releases(), [])
+
+    def test_the_release_lookup_runs_the_updater_script_with_a_timeout(self):
+        fake = self.make_env()
+        calls = self.run_with(completed(stdout=""))
+
+        wineland_releases(timeout=3)
+
+        argv, kwargs = calls[0]
+        self.assertEqual(argv[:2], ["sh", str(fake.home / "winsteam-update.sh")])
+        self.assertIn("list", argv)
+        self.assertEqual(kwargs["timeout"], 3)
+
+    # ---- login_status ----
+    def test_login_status_returns_the_helpers_parsed_json(self):
+        self.make_env()
+        self.run_with(completed(stdout='{"logged_in": true, "account": "me"}'))
+
+        self.assertEqual(
+            login_status(), {"logged_in": True, "account": "me"}
+        )
+
+    def test_login_status_is_empty_when_the_helper_says_nothing(self):
+        self.make_env()
+        self.run_with(completed(stdout="   \n"))
+
+        self.assertEqual(login_status(), {})
+
+    def test_login_status_is_empty_when_the_helper_output_is_not_json(self):
+        self.make_env()
+        self.run_with(completed(stdout="Traceback"))
+
+        self.assertEqual(login_status(), {})
+
+    def test_login_status_is_empty_when_the_helper_cannot_be_run(self):
+        self.make_env()
+        self.run_with(FileNotFoundError(2, "No such file or directory"))
+
+        self.assertEqual(login_status(), {})
+
+    # ---- detect_steam ----
+    def test_detect_steam_returns_the_helpers_parsed_json(self):
+        self.make_env()
+        self.run_with(completed(stdout='[{"root": "/disk1/Steam"}]'))
+
+        self.assertEqual(detect_steam(), [{"root": "/disk1/Steam"}])
+
+    def test_detect_steam_is_empty_when_the_helper_says_nothing(self):
+        self.make_env()
+        self.run_with(completed(stdout=""))
+
+        self.assertEqual(detect_steam(), [])
+
+    def test_detect_steam_is_empty_when_the_helper_output_is_not_json(self):
+        self.make_env()
+        self.run_with(completed(stdout="no steam here"))
+
+        self.assertEqual(detect_steam(), [])
+
+    def test_detect_steam_is_empty_when_the_helper_cannot_be_run(self):
+        self.make_env()
+        self.run_with(OSError(13, "Permission denied"))
+
+        self.assertEqual(detect_steam(), [])
+
+
+# ---------------------------------------------------------------------------
+# the pending environment handed to the permission checker
+# ---------------------------------------------------------------------------
+class PendingEnvTests(ServiceTestCase):
+    def test_the_named_prefix_is_used_rather_than_the_saved_one(self):
+        fake = self.make_env()
+        wanted = self.tmp / "other-9999999"
+
+        pending = _PendingEnv(str(wanted), [])
+
+        self.assertEqual(pending.prefix_root, wanted)
+        self.assertNotEqual(pending.prefix_root, fake.prefix_root)
+
+    def test_an_empty_prefix_falls_back_to_the_saved_one(self):
+        fake = self.make_env()
+
+        self.assertEqual(_PendingEnv("", []).prefix_root, fake.prefix_root)
+        self.assertEqual(_PendingEnv(None, []).prefix_root, fake.prefix_root)
+
+    def test_library_strings_are_presented_as_paths(self):
+        self.make_env()
+
+        pending = _PendingEnv("", ["/disk2/Games", "/disk3/More"])
+
+        self.assertEqual(
+            pending.extra_libraries, [Path("/disk2/Games"), Path("/disk3/More")]
+        )
+
+    def test_the_detected_install_leads_the_library_list(self):
+        fake = self.make_env()
+
+        pending = _PendingEnv("", ["/disk2/Games"])
+
+        self.assertEqual(
+            pending.library_roots, [Path(fake.steam_root), Path("/disk2/Games")]
+        )
+
+    def test_a_library_repeating_the_detected_install_is_not_listed_twice(self):
+        fake = self.make_env()
+
+        pending = _PendingEnv("", [str(fake.steam_root), "/disk2/Games"])
+
+        self.assertEqual(
+            pending.library_roots, [Path(fake.steam_root), Path("/disk2/Games")]
+        )
+
+    def test_a_repeated_extra_library_is_not_listed_twice(self):
+        self.make_env()
+
+        pending = _PendingEnv("", ["/disk2/Games", "/disk2/Games"])
+
+        self.assertEqual(pending.library_roots.count(Path("/disk2/Games")), 1)
+
+    def test_no_detected_install_means_only_the_extras_are_listed(self):
+        self.make_env(steam_root=None)
+
+        pending = _PendingEnv("", ["/disk2/Games"])
+
+        self.assertEqual(pending.library_roots, [Path("/disk2/Games")])
+
+    def test_building_it_does_not_disturb_the_shared_environment(self):
+        fake = self.make_env()
+        before = (fake.prefix_root, list(fake.extra_libraries))
+
+        _PendingEnv(str(self.tmp / "other-9999999"), ["/disk2/Games"])
+
+        self.assertEqual((fake.prefix_root, list(fake.extra_libraries)), before)
+
+    def test_it_satisfies_everything_the_permission_checker_reads(self):
+        # The checker takes an env-like object; a missing attribute would only
+        # surface as a crash in the middle of the review dialog.
+        fake = self.make_env()
+        self.make_library(fake.steam_root, games=("Example",))
+        library = self.make_library(self.tmp / "disk2" / "Games")
+
+        pending = _PendingEnv(str(self.tmp / "other-9999999"), [str(library)])
+        requirements = winsteam_perms.requirements(pending)
+
+        self.assertTrue(requirements)
+        self.assertTrue(
+            any("Wine prefix" in r.label for r in requirements), requirements
+        )
+
+
+# ---------------------------------------------------------------------------
+# library list editing
+# ---------------------------------------------------------------------------
+class LibraryListTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.disk1 = self.tmp / "disk1"
+        self.disk2 = self.tmp / "disk2"
+        self.steam_root = self.make_library(self.disk1 / "Steam")
+        self.env = self.make_env(steam_root=self.steam_root)
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.lib_list = QListWidget(self.dialog)
+        self.dialog.lib_note = QLabel(self.dialog)
+        self.dialog.prefix_edit = QLineEdit(self.dialog)
+
+    def add_row(self, path):
+        item = QListWidgetItem("")
+        item.setData(Qt.ItemDataRole.UserRole, str(path))
+        self.dialog.lib_list.addItem(item)
+        return item
+
+    def row_paths(self):
+        return [
+            self.dialog.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self.dialog.lib_list.count())
+        ]
+
+    # ---- load ----
+    def test_the_detected_install_leads_the_list_and_carries_no_path(self):
+        write_config({"WINSTEAM_LIBRARIES": str(self.disk2 / "Games")})
+
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
+
+    def test_a_configured_copy_of_the_detected_install_is_not_shown_twice(self):
+        write_config(
+            {
+                "WINSTEAM_LIBRARIES": ":".join(
+                    [str(self.steam_root), str(self.disk2 / "Games")]
+                )
+            }
+        )
+
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
+
+    def test_an_empty_library_setting_leaves_only_the_detected_install(self):
+        write_config({"WINSTEAM_LIBRARIES": ""})
+
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), [""])
+
+    def test_loading_twice_does_not_duplicate_the_rows(self):
+        write_config({"WINSTEAM_LIBRARIES": str(self.disk2 / "Games")})
+
+        self.dialog.load_libraries()
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
+
+    def test_the_detected_row_cannot_be_selected(self):
+        self.dialog.load_libraries()
+
+        flags = self.dialog.lib_list.item(0).flags()
+        self.assertFalse(bool(flags & Qt.ItemFlag.ItemIsSelectable))
+
+    def test_no_detected_install_means_only_the_configured_folders(self):
+        self.make_env(steam_root=None)
+        write_config({"WINSTEAM_LIBRARIES": str(self.disk2 / "Games")})
+
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), [str(self.disk2 / "Games")])
+
+    # ---- collect ----
+    def test_only_user_added_folders_are_collected_for_the_config(self):
+        self.dialog.load_libraries()
+        self.add_row(self.disk2 / "Games")
+        self.add_row(self.disk2 / "More")
+
+        self.assertEqual(
+            self.dialog.collect_libraries(),
+            f"{self.disk2 / 'Games'}:{self.disk2 / 'More'}",
+        )
+
+    def test_a_list_holding_only_the_detected_install_collects_nothing(self):
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.dialog.collect_libraries(), "")
+
+    def test_what_is_collected_reloads_into_the_same_rows(self):
+        self.dialog.load_libraries()
+        self.add_row(self.disk2 / "Games")
+
+        write_config({"WINSTEAM_LIBRARIES": self.dialog.collect_libraries()})
+        self.dialog.load_libraries()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
+
+    # ---- row rendering ----
+    def test_a_row_reports_the_drive_it_will_be_reached_through(self):
+        self.dialog.load_libraries()
+
+        text = self.dialog.lib_list.item(0).text()
+        self.assertRegex(text, r"^[A-Z]:\\Steam\s")
+        self.assertIn(str(self.steam_root), text)
+        self.assertIn("detected", text)
+
+    def test_a_user_added_row_is_not_labelled_as_detected(self):
+        self.dialog.load_libraries()
+        self.add_row(self.disk2 / "Games")
+
+        self.dialog._relabel_libraries()
+
+        self.assertNotIn("detected", self.dialog.lib_list.item(1).text())
+
+    def test_folders_on_one_disk_are_reported_as_sharing_a_drive_letter(self):
+        self.make_library(self.disk1 / "SteamLibrary")
+        self.dialog.load_libraries()
+        self.add_row(self.disk1 / "SteamLibrary")
+        self.add_row(self.disk2 / "Games")
+
+        self.dialog._relabel_libraries()
+        self.dialog._update_lib_note()
+
+        letters = {
+            self.dialog.lib_list.item(i).text()[0]
+            for i in range(self.dialog.lib_list.count())
+        }
+        self.assertEqual(len(letters), 2)
+        self.assertIn("3 folder(s)", self.dialog.lib_note.text())
+        self.assertIn("2 drive letter(s)", self.dialog.lib_note.text())
+
+    def test_the_note_counts_the_detected_install_among_the_folders(self):
+        self.dialog.load_libraries()
+
+        self.assertIn("1 folder(s)", self.dialog.lib_note.text())
+
+    # ---- add ----
+    def test_adding_a_library_folder_stores_it_and_re_renders_the_list(self):
+        library = self.make_library(self.disk2 / "Games")
+        self.dialog.load_libraries()
+
+        with patch.object(
+            services.QFileDialog, "getExistingDirectory", return_value=str(library)
+        ):
+            self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), ["", str(library)])
+        self.assertIn(str(library), self.dialog.lib_list.item(1).text())
+        self.assertIn("2 folder(s)", self.dialog.lib_note.text())
+        self.assertFalse(self.boxes["warning"].called)
+
+    def test_picking_the_steamapps_folder_stores_its_parent_instead(self):
+        library = self.make_library(self.disk2 / "Games")
+        self.dialog.load_libraries()
+
+        with patch.object(
+            services.QFileDialog,
+            "getExistingDirectory",
+            return_value=str(library / "steamapps"),
+        ):
+            self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), ["", str(library)])
+
+    def test_a_folder_without_steamapps_is_refused_with_an_explanation(self):
+        plain = self.disk2 / "NotALibrary"
+        plain.mkdir(parents=True)
+        self.dialog.load_libraries()
+
+        with (
+            patch.object(
+                services.QFileDialog,
+                "getExistingDirectory",
+                return_value=str(plain),
+            ),
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), [""])
+        self.assertIn("steamapps", warning.call_args.args[2])
+
+    def test_cancelling_the_folder_picker_adds_nothing(self):
+        self.dialog.load_libraries()
+
+        with patch.object(
+            services.QFileDialog, "getExistingDirectory", return_value=""
+        ):
+            self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), [""])
+
+    def test_adding_the_same_folder_twice_is_refused(self):
+        library = self.make_library(self.disk2 / "Games")
+        self.dialog.load_libraries()
+
+        with patch.object(
+            services.QFileDialog, "getExistingDirectory", return_value=str(library)
+        ):
+            self.dialog.add_library()
+            with patch.object(services.QMessageBox, "information") as info:
+                self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), ["", str(library)])
+        self.assertIn("already", info.call_args.args[2].lower())
+
+    def test_adding_the_detected_install_again_is_refused(self):
+        self.dialog.load_libraries()
+
+        with (
+            patch.object(
+                services.QFileDialog,
+                "getExistingDirectory",
+                return_value=str(self.steam_root),
+            ),
+            patch.object(services.QMessageBox, "information") as info,
+        ):
+            self.dialog.add_library()
+
+        self.assertEqual(self.row_paths(), [""])
+        self.assertTrue(info.called)
+
+    # ---- delete ----
+    def test_removing_a_selected_folder_drops_it_from_the_list(self):
+        self.dialog.load_libraries()
+        item = self.add_row(self.disk2 / "Games")
+        item.setSelected(True)
+
+        self.dialog.del_library()
+
+        self.assertEqual(self.row_paths(), [""])
+        self.assertIn("1 folder(s)", self.dialog.lib_note.text())
+
+    def test_the_detected_install_is_never_removed(self):
+        self.dialog.load_libraries()
+        self.dialog.lib_list.item(0).setSelected(True)
+
+        self.dialog.del_library()
+
+        self.assertEqual(self.row_paths(), [""])
+
+    def test_a_row_with_no_folder_behind_it_is_never_removed(self):
+        # Whatever put it there, a row carrying no path stands for the detected
+        # install, which the list must not lose.
+        self.dialog.load_libraries()
+        item = self.add_row("")
+        item.setSelected(True)
+
+        self.dialog.del_library()
+
+        self.assertEqual(self.dialog.lib_list.count(), 2)
+
+    def test_removing_nothing_leaves_the_list_alone(self):
+        self.dialog.load_libraries()
+        self.add_row(self.disk2 / "Games")
+
+        self.dialog.del_library()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
+
+    def test_removing_one_of_two_folders_keeps_the_other(self):
+        self.dialog.load_libraries()
+        keep = self.add_row(self.disk2 / "Keep")
+        drop = self.add_row(self.disk2 / "Drop")
+        drop.setSelected(True)
+
+        self.dialog.del_library()
+
+        self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Keep")])
+        self.assertIn(str(self.disk2 / "Keep"), keep.text())
+
+
+# ---------------------------------------------------------------------------
+# the prefix being predicted against
+# ---------------------------------------------------------------------------
+class PendingPrefixTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.prefix_edit = QLineEdit(self.dialog)
+
+    def test_an_empty_box_falls_back_to_the_saved_prefix(self):
+        self.assertEqual(
+            self.dialog._pending_prefix_root(), self.env.prefix_root
+        )
+
+    def test_whitespace_only_counts_as_empty(self):
+        self.dialog.prefix_edit.setText("   ")
+
+        self.assertEqual(
+            self.dialog._pending_prefix_root(), self.env.prefix_root
+        )
+
+    def test_a_deep_pick_is_reduced_to_the_prefix_root(self):
+        root = self.make_prefix()
+        self.dialog.prefix_edit.setText(str(root / "pfx" / "drive_c"))
+
+        self.assertEqual(self.dialog._pending_prefix_root(), root)
+
+    def test_a_half_typed_path_is_used_as_typed(self):
+        # Nothing exists there yet, which is exactly the case while the user is
+        # still typing, and predicts "no drives mounted" rather than crashing.
+        self.dialog.prefix_edit.setText("/does/not/exist/yet")
+
+        self.assertEqual(
+            self.dialog._pending_prefix_root(), "/does/not/exist/yet"
+        )
+
+    def test_a_missing_prefix_box_falls_back_to_the_saved_prefix(self):
+        del self.dialog.prefix_edit
+
+        self.assertEqual(
+            self.dialog._pending_prefix_root(), self.env.prefix_root
+        )
+
+    def test_relabelling_is_skipped_before_the_library_list_exists(self):
+        # The slot fires on every keystroke, including while the dialog is
+        # still being assembled, and a raise from a Qt slot aborts the process.
+        self.assertIsNone(self.dialog._prefix_changed("anything"))
+
+        self.dialog.lib_list = None
+        self.assertIsNone(self.dialog._prefix_changed())
+
+    def test_a_failure_while_relabelling_never_escapes_the_slot(self):
+        self.dialog.lib_list = QListWidget(self.dialog)
+        self.dialog.lib_note = QLabel(self.dialog)
+
+        with patch.object(
+            services, "assign_drive_letters", side_effect=RuntimeError("boom")
+        ):
+            self.assertIsNone(self.dialog._prefix_changed())
+
+    def test_pointing_at_another_prefix_re_renders_the_library_rows(self):
+        # Drive letters come out of the prefix's dosdevices, so the whole list
+        # has to be redrawn when the prefix changes, not just one row.
+        library = self.make_library(self.tmp / "disk2" / "Games")
+        self.dialog.lib_list = QListWidget(self.dialog)
+        self.dialog.lib_note = QLabel(self.dialog)
+        item = QListWidgetItem("stale")
+        item.setData(Qt.ItemDataRole.UserRole, str(library))
+        self.dialog.lib_list.addItem(item)
+
+        self.dialog.prefix_edit.setText(str(self.make_prefix()))
+        self.dialog._prefix_changed()
+
+        self.assertIn(str(library), item.text())
+        self.assertIn("drive letter(s)", self.dialog.lib_note.text())
+
+    def test_a_prefix_that_cannot_be_parsed_is_used_as_typed(self):
+        self.dialog.prefix_edit.setText("/some/path")
+
+        with patch.object(
+            services, "normalize_prefix_root", side_effect=RuntimeError("boom")
+        ):
+            self.assertEqual(self.dialog._pending_prefix_root(), "/some/path")
+
+
+class PrefixFeedbackTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.prefix_edit = QLineEdit(self.dialog)
+        self.dialog.prefix_note = QLabel(self.dialog)
+
+    def test_an_empty_box_says_nothing_at_all(self):
+        self.dialog.prefix_note.setText("stale")
+        self.dialog.prefix_edit.setText("  ")
+
+        self.dialog.check_prefix()
+
+        self.assertEqual(self.dialog.prefix_note.text(), "")
+
+    def test_a_working_prefix_is_reported_as_such(self):
+        self.dialog.prefix_edit.setText(str(self.make_prefix()))
+
+        self.dialog.check_prefix()
+
+        self.assertIn("found", self.dialog.prefix_note.text())
+        self.assertEqual(self.dialog.prefix_note.property("tone"), "success")
+
+    def test_a_path_that_is_not_a_prefix_warns_without_blocking(self):
+        self.dialog.prefix_edit.setText(str(self.tmp / "not/created/yet"))
+
+        self.dialog.check_prefix()
+
+        self.assertTrue(self.dialog.prefix_note.text())
+        self.assertEqual(self.dialog.prefix_note.property("tone"), "warning")
+
+    def test_a_prefix_with_a_warning_is_shown_as_a_warning(self):
+        self.dialog.prefix_edit.setText(str(self.make_prefix(client=None)))
+
+        self.dialog.check_prefix()
+
+        self.assertIn("no Windows Steam", self.dialog.prefix_note.text())
+        self.assertEqual(self.dialog.prefix_note.property("tone"), "warning")
+
+    def test_browsing_to_a_prefix_writes_the_root_into_the_box(self):
+        root = self.make_prefix()
+
+        with patch.object(
+            services.QFileDialog,
+            "getExistingDirectory",
+            return_value=str(root / "pfx"),
+        ):
+            self.dialog.browse_prefix()
+
+        self.assertEqual(self.dialog.prefix_edit.text(), str(root))
+        self.assertFalse(self.boxes["warning"].called)
+
+    def test_cancelling_the_prefix_picker_leaves_the_box_alone(self):
+        self.dialog.prefix_edit.setText("/kept")
+
+        with patch.object(
+            services.QFileDialog, "getExistingDirectory", return_value=""
+        ):
+            self.dialog.browse_prefix()
+
+        self.assertEqual(self.dialog.prefix_edit.text(), "/kept")
+
+    def test_browsing_to_something_that_is_not_a_prefix_is_refused(self):
+        self.dialog.prefix_edit.setText("/kept")
+        plain = self.tmp / "documents-1"
+        plain.mkdir()
+
+        with (
+            patch.object(
+                services.QFileDialog,
+                "getExistingDirectory",
+                return_value=str(plain),
+            ),
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.browse_prefix()
+
+        self.assertEqual(self.dialog.prefix_edit.text(), "/kept")
+        self.assertIn("pfx", warning.call_args.args[2])
+
+
+# ---------------------------------------------------------------------------
+# maintenance actions
+# ---------------------------------------------------------------------------
+class ResetTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.env.cache.mkdir(parents=True)
+        (self.env.cache / "art.png").write_bytes(b"x")
+        self.env.state.mkdir(parents=True)
+        (self.env.state / "session-appid").write_text("9999998")
+        (self.env.state / "logs").mkdir()
+        self.env.home.mkdir(parents=True)
+        (self.env.home / "winsteam-games.conf").write_text("[game]\n")
+        write_config({"WINSTEAM_PREFIX_ROOT": str(self.env.prefix_root)})
+        self.prefix = self.make_prefix()
+
+    def reset(self, everything):
+        with patch.object(services.QMessageBox, "information") as info:
+            self.dialog.do_reset(everything)
+        return info.call_args.args[2]
+
+    def test_resetting_data_clears_the_cache_session_and_settings(self):
+        self.reset(False)
+
+        self.assertFalse(self.env.cache.exists())
+        self.assertFalse((self.env.state / "session-appid").exists())
+        self.assertFalse(self.config.exists())
+
+    def test_resetting_data_keeps_the_prefix_and_the_rest_of_the_state(self):
+        self.reset(False)
+
+        self.assertTrue(self.prefix.is_dir())
+        self.assertTrue((self.env.state / "logs").is_dir())
+
+    def test_resetting_everything_also_removes_the_prefix(self):
+        self.reset(True)
+
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse(self.config.exists())
+
+    def test_the_report_counts_what_was_actually_removed(self):
+        message = self.reset(False)
+
+        self.assertIn("Removed 4 item(s)", message)
+        self.assertNotIn("Could not remove", message)
+        self.assertIn("first-time setup", message)
+
+    def test_things_that_were_already_gone_are_not_counted_or_blamed(self):
+        shutil.rmtree(self.env.cache)
+        (self.env.state / "session-appid").unlink()
+
+        message = self.reset(False)
+
+        self.assertIn("Removed 2 item(s)", message)
+        self.assertNotIn("Could not remove", message)
+
+    def test_a_folder_that_cannot_be_deleted_is_reported_not_swallowed(self):
+        with patch.object(
+            services.shutil, "rmtree", side_effect=OSError(13, "Permission denied")
+        ):
+            message = self.reset(False)
+
+        self.assertIn("Could not remove", message)
+        self.assertIn("Permission denied", message)
+        self.assertTrue(self.env.cache.is_dir())
+        # The failures do not stop the rest of the reset.
+        self.assertFalse(self.config.exists())
+
+    def test_resetting_twice_is_harmless(self):
+        self.reset(False)
+        message = self.reset(False)
+
+        self.assertIn("Removed 0 item(s)", message)
+        self.assertNotIn("Could not remove", message)
+
+    def test_the_dialog_closes_once_the_reset_has_run(self):
+        results = []
+        self.dialog.finished.connect(results.append)
+
+        self.reset(False)
+
+        self.assertEqual(results, [QDialog.DialogCode.Accepted.value])
+
+
+class ResetConfirmationTests(ServiceTestCase):
+    """The button dance in front of do_reset, which is what stops an accident."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.home.mkdir(parents=True)
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.prefix = self.make_prefix()
+        write_config({"WINSTEAM_PREFIX_ROOT": str(self.prefix)})
+
+    def choose(self, label, answers):
+        """Click the button whose text contains `label`, then answer each
+        confirmation in turn."""
+        remaining = list(answers)
+
+        def fake_exec(box):
+            return 0
+
+        def clicked(box):
+            if label is None:
+                return None
+            matches = [b for b in box.buttons() if label in b.text()]
+            self.assertEqual(len(matches), 1, [b.text() for b in box.buttons()])
+            return matches[0]
+
+        def question(*_args, **_kwargs):
+            return remaining.pop(0)
+
+        with (
+            patch.object(services.QMessageBox, "exec", fake_exec),
+            patch.object(services.QMessageBox, "clickedButton", clicked),
+            patch.object(services.QMessageBox, "question", question),
+            patch.object(services.QMessageBox, "information"),
+        ):
+            self.dialog.reset_winsteam()
+        return remaining
+
+    def test_dismissing_the_first_box_destroys_nothing(self):
+        self.choose(None, [])
+
+        self.assertTrue(self.config.exists())
+        self.assertTrue(self.prefix.is_dir())
+
+    def test_choosing_cancel_destroys_nothing(self):
+        self.choose("Cancel", [])
+
+        self.assertTrue(self.config.exists())
+        self.assertTrue(self.prefix.is_dir())
+
+    def test_backing_out_of_the_first_confirmation_destroys_nothing(self):
+        self.choose("data only", [QMessageBox.StandardButton.No])
+
+        self.assertTrue(self.config.exists())
+
+    def test_backing_out_of_the_second_confirmation_destroys_nothing(self):
+        self.choose(
+            "data only",
+            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No],
+        )
+
+        self.assertTrue(self.config.exists())
+
+    def test_two_confirmations_are_required_before_anything_is_removed(self):
+        remaining = self.choose(
+            "data only",
+            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes],
+        )
+
+        self.assertEqual(remaining, [])
+        self.assertFalse(self.config.exists())
+        self.assertTrue(self.prefix.is_dir())
+
+    def test_the_wider_reset_removes_the_prefix_too(self):
+        self.choose(
+            "everything",
+            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes],
+        )
+
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.prefix.exists())
+
+
+class ShortcutRegenerationTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.home.mkdir(parents=True)
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+
+    def test_a_missing_script_is_reported_and_nothing_is_run(self):
+        with (
+            patch.object(services.subprocess, "run") as run,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.regen_shortcuts()
+
+        run.assert_not_called()
+        self.assertIn("gen-game-shortcuts.sh", warning.call_args.args[2])
+
+    def test_the_script_output_is_shown_back_to_the_user(self):
+        (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
+
+        with (
+            patch.object(
+                services.subprocess, "run", return_value=completed(stdout="wrote 3\n")
+            ) as run,
+            patch.object(services.QMessageBox, "information") as info,
+        ):
+            self.dialog.regen_shortcuts()
+
+        self.assertEqual(
+            run.call_args.args[0],
+            ["sh", str(self.env.home / "gen-game-shortcuts.sh")],
+        )
+        self.assertEqual(info.call_args.args[2], "wrote 3")
+
+    def test_a_silent_script_still_reports_completion(self):
+        (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
+
+        with (
+            patch.object(
+                services.subprocess, "run", return_value=completed(stdout="")
+            ),
+            patch.object(services.QMessageBox, "information") as info,
+        ):
+            self.dialog.regen_shortcuts()
+
+        self.assertEqual(info.call_args.args[2], "done")
+
+    def test_a_torrent_of_output_is_trimmed_to_the_tail(self):
+        (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
+        noise = "".join(f"line {i}\n" for i in range(2000))
+
+        with (
+            patch.object(
+                services.subprocess, "run", return_value=completed(stdout=noise)
+            ),
+            patch.object(services.QMessageBox, "information") as info,
+        ):
+            self.dialog.regen_shortcuts()
+
+        shown = info.call_args.args[2]
+        self.assertLessEqual(len(shown), 1500)
+        self.assertTrue(noise.strip().endswith(shown))
+
+
+class LogViewerTests(ServiceTestCase):
+    def test_opening_the_logs_hands_the_viewer_the_dialog_as_its_parent(self):
+        import winsteam_logs
+
+        self.make_env()
+        dialog = SettingsActions()
+        self.addCleanup(dialog.deleteLater)
+
+        with patch.object(winsteam_logs, "LogViewer") as viewer:
+            dialog.open_logs()
+
+        self.assertIs(viewer.call_args.args[0], dialog)
+        viewer.return_value.exec.assert_called_once_with()
+
+
+class WinelandCheckTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.proton_combo = QComboBox(self.dialog)
+        for tag in ("v1", "v2", "v3"):
+            self.dialog.proton_combo.addItem(tag, tag)
+        self.dialog.proton_combo.setCurrentIndex(0)
+
+    def check(self, stdout, installed):
+        self.env.installed_tag = lambda: installed
+        with (
+            patch.object(
+                services.subprocess, "run", return_value=completed(stdout=stdout)
+            ),
+            patch.object(services.QMessageBox, "information") as info,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.check_wineland()
+        return info, warning
+
+    def test_an_unreachable_release_list_is_reported_and_changes_nothing(self):
+        info, warning = self.check("", "v1")
+
+        self.assertTrue(warning.called)
+        self.assertFalse(info.called)
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
+
+    def test_running_the_newest_build_is_reported_as_up_to_date(self):
+        info, warning = self.check("v3\nv2\nv1\n", "v3")
+
+        self.assertFalse(warning.called)
+        self.assertIn("up to date", info.call_args.args[1].lower())
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
+
+    def test_an_older_build_preselects_the_newest_release(self):
+        info, _ = self.check("v3\nv2\nv1\n", "v1")
+
+        self.assertIn("v3", info.call_args.args[2])
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
+
+    def test_no_build_installed_still_offers_the_newest_release(self):
+        info, _ = self.check("v3\nv2\n", None)
+
+        self.assertIn("nothing", info.call_args.args[2])
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
+
+    def test_a_release_the_dropdown_does_not_list_leaves_the_choice_alone(self):
+        self.check("v9\n", "v1")
+
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
+
+
+class SelfUpdateTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.home.mkdir(parents=True)
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.script = self.env.home / "winsteam-selfupdate.sh"
+
+    def run_check(self, results, answer=None):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return results.pop(0)
+
+        with (
+            patch.object(services.subprocess, "run", fake_run),
+            patch.object(services.QMessageBox, "question", return_value=answer),
+            patch.object(services.QMessageBox, "information") as info,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.check_winsteam()
+        return calls, info, warning
+
+    def test_a_missing_updater_is_reported_and_nothing_is_run(self):
+        with (
+            patch.object(services.subprocess, "run") as run,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.check_winsteam()
+
+        run.assert_not_called()
+        self.assertIn("not installed", warning.call_args.args[2])
+
+    def test_being_up_to_date_is_reported_without_offering_an_install(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        calls, info, warning = self.run_check([completed(stdout="current\n")])
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][-1], "check")
+        self.assertEqual(info.call_args.args[2], "current")
+        self.assertFalse(warning.called)
+
+    def test_a_check_that_fails_is_reported_as_a_failure(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        calls, info, warning = self.run_check(
+            [completed(stderr="no network\n", returncode=1)]
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(info.called)
+        self.assertIn("no network", warning.call_args.args[2])
+
+    def test_an_offered_update_is_only_installed_once_accepted(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        calls, info, _ = self.run_check(
+            [
+                completed(stdout="2 commits\n", returncode=10),
+                completed(stdout="installed\n"),
+            ],
+            answer=QMessageBox.StandardButton.Yes,
+        )
+
+        self.assertEqual([c[-1] for c in calls], ["check", "install"])
+        self.assertEqual(info.call_args.args[2], "installed")
+
+    def test_declining_an_offered_update_installs_nothing(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        calls, info, warning = self.run_check(
+            [completed(stdout="2 commits\n", returncode=10)],
+            answer=QMessageBox.StandardButton.No,
+        )
+
+        self.assertEqual([c[-1] for c in calls], ["check"])
+        self.assertFalse(info.called)
+        self.assertFalse(warning.called)
+
+    def test_a_silent_install_still_reports_back(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        _calls, info, _ = self.run_check(
+            [
+                completed(stdout="2 commits\n", returncode=10),
+                completed(stdout="", stderr=""),
+            ],
+            answer=QMessageBox.StandardButton.Yes,
+        )
+
+        self.assertEqual(info.call_args.args[2], "done")
+
+
+class ProtonInstallTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.proton_combo = QComboBox(self.dialog)
+        for tag in ("v1", "v2"):
+            self.dialog.proton_combo.addItem(tag, tag)
+        self.dialog._proton_start = "v1"
+        self.addCleanup(self.restore_cursor)
+
+    def restore_cursor(self):
+        while QApplication.overrideCursor() is not None:
+            QApplication.restoreOverrideCursor()
+
+    def apply(self, result, answer=QMessageBox.StandardButton.Yes):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with (
+            patch.object(services.subprocess, "run", fake_run),
+            patch.object(services.QMessageBox, "question", return_value=answer),
+            patch.object(services.QMessageBox, "information") as info,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.apply_proton_choice()
+        return calls, info, warning
+
+    def test_keeping_the_build_already_in_use_downloads_nothing(self):
+        self.dialog.proton_combo.setCurrentIndex(0)
+
+        calls, info, warning = self.apply(completed())
+
+        self.assertEqual(calls, [])
+        self.assertFalse(info.called)
+        self.assertFalse(warning.called)
+
+    def test_an_empty_selection_downloads_nothing(self):
+        self.dialog.proton_combo.clear()
+
+        calls, _info, _warning = self.apply(completed())
+
+        self.assertEqual(calls, [])
+
+    def test_declining_the_download_prompt_downloads_nothing(self):
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+        calls, info, _warning = self.apply(
+            completed(), answer=QMessageBox.StandardButton.No
+        )
+
+        self.assertEqual(calls, [])
+        self.assertFalse(info.called)
+
+    def test_accepting_runs_the_updater_for_the_chosen_tag(self):
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+        calls, info, warning = self.apply(completed())
+
+        self.assertEqual(
+            calls[0],
+            ["sh", str(self.env.home / "winsteam-update.sh"), "update", "v2"],
+        )
+        self.assertIn("v2", info.call_args.args[2])
+        self.assertFalse(warning.called)
+
+    def test_a_failed_install_reports_the_error_rather_than_success(self):
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+        _calls, info, warning = self.apply(
+            completed(stderr="download failed\n", returncode=1)
+        )
+
+        self.assertFalse(info.called)
+        self.assertIn("download failed", warning.call_args.args[2])
+
+    def test_an_updater_that_cannot_be_run_reports_the_error(self):
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+        _calls, info, warning = self.apply(
+            subprocess.TimeoutExpired("sh", 1800)
+        )
+
+        self.assertFalse(info.called)
+        self.assertTrue(warning.called)
+
+    def test_the_wait_cursor_is_always_given_back(self):
+        for outcome in (
+            completed(),
+            completed(returncode=1),
+            subprocess.TimeoutExpired("sh", 1800),
+        ):
+            with self.subTest(outcome=type(outcome).__name__):
+                self.dialog.proton_combo.setCurrentIndex(1)
+                self.apply(outcome)
+
+                self.assertIsNone(QApplication.overrideCursor())
+
+
+class LocalTagsTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+
+    def make_tool(self, name, version_text=None):
+        directory = self.env.compat_dir / name
+        directory.mkdir(parents=True)
+        if version_text is not None:
+            (directory / "version").write_text(version_text)
+        return directory
+
+    def test_a_missing_compatibility_directory_yields_no_tags(self):
+        self.assertEqual(self.dialog.local_tags(), set())
+
+    def test_every_unpacked_build_is_reported_by_its_tag(self):
+        self.make_tool("proton-a", "1700000000 proton-cachyos-10.0\n")
+        self.make_tool("proton-b", "1700000001 proton-cachyos-9.0\n")
+
+        self.assertEqual(
+            self.dialog.local_tags(),
+            {"proton-cachyos-10.0", "proton-cachyos-9.0"},
+        )
+
+    def test_a_directory_with_no_version_file_is_skipped(self):
+        self.make_tool("proton-a", "1700000000 proton-cachyos-10.0\n")
+        self.make_tool("half-extracted")
+
+        self.assertEqual(self.dialog.local_tags(), {"proton-cachyos-10.0"})
+
+    def test_a_version_file_with_no_tag_in_it_is_skipped(self):
+        self.make_tool("proton-a", "1700000000\n")
+
+        self.assertEqual(self.dialog.local_tags(), set())
+
+    def test_an_empty_version_file_is_skipped(self):
+        self.make_tool("proton-a", "")
+
+        self.assertEqual(self.dialog.local_tags(), set())
+
+    def test_a_version_file_that_is_not_text_does_not_break_the_scan(self):
+        directory = self.make_tool("proton-a")
+        (directory / "version").write_bytes(b"\xff\xfe1700 proton-cachyos-10.0\n")
+
+        self.assertEqual(self.dialog.local_tags(), {"proton-cachyos-10.0"})
+
+    def test_a_loose_file_beside_the_builds_is_ignored(self):
+        self.env.compat_dir.mkdir(parents=True)
+        (self.env.compat_dir / "notes.txt").write_text("1700 tag\n")
+
+        self.assertEqual(self.dialog.local_tags(), set())
+
+    def test_two_builds_carrying_the_same_tag_are_reported_once(self):
+        self.make_tool("proton-a", "1700000000 proton-cachyos-10.0\n")
+        self.make_tool("proton-b", "1700000009 proton-cachyos-10.0\n")
+
+        self.assertEqual(self.dialog.local_tags(), {"proton-cachyos-10.0"})
+
+
+# ---------------------------------------------------------------------------
+# the review shown before risky settings are written
+# ---------------------------------------------------------------------------
+class ReviewCriticalChangesTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.disk1 = self.tmp / "disk1"
+        self.disk2 = self.tmp / "disk2"
+        self.steam_root = self.make_library(self.disk1 / "Steam")
+        self.prefix = self.make_prefix()
+        self.env = self.make_env(
+            steam_root=self.steam_root,
+            prefix_root=self.prefix,
+            installed_tag=lambda: "v2",
+        )
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.proton_combo = QComboBox(self.dialog)
+        for tag in ("v3", "v2", "v1"):
+            self.dialog.proton_combo.addItem(tag, tag)
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+    def review(self, updates, accepted=True, releases="v3\nv2\nv1\n"):
+        """Run the review, recording what the dialog was handed."""
+        recorded = {}
+
+        class FakeReview:
+            def __init__(_self, parent, changes, notes, after, flatpak):
+                recorded["changes"] = changes
+                recorded["notes"] = notes
+                recorded["after"] = after
+                recorded["flatpak"] = flatpak
+
+            def exec(_self):
+                return (
+                    QDialog.DialogCode.Accepted
+                    if accepted
+                    else QDialog.DialogCode.Rejected
+                )
+
+        with (
+            patch.object(winsteam_review, "ChangeReview", FakeReview),
+            patch.object(
+                services.subprocess, "run", return_value=completed(stdout=releases)
+            ),
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            result = self.dialog.review_critical_changes(updates)
+        recorded["warning"] = warning
+        return result, recorded
+
+    def unchanged(self):
+        return {
+            "WINSTEAM_PREFIX_ROOT": str(self.prefix),
+            "WINSTEAM_LIBRARIES": "",
+        }
+
+    def test_saving_nothing_risky_needs_no_review(self):
+        result, recorded = self.review(self.unchanged())
+
+        self.assertTrue(result)
+        self.assertNotIn("changes", recorded)
+
+    def test_settings_unrelated_to_the_review_need_no_review(self):
+        updates = self.unchanged()
+        updates["WINSTEAM_WAYLAND"] = "1"
+
+        result, recorded = self.review(updates)
+
+        self.assertTrue(result)
+        self.assertNotIn("changes", recorded)
+
+    def test_a_new_prefix_is_reviewed_with_the_old_and_new_locations(self):
+        wanted = self.make_prefix("prefix-9999999")
+        updates = self.unchanged()
+        updates["WINSTEAM_PREFIX_ROOT"] = str(wanted)
+
+        result, recorded = self.review(updates)
+
+        self.assertTrue(result)
+        self.assertIn(
+            ("Wine prefix", str(self.prefix), str(wanted)), recorded["changes"]
+        )
+        self.assertTrue(
+            any("does not move anything" in m.replace("\n", " ").lower()
+                or "stay there" in m
+                for _lvl, m in recorded["notes"])
+        )
+
+    def test_the_review_describes_the_settings_as_they_would_be(self):
+        wanted = self.make_prefix("prefix-9999999")
+        library = self.make_library(self.disk2 / "Games")
+        updates = {
+            "WINSTEAM_PREFIX_ROOT": str(wanted),
+            "WINSTEAM_LIBRARIES": str(library),
+        }
+
+        _result, recorded = self.review(updates)
+
+        after = recorded["after"]
+        self.assertEqual(after.prefix_root, wanted)
+        self.assertEqual(
+            after.library_roots, [Path(self.steam_root), Path(library)]
+        )
+        # ...and the real environment is untouched until the save goes through.
+        self.assertEqual(self.env.prefix_root, self.prefix)
+
+    def test_a_proton_change_is_reviewed_against_the_release_order(self):
+        self.dialog.proton_combo.setCurrentIndex(2)
+
+        _result, recorded = self.review(self.unchanged())
+
+        self.assertIn(("Proton build", "v2", "v1"), recorded["changes"])
+        self.assertIn(
+            "danger", [level for level, _m in recorded["notes"]]
+        )
+
+    def test_moving_to_a_newer_proton_build_is_not_flagged_as_dangerous(self):
+        self.dialog.proton_combo.setCurrentIndex(0)
+
+        _result, recorded = self.review(self.unchanged())
+
+        self.assertIn(("Proton build", "v2", "v3"), recorded["changes"])
+        self.assertNotIn("danger", [level for level, _m in recorded["notes"]])
+
+    def test_an_added_library_is_reviewed_and_vetted(self):
+        library = self.make_library(self.disk2 / "Games", games=("A", "B"))
+        updates = self.unchanged()
+        updates["WINSTEAM_LIBRARIES"] = str(library)
+
+        _result, recorded = self.review(updates)
+
+        self.assertEqual(
+            recorded["changes"],
+            [("Steam libraries", "(none)", str(library))],
+        )
+        self.assertIn(("ok", "A Steam library with 2 game folder(s)."),
+                      recorded["notes"])
+
+    def test_a_removed_library_is_reviewed_with_a_warning_about_the_drive(self):
+        library = self.make_library(self.disk2 / "Games")
+        self.env.extra_libraries = [library]
+
+        _result, recorded = self.review(self.unchanged())
+
+        self.assertEqual(
+            recorded["changes"],
+            [("Steam libraries", str(library), "(none)")],
+        )
+        self.assertTrue(
+            any("unmounts" in m for _lvl, m in recorded["notes"])
+        )
+
+    def test_reordering_the_libraries_is_not_a_change_worth_reviewing(self):
+        first = self.make_library(self.disk2 / "A")
+        second = self.make_library(self.disk2 / "B")
+        self.env.extra_libraries = [first, second]
+        updates = self.unchanged()
+        updates["WINSTEAM_LIBRARIES"] = f"{second}:{first}"
+
+        result, recorded = self.review(updates)
+
+        self.assertTrue(result)
+        self.assertNotIn("changes", recorded)
+
+    def test_a_library_that_cannot_work_blocks_the_save_outright(self):
+        updates = self.unchanged()
+        updates["WINSTEAM_LIBRARIES"] = str(self.disk2 / "gone")
+
+        result, recorded = self.review(updates)
+
+        self.assertFalse(result)
+        self.assertNotIn("changes", recorded)
+        self.assertIn("does not exist", recorded["warning"].call_args.args[2])
+
+    def test_declining_the_review_abandons_the_save(self):
+        library = self.make_library(self.disk2 / "Games")
+        updates = self.unchanged()
+        updates["WINSTEAM_LIBRARIES"] = str(library)
+
+        result, _recorded = self.review(updates, accepted=False)
+
+        self.assertFalse(result)
+
+    def test_the_review_is_told_whether_a_sandbox_is_in_use(self):
+        library = self.make_library(self.disk2 / "Games")
+        updates = self.unchanged()
+        updates["WINSTEAM_LIBRARIES"] = str(library)
+        self.env.flatpak = True
+
+        _result, recorded = self.review(updates)
+
+        self.assertIs(recorded["flatpak"], True)
+
+    def test_several_risky_changes_at_once_are_all_reviewed(self):
+        wanted = self.make_prefix("prefix-9999999")
+        library = self.make_library(self.disk2 / "Games")
+        self.dialog.proton_combo.setCurrentIndex(0)
+
+        _result, recorded = self.review(
+            {
+                "WINSTEAM_PREFIX_ROOT": str(wanted),
+                "WINSTEAM_LIBRARIES": str(library),
+            }
+        )
+
+        self.assertEqual(
+            [what for what, _old, _new in recorded["changes"]],
+            ["Wine prefix", "Proton build", "Steam libraries"],
+        )
+
+
+class GlobalEnvChoicesTests(unittest.TestCase):
+    def test_every_choice_is_a_settable_pair_with_an_explanation(self):
+        self.assertTrue(services.GLOBAL_ENV_CHOICES)
+        for pair, description in services.GLOBAL_ENV_CHOICES:
+            self.assertIn("=", pair)
+            self.assertTrue(description.strip())
+
+    def test_no_variable_is_offered_twice(self):
+        keys = [pair.split("=", 1)[0] for pair, _d in services.GLOBAL_ENV_CHOICES]
+
+        self.assertEqual(len(keys), len(set(keys)))
+
+
+if __name__ == "__main__":
+    unittest.main()

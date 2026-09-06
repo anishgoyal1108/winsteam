@@ -1,0 +1,655 @@
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from unittest import mock
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPalette
+from PyQt6.QtWidgets import (
+    QApplication, QLabel, QMessageBox, QPushButton,
+)
+
+import winsteam_settings_ui as ui
+from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
+from winsteam_settings_ui import (
+    DisplaySection, EnvironmentSection, GameEditorSection,
+    GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
+    MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
+)
+from winsteam_theme import (
+    ACCENT_CHOICES, PALETTE_CHOICES, THEME_DEFAULTS, THEME_MODES,
+    theme_preferences,
+)
+
+
+# "palette" was offered as an accent until it was retired for being a no-op
+# duplicate of the palette's own accent. Configs written back then still
+# carry it.
+RETIRED_ACCENT = "palette"
+
+SAREK_PAIR = "PROTON_DXVK_SAREK=1"
+
+GPU_DEVICES = [
+    {
+        "card": "card0",
+        "vendor": "amd",
+        "pci_id": "1002:1111",
+        "pci_slot": "0000:01:00.0",
+        "boot_vga": False,
+    },
+    {
+        "card": "card1",
+        "vendor": "nvidia",
+        "pci_id": "10de:2222",
+        "pci_slot": "0000:02:00.0",
+        "boot_vga": True,
+    },
+]
+
+HID_DEVICES = [
+    {
+        "vidpid": "0x28DE/0x1205",
+        "name": "Steam Controller",
+        "interfaces": 3,
+        "kinds": ["gamepad"],
+    },
+    {
+        "vidpid": "0x054C/0x0CE6",
+        "name": "DualSense Wireless Controller",
+        "interfaces": 1,
+        "kinds": [],
+    },
+]
+
+
+def combo_values(combo):
+    return [combo.itemData(i) for i in range(combo.count())]
+
+
+def label_texts(widget):
+    return [label.text() for label in widget.findChildren(QLabel)]
+
+
+def button_named(widget, text):
+    return next(
+        button for button in widget.findChildren(QPushButton)
+        if button.text() == text
+    )
+
+
+def body_widgets(section):
+    out = []
+    for index in range(section.body.count()):
+        item = section.body.itemAt(index)
+        if item.widget() is not None:
+            out.append(item.widget())
+    return out
+
+
+class QtSectionTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+
+class ThemeSectionTests(QtSectionTestCase):
+    def test_empty_config_presents_the_documented_defaults(self):
+        section = ThemeSection({})
+        self.assertEqual(section.values(), dict(THEME_DEFAULTS))
+
+    def test_config_missing_every_appearance_key_matches_the_theme_defaults(self):
+        # A config that only holds unrelated keys must land on exactly the
+        # preferences the theme engine would have derived for itself.
+        section = ThemeSection({"WINSTEAM_WAYLAND": "1", "UNRELATED": "x"})
+        self.assertEqual(section.values(), theme_preferences({"UNRELATED": "x"}))
+
+    def test_values_expose_exactly_the_appearance_keys(self):
+        section = ThemeSection({})
+        self.assertEqual(set(section.values()), set(THEME_DEFAULTS))
+
+    def test_every_offered_choice_round_trips_unchanged(self):
+        for mode, _mode_label in THEME_MODES:
+            for family, _family_label in PALETTE_CHOICES:
+                for accent, _accent_label in ACCENT_CHOICES:
+                    for contrast in ("0", "1"):
+                        stored = {
+                            "WINSTEAM_THEME_MODE": mode,
+                            "WINSTEAM_THEME_PALETTE": family,
+                            "WINSTEAM_THEME_ACCENT": accent,
+                            "WINSTEAM_HIGH_CONTRAST": contrast,
+                        }
+                        with self.subTest(stored=stored):
+                            self.assertEqual(ThemeSection(stored).values(), stored)
+
+    def test_retired_accent_is_no_longer_offered(self):
+        section = ThemeSection({})
+        self.assertEqual(section.accent.findData(RETIRED_ACCENT), -1)
+
+    def test_retired_accent_presents_and_saves_as_the_normalised_value(self):
+        # The combo cannot show a value it no longer offers, so it has to agree
+        # with the normalisation the theme engine applies to the same config
+        # rather than quietly landing on whichever entry happens to be first.
+        stored = {"WINSTEAM_THEME_ACCENT": RETIRED_ACCENT}
+        section = ThemeSection(stored)
+        expected = theme_preferences(stored)["WINSTEAM_THEME_ACCENT"]
+        self.assertEqual(expected, "system")
+        self.assertEqual(section.accent.currentData(), expected)
+        self.assertEqual(section.values()["WINSTEAM_THEME_ACCENT"], expected)
+
+    def test_unknown_brightness_and_palette_fall_back_to_following_the_system(self):
+        section = ThemeSection({
+            "WINSTEAM_THEME_MODE": "nocturne",
+            "WINSTEAM_THEME_PALETTE": "solarized",
+        })
+        self.assertEqual(section.mode.currentData(), "system")
+        self.assertEqual(section.palette.currentData(), "system")
+
+    def test_blank_stored_values_fall_back_to_following_the_system(self):
+        section = ThemeSection({
+            "WINSTEAM_THEME_MODE": "",
+            "WINSTEAM_THEME_PALETTE": "",
+            "WINSTEAM_THEME_ACCENT": "",
+            "WINSTEAM_HIGH_CONTRAST": "",
+        })
+        self.assertEqual(section.values(), dict(THEME_DEFAULTS))
+
+    def test_high_contrast_only_reads_as_on_for_the_stored_flag(self):
+        for stored, expected in (("1", True), ("0", False), ("yes", False)):
+            with self.subTest(stored=stored):
+                section = ThemeSection({"WINSTEAM_HIGH_CONTRAST": stored})
+                self.assertEqual(section.high_contrast.isChecked(), expected)
+
+    def test_each_control_announces_a_single_change(self):
+        section = ThemeSection({})
+        seen = []
+        section.changed.connect(lambda: seen.append(section.values()))
+
+        section.mode.setCurrentIndex(section.mode.findData("dark"))
+        self.assertEqual(len(seen), 1)
+        section.palette.setCurrentIndex(section.palette.findData("catppuccin"))
+        self.assertEqual(len(seen), 2)
+        section.accent.setCurrentIndex(section.accent.findData("teal"))
+        self.assertEqual(len(seen), 3)
+        section.high_contrast.setChecked(True)
+        self.assertEqual(len(seen), 4)
+        # Each notification must carry the state as it stands after the change,
+        # so a live preview never renders a stale palette.
+        self.assertEqual(seen[-1], {
+            "WINSTEAM_THEME_MODE": "dark",
+            "WINSTEAM_THEME_PALETTE": "catppuccin",
+            "WINSTEAM_THEME_ACCENT": "teal",
+            "WINSTEAM_HIGH_CONTRAST": "1",
+        })
+
+    def test_reselecting_the_same_value_announces_nothing(self):
+        section = ThemeSection({"WINSTEAM_THEME_MODE": "dark"})
+        seen = []
+        section.changed.connect(lambda: seen.append(1))
+        section.mode.setCurrentIndex(section.mode.findData("dark"))
+        section.high_contrast.setChecked(section.high_contrast.isChecked())
+        self.assertEqual(seen, [])
+
+
+class InstallationSectionTests(QtSectionTestCase):
+    def test_every_row_is_rendered_as_a_labelled_value(self):
+        rows = [
+            ("Proton build:", "proton-cachyos-10.0"),
+            ("Compat tool:", "proton-cachyos"),
+            ("Steam library:", "/home/someone/.local/share/Steam"),
+            ("Windows Steam:", "installed"),
+        ]
+        section = InstallationSection(rows)
+        texts = label_texts(section)
+        for name, value in rows:
+            self.assertIn(name, texts)
+            self.assertIn(value, texts)
+
+    def test_missing_install_shows_the_supplied_placeholders_verbatim(self):
+        section = InstallationSection([
+            ("Proton build:", "not installed"),
+            ("Steam library:", "not found"),
+            ("Windows Steam:", "not installed"),
+        ])
+        texts = label_texts(section)
+        self.assertEqual(texts.count("not installed"), 2)
+        self.assertIn("not found", texts)
+
+    def test_non_string_values_are_rendered_rather_than_dropped(self):
+        section = InstallationSection([("Steam library:", None)])
+        self.assertIn("None", label_texts(section))
+
+    def test_values_can_be_selected_for_copying(self):
+        section = InstallationSection([("Proton build:", "proton-cachyos-10.0")])
+        value = next(
+            label for label in section.findChildren(QLabel)
+            if label.text() == "proton-cachyos-10.0"
+        )
+        self.assertTrue(
+            value.textInteractionFlags()
+            & Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+
+    def test_no_rows_still_builds(self):
+        self.assertEqual(InstallationSection([]).title(), "Current installation")
+
+
+class PrefixSectionTests(QtSectionTestCase):
+    def test_stored_prefix_is_shown_for_editing(self):
+        section = PrefixSection("/data/prefix-9999998")
+        self.assertEqual(section.edit.text(), "/data/prefix-9999998")
+
+    def test_absent_prefix_leaves_the_field_empty(self):
+        section = PrefixSection("")
+        self.assertEqual(section.edit.text(), "")
+
+    def test_browse_button_asks_the_owner_to_pick_a_folder(self):
+        section = PrefixSection("/data/prefix-9999998")
+        seen = []
+        section.browseRequested.connect(lambda: seen.append(1))
+        button_named(section, "Browse…").click()
+        self.assertEqual(seen, [1])
+
+    def test_status_starts_empty_and_then_reports_what_was_found(self):
+        section = PrefixSection("/data/prefix-9999998")
+        self.assertEqual(section.note.text(), "")
+        section.set_status("Windows Steam client found here.")
+        self.assertEqual(section.note.text(), "Windows Steam client found here.")
+        section.set_status("that path is not a directory",
+                           QPalette.ColorRole.WindowText)
+        self.assertEqual(section.note.text(), "that path is not a directory")
+
+
+class ProtonSectionTests(QtSectionTestCase):
+    def test_build_list_starts_empty_while_it_is_still_being_read(self):
+        section = ProtonSection()
+        self.assertEqual(section.combo.count(), 0)
+        self.assertEqual(section.note.text(), "Reading installed build…")
+
+
+class LibrarySectionTests(QtSectionTestCase):
+    def test_folder_list_starts_empty(self):
+        section = LibrarySection()
+        self.assertEqual(section.list.count(), 0)
+        self.assertEqual(section.note.text(), "")
+
+    def test_buttons_ask_the_owner_to_add_and_remove(self):
+        section = LibrarySection()
+        added, removed = [], []
+        section.addRequested.connect(lambda: added.append(1))
+        section.removeRequested.connect(lambda: removed.append(1))
+        button_named(section, "Add folder…").click()
+        button_named(section, "Remove selected").click()
+        self.assertEqual((added, removed), ([1], [1]))
+
+
+class EnvironmentSectionTests(QtSectionTestCase):
+    CHOICES = [
+        ("MANGOHUD=1", "frame overlay"),
+        ("PROTON_NO_ESYNC=1", "disable esync"),
+        ("PROTON_LOG=1", "write a proton log"),
+    ]
+
+    def checked_pairs(self, section):
+        return [box.property("pair") for box in section.boxes if box.isChecked()]
+
+    def test_every_choice_becomes_a_checkbox_carrying_its_pair(self):
+        section = EnvironmentSection(self.CHOICES, [])
+        self.assertEqual(
+            [box.property("pair") for box in section.boxes],
+            [pair for pair, _blurb in self.CHOICES],
+        )
+        self.assertEqual(self.checked_pairs(section), [])
+
+    def test_stored_selection_is_restored(self):
+        section = EnvironmentSection(self.CHOICES, ["PROTON_LOG=1", "MANGOHUD=1"])
+        self.assertEqual(
+            sorted(self.checked_pairs(section)),
+            ["MANGOHUD=1", "PROTON_LOG=1"],
+        )
+
+    def test_no_choices_at_all_still_builds(self):
+        section = EnvironmentSection([], [])
+        self.assertEqual(section.boxes, [])
+        self.assertEqual(section.extra.toPlainText(), "")
+
+    def test_unrecognised_entries_survive_as_free_text(self):
+        # An entry this build does not offer as a checkbox is still the user's
+        # setting, so it has to remain visible and editable instead of being
+        # dropped on the floor.
+        section = EnvironmentSection(
+            self.CHOICES, ["MANGOHUD=1", "MY_VAR=7", "OTHER=x"]
+        )
+        self.assertEqual(
+            section.extra.toPlainText().splitlines(), ["MY_VAR=7", "OTHER=x"]
+        )
+        self.assertEqual(self.checked_pairs(section), ["MANGOHUD=1"])
+
+    def test_free_text_is_switched_on_when_entries_need_it(self):
+        section = EnvironmentSection(
+            self.CHOICES, ["MY_VAR=7"], allow_custom=False
+        )
+        self.assertTrue(section.allow_custom.isChecked())
+        self.assertTrue(section.extra.isVisibleTo(section))
+
+    def test_free_text_stays_hidden_when_it_is_not_wanted(self):
+        section = EnvironmentSection(self.CHOICES, ["MANGOHUD=1"], allow_custom=False)
+        self.assertFalse(section.allow_custom.isChecked())
+        self.assertFalse(section.extra.isVisibleTo(section))
+        self.assertFalse(section.extra_label.isVisibleTo(section))
+
+    def test_toggling_free_text_reveals_and_hides_the_editor(self):
+        section = EnvironmentSection(self.CHOICES, [], allow_custom=False)
+        section.allow_custom.setChecked(True)
+        self.assertTrue(section.extra.isVisibleTo(section))
+        self.assertTrue(section.extra_label.isVisibleTo(section))
+        section.allow_custom.setChecked(False)
+        self.assertFalse(section.extra.isVisibleTo(section))
+
+    def test_unsupported_toggle_reflects_what_was_stored(self):
+        shown = EnvironmentSection(self.CHOICES, [], show_unsupported=True)
+        hidden = EnvironmentSection(self.CHOICES, [], show_unsupported=False)
+        self.assertTrue(shown.show_unsupported.isChecked())
+        self.assertFalse(hidden.show_unsupported.isChecked())
+
+    def test_choices_are_grouped_under_their_catalogue_category(self):
+        section = EnvironmentSection(self.CHOICES, [])
+        expected = {OPTION_BY_PAIR[pair].category for pair, _blurb in self.CHOICES}
+        self.assertEqual(set(section.category_labels), expected)
+
+    def test_headings_follow_the_catalogue_order(self):
+        choices = [
+            (OPTION_BY_PAIR["PROTON_LOG=1"].pair, "log"),
+            (OPTION_BY_PAIR["MANGOHUD=1"].pair, "overlay"),
+            (OPTION_BY_PAIR["PROTON_NO_ESYNC=1"].pair, "esync"),
+        ]
+        section = EnvironmentSection(choices, [])
+        widgets = body_widgets(section)
+        headings = [
+            widget for widget in widgets
+            if widget in section.category_labels.values()
+        ]
+        shown = [heading.text() for heading in headings]
+        self.assertEqual(
+            shown, [c for c in ENV_CATEGORY_ORDER if c in shown]
+        )
+
+    def test_empty_categories_get_no_heading(self):
+        section = EnvironmentSection([("MANGOHUD=1", "overlay")], [])
+        self.assertEqual(list(section.category_labels), ["Monitoring"])
+
+    def test_unknown_pairs_are_grouped_as_compatibility(self):
+        section = EnvironmentSection([("MY_VAR=7", "custom")], [])
+        self.assertEqual(list(section.category_labels), ["Compatibility"])
+
+    def test_loading_a_stored_sarek_choice_does_not_warn(self):
+        with mock.patch.object(QMessageBox, "warning") as warned:
+            EnvironmentSection([(SAREK_PAIR, "legacy GPUs")], [SAREK_PAIR])
+        warned.assert_not_called()
+
+    def test_turning_sarek_on_warns_once_and_turning_it_off_does_not(self):
+        section = EnvironmentSection([(SAREK_PAIR, "legacy GPUs")], [])
+        box = section.boxes[0]
+        with mock.patch.object(QMessageBox, "warning") as warned:
+            box.setChecked(True)
+            self.assertEqual(warned.call_count, 1)
+            self.assertIn("legacy GPUs", warned.call_args.args[-1])
+            box.setChecked(False)
+            self.assertEqual(warned.call_count, 1)
+
+    def test_other_choices_do_not_warn(self):
+        section = EnvironmentSection(self.CHOICES, [])
+        with mock.patch.object(QMessageBox, "warning") as warned:
+            for box in section.boxes:
+                box.setChecked(True)
+        warned.assert_not_called()
+
+
+class DisplaySectionTests(QtSectionTestCase):
+    def test_wayland_toggle_reflects_what_was_stored(self):
+        enabled = DisplaySection(True)
+        disabled = DisplaySection(False)
+        self.assertTrue(enabled.wayland.isChecked())
+        self.assertFalse(disabled.wayland.isChecked())
+
+
+class GameEditorSectionTests(QtSectionTestCase):
+    def test_defaults_show_artwork_and_hide_advanced_renderers(self):
+        section = GameEditorSection()
+        self.assertTrue(section.show_banner.isChecked())
+        self.assertFalse(section.show_other_renderers.isChecked())
+
+    def test_stored_choices_are_restored(self):
+        section = GameEditorSection(
+            show_banner=False, show_other_renderers=True
+        )
+        self.assertFalse(section.show_banner.isChecked())
+        self.assertTrue(section.show_other_renderers.isChecked())
+
+
+class GpuAccelerationSectionTests(QtSectionTestCase):
+    def test_no_detected_gpu_offers_nothing_selectable(self):
+        section = GpuAccelerationSection([], enabled=False, selected="")
+        self.assertEqual(section.gpu.currentText(), "No GPU detected")
+        self.assertEqual(section.selector(), "")
+
+    def test_saved_gpu_that_is_not_present_is_reported_as_unavailable(self):
+        # Reporting an absent card as some other card would silently move the
+        # Steam interface onto hardware the user never picked.
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected="0000:09:00.0",
+            display_card="card1",
+        )
+        self.assertIn("unavailable", section.gpu.currentText())
+        self.assertIn("0000:09:00.0", section.gpu.currentText())
+        self.assertEqual(section.selector(), "")
+
+    def test_saved_gpu_is_reported_as_unavailable_when_nothing_is_detected(self):
+        section = GpuAccelerationSection(
+            [], enabled=True, selected="0000:09:00.0"
+        )
+        self.assertIn("unavailable", section.gpu.currentText())
+        self.assertEqual(section.selector(), "")
+
+    def test_every_stored_spelling_of_a_card_resolves_to_one_selector(self):
+        for stored in ("card1", "10de:2222", "0000:02:00.0", "0000:02:00.0"):
+            with self.subTest(stored=stored):
+                section = GpuAccelerationSection(
+                    GPU_DEVICES, enabled=True, selected=stored,
+                    display_card="card1",
+                )
+                self.assertEqual(section.selector(), "0000:02:00.0")
+
+    def test_stored_spellings_are_matched_case_insensitively(self):
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected="  10DE:2222 ",
+            display_card="card1",
+        )
+        self.assertEqual(section.selector(), "0000:02:00.0")
+
+    def test_a_stored_vendor_resolves_to_that_vendor_only(self):
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected="nvidia", display_card="card0",
+        )
+        self.assertEqual(section.selector(), "0000:02:00.0")
+
+    def test_an_ambiguous_vendor_prefers_the_card_driving_the_display(self):
+        devices = [
+            dict(GPU_DEVICES[0], card="card0", vendor="amd",
+                 pci_slot="0000:01:00.0"),
+            dict(GPU_DEVICES[0], card="card1", vendor="amd",
+                 pci_slot="0000:03:00.0"),
+        ]
+        section = GpuAccelerationSection(
+            devices, enabled=True, selected="amd", display_card="card1",
+        )
+        self.assertEqual(section.selector(), "0000:03:00.0")
+
+    def test_devices_are_offered_in_the_order_they_were_detected(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertEqual(
+            combo_values(section.gpu), ["0000:01:00.0", "0000:02:00.0"]
+        )
+
+    def test_display_and_boot_cards_are_labelled(self):
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected="", display_card="card1",
+        )
+        self.assertNotIn("display", section.gpu.itemText(0))
+        self.assertIn("display", section.gpu.itemText(1))
+        self.assertIn("boot", section.gpu.itemText(1))
+
+    def test_a_device_without_a_slot_falls_back_to_a_usable_selector(self):
+        section = GpuAccelerationSection(
+            [{"card": "card0", "vendor": "amd", "pci_id": "1002:1111"}],
+            enabled=True, selected="",
+        )
+        self.assertEqual(section.selector(), "1002:1111")
+
+    def test_the_picker_follows_the_acceleration_toggle(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=False, selected="")
+        self.assertFalse(section.gpu.isEnabled())
+        section.acceleration.setChecked(True)
+        self.assertTrue(section.gpu.isEnabled())
+        section.acceleration.setChecked(False)
+        self.assertFalse(section.gpu.isEnabled())
+
+    def test_acceleration_starts_from_what_was_stored(self):
+        enabled = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        disabled = GpuAccelerationSection(GPU_DEVICES, enabled=False, selected="")
+        self.assertTrue(enabled.acceleration.isChecked())
+        self.assertFalse(disabled.acceleration.isChecked())
+
+
+class HidSectionTests(QtSectionTestCase):
+    def test_nothing_plugged_in_and_nothing_stored_selects_nothing(self):
+        section = HidSection([], set())
+        self.assertEqual(section.list.count(), 0)
+        self.assertFalse(section.every.isChecked())
+        self.assertEqual(section.value(), "")
+
+    def test_every_detected_device_is_listed_unchecked_by_default(self):
+        section = HidSection(HID_DEVICES, set())
+        self.assertEqual(section.list.count(), 2)
+        for index in range(section.list.count()):
+            self.assertEqual(
+                section.list.item(index).checkState(), Qt.CheckState.Unchecked
+            )
+        self.assertEqual(section.value(), "")
+
+    def test_stored_devices_round_trip(self):
+        stored = {"0x28DE/0x1205"}
+        section = HidSection(HID_DEVICES, stored)
+        self.assertEqual(section.value(), "0x28DE/0x1205")
+        self.assertEqual(section.manual.text(), "")
+
+    def test_all_stored_devices_round_trip(self):
+        stored = {"0x28DE/0x1205", "0x054C/0x0CE6"}
+        section = HidSection(HID_DEVICES, stored)
+        self.assertEqual(set(section.value().split(",")), stored)
+
+    def test_the_catch_all_marker_round_trips_on_its_own(self):
+        section = HidSection(HID_DEVICES, {"1"})
+        self.assertTrue(section.every.isChecked())
+        self.assertEqual(section.manual.text(), "")
+        self.assertEqual(section.value(), "1")
+
+    def test_devices_that_are_not_plugged_in_are_kept_as_free_text(self):
+        # An unplugged controller is still a stored preference; losing it
+        # because it was absent when settings were opened would be a silent
+        # downgrade.
+        section = HidSection(HID_DEVICES, {"0xAAAA/0xBBBB"})
+        self.assertEqual(section.manual.text(), "0xAAAA/0xBBBB")
+        self.assertEqual(section.value(), "0xAAAA/0xBBBB")
+
+    def test_free_text_survives_when_nothing_is_detected_at_all(self):
+        section = HidSection([], {"0xAAAA/0xBBBB", "0xCCCC/0xDDDD"})
+        self.assertEqual(
+            set(section.value().split(",")), {"0xAAAA/0xBBBB", "0xCCCC/0xDDDD"}
+        )
+
+    def test_checked_devices_and_free_text_are_combined_without_duplicates(self):
+        section = HidSection(HID_DEVICES, {"0x28DE/0x1205"})
+        section.manual.setText("0x28DE/0x1205, 0xAAAA/0xBBBB ,")
+        self.assertEqual(section.value(), "0x28DE/0x1205,0xAAAA/0xBBBB")
+
+    def test_the_catch_all_replaces_individual_choices(self):
+        section = HidSection(HID_DEVICES, {"0x28DE/0x1205"})
+        section.every.setChecked(True)
+        self.assertEqual(section.value(), "1")
+
+    def test_checking_and_clearing_a_device_changes_what_is_reported(self):
+        section = HidSection(HID_DEVICES, set())
+        section.list.item(1).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(section.value(), "0x054C/0x0CE6")
+        section.list.item(1).setCheckState(Qt.CheckState.Unchecked)
+        self.assertEqual(section.value(), "")
+
+    def test_rows_describe_the_device_and_pluralise_its_interfaces(self):
+        section = HidSection(HID_DEVICES, set())
+        first = section.list.item(0).text()
+        second = section.list.item(1).text()
+        self.assertIn("0x28DE/0x1205", first)
+        self.assertIn("Steam Controller", first)
+        self.assertIn("3 interfaces", first)
+        self.assertIn("gamepad", first)
+        self.assertIn("1 interface]", second)
+
+    def test_rows_carry_the_device_id_rather_than_their_label(self):
+        section = HidSection(HID_DEVICES, set())
+        self.assertEqual(
+            [
+                section.list.item(i).data(Qt.ItemDataRole.UserRole)
+                for i in range(section.list.count())
+            ],
+            ["0x28DE/0x1205", "0x054C/0x0CE6"],
+        )
+
+
+class MaintenanceSectionTests(QtSectionTestCase):
+    def test_each_button_asks_for_its_own_action(self):
+        section = MaintenanceSection()
+        seen = []
+        for name in (
+            "logsRequested", "shortcutsRequested", "winelandUpdateRequested",
+            "winsteamUpdateRequested", "resetRequested",
+        ):
+            getattr(section, name).connect(
+                lambda name=name: seen.append(name)
+            )
+        for text, expected in (
+            ("View logs", "logsRequested"),
+            ("Regenerate desktop shortcuts", "shortcutsRequested"),
+            ("Check for Wineland updates", "winelandUpdateRequested"),
+            ("Check for WinSteam updates", "winsteamUpdateRequested"),
+            ("Reset WinSteam…", "resetRequested"),
+        ):
+            del seen[:]
+            button_named(section, text).click()
+            self.assertEqual(seen, [expected])
+
+
+class SectionSurfaceTests(QtSectionTestCase):
+    def test_every_section_is_a_titled_settings_section(self):
+        sections = [
+            ThemeSection({}),
+            InstallationSection([]),
+            PrefixSection(""),
+            ProtonSection(),
+            LibrarySection(),
+            EnvironmentSection([], []),
+            DisplaySection(True),
+            GameEditorSection(),
+            GpuAccelerationSection([], enabled=False, selected=""),
+            HidSection([], set()),
+            MaintenanceSection(),
+        ]
+        for section in sections:
+            with self.subTest(section=type(section).__name__):
+                self.assertIsInstance(section, ui.SettingsSection)
+                self.assertTrue(section.title())
+
+
+if __name__ == "__main__":
+    unittest.main()
