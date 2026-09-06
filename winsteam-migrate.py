@@ -57,6 +57,8 @@ Usage:
 """
 import re
 import shutil
+import filecmp
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -91,13 +93,37 @@ def accounts(root: Path):
 
 
 def client_running():
-    return subprocess.run(["pgrep", "-x", "steam.exe"],
-                          capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["pgrep", "-x", "steam.exe"],
+                              capture_output=True).returncode == 0
+    except OSError:
+        # Without pgrep there is no way to tell. Say yes: refusing to write is
+        # recoverable, rewriting localconfig.vdf under a live client is not.
+        return True
 
 
 # ---------------------------------------------------------------------------
 # a very small VDF reader -- enough for the text configs Steam writes
 # ---------------------------------------------------------------------------
+_VDF_ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+
+
+def _unescape(value: str) -> str:
+    """Resolve the backslash escapes Steam writes into text VDF values."""
+    out = []
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "\\" and i + 1 < len(value):
+            nxt = value[i + 1]
+            out.append(_VDF_ESCAPES.get(nxt, "\\" + nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def vdf_apps_launchopts(path: Path):
     """{appid: launch options} from a localconfig.vdf."""
     out = {}
@@ -116,9 +142,13 @@ def vdf_apps_launchopts(path: Path):
             continue
         if s == "}":
             depth -= 1
+            # An app entry holds nested blocks of its own ("cloud" and friends,
+            # which sort before "LaunchOptions"). Only leaving the app's own
+            # block ends it; clearing on every brace drops the value.
+            if apps_depth is not None and depth <= apps_depth:
+                cur = None
             if in_apps and apps_depth is not None and depth < apps_depth:
                 in_apps = False
-            cur = None
             continue
         m = re.match(r'^"([^"]+)"$', s)
         if m:
@@ -129,17 +159,26 @@ def vdf_apps_launchopts(path: Path):
             continue
         m = re.match(r'^"LaunchOptions"\s+"(.*)"$', s)
         if m and cur:
-            v = m.group(1).replace('\\"', '"').replace("\\\\", "\\")
+            v = _unescape(m.group(1))
             if v.strip():
                 out[cur] = v
     return out
 
 
+# Steam accepts the placeholder in any case.
+COMMAND_RE = re.compile(r"%command%", re.IGNORECASE)
+
+
 def split_command(opts: str):
     """('leading', 'trailing') around %command%."""
-    if "%command%" in opts:
-        a, _, b = opts.partition("%command%")
-        return a.strip(), b.strip()
+    parts = COMMAND_RE.split(opts)
+    if len(parts) > 2:
+        # Steam substitutes every occurrence, which a single LaunchOptions
+        # string cannot express. Hand the whole value back as leading so the
+        # caller reports it instead of writing half of it.
+        return opts.strip(), ""
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip()
     # No %command%: Steam appends the whole thing, so it is all trailing.
     return "", opts.strip()
 
@@ -150,7 +189,7 @@ ENV_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 # the game's command line verbatim, so a post-launch shell command (a common
 # way to restore an HDR mode after the game exits) would be handed to the game
 # as arguments. That is worse than not migrating it.
-SHELL_META = (";", "&&", "||", "|", "`", "$(", ">", "<")
+SHELL_META = (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")
 
 
 def is_shell_not_args(trailing: str) -> bool:
@@ -166,7 +205,12 @@ def is_shell_not_args(trailing: str) -> bool:
 def classify_leading(leading: str):
     """Split the pre-%command% half into env assignments and everything else."""
     envs, other = [], []
-    for tok in leading.split():
+    try:
+        # Shell quoting matters: a value with a space in it is one token.
+        tokens = shlex.split(leading)
+    except ValueError:
+        tokens = leading.split()
+    for tok in tokens:
         (envs if ENV_RE.match(tok) else other).append(tok)
     return envs, other
 
@@ -174,6 +218,10 @@ def classify_leading(leading: str):
 # ---------------------------------------------------------------------------
 def do_launchopts(apply_):
     root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
     rows = []
     for acc in accounts(root):
         lc = acc / "config" / "localconfig.vdf"
@@ -219,7 +267,7 @@ def do_launchopts(apply_):
         return 1
 
     tool = env.home / "winsteam-launchopts.py"
-    ok = 0
+    ok = failed = 0
     for r in rows:
         if not r["trailing"]:
             continue
@@ -228,10 +276,11 @@ def do_launchopts(apply_):
         if p.returncode == 0:
             ok += 1
         else:
+            failed += 1
             print(f"  app {r['appid']}: {p.stderr.strip()}", file=sys.stderr)
     print(f"\nwrote LaunchOptions for {ok} game(s)")
     print("ENV= values are reported above; set them per game in the launcher.")
-    return 0
+    return 1 if failed else 0
 
 
 # ---------------------------------------------------------------------------
@@ -240,11 +289,22 @@ def steamuser_dir(pfx: Path):
     if not u.is_dir():
         return None
     # Proton uses 'steamuser'; a hand-made prefix may use the login name.
-    for name in ("steamuser",):
-        if (u / name).is_dir():
-            return u / name
-    subs = [d for d in u.iterdir() if d.is_dir() and d.name != "Public"]
+    if (u / "steamuser").is_dir():
+        return u / "steamuser"
+    try:
+        subs = [d for d in u.iterdir() if d.is_dir() and d.name != "Public"]
+    except OSError:
+        return None
     return subs[0] if len(subs) == 1 else None
+
+
+def same_file(src: Path, dst: Path) -> bool:
+    """True when dst already holds src. copy2 keeps size and mtime, so a file
+    an earlier run migrated compares equal and is not copied a second time."""
+    try:
+        return filecmp.cmp(src, dst, shallow=True)
+    except OSError:
+        return False
 
 
 def walk_files(base: Path):
@@ -259,6 +319,10 @@ def walk_files(base: Path):
 
 def do_saves(apply_, only_appid=None):
     root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
     compat = root / "steamapps" / "compatdata"
     dest_user = steamuser_dir(env.prefix)
     if dest_user is None:
@@ -294,7 +358,7 @@ def do_saves(apply_, only_appid=None):
             n += 1
             b += sz
             d = dest_user / rel
-            if d.exists():
+            if d.exists() and not same_file(p, d):
                 conflicts.append((app.name, rel))
         plan.append((app.name, src_user, files, n, b))
         total_files += n
@@ -315,20 +379,23 @@ def do_saves(apply_, only_appid=None):
         print("\n(dry run, pass --apply to copy)")
         return 0
 
-    copied = skipped = 0
+    copied = skipped = already = 0
     for appid, src_user, files, _, _ in plan:
         for rel, p in files:
             d = dest_user / rel
             try:
                 d.parent.mkdir(parents=True, exist_ok=True)
                 if d.exists():
+                    # An earlier run already brought this file across; copying
+                    # it again beside itself would just grow the prefix.
+                    if same_file(p, d):
+                        already += 1
+                        continue
                     # Never clobber: the shared prefix may already hold a newer
                     # save written by the Windows client.
                     alt = d.with_name(d.name + f".from-{appid}")
-                    if alt.exists():
-                        skipped += 1
-                        continue
-                    shutil.copy2(p, alt)
+                    if not alt.exists():
+                        shutil.copy2(p, alt)
                     skipped += 1
                 else:
                     shutil.copy2(p, d)
@@ -336,12 +403,18 @@ def do_saves(apply_, only_appid=None):
             except OSError as e:
                 print(f"  {appid}/{rel}: {e.strerror}", file=sys.stderr)
     print(f"copied {copied} file(s); {skipped} kept aside as .from-<appid>")
+    if already:
+        print(f"{already} file(s) were already migrated")
     return 0
 
 
 # ---------------------------------------------------------------------------
 def do_controllers(apply_):
     root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
     dest_steam = env.steam_dir
     pairs = []
     for acc in accounts(root):
@@ -358,13 +431,27 @@ def do_controllers(apply_):
     for s, d in pairs:
         n = sum(1 for _ in s.rglob("*") if _.is_file())
         print(f"  {n:>5} files  {s}\n           -> {d}")
+    print("\nexisting files at the destination are kept; a binding edited on "
+          "the Windows side is not replaced.")
     if not apply_:
         print("\n(dry run, pass --apply to copy)")
         return 0
+    copied = kept = 0
     for s, d in pairs:
-        d.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(s, d, dirs_exist_ok=True)
-    print("controller configuration copied")
+        for src in s.rglob("*"):
+            if src.is_dir():
+                continue
+            dst = d / src.relative_to(s)
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if dst.exists():
+                    kept += 1
+                    continue
+                shutil.copy2(src, dst)
+                copied += 1
+            except OSError as e:
+                print(f"  {src.name}: {e.strerror}", file=sys.stderr)
+    print(f"copied {copied} controller file(s); {kept} left as they were")
     return 0
 
 
@@ -375,6 +462,10 @@ def do_nonsteam(apply_):
     the file and reports that the exe paths need repointing, rather than
     pretending a Linux path will resolve."""
     root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
     found = []
     for acc in accounts(root):
         s = acc / "config" / "shortcuts.vdf"
@@ -399,8 +490,11 @@ def do_nonsteam(apply_):
         return 0
     for s, d, _ in found:
         d.parent.mkdir(parents=True, exist_ok=True)
-        if d.exists():
-            shutil.copy2(d, str(d) + ".bak")
+        bak = d.with_name(d.name + ".bak")
+        # Only the first run has the client's own file to preserve. Backing up
+        # again would overwrite it with what the previous run wrote.
+        if d.exists() and not bak.exists():
+            shutil.copy2(d, bak)
         shutil.copy2(s, d)
     print("shortcuts.vdf copied")
     return 0
@@ -411,14 +505,15 @@ def do_report():
     root = linux_root()
     print(f"migrating from: {root}")
     print(f"           to : {env.prefix}\n")
+    rc = 0
     for title, fn in (("LAUNCH OPTIONS", lambda: do_launchopts(False)),
                       ("SAVES / COMPATDATA", lambda: do_saves(False)),
                       ("CONTROLLERS", lambda: do_controllers(False)),
                       ("NON-STEAM GAMES", lambda: do_nonsteam(False))):
         print(f"--- {title} " + "-" * (56 - len(title)))
-        fn()
+        rc |= fn()
         print()
-    return 0
+    return rc
 
 
 def main():
@@ -430,8 +525,10 @@ def main():
     appid = None
     if "--appid" in sys.argv:
         i = sys.argv.index("--appid")
-        if i + 1 < len(sys.argv):
-            appid = sys.argv[i + 1]
+        if i + 1 >= len(sys.argv) or sys.argv[i + 1].startswith("-"):
+            print("--appid needs an app id", file=sys.stderr)
+            return 2
+        appid = sys.argv[i + 1]
 
     if linux_root() is None:
         print("no Linux Steam install to migrate from "
