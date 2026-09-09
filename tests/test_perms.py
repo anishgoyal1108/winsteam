@@ -1,0 +1,1053 @@
+import hashlib
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import winsteam_perms as perms
+
+
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+ROOT_SKIP = "permission bits do not restrict root"
+
+
+def native_env(**extra):
+    """A clean environment with the Flatpak backend switched off."""
+    values = {"WINSTEAM_FLATPAK": "0"}
+    values.update(extra)
+    return patch.dict(os.environ, values, clear=True)
+
+
+def flatpak_env(**extra):
+    values = {"WINSTEAM_FLATPAK": "1"}
+    values.update(extra)
+    return patch.dict(os.environ, values, clear=True)
+
+
+def sandbox_digest(path):
+    """What `head -c N file | md5sum` would report for a file."""
+    return hashlib.md5(Path(path).read_bytes()[:perms.SAMPLE_BYTES]).hexdigest()
+
+
+def make_env(**kwargs):
+    return SimpleNamespace(**kwargs)
+
+
+def make_steam_root(directory, runtimes=()):
+    root = Path(directory) / "Steam"
+    (root / "steamapps" / "common").mkdir(parents=True)
+    for name in runtimes:
+        d = root / "steamapps" / "common" / name
+        d.mkdir()
+        (d / "_v2-entry-point").write_text("#!/bin/sh\n")
+    return root
+
+
+def make_tool_dir(directory, name="Proton", with_proton=True, files=None):
+    tool = Path(directory) / "compatibilitytools.d" / name
+    tool.mkdir(parents=True)
+    if with_proton:
+        (tool / "proton").write_text("#!/usr/bin/env python3\n")
+    if files is not None:
+        dist = tool / "files"
+        dist.mkdir()
+        for rel, content in files.items():
+            p = dist / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+    return tool
+
+
+class SandboxStub:
+    """Stands in for `flatpak run --command=sh <app> -c <script>`.
+
+    Replies are keyed by requirement index and use the same vocabulary the
+    real script emits. A write reply listed in `land` also creates the probe
+    file on the host, which is how a genuinely shared directory behaves; one
+    that is not listed models the sandbox writing into its private home.
+    """
+
+    def __init__(self, replies=None, targets=None, land=(), stdout=None,
+                 raises=None):
+        self.replies = replies or {}
+        self.targets = targets or {}
+        self.land = set(land)
+        self.stdout = stdout
+        self.raises = raises
+        self.calls = []
+        self.script = None
+        self.token = None
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(SimpleNamespace(cmd=list(cmd), kwargs=dict(kwargs)))
+        self.script = cmd[-1]
+        found = re.search(r"winsteam-probe-[0-9a-f]{12}", self.script)
+        self.token = found.group(0) if found else None
+        if self.raises is not None:
+            raise self.raises
+        if self.stdout is not None:
+            return SimpleNamespace(stdout=self.stdout, stderr="", returncode=0)
+        lines = []
+        for index in sorted(self.replies):
+            reply = self.replies[index]
+            if reply == "W" and index in self.land:
+                probe = Path(self.targets[index]) / f".{self.token}-{index}"
+                probe.parent.mkdir(parents=True, exist_ok=True)
+                probe.touch()
+            lines.append(f"{index} {reply}")
+        return SimpleNamespace(stdout="\n".join(lines) + "\n", stderr="",
+                               returncode=0)
+
+
+class BackendDetectionTests(unittest.TestCase):
+    def test_flatpak_backend_is_off_unless_explicitly_switched_on(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(perms.is_flatpak_backend())
+
+    def test_only_the_exact_string_one_enables_the_flatpak_backend(self):
+        for value in ("1", "0", "true", "yes", "", "01"):
+            with patch.dict(os.environ, {"WINSTEAM_FLATPAK": value}, clear=True):
+                self.assertEqual(perms.is_flatpak_backend(), value == "1",
+                                 f"for WINSTEAM_FLATPAK={value!r}")
+
+    def test_application_id_falls_back_to_the_valve_flatpak(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(perms._flatpak_app(), "com.valvesoftware.Steam")
+
+    def test_application_id_can_be_overridden_from_the_environment(self):
+        with patch.dict(os.environ, {"WINSTEAM_FLATPAK_APP": "org.example.Steam"},
+                        clear=True):
+            self.assertEqual(perms._flatpak_app(), "org.example.Steam")
+
+
+class RequirementTests(unittest.TestCase):
+    def test_grant_path_defaults_to_the_target(self):
+        r = perms.Requirement("Label", "/opt/steam", "read")
+
+        self.assertEqual(r.grant_path, Path("/opt/steam"))
+
+    def test_grant_path_can_name_a_folder_wider_than_the_tested_file(self):
+        r = perms.Requirement("Label", "/opt/steam/proton", "exec",
+                              grant_path="/opt/steam")
+
+        self.assertEqual(r.target, Path("/opt/steam/proton"))
+        self.assertEqual(r.grant_path, Path("/opt/steam"))
+
+    def test_string_targets_are_normalised_to_paths(self):
+        r = perms.Requirement("Label", "/opt/steam", "read")
+
+        self.assertIsInstance(r.target, Path)
+        self.assertIsInstance(r.grant_path, Path)
+
+    def test_a_fresh_requirement_has_not_been_asked_yet(self):
+        r = perms.Requirement("Label", "/opt/steam", "read")
+
+        self.assertIsNone(r.ok)
+        self.assertEqual(r.detail, "")
+
+    def test_repr_identifies_the_check_it_stands_for(self):
+        text = repr(perms.Requirement("Steam library", "/games", "write"))
+
+        self.assertIn("Steam library", text)
+        self.assertIn("write", text)
+        self.assertIn("/games", text)
+
+
+class RequirementDerivationTests(unittest.TestCase):
+    def test_a_configuration_with_nothing_set_needs_nothing(self):
+        self.assertEqual(perms.requirements(make_env()), [])
+
+    def test_a_configuration_of_empty_values_needs_nothing(self):
+        env = make_env(steam_root=None, tool_dir=None, prefix_root=None,
+                       library_roots=None)
+
+        self.assertEqual(perms.requirements(env), [])
+
+    def test_every_runtime_entry_point_is_required_not_just_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(
+                d, ["SteamLinuxRuntime_sniper", "SteamLinuxRuntime_soldier"])
+            reqs = perms.requirements(make_env(steam_root=root))
+
+        self.assertEqual(len(reqs), 2)
+        self.assertEqual({r.mode for r in reqs}, {"exec"})
+        self.assertEqual(
+            sorted(r.target.parent.name for r in reqs),
+            ["SteamLinuxRuntime_sniper", "SteamLinuxRuntime_soldier"])
+
+    def test_the_runtime_override_names_the_whole_steam_install(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
+            reqs = perms.requirements(make_env(steam_root=root))
+
+        self.assertEqual(reqs[0].grant_path, Path(root))
+        self.assertNotEqual(reqs[0].target, Path(root))
+
+    def test_a_directory_named_like_an_entry_point_is_not_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            broken = root / "steamapps" / "common" / "SteamLinuxRuntime_sniper"
+            (broken / "_v2-entry-point").mkdir(parents=True)
+
+            self.assertEqual(perms._runtime_entry_points(root), [])
+
+    def test_a_steam_install_without_a_runtime_is_still_required(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            reqs = perms.requirements(make_env(steam_root=root))
+
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].mode, "read")
+        self.assertEqual(reqs[0].target, Path(root))
+
+    def test_a_steam_root_that_does_not_exist_yields_no_entry_points(self):
+        self.assertEqual(
+            perms._runtime_entry_points("/nonexistent/steam/root"), [])
+
+    def test_an_installed_proton_build_must_be_executable(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            reqs = perms.requirements(make_env(tool_dir=tool))
+
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].mode, "exec")
+        self.assertEqual(reqs[0].target, tool / "proton")
+
+    def test_the_proton_override_names_the_compatibility_tools_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            env = make_env(tool_dir=tool, compat_dir=tool.parent)
+            reqs = perms.requirements(env)
+
+        self.assertEqual(reqs[0].grant_path, tool.parent)
+
+    def test_the_proton_override_falls_back_to_the_build_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            reqs = perms.requirements(make_env(tool_dir=tool, compat_dir=None))
+
+        self.assertEqual(reqs[0].grant_path, tool)
+
+    def test_the_proton_payload_is_proven_against_a_real_file_inside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d, files={"lib/wine.so": "not empty"})
+            reqs = perms.requirements(make_env(tool_dir=tool))
+
+        self.assertEqual([r.mode for r in reqs], ["exec", "read"])
+        self.assertEqual(reqs[1].target, tool / "files" / "lib" / "wine.so")
+
+    def test_an_empty_payload_folder_gives_nothing_worth_reading(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d, files={"placeholder": ""})
+            reqs = perms.requirements(make_env(tool_dir=tool))
+
+        self.assertEqual([r.mode for r in reqs], ["exec"])
+
+    def test_a_proton_build_that_is_not_installed_yet_is_still_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d, with_proton=False)
+            reqs = perms.requirements(make_env(tool_dir=tool))
+
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].mode, "read")
+        self.assertEqual(reqs[0].target, tool)
+        self.assertIn("not installed", reqs[0].why)
+
+    def test_the_wine_prefix_must_be_writable_rather_than_readable(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix-9999998"
+            reqs = perms.requirements(make_env(prefix_root=prefix))
+
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].mode, "write")
+        self.assertEqual(reqs[0].target, prefix)
+        self.assertEqual(reqs[0].grant_path, prefix)
+
+    def test_a_library_is_proven_readable_against_a_game_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            (lib / "steamapps" / "appmanifest_1.acf").write_text("x")
+            reqs = perms.requirements(make_env(library_roots=[lib]))
+
+        self.assertEqual([r.mode for r in reqs], ["read", "write"])
+        self.assertEqual(reqs[0].target, lib / "steamapps" / "appmanifest_1.acf")
+        self.assertTrue(all(r.grant_path == lib for r in reqs))
+
+    def test_a_library_is_always_checked_for_writability(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            reqs = perms.requirements(make_env(library_roots=[lib]))
+
+        self.assertEqual([r.mode for r in reqs], ["write"])
+        self.assertEqual(reqs[0].target, lib / "steamapps")
+
+    def test_a_library_without_a_steamapps_folder_falls_back_to_the_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            lib.mkdir()
+            reqs = perms.requirements(make_env(library_roots=[lib]))
+
+        self.assertEqual([r.mode for r in reqs], ["write"])
+        self.assertEqual(reqs[0].target, lib)
+
+    def test_every_library_folder_is_covered(self):
+        with tempfile.TemporaryDirectory() as d:
+            libs = []
+            for name in ("one", "two", "three"):
+                lib = Path(d) / name
+                lib.mkdir()
+                libs.append(lib)
+            reqs = perms.requirements(make_env(library_roots=libs))
+
+        self.assertEqual([r.target for r in reqs], libs)
+
+    def test_a_full_configuration_covers_every_part_of_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
+            tool = make_tool_dir(d, files={"lib/wine.so": "x"})
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            prefix = Path(d) / "prefix-9999998"
+            env = make_env(steam_root=root, tool_dir=tool,
+                           compat_dir=tool.parent, prefix_root=prefix,
+                           library_roots=[lib])
+            reqs = perms.requirements(env)
+
+        self.assertEqual([r.mode for r in reqs],
+                         ["exec", "exec", "read", "write", "write"])
+        covered = {r.grant_path for r in reqs}
+        self.assertEqual(covered, {Path(root), tool.parent, prefix, lib})
+
+    def test_asking_twice_gives_the_same_answer_with_a_clean_slate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
+            env = make_env(steam_root=root)
+            first = perms.requirements(env)
+            first[0].ok = False
+            second = perms.requirements(env)
+
+        self.assertEqual([r.target for r in first], [r.target for r in second])
+        self.assertIsNone(second[0].ok)
+
+
+class SampleFileTests(unittest.TestCase):
+    def test_a_missing_directory_has_nothing_to_sample(self):
+        self.assertIsNone(perms._sample_file("/nonexistent/library"))
+
+    def test_an_empty_directory_has_nothing_to_sample(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(perms._sample_file(d))
+
+    def test_a_directory_of_empty_files_proves_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a").write_text("")
+            (Path(d) / "b").write_text("")
+
+            self.assertIsNone(perms._sample_file(d))
+
+    def test_a_file_nested_below_the_top_level_still_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            deep = Path(d) / "a" / "b" / "c"
+            deep.mkdir(parents=True)
+            (deep / "game.bin").write_text("content")
+
+            self.assertEqual(perms._sample_file(d), deep / "game.bin")
+
+    def test_the_sample_is_a_file_and_not_a_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "sub").mkdir()
+            (Path(d) / "file").write_text("content")
+
+            self.assertTrue(perms._sample_file(d).is_file())
+
+    def test_the_search_gives_up_rather_than_walking_a_whole_library(self):
+        # Only the first few directories are visited: a Steam library can hold
+        # hundreds of thousands of files and any readable one answers the
+        # question.
+        with tempfile.TemporaryDirectory() as d:
+            deep = Path(d) / "a" / "b"
+            deep.mkdir(parents=True)
+            (deep / "game.bin").write_text("content")
+
+            self.assertIsNone(perms._sample_file(d, limit=0))
+            self.assertEqual(perms._sample_file(d, limit=1), deep / "game.bin")
+
+    @unittest.skipIf(IS_ROOT, ROOT_SKIP)
+    def test_an_unreadable_directory_is_reported_as_empty_not_raised(self):
+        with tempfile.TemporaryDirectory() as d:
+            closed = Path(d) / "closed"
+            closed.mkdir()
+            (closed / "file").write_text("content")
+            closed.chmod(0o000)
+            try:
+                self.assertIsNone(perms._sample_file(closed))
+            finally:
+                closed.chmod(0o700)
+
+
+class HostDigestTests(unittest.TestCase):
+    def test_a_file_that_cannot_be_read_has_no_checksum_to_compare(self):
+        self.assertEqual(perms._host_digest("/nonexistent/steam/file"), "")
+
+    def test_the_same_file_always_gives_the_same_checksum(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "file"
+            path.write_bytes(b"payload")
+
+            self.assertEqual(perms._host_digest(path), sandbox_digest(path))
+
+    def test_only_the_first_bytes_of_a_huge_file_are_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            short = Path(d) / "short"
+            long = Path(d) / "long"
+            short.write_bytes(b"a" * perms.SAMPLE_BYTES)
+            long.write_bytes(b"a" * perms.SAMPLE_BYTES + b"different tail")
+
+            self.assertEqual(perms._host_digest(short), perms._host_digest(long))
+
+
+class NativeCheckTests(unittest.TestCase):
+    def test_a_native_check_never_asks_a_sandbox(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = make_env(prefix_root=Path(d) / "prefix")
+            run = Mock(side_effect=AssertionError("the sandbox was consulted"))
+            with native_env(), patch.object(perms.subprocess, "run", run):
+                perms.check(env)
+
+        run.assert_not_called()
+
+    def test_a_readable_file_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            with native_env():
+                reqs = perms.check(make_env(steam_root=root))
+
+        self.assertTrue(reqs[0].ok)
+        self.assertEqual(reqs[0].detail, "")
+
+    def test_a_missing_file_is_denied_with_the_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            (tool / "files").mkdir()
+            (tool / "files" / "wine.so").write_text("payload")
+            env = make_env(tool_dir=tool)
+            reqs = perms.requirements(env)
+            (tool / "files" / "wine.so").unlink()
+            with native_env():
+                perms._check_native(reqs)
+
+        payload = reqs[1]
+        self.assertFalse(payload.ok)
+        self.assertIn("cannot read", payload.detail)
+        self.assertIn("wine.so", payload.detail)
+
+    def test_a_file_without_the_execute_bit_cannot_be_executed(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            (tool / "proton").chmod(0o644)
+            with native_env():
+                reqs = perms.check(make_env(tool_dir=tool))
+
+        self.assertFalse(reqs[0].ok)
+        self.assertIn("cannot execute", reqs[0].detail)
+
+    def test_a_file_with_the_execute_bit_can_be_executed(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            (tool / "proton").chmod(0o755)
+            with native_env():
+                reqs = perms.check(make_env(tool_dir=tool))
+
+        self.assertTrue(reqs[0].ok)
+        self.assertEqual(reqs[0].detail, "")
+
+    def test_a_writable_directory_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            prefix.mkdir()
+            with native_env():
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+        self.assertTrue(reqs[0].ok)
+        self.assertEqual(reqs[0].detail, "")
+
+    def test_the_write_test_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            prefix.mkdir()
+            with native_env():
+                perms.check(make_env(prefix_root=prefix))
+
+            self.assertEqual(list(prefix.iterdir()), [])
+
+    def test_a_prefix_that_does_not_exist_yet_is_created_and_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "state" / "prefix-9999998"
+            with native_env():
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+            self.assertTrue(reqs[0].ok)
+            self.assertTrue(prefix.is_dir())
+
+    @unittest.skipIf(IS_ROOT, ROOT_SKIP)
+    def test_a_read_only_directory_is_denied_with_the_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            prefix.mkdir(mode=0o555)
+            try:
+                with native_env():
+                    reqs = perms.check(make_env(prefix_root=prefix))
+            finally:
+                prefix.chmod(0o755)
+
+        self.assertFalse(reqs[0].ok)
+        self.assertIn("cannot write", reqs[0].detail)
+        self.assertIn(str(prefix), reqs[0].detail)
+
+    def test_a_prefix_blocked_by_a_file_is_denied_rather_than_crashing(self):
+        with tempfile.TemporaryDirectory() as d:
+            blocker = Path(d) / "prefix"
+            blocker.write_text("this is a file, not a folder")
+            with native_env():
+                reqs = perms.check(make_env(prefix_root=blocker / "pfx"))
+
+        self.assertFalse(reqs[0].ok)
+        self.assertIn("cannot", reqs[0].detail)
+
+    def test_checking_twice_gives_the_same_verdicts(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
+            prefix = Path(d) / "prefix"
+            env = make_env(steam_root=root, prefix_root=prefix)
+            with native_env():
+                first = [r.ok for r in perms.check(env)]
+                second = [r.ok for r in perms.check(env)]
+
+        self.assertEqual(first, second)
+
+    def test_nothing_to_check_produces_no_verdicts(self):
+        run = Mock(side_effect=AssertionError("the sandbox was consulted"))
+        with native_env(), patch.object(perms.subprocess, "run", run):
+            self.assertEqual(perms.check(make_env()), [])
+
+        run.assert_not_called()
+
+    def test_failures_lists_only_the_denied_requirements(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
+            entry = root / "steamapps" / "common" / \
+                "SteamLinuxRuntime_sniper" / "_v2-entry-point"
+            entry.chmod(0o644)
+            prefix = Path(d) / "prefix"
+            env = make_env(steam_root=root, prefix_root=prefix)
+            with native_env():
+                failed = perms.failures(env)
+
+        self.assertEqual([r.target for r in failed], [entry])
+
+
+class ScriptBuildingTests(unittest.TestCase):
+    def test_nothing_to_check_produces_an_empty_program(self):
+        self.assertEqual(perms._build_script([], "token"), "")
+
+    def test_one_line_of_shell_per_requirement(self):
+        reqs = [perms.Requirement("a", "/one", "read"),
+                perms.Requirement("b", "/two", "exec"),
+                perms.Requirement("c", "/three", "write")]
+
+        lines = perms._build_script(reqs, "token").splitlines()
+
+        self.assertEqual(len(lines), 3)
+
+    def test_each_line_reports_the_index_of_its_requirement(self):
+        reqs = [perms.Requirement(str(i), f"/p{i}", "read") for i in range(4)]
+
+        lines = perms._build_script(reqs, "token").splitlines()
+
+        for i, line in enumerate(lines):
+            self.assertIn(f'"{i} N"', line)
+
+    def test_a_read_requirement_only_tests_readability(self):
+        line = perms._build_script(
+            [perms.Requirement("a", "/one", "read")], "token")
+
+        self.assertIn("[ -r ", line)
+        self.assertNotIn("[ -x ", line)
+
+    def test_an_exec_requirement_tests_both_bits(self):
+        line = perms._build_script(
+            [perms.Requirement("a", "/one", "exec")], "token")
+
+        self.assertIn("[ -x ", line)
+        self.assertIn("[ -r ", line)
+
+    def test_a_write_requirement_never_creates_the_directory_itself(self):
+        line = perms._build_script(
+            [perms.Requirement("a", "/one", "write")], "token")
+
+        self.assertIn("[ -d ", line)
+        self.assertNotIn("mkdir", line)
+
+    def test_the_write_probe_is_named_for_the_token_and_the_index(self):
+        reqs = [perms.Requirement("a", "/one", "write"),
+                perms.Requirement("b", "/two", "write")]
+
+        script = perms._build_script(reqs, "tok")
+
+        self.assertIn("/one/.tok-0", script)
+        self.assertIn("/two/.tok-1", script)
+
+    def test_paths_survive_the_shell_as_single_words(self):
+        awkward = "/games/A Game; rm -rf ~/'quoted'/$HOME"
+        for mode in ("read", "exec", "write"):
+            script = perms._build_script(
+                [perms.Requirement("a", awkward, mode)], "token")
+
+            with self.subTest(mode=mode):
+                self.assertIn(awkward, shlex.split(script))
+
+    def test_a_read_answer_carries_a_checksum_of_the_sampled_bytes(self):
+        script = perms._build_script(
+            [perms.Requirement("a", "/one", "read")], "token")
+
+        self.assertIn(f"head -c {perms.SAMPLE_BYTES}", script)
+        self.assertIn("md5sum", script)
+
+
+class SandboxCheckTests(unittest.TestCase):
+    def library_env(self, directory):
+        lib = Path(directory) / "Games"
+        (lib / "steamapps").mkdir(parents=True)
+        (lib / "steamapps" / "appmanifest_1.acf").write_text("manifest body")
+        return make_env(library_roots=[lib]), lib
+
+    def test_the_check_runs_inside_the_sandbox_of_the_configured_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "N"})
+            with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"), \
+                    patch.object(perms.subprocess, "run", stub):
+                perms.check(env)
+
+        cmd = stub.calls[0].cmd
+        self.assertEqual(cmd[:4],
+                         ["flatpak", "run", "--command=sh", "org.example.Steam"])
+        self.assertEqual(cmd[4], "-c")
+
+    def test_an_explicit_application_id_beats_the_environment(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "N"})
+            with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"), \
+                    patch.object(perms.subprocess, "run", stub):
+                perms.check(env, app="org.other.Steam")
+
+        self.assertEqual(stub.calls[0].cmd[3], "org.other.Steam")
+
+    def test_the_sandbox_is_not_allowed_to_hang_the_application(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                perms.check(env)
+
+        kwargs = stub.calls[0].kwargs
+        self.assertEqual(kwargs["timeout"], perms.TIMEOUT)
+        self.assertTrue(kwargs["capture_output"])
+        self.assertTrue(kwargs["text"])
+
+    def test_nothing_to_check_never_reaches_the_sandbox(self):
+        stub = SandboxStub()
+        with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+            self.assertEqual(perms.check(make_env()), [])
+
+        self.assertEqual(stub.calls, [])
+
+    def test_a_file_read_as_the_host_sees_it_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            manifest = lib / "steamapps" / "appmanifest_1.acf"
+            stub = SandboxStub(replies={0: f"D {sandbox_digest(manifest)}",
+                                        1: "W"},
+                               targets={1: lib / "steamapps"}, land=[1])
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertTrue(reqs[0].ok)
+        self.assertEqual(reqs[0].detail, "")
+
+    def test_reading_a_different_file_of_the_same_name_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            decoy = Path(d) / "decoy"
+            decoy.write_text("what the private home holds instead")
+            stub = SandboxStub(replies={0: f"D {sandbox_digest(decoy)}",
+                                        1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertFalse(reqs[0].ok)
+        self.assertIn("different file", reqs[0].detail)
+
+    def test_a_read_answer_without_a_checksum_proves_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "D", 1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertFalse(reqs[0].ok)
+
+    def test_a_refusal_is_reported_as_a_denial_naming_the_operation(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertFalse(reqs[0].ok)
+        self.assertIn("cannot read", reqs[0].detail)
+        self.assertFalse(reqs[1].ok)
+        self.assertIn("cannot write", reqs[1].detail)
+
+    def test_a_write_the_host_can_see_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "W"},
+                               targets={1: lib / "steamapps"}, land=[1])
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertTrue(reqs[1].ok)
+        self.assertEqual(reqs[1].detail, "")
+
+    def test_a_write_that_landed_in_the_private_home_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "W"},
+                               targets={1: lib / "steamapps"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertFalse(reqs[1].ok)
+        self.assertIn("private home", reqs[1].detail)
+
+    def test_a_successful_write_test_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            apps = lib / "steamapps"
+            stub = SandboxStub(replies={0: "N", 1: "W"}, targets={1: apps},
+                               land=[1])
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                perms.check(env)
+
+            self.assertEqual([p.name for p in apps.iterdir()],
+                             ["appmanifest_1.acf"])
+
+    def test_each_run_uses_a_fresh_probe_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "N", 1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                perms.check(env)
+                first = stub.token
+                perms.check(env)
+                second = stub.token
+
+        self.assertIsNotNone(first)
+        self.assertNotEqual(first, second)
+
+    def test_a_missing_answer_leaves_the_question_unanswered(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertIsNone(reqs[0].ok)
+        self.assertEqual(reqs[0].detail, "no answer from the sandbox")
+        self.assertFalse(reqs[1].ok)
+
+    def test_an_answer_nobody_asked_for_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(stdout="0 N\n7 N\n")
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertEqual(len(reqs), 2)
+        self.assertFalse(reqs[0].ok)
+        self.assertIsNone(reqs[1].ok)
+
+    def test_noise_in_the_output_does_not_derail_the_parser(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(stdout="\nsh: warning\n  0 N  \nbad line\n1 N\n")
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertFalse(reqs[0].ok)
+        self.assertFalse(reqs[1].ok)
+
+    def test_an_answer_in_an_unknown_dialect_is_not_read_as_a_denial(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={0: "Z", 1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertIsNone(reqs[0].ok)
+        self.assertIn("unrecognised", reqs[0].detail)
+
+    def test_empty_output_leaves_everything_unanswered(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(stdout="")
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(env)
+
+        self.assertTrue(all(r.ok is None for r in reqs))
+
+    def test_a_sandbox_that_cannot_be_asked_is_not_a_denial(self):
+        for error in (FileNotFoundError(2, "No such file or directory"),
+                      subprocess.TimeoutExpired("flatpak", perms.TIMEOUT),
+                      OSError("broken pipe")):
+            with tempfile.TemporaryDirectory() as d:
+                env, lib = self.library_env(d)
+                stub = SandboxStub(raises=error)
+                with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                    reqs = perms.check(env)
+
+            with self.subTest(error=type(error).__name__):
+                self.assertTrue(all(r.ok is None for r in reqs))
+                self.assertTrue(all("could not ask the sandbox" in r.detail
+                                    for r in reqs))
+
+    def test_a_prefix_that_does_not_exist_yet_is_created_before_asking(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "state" / "prefix-9999998"
+            stub = SandboxStub(replies={0: "W"}, targets={0: prefix}, land=[0])
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+            self.assertTrue(prefix.is_dir())
+            self.assertTrue(reqs[0].ok)
+
+    def test_a_prefix_that_cannot_be_created_is_still_asked_about(self):
+        with tempfile.TemporaryDirectory() as d:
+            blocker = Path(d) / "prefix"
+            blocker.write_text("this is a file, not a folder")
+            stub = SandboxStub(replies={0: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(prefix_root=blocker / "pfx"))
+
+        self.assertEqual(len(stub.calls), 1)
+        self.assertFalse(reqs[0].ok)
+
+    def test_failures_excludes_the_questions_that_went_unanswered(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, lib = self.library_env(d)
+            stub = SandboxStub(replies={1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                failed = perms.failures(env)
+
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0].mode, "write")
+
+
+class OverrideCommandTests(unittest.TestCase):
+    def make_failure(self, grant):
+        r = perms.Requirement("Label", grant + "/file", "read", grant_path=grant)
+        r.ok = False
+        return r
+
+    def test_no_failures_means_no_commands(self):
+        with flatpak_env():
+            self.assertEqual(perms.override_commands([]), [])
+
+    def test_one_command_per_failure(self):
+        failed = [self.make_failure("/games"), self.make_failure("/media/big")]
+
+        with flatpak_env():
+            commands = perms.override_commands(failed)
+
+        self.assertEqual(len(commands), 2)
+
+    def test_requirements_under_one_folder_share_a_single_command(self):
+        failed = [self.make_failure("/games"), self.make_failure("/games"),
+                  self.make_failure("/media/big")]
+
+        with flatpak_env():
+            commands = perms.override_commands(failed)
+
+        self.assertEqual(len(commands), 2)
+        self.assertIn("/games", commands[0])
+        self.assertIn("/media/big", commands[1])
+
+    def test_the_command_shares_the_folder_with_the_named_application(self):
+        failed = [self.make_failure("/games")]
+
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"):
+            command = perms.override_commands(failed)[0]
+
+        self.assertEqual(
+            shlex.split(command),
+            ["flatpak", "override", "--user", "--filesystem=/games",
+             "org.example.Steam"])
+
+    def test_an_awkward_folder_name_stays_one_argument(self):
+        failed = [self.make_failure("/media/My Games & Stuff")]
+
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"):
+            command = perms.override_commands(failed)[0]
+
+        self.assertEqual(shlex.split(command)[3],
+                         "--filesystem=/media/My Games & Stuff")
+
+    def test_an_explicit_application_id_beats_the_environment(self):
+        failed = [self.make_failure("/games")]
+
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"):
+            command = perms.override_commands(failed, app="org.other.Steam")[0]
+
+        self.assertTrue(command.endswith("org.other.Steam"))
+
+    def test_a_native_install_has_no_overrides_to_offer(self):
+        failed = [self.make_failure("/games")]
+
+        with native_env():
+            self.assertEqual(perms.override_commands(failed), [])
+
+
+class CapabilityTests(unittest.TestCase):
+    def test_a_native_install_has_no_sandbox_capabilities_to_report(self):
+        run = Mock(side_effect=AssertionError("the sandbox was consulted"))
+        with native_env(), patch.object(perms.subprocess, "run", run):
+            self.assertEqual(perms.missing_capabilities(), [])
+
+        run.assert_not_called()
+
+    def test_every_capability_is_probed_inside_the_named_sandbox(self):
+        stub = SandboxStub(stdout="Y\nY\nY\n")
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"), \
+                patch.object(perms.subprocess, "run", stub):
+            perms.missing_capabilities()
+
+        cmd = stub.calls[0].cmd
+        self.assertEqual(cmd[:4],
+                         ["flatpak", "run", "--command=sh", "org.example.Steam"])
+        self.assertEqual(len(stub.script.splitlines()),
+                         len(perms.CAPABILITY_PROBES))
+
+    def test_a_fully_permitted_sandbox_is_missing_nothing(self):
+        stub = SandboxStub(stdout="Y\n" * len(perms.CAPABILITY_PROBES))
+        with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+            self.assertEqual(perms.missing_capabilities(), [])
+
+    def test_every_revoked_capability_is_reported_with_its_fix(self):
+        stub = SandboxStub(stdout="N\n" * len(perms.CAPABILITY_PROBES))
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"), \
+                patch.object(perms.subprocess, "run", stub):
+            missing = perms.missing_capabilities()
+
+        self.assertEqual([label for label, _fix in missing],
+                         [label for label, _t, _f in perms.CAPABILITY_PROBES])
+        for _label, fix in missing:
+            self.assertNotIn("{app}", fix)
+            self.assertTrue(fix.endswith("org.example.Steam"))
+            self.assertTrue(fix.startswith("flatpak override --user"))
+
+    def test_only_the_revoked_capabilities_are_reported(self):
+        verdicts = ["Y"] * len(perms.CAPABILITY_PROBES)
+        verdicts[1] = "N"
+        stub = SandboxStub(stdout="\n".join(verdicts) + "\n")
+        with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+            missing = perms.missing_capabilities()
+
+        self.assertEqual([label for label, _fix in missing],
+                         [perms.CAPABILITY_PROBES[1][0]])
+
+    def test_an_explicit_application_id_beats_the_environment(self):
+        stub = SandboxStub(stdout="N\n" * len(perms.CAPABILITY_PROBES))
+        with flatpak_env(WINSTEAM_FLATPAK_APP="org.example.Steam"), \
+                patch.object(perms.subprocess, "run", stub):
+            missing = perms.missing_capabilities(app="org.other.Steam")
+
+        self.assertEqual(stub.calls[0].cmd[3], "org.other.Steam")
+        self.assertTrue(missing[0][1].endswith("org.other.Steam"))
+
+    def test_every_probe_offers_a_command_that_would_fix_it(self):
+        for label, test, fix in perms.CAPABILITY_PROBES:
+            with self.subTest(label=label):
+                self.assertTrue(label)
+                self.assertTrue(test)
+                self.assertIn("{app}", fix)
+
+
+class ReportTests(unittest.TestCase):
+    def test_an_empty_configuration_reports_nothing(self):
+        with native_env():
+            text, failed = perms.report(make_env())
+
+        self.assertEqual(text, "")
+        self.assertEqual(failed, [])
+
+    def test_a_passing_requirement_is_shown_as_ok_without_the_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            with native_env():
+                text, failed = perms.report(make_env(steam_root=root))
+
+        self.assertIn("ok", text)
+        self.assertIn("Steam installation", text)
+        self.assertIn(str(root), text)
+        self.assertNotIn("holds the Steam Linux Runtime", text)
+        self.assertEqual(failed, [])
+
+    def test_a_denied_requirement_is_shown_with_the_reason_it_matters(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d)
+            (tool / "proton").chmod(0o644)
+            with native_env():
+                text, failed = perms.report(make_env(tool_dir=tool))
+
+        self.assertIn("DENIED", text)
+        self.assertIn("the sandbox executes this script", text)
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0].target, tool / "proton")
+
+    def test_a_question_that_could_not_be_asked_is_shown_as_unknown(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            stub = SandboxStub(raises=FileNotFoundError(2, "flatpak"))
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                text, failed = perms.report(make_env(prefix_root=prefix))
+
+        self.assertIn("unknown", text)
+        self.assertNotIn("DENIED", text)
+        self.assertEqual(failed, [])
+
+    def test_requirements_are_reported_in_the_order_they_were_derived(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            prefix = Path(d) / "prefix"
+            env = make_env(steam_root=root, prefix_root=prefix)
+            with native_env():
+                text, _failed = perms.report(env)
+                labels = [r.label for r in perms.requirements(env)]
+
+        positions = [text.index(label) for label in labels]
+        self.assertEqual(positions, sorted(positions))
+
+
+if __name__ == "__main__":
+    unittest.main()
