@@ -93,6 +93,7 @@ class ServiceTestCase(unittest.TestCase):
             extra_libraries=[],
             flatpak=False,
             installed_tag=lambda: None,
+            conf=self.tmp / "config" / "winsteam" / "games.conf",
         )
         values.update(overrides)
         fake = SimpleNamespace(**values)
@@ -1995,6 +1996,119 @@ class GlobalEnvChoicesTests(unittest.TestCase):
         keys = [pair.split("=", 1)[0] for pair, _d in services.GLOBAL_ENV_CHOICES]
 
         self.assertEqual(len(keys), len(set(keys)))
+
+
+class ConfigRoundTripTests(ServiceTestCase):
+    def test_a_duplicated_key_is_left_with_one_value(self):
+        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        services.CONFIG.write_text("K=a\nOTHER=keep\nK=b\n")
+        write_config({"K": "new"})
+        # read_config takes the last assignment, so a leftover duplicate would
+        # win over what was just written.
+        self.assertEqual(read_config()["K"], "new")
+        self.assertEqual(read_config()["OTHER"], "keep")
+        self.assertEqual(services.CONFIG.read_text().count("K="), 1)
+
+    def test_saving_twice_is_stable(self):
+        write_config({"A": "1"})
+        write_config({"A": "1"})
+        self.assertEqual(services.CONFIG.read_text().count("A=1"), 1)
+
+    def test_comments_and_unrelated_keys_survive(self):
+        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        services.CONFIG.write_text("# a note\nKEEP=yes\n")
+        write_config({"NEW": "1"})
+        text = services.CONFIG.read_text()
+        self.assertIn("# a note", text)
+        self.assertIn("KEEP=yes", text)
+        self.assertIn("NEW=1", text)
+
+    def test_a_config_that_is_not_utf8_still_reads(self):
+        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        services.CONFIG.write_bytes(b"\xff\xfeA=1\nB=2\n")
+        self.assertEqual(read_config().get("B"), "2")
+
+    def test_a_config_that_is_not_utf8_survives_a_write(self):
+        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        services.CONFIG.write_bytes(b"# \xff\xfe note\nKEEP=yes\n")
+        write_config({"NEW": "1"})
+        raw = services.CONFIG.read_bytes()
+        self.assertIn(b"\xff\xfe", raw)
+        self.assertIn(b"KEEP=yes", raw)
+
+    def test_a_value_with_a_line_break_is_refused(self):
+        with self.assertRaises(ValueError):
+            write_config({"K": "a\nb"})
+
+    def test_nothing_is_written_when_a_value_is_refused(self):
+        write_config({"GOOD": "1"})
+        before = services.CONFIG.read_text()
+        with self.assertRaises(ValueError):
+            write_config({"K": "a\nb"})
+        self.assertEqual(services.CONFIG.read_text(), before)
+
+    def test_an_unreadable_config_is_not_replaced(self):
+        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        services.CONFIG.write_text("KEEP=yes\n")
+        with patch.object(
+            services.Path, "read_text", side_effect=OSError(5, "io error")
+        ):
+            with self.assertRaises(OSError):
+                write_config({"NEW": "1"})
+        self.assertEqual(services.CONFIG.read_text(), "KEEP=yes\n")
+
+    def test_no_stray_temporary_file_is_left_behind(self):
+        write_config({"A": "1"})
+        self.assertEqual(
+            sorted(p.name for p in services.CONFIG.parent.iterdir()),
+            [services.CONFIG.name],
+        )
+
+
+class ReleaseListingTests(ServiceTestCase):
+    def test_a_failed_listing_yields_no_tags(self):
+        self.make_env()
+        with patch.object(
+            services.subprocess, "run",
+            return_value=SimpleNamespace(
+                returncode=1, stdout="error: rate limit exceeded", stderr=""
+            ),
+        ):
+            self.assertEqual(services.wineland_releases(), [])
+
+    def test_a_successful_listing_yields_its_tags(self):
+        self.make_env()
+        with patch.object(
+            services.subprocess, "run",
+            return_value=SimpleNamespace(
+                returncode=0, stdout="v3\nv2\nv1\n", stderr=""
+            ),
+        ):
+            self.assertEqual(services.wineland_releases(), ["v3", "v2", "v1"])
+
+
+class PrefixNormalisationTests(ServiceTestCase):
+    def test_an_empty_path_is_refused_rather_than_taken_as_the_cwd(self):
+        root, warning = services.normalize_prefix_root("")
+        self.assertIsNone(root)
+        self.assertIn("no path", warning)
+
+    def test_whitespace_only_is_refused(self):
+        self.assertIsNone(services.normalize_prefix_root("   ")[0])
+
+    def test_both_problems_are_reported_together(self):
+        root = self.tmp / "noDigitsHere"
+        (root / "pfx" / "drive_c").mkdir(parents=True)
+        found, warning = services.normalize_prefix_root(str(root))
+        self.assertEqual(found, root)
+        self.assertIn("no digits", warning)
+        self.assertIn("no Windows Steam", warning)
+
+    def test_a_complete_prefix_warns_about_nothing(self):
+        root = self.make_prefix()
+        found, warning = services.normalize_prefix_root(str(root))
+        self.assertEqual(found, root)
+        self.assertIsNone(warning)
 
 
 if __name__ == "__main__":

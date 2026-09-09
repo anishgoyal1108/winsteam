@@ -3,7 +3,7 @@
 Operational actions live in :mod:`winsteam_settings_services`. This module
 assembles small section components and owns the current save workflow.
 """
-from PyQt6.QtCore import QProcess
+from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from winsteam_env import env
@@ -43,7 +43,7 @@ class SettingsDialog(SettingsActionsBase):
         ) else "not installed"
         self.installation_section = InstallationSection([
             ("Proton build:", tag),
-            ("Compat tool:", env.tool),
+            ("Compat tool:", env.tool or "not installed"),
             ("Steam library:", env.steam_root or "not found"),
             ("Windows Steam:", client),
         ])
@@ -158,6 +158,12 @@ class SettingsDialog(SettingsActionsBase):
         self._proton_process = QProcess(self)
         self._proton_process.setProgram("sh")
         self._proton_process.setArguments([str(script), "list", "--plain"])
+        self._proton_timeout = QTimer(self)
+        self._proton_timeout.setSingleShot(True)
+        self._proton_timeout.setInterval(30000)
+        # An unreachable network must not leave the build list empty forever.
+        self._proton_timeout.timeout.connect(self._proton_build_load_timed_out)
+        self._proton_timeout.start()
         self._proton_process.finished.connect(self._proton_build_load_finished)
         self._proton_process.errorOccurred.connect(
             lambda _error: self._populate_proton_builds([])
@@ -165,7 +171,17 @@ class SettingsDialog(SettingsActionsBase):
         )
         self._proton_process.start()
 
+    def _proton_build_load_timed_out(self):
+        process = getattr(self, "_proton_process", None)
+        if process is not None:
+            process.kill()
+        if self.proton_combo.count() == 0:
+            self._populate_proton_builds([])
+
     def _proton_build_load_finished(self, _code, _status):
+        timer = getattr(self, "_proton_timeout", None)
+        if timer is not None:
+            timer.stop()
         output = bytes(self._proton_process.readAllStandardOutput()).decode(
             "utf-8", "replace"
         )

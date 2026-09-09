@@ -56,38 +56,60 @@ GLOBAL_ENV_CHOICES = [
 def read_config() -> dict:
     out = {}
     try:
-        for line in CONFIG.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, _, v = line.partition("=")
-                out[k.strip()] = v.strip()
+        # A hand-edited config can hold bytes that are not UTF-8. Reading it is
+        # the first thing the launcher does, so it degrades rather than dies.
+        text = CONFIG.read_text(errors="replace")
     except OSError:
-        pass
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            out[k.strip()] = v.strip()
     return out
 
 
 def write_config(updates: dict):
-    """Rewrite only the keys given; every comment and unrelated key survives."""
+    """Rewrite only the keys given; every comment and unrelated key survives.
+
+    Raises ValueError for a value the file cannot represent and OSError when
+    the existing config cannot be read, rather than writing a config that
+    silently loses what was already there.
+    """
+    for key, value in updates.items():
+        if "\n" in str(value) or "\r" in str(value):
+            raise ValueError(f"{key} cannot hold a line break")
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        lines = CONFIG.read_text().splitlines()
-    except OSError:
+    if CONFIG.exists():
+        # surrogateescape so unrelated lines survive a round trip byte for
+        # byte, whatever encoding they happen to be in.
+        lines = CONFIG.read_text(errors="surrogateescape").splitlines()
+    else:
         lines = ["# winsteam config, written by the settings panel."]
     seen = set()
-    for i, line in enumerate(lines):
-        s = line.strip()
-        if not s or s.startswith("#") or "=" not in s:
-            continue
-        k = s.split("=", 1)[0].strip()
-        if k in updates:
-            if k in seen:
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip()
+            if k in updates:
+                if k in seen:
+                    # read_config takes the last assignment, so a duplicate
+                    # left behind would win over the value just written.
+                    continue
+                seen.add(k)
+                out.append(f"{k}={updates[k]}")
                 continue
-            seen.add(k)
-            lines[i] = f"{k}={updates[k]}"
+        out.append(line)
     for k, v in updates.items():
         if k not in seen:
-            lines.append(f"{k}={v}")
-    CONFIG.write_text("\n".join(lines).rstrip("\n") + "\n")
+            out.append(f"{k}={v}")
+    body = "\n".join(out).rstrip("\n") + "\n"
+    # Written beside the target and renamed, so an interrupted save leaves the
+    # previous config intact instead of a truncated one.
+    tmp = CONFIG.with_name(CONFIG.name + ".new")
+    tmp.write_text(body, errors="surrogateescape")
+    os.replace(tmp, CONFIG)
 
 
 def hid_devices():
@@ -140,6 +162,8 @@ def normalize_prefix_root(path):
     Returns (root: Path, warning: str|None), or (None, reason) if it is not a
     wine prefix at all.
     """
+    if not str(path).strip():
+        return None, "no path given"
     p = Path(path).expanduser().resolve()
     if not p.is_dir():
         return None, "that path is not a directory"
@@ -168,23 +192,24 @@ def normalize_prefix_root(path):
     # protonfixes parses an app id out of the prefix path and raises IndexError
     # when there are no digits in it, which surfaces as an opaque crash at
     # launch. Cheap to catch here, miserable to diagnose later.
+    warnings = []
     if not any(c.isdigit() for c in root.name):
-        warn = (
+        warnings.append(
             f"the directory name {root.name!r} has no digits in it. "
             "protonfixes reads an app id out of this path and fails "
             "without one, rename it (e.g. append -9999998) if games "
             "crash on launch."
         )
-    elif not any(
+    if not any(
         (root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam" / n).is_file()
         for n in ("steam.exe", "Steam.exe")
     ):
-        warn = (
+        warnings.append(
             "this looks like a wine prefix, but there is no Windows Steam "
             "client inside it yet. You can still register it and run the "
             "setup's client stage."
         )
-    return root, warn
+    return root, ("\n\n".join(warnings) or None)
 
 
 def register_prefix(root) -> None:
@@ -202,6 +227,10 @@ def wineland_releases(timeout=25):
             text=True,
             timeout=timeout,
         )
+        if r.returncode != 0:
+            # The updater prints its diagnostics on stdout, and those are not
+            # release tags: offering them as builds is worse than offering none.
+            return []
         return [l.strip() for l in r.stdout.splitlines() if l.strip()]
     except Exception:
         return []
@@ -280,7 +309,25 @@ class SettingsActions(QDialog):
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
-        r = subprocess.run(["sh", str(script)], capture_output=True, text=True)
+        try:
+            r = subprocess.run(
+                ["sh", str(script)], capture_output=True, text=True, timeout=600
+            )
+        except subprocess.TimeoutExpired:
+            QMessageBox.warning(
+                self,
+                "Desktop shortcuts",
+                "The shortcut generator did not finish. A library folder on an "
+                "unresponsive mount will do that; check the library list.",
+            )
+            return
+        if r.returncode != 0:
+            QMessageBox.warning(
+                self,
+                "Desktop shortcuts",
+                (r.stderr or r.stdout or "the generator failed").strip()[-1500:],
+            )
+            return
         QMessageBox.information(
             self, "Desktop shortcuts", (r.stdout or "done").strip()[-1500:]
         )
@@ -431,6 +478,9 @@ class SettingsActions(QDialog):
         rm(env.cache)
         rm(env.state / "session-appid")
         rm(CONFIG)
+        # env.conf is the per-game file the launcher reads; the home copy is
+        # the legacy location and may still be there.
+        rm(env.conf)
         rm(env.home / "winsteam-games.conf")
         if everything:
             # The prefix holds the Windows Steam install and anything installed
@@ -454,8 +504,10 @@ class SettingsActions(QDialog):
         rows = []
         if env.steam_root:
             rows.append((str(env.steam_root), True))
+        seen = {str(env.steam_root)} if env.steam_root else set()
         for path in [x for x in cfg.get("WINSTEAM_LIBRARIES", "").split(":") if x]:
-            if path != str(env.steam_root):
+            if path not in seen:
+                seen.add(path)
                 rows.append((path, False))
         for path, detected in rows:
             it = QListWidgetItem("")
@@ -556,7 +608,7 @@ class SettingsActions(QDialog):
         p = Path(d)
         # A library folder is one with steamapps in it. Accept a pick of the
         # steamapps directory itself, which is the obvious mistake.
-        if p.name == "steamapps" and (p / "common").is_dir():
+        if p.name == "steamapps":
             p = p.parent
         if not (p / "steamapps").is_dir():
             QMessageBox.warning(

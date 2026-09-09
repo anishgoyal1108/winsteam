@@ -302,7 +302,10 @@ class GpuAccelerationSection(SettingsSection):
             self.gpu.addItem("No GPU detected", "")
         index = self._selected_index(devices, selected, display_card)
         if index < 0 and selected:
-            self.gpu.addItem(f"Saved GPU is unavailable ({selected})", "")
+            # Keep the stored selector on the item: the card may simply be
+            # unplugged or its driver not loaded, and saving unrelated
+            # settings must not throw the choice away.
+            self.gpu.addItem(f"Saved GPU is unavailable ({selected})", selected)
             index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
@@ -358,17 +361,19 @@ class HidSection(SettingsSection):
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.devices = list(devices)
         for dev in self.devices:
-            kinds = f", {','.join(dev['kinds'])}" if dev["kinds"] else ""
-            label = (f"{dev['vidpid']}   {dev['name'][:44]}   "
-                     f"[{dev['interfaces']} interface"
-                     f"{'s' if dev['interfaces'] != 1 else ''}{kinds}]")
+            kinds = f", {','.join(dev.get('kinds') or ())}" if dev.get("kinds") else ""
+            vidpid = dev.get("vidpid", "")
+            interfaces = dev.get("interfaces", 0)
+            label = (f"{vidpid}   {dev.get('name', '')[:44]}   "
+                     f"[{interfaces} interface"
+                     f"{'s' if interfaces != 1 else ''}{kinds}]")
             item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
-                Qt.CheckState.Checked if dev["vidpid"] in chosen
+                Qt.CheckState.Checked if vidpid in chosen
                 else Qt.CheckState.Unchecked
             )
-            item.setData(Qt.ItemDataRole.UserRole, dev["vidpid"])
+            item.setData(Qt.ItemDataRole.UserRole, vidpid)
             self.list.addItem(item)
         self.body.addWidget(self.list)
         self.every = WrappingCheckBox(
@@ -376,7 +381,7 @@ class HidSection(SettingsSection):
         )
         self.every.setChecked("1" in chosen)
         self.body.addWidget(self.every)
-        known = {dev["vidpid"] for dev in self.devices}
+        known = {dev.get("vidpid", "") for dev in self.devices}
         self.manual = QLineEdit(",".join(sorted(
             value for value in chosen if value != "1" and value not in known
         )))

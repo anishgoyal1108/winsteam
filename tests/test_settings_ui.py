@@ -443,14 +443,16 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         )
         self.assertIn("unavailable", section.gpu.currentText())
         self.assertIn("0000:09:00.0", section.gpu.currentText())
-        self.assertEqual(section.selector(), "")
+        # The card may only be unplugged, so the stored selector is carried
+        # through rather than dropped on the next save.
+        self.assertEqual(section.selector(), "0000:09:00.0")
 
     def test_saved_gpu_is_reported_as_unavailable_when_nothing_is_detected(self):
         section = GpuAccelerationSection(
             [], enabled=True, selected="0000:09:00.0"
         )
         self.assertIn("unavailable", section.gpu.currentText())
-        self.assertEqual(section.selector(), "")
+        self.assertEqual(section.selector(), "0000:09:00.0")
 
     def test_every_stored_spelling_of_a_card_resolves_to_one_selector(self):
         for stored in ("card1", "10de:2222", "0000:02:00.0", "0000:02:00.0"):
