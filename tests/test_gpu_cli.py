@@ -1,0 +1,404 @@
+import contextlib
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import winsteam_gpu as gpu
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_gpu_cli", Path(__file__).parents[1] / "winsteam-gpu.py"
+)
+cli = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(cli)
+
+
+AMD = "0x1002"
+NVIDIA = "0x10de"
+INTEL = "0x8086"
+
+FLATPAK_APP = "com.valvesoftware.Steam"
+
+
+def completed(stdout="", stderr="", returncode=0):
+    return subprocess.CompletedProcess(args=[], returncode=returncode,
+                                       stdout=stdout, stderr=stderr)
+
+
+def override_output(*environment_lines):
+    """The INI-shaped report that flatpak override --show prints."""
+    body = ["[Context]", "sockets=!wayland;", "", "[Environment]"]
+    body.extend(environment_lines)
+    return "\n".join(body) + "\n"
+
+
+class GpuCliTestCase(unittest.TestCase):
+    """Drives the script against a fake /sys/class/drm and a fake flatpak."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.base = Path(self.dir.name)
+        self.drm = self.base / "drm"
+        self.devices = self.base / "devices"
+        self.sysroot = self.base / "sysroot"
+        for path in (self.drm, self.devices, self.sysroot):
+            path.mkdir(parents=True)
+        drm_patch = patch.object(gpu, "DRM", self.drm)
+        drm_patch.start()
+        self.addCleanup(drm_patch.stop)
+        # Keeps the Vulkan ICD search inside the fixture.
+        path_patch = patch.object(
+            gpu, "Path", lambda p: self.sysroot / str(p).lstrip("/"))
+        path_patch.start()
+        self.addCleanup(path_patch.stop)
+        self.calls = []
+        self.flatpak_result = completed()
+        self.env = {}
+
+    def card(self, name, vendor, device, slot, driver):
+        node = self.devices / slot
+        node.mkdir(exist_ok=True)
+        (node / "vendor").write_text(vendor + "\n")
+        (node / "device").write_text(device + "\n")
+        (node / "boot_vga").write_text("0\n")
+        module = self.base / "drivers" / driver
+        module.mkdir(parents=True, exist_ok=True)
+        if not (node / "driver").exists():
+            os.symlink(module, node / "driver")
+        card = self.drm / name
+        card.mkdir(exist_ok=True)
+        if not (card / "device").exists():
+            os.symlink(node, card / "device")
+
+    def connector(self, name, status="connected"):
+        path = self.drm / name
+        path.mkdir(exist_ok=True)
+        (path / "status").write_text(status + "\n")
+
+    def three_gpu_machine(self):
+        self.card("card0", AMD, "0x1111", "0000:01:00.0", "amdgpu")
+        self.card("card1", NVIDIA, "0x2222", "0000:02:00.0", "nvidia")
+        self.card("card2", INTEL, "0x3333", "0000:00:02.0", "i915")
+        self.connector("card0-DP-1", "connected")
+
+    def run_command(self, *args):
+        def run(cmd, **kwargs):
+            self.calls.append((list(cmd), kwargs))
+            outcome = self.flatpak_result
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        buffer = io.StringIO()
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(cli.subprocess, "run", side_effect=run), \
+                patch.object(sys, "argv", ["winsteam-gpu.py", *args]), \
+                contextlib.redirect_stdout(buffer):
+            code = cli.main()
+        return code, buffer.getvalue()
+
+    def profile(self):
+        def run(cmd, **kwargs):
+            self.calls.append((list(cmd), kwargs))
+            outcome = self.flatpak_result
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(cli.subprocess, "run", side_effect=run):
+            return cli.current_profile()
+
+
+class ListTests(GpuCliTestCase):
+    def test_listing_is_the_default_command(self):
+        self.three_gpu_machine()
+        default_code, default_out = self.run_command()
+        explicit_code, explicit_out = self.run_command("list")
+        self.assertEqual(default_code, 0)
+        self.assertEqual(default_out, explicit_out)
+
+    def test_every_gpu_is_listed_with_its_selectors(self):
+        self.three_gpu_machine()
+        code, out = self.run_command("list")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.strip().splitlines()), 3)
+        for token in ("card0", "card1", "card2", "amd", "nvidia", "intel",
+                      "1002:1111", "0000:02:00.0", "i915"):
+            with self.subTest(token=token):
+                self.assertIn(token, out)
+
+    def test_listing_a_machine_with_no_gpus_still_succeeds(self):
+        code, out = self.run_command("list")
+        self.assertEqual(code, 0)
+        self.assertIn("no GPUs found", out)
+
+    def test_listing_never_runs_an_external_command(self):
+        self.three_gpu_machine()
+        self.run_command("list")
+        self.assertEqual(self.calls, [])
+
+
+class EnvTests(GpuCliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.three_gpu_machine()
+
+    def test_a_missing_selector_is_a_usage_error(self):
+        code, out = self.run_command("env")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+
+    def test_nothing_to_change_exits_non_zero_and_prints_nothing(self):
+        # The shell wrappers use the exit code to decide whether to export
+        # anything, so "no change" must not look like an empty successful run.
+        for selector in ("auto", "default", ""):
+            with self.subTest(selector=selector):
+                code, out = self.run_command("env", selector)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+
+    def test_an_unknown_selector_exits_non_zero(self):
+        for selector in ("card9", "0000:99:00.0", "nosuchvendor"):
+            with self.subTest(selector=selector):
+                code, out = self.run_command("env", selector)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+
+    def test_a_mesa_gpu_is_printed_as_a_dri_prime_assignment(self):
+        code, out = self.run_command("env", "card0")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "DRI_PRIME=pci-0000_01_00_0")
+
+    def test_an_nvidia_gpu_is_printed_as_its_offload_variables(self):
+        code, out = self.run_command("env", "card1")
+        self.assertEqual(code, 0)
+        self.assertIn("__NV_PRIME_RENDER_OFFLOAD=1", out)
+        self.assertIn("__GLX_VENDOR_LIBRARY_NAME=nvidia", out)
+        self.assertNotIn("DRI_PRIME=", out)
+
+    def test_the_printed_text_parses_back_into_the_same_assignments(self):
+        # The output is consumed by `export $(winsteam-gpu.py env ...)`, so it
+        # has to survive a plain whitespace split.
+        for selector in ("card0", "card1", "card2", "0", "1", "2",
+                         "amd", "nvidia", "0000:01:00.0"):
+            with self.subTest(selector=selector):
+                code, out = self.run_command("env", selector)
+                self.assertEqual(code, 0)
+                pairs = dict(token.split("=", 1) for token in out.split())
+                self.assertEqual(pairs, gpu.env_for(selector))
+                for value in pairs.values():
+                    self.assertNotIn(" ", value)
+
+    def test_env_never_runs_an_external_command(self):
+        self.run_command("env", "card1")
+        self.assertEqual(self.calls, [])
+
+
+class SameTests(GpuCliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.three_gpu_machine()
+
+    def test_too_few_arguments_is_a_usage_error(self):
+        self.assertEqual(self.run_command("same")[0], 2)
+        self.assertEqual(self.run_command("same", "card0")[0], 2)
+
+    def test_two_names_for_one_gpu_agree(self):
+        for first, second in (("card0", "card0"),
+                              ("card0", "0000:01:00.0"),
+                              ("card0", "1002:1111"),
+                              ("card0", "0"),
+                              ("0000:02:00.0", "nvidia"),
+                              ("CARD1", "card1")):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(self.run_command("same", first, second)[0], 0)
+
+    def test_two_different_gpus_disagree(self):
+        for first, second in (("card0", "card1"),
+                              ("card1", "card2"),
+                              ("amd", "nvidia"),
+                              ("0", "2")):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(self.run_command("same", first, second)[0], 1)
+
+    def test_an_unresolvable_selector_never_agrees(self):
+        for first, second in (("card9", "card0"), ("card0", "card9"),
+                              ("card9", "card9")):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(self.run_command("same", first, second)[0], 1)
+
+    def test_the_comparison_prints_nothing_and_speaks_through_its_exit_code(self):
+        code, out = self.run_command("same", "card0", "card0")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+
+
+class ConfirmTests(GpuCliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.three_gpu_machine()
+
+    def test_too_few_arguments_is_a_usage_error(self):
+        self.assertEqual(self.run_command("confirm")[0], 2)
+        self.assertEqual(self.run_command("confirm", "card0")[0], 2)
+
+    def test_a_selector_that_names_no_gpu_is_reported_without_a_dialog(self):
+        # There is nothing to confirm if either side cannot be resolved, and
+        # this path must not reach the toolkit at all.
+        for first, second in (("card9", "card0"), ("card0", "card9"),
+                              ("auto", "card0"), ("card0", "auto")):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(
+                    self.run_command("confirm", first, second)[0], 2)
+
+
+class UsageTests(GpuCliTestCase):
+    def test_an_unknown_command_prints_usage_and_fails(self):
+        for command in ("status", "help", "--help", "set", ""):
+            with self.subTest(command=command):
+                code, out = self.run_command(command)
+                self.assertEqual(code, 2)
+                self.assertIn("winsteam-gpu.py", out)
+
+    def test_the_usage_text_lists_every_command_it_accepts(self):
+        _, out = self.run_command("nonsense")
+        for command in ("list", "env", "current", "same", "confirm"):
+            with self.subTest(command=command):
+                self.assertIn(command, out)
+
+    def test_the_exit_code_is_always_a_small_integer(self):
+        self.three_gpu_machine()
+        for args in ((), ("list",), ("current",), ("env",), ("env", "card0"),
+                      ("env", "auto"), ("same", "card0", "card1"),
+                      ("confirm", "card9", "card0"), ("nonsense",)):
+            with self.subTest(args=args):
+                code, _ = self.run_command(*args)
+                self.assertIsInstance(code, int)
+                self.assertIn(code, (0, 1, 2))
+
+
+class CurrentProfileTests(GpuCliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.three_gpu_machine()
+
+    def test_a_native_install_has_no_persistent_override_to_read(self):
+        self.assertEqual(self.profile(), "auto")
+        self.assertEqual(self.calls, [])
+
+    def test_an_app_id_alone_is_not_enough_to_look_anything_up(self):
+        self.env = {"WINSTEAM_FLATPAK_APP": FLATPAK_APP}
+        self.assertEqual(self.profile(), "auto")
+        self.assertEqual(self.calls, [])
+
+    def test_the_flatpak_flag_alone_is_not_enough_either(self):
+        self.env = {"WINSTEAM_FLATPAK": "1"}
+        self.assertEqual(self.profile(), "auto")
+        self.assertEqual(self.calls, [])
+
+    def flatpak_session(self):
+        self.env = {"WINSTEAM_FLATPAK_APP": FLATPAK_APP,
+                    "WINSTEAM_FLATPAK": "1"}
+
+    def test_the_user_scoped_override_for_the_app_is_what_gets_read(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(override_output())
+        self.profile()
+        command, kwargs = self.calls[0]
+        self.assertEqual(
+            command,
+            ["flatpak", "override", "--user", "--show", FLATPAK_APP])
+        self.assertIsInstance(kwargs.get("timeout"), (int, float))
+
+    def test_a_slot_style_override_is_matched_back_to_its_vendor(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(
+            override_output("DRI_PRIME=pci-0000_02_00_0"))
+        self.assertEqual(self.profile(), "nvidia")
+
+    def test_a_bare_slot_override_is_matched_too(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(override_output("DRI_PRIME=0000:01:00.0"))
+        self.assertEqual(self.profile(), "amd")
+
+    def test_a_pci_id_override_is_matched_too(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(override_output("DRI_PRIME=8086:3333"))
+        self.assertEqual(self.profile(), "intel")
+
+    def test_an_override_pointing_at_no_installed_gpu_reads_as_unset(self):
+        self.flatpak_session()
+        for value in ("1", "0", "pci-0000_09_00_0", "dead:beef", ""):
+            with self.subTest(value=value):
+                self.flatpak_result = completed(
+                    override_output("DRI_PRIME=" + value))
+                self.assertEqual(self.profile(), "auto")
+
+    def test_an_override_with_no_gpu_selection_reads_as_unset(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(
+            override_output("MANGOHUD=1", "PROTON_LOG=1"))
+        self.assertEqual(self.profile(), "auto")
+
+    def test_a_similarly_named_variable_is_not_mistaken_for_the_override(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(
+            override_output("DRI_PRIME_FALLBACK=pci-0000_02_00_0"))
+        self.assertEqual(self.profile(), "auto")
+
+    def test_an_empty_report_reads_as_unset(self):
+        self.flatpak_session()
+        for stdout in ("", "\n", "[Context]\n"):
+            with self.subTest(stdout=stdout):
+                self.flatpak_result = completed(stdout)
+                self.assertEqual(self.profile(), "auto")
+
+    def test_a_failing_or_absent_flatpak_reads_as_unset(self):
+        self.flatpak_session()
+        for outcome in (FileNotFoundError(2, "No such file or directory"),
+                        subprocess.TimeoutExpired("flatpak", 20),
+                        completed("", "error: app not installed", 1),
+                        PermissionError(13, "Permission denied")):
+            with self.subTest(outcome=type(outcome).__name__):
+                self.flatpak_result = outcome
+                self.assertEqual(self.profile(), "auto")
+
+    def test_the_reported_profile_is_always_a_usable_selector(self):
+        self.flatpak_session()
+        for value, expected in (("pci-0000_01_00_0", "amd"),
+                                ("pci-0000_02_00_0", "nvidia"),
+                                ("pci-0000_00_02_0", "intel")):
+            with self.subTest(value=value):
+                self.flatpak_result = completed(
+                    override_output("DRI_PRIME=" + value))
+                profile = self.profile()
+                self.assertEqual(profile, expected)
+                with patch.dict(os.environ, {}, clear=True):
+                    self.assertIsNotNone(gpu.resolve(profile))
+
+    def test_the_command_prints_the_profile_and_succeeds(self):
+        self.flatpak_session()
+        self.flatpak_result = completed(
+            override_output("DRI_PRIME=pci-0000_02_00_0"))
+        code, out = self.run_command("current")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "nvidia")
+
+    def test_the_command_succeeds_on_a_native_install_too(self):
+        code, out = self.run_command("current")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "auto")
+
+
+if __name__ == "__main__":
+    unittest.main()
