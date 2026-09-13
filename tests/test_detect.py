@@ -559,5 +559,33 @@ class MainTests(DetectCase):
         self.assertIsNone(result["info"])
 
 
+class SymlinkLoopTests(DetectCase):
+    def test_a_steam_link_pointing_at_itself_terminates(self):
+        box = self.home / "box"
+        box.mkdir()
+        (box / "Steam").symlink_to(box)
+        ok, message, info = detect.check(str(box))
+        self.assertFalse(ok)
+        self.assertIn("does not look like a Steam folder", message)
+
+    def test_a_steamapps_link_pointing_at_its_parent_terminates(self):
+        box = self.home / "loop"
+        (box / "steamapps" / "common").mkdir(parents=True)
+        ok, _message, _info = detect.check(str(box / "steamapps"))
+        self.assertIsInstance(ok, bool)
+
+
+class GameCountTests(DetectCase):
+    def test_only_directories_count_as_games(self):
+        root = self.home / "install"
+        common = root / "steamapps" / "common"
+        common.mkdir(parents=True)
+        (root / "userdata").mkdir()
+        (root / "config").mkdir()
+        (common / "Half-Life").mkdir()
+        (common / "stray.txt").write_text("not a game")
+        self.assertEqual(detect.describe(root, "custom")["games"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

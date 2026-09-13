@@ -86,14 +86,16 @@ def library_paths(root: Path):
         return out
     for m in re.finditer(r'"path"\s+"([^"]+)"', text):
         p = Path(m.group(1).replace("\\\\", "/").replace("\\", "/"))
-        if p.is_dir() and p != root:
+        # Compared resolved: the install is usually reached through a symlink
+        # such as ~/.steam/steam, which is not equal to its own target.
+        if p.is_dir() and p.resolve() != Path(root).resolve():
             out.append(p)
     return out
 
 
-def count_dir(p: Path):
+def count_dir(p: Path, dirs_only=False):
     try:
-        return sum(1 for _ in p.iterdir())
+        return sum(1 for e in p.iterdir() if not dirs_only or e.is_dir())
     except OSError:
         return 0
 
@@ -133,7 +135,9 @@ def describe(root: Path, kind: str):
         "path": str(root),
         "kind": kind,
         "full_install": is_full_install(root),
-        "games": count_dir(sa / "common"),
+        # Directories only: a stray file beside the game folders is not a
+        # game, and this number is shown to the user as "N games".
+        "games": count_dir(sa / "common", dirs_only=True),
         "manifests": len(manifests),
         "compatdata": count_dir(compat),
         "accounts": accounts,
@@ -168,12 +172,19 @@ def detect():
     return out
 
 
-def check(path):
+def check(path, _seen=None):
     """Validate a directory the user picked. Returns (ok, message, info)."""
     try:
         p = Path(path).expanduser().resolve()
     except OSError:
         return False, "that path cannot be read", None
+    # A "Steam" symlink pointing at its own directory would otherwise send the
+    # redirects below round forever.
+    _seen = _seen or set()
+    if p in _seen:
+        return False, ("that does not look like a Steam folder, none of "
+                       "steamapps/, userdata/ or config/ are in it"), None
+    _seen.add(p)
     if not p.is_dir():
         return False, "that path is not a directory", None
 
@@ -182,9 +193,9 @@ def check(path):
         # A very common mistake: picking steamapps, or a library folder's
         # parent. Try to be useful rather than just saying no.
         if p.name == "steamapps" and (p / "common").is_dir():
-            return check(p.parent)
+            return check(p.parent, _seen)
         if (p / "Steam").is_dir():
-            return check(p / "Steam")
+            return check(p / "Steam", _seen)
         return False, ("that does not look like a Steam folder, none of "
                        "steamapps/, userdata/ or config/ are in it"), None
 

@@ -27,15 +27,22 @@ def _load_config() -> dict:
     out = {}
     f = _config_file()
     try:
-        for line in f.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            if k.startswith("WINSTEAM_"):
-                out[k] = v
+        # errors="replace" so a byte the shell half tolerates does not take the
+        # python half down; the BOM would otherwise stay glued to the first key.
+        text = f.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        pass
+        return out
+    for line in text.lstrip("\ufeff").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        # Stripped on both sides: "KEY = value" is what a person writes, and
+        # an unstripped key matches no lookup while an unstripped value
+        # becomes a path that cannot exist.
+        k, v = k.strip(), v.strip()
+        if k.startswith("WINSTEAM_"):
+            out[k] = v
     return out
 
 
@@ -73,7 +80,9 @@ def _pick_steam_root(home: Path):
 
 class Env:
     def __init__(self):
-        cfg = _load_config()
+        # Kept: the live properties below have to consult the same file the
+        # frozen values came from, or the two halves disagree.
+        self.cfg = cfg = _load_config()
 
         def get(name, default=None):
             # environment beats config beats default, matching winsteam-env.sh
@@ -135,7 +144,9 @@ class Env:
 
         # Extra library folders the user mounted, colon separated like PATH.
         raw = get("WINSTEAM_LIBRARIES", "") or ""
-        self.extra_libraries = [Path(x) for x in raw.split(":") if x.strip()]
+        self.extra_libraries = [
+            Path(x.strip()) for x in raw.split(":") if x.strip()
+        ]
 
         self.repo = get("WINSTEAM_REPO", "nanomatters/proton-cachyos")
 
@@ -167,7 +178,8 @@ class Env:
         so writing there fails. A file already sitting next to the scripts is
         still honoured, which keeps a working copy run from a checkout intact.
         """
-        explicit = os.environ.get("WINSTEAM_GAMES_CONF")
+        explicit = (os.environ.get("WINSTEAM_GAMES_CONF")
+                    or self.cfg.get("WINSTEAM_GAMES_CONF", ""))
         if explicit:
             return Path(explicit)
         xdg = Path(os.environ.get("XDG_CONFIG_HOME") or

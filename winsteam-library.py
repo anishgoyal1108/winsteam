@@ -104,12 +104,21 @@ def marker_contentid(host_dir: Path, label=""):
     as the folder's name -- adopting a library should not rename it.
     """
     f = host_dir / "libraryfolder.vdf"
-    try:
-        m = re.search(r'"contentid"\s+"(\d+)"', f.read_text(errors="replace"))
+    if f.exists():
+        try:
+            text = f.read_text(errors="replace")
+        except OSError as e:
+            print(f"warning: cannot read {f}: {e.strerror}", file=sys.stderr)
+            return None, False
+        m = re.search(r'"contentid"\s+"(\d+)"', text)
         if m:
             return m.group(1), False
-    except OSError:
-        pass
+        # A marker with no contentid still belongs to somebody: the label in
+        # it is the folder's name in their client, and rewriting the file is
+        # exactly what corrupted a native library before.
+        print(f"warning: {f} exists but records no contentid; leaving it "
+              "alone rather than overwriting it", file=sys.stderr)
+        return None, False
 
     cid = _recorded_contentid(host_dir)
     derived = cid is None
@@ -122,15 +131,23 @@ def marker_contentid(host_dir: Path, label=""):
                      f'\t"label"\t\t"{label}"\n'
                      "}\n")
     except OSError as e:
-        print(f"warning: could not write {f}: {e.strerror}", file=sys.stderr)
+        # Reporting success here would write a libraryfolders.vdf entry whose
+        # contentid has no marker to reconcile against.
+        print(f"error: could not write {f}: {e.strerror}", file=sys.stderr)
+        return None, False
     if not derived:
         print(f"reusing the contentid this folder already has: {cid}")
     return cid, True
 
 
 def client_running():
-    return subprocess.run(["pgrep", "-x", "steam.exe"],
-                          capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["pgrep", "-x", "steam.exe"],
+                              capture_output=True).returncode == 0
+    except OSError:
+        # Without pgrep there is no way to tell, and refusing is recoverable
+        # while writing under a live client is not.
+        return True
 
 
 def read():
@@ -226,6 +243,10 @@ def add(path):
               f"(is the drive mapped?)", file=sys.stderr)
         return 1
     cid, created = marker_contentid(host)
+    if cid is None:
+        print("refusing to register a folder whose marker could not be "
+              "established", file=sys.stderr)
+        return 1
     if created:
         print(f"wrote marker {host}/libraryfolder.vdf (contentid {cid})")
     try:
@@ -243,12 +264,13 @@ def add(path):
         self_host = win_to_host(self_win)
         if self_host is not None and self_host.is_dir():
             scid, _ = marker_contentid(self_host, label="")
-            try:
-                stotal = shutil.disk_usage(self_host).total
-            except OSError:
-                stotal = 0
-            blocks.append(entry_block("0", self_win, scid, stotal))
-            print("seeded index 0 with the client's own install")
+            if scid is not None:
+                try:
+                    stotal = shutil.disk_usage(self_host).total
+                except OSError:
+                    stotal = 0
+                blocks.append(entry_block("0", self_win, scid, stotal))
+                print("seeded index 0 with the client's own install")
     blocks.append(block)
     block = "".join(blocks)
 

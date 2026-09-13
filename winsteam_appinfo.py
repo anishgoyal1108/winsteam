@@ -128,8 +128,17 @@ class AppInfo:
         if self.magic == MAGIC_V29:
             table_off = struct.unpack_from("<q", b, i)[0]
             i += 8
+            # The offset is signed on the wire, and a negative one would be
+            # read from the end of the buffer instead of raising.
+            if not 16 <= table_off <= len(b) - 4:
+                raise ValueError("string table offset outside the file")
             count = struct.unpack_from("<I", b, table_off)[0]
             pos = table_off + 4
+            # One byte per string is the floor, so a count larger than the
+            # bytes that remain cannot be honest. Without this a declared
+            # count of 2^32-1 allocates until it runs out.
+            if count > len(b) - pos:
+                raise ValueError("string table count exceeds the file")
             self.strings = []
             for _ in range(count):
                 sv, pos = self._cstr(b, pos)
