@@ -1,0 +1,790 @@
+import io
+import contextlib
+import os
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import winsteam_env
+from winsteam_env import assign_drive_letters, windows_path_for
+from winsteam_env_catalog import (
+    AMD_ONLY,
+    COMMON_NAMES,
+    D7VK_NAMES,
+    D7VK_ONLY,
+    DXVK_NAMES,
+    DXVK_ONLY,
+    KNOWN_NAMES,
+    MANAGED_GPU_NAMES,
+    NVAPI_NAMES,
+    NVIDIA_ONLY,
+    PROTON_NAMES,
+    RETIRED,
+    SAREK_NAMES,
+    SHARED_DXGI,
+    VKD3D_NAMES,
+    VKD3D_ONLY,
+    WINE_NAMES,
+    WINED3D_ONLY,
+)
+from winsteam_env_options import (
+    ALL_RENDERERS,
+    DXVK_RENDERERS,
+    ENV_CATEGORY_ORDER,
+    ENV_OPTIONS,
+    OPTION_BY_KEY,
+    OPTION_BY_PAIR,
+    option_supported,
+    options_for_renderer,
+)
+from winsteam_env_issues import group_environment_issues
+from winsteam_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
+
+
+FLATPAK_ROOT = ".var/app/com.valvesoftware.Steam/.local/share/Steam"
+NATIVE_ROOT = ".local/share/Steam"
+
+
+def build_env(home, **variables):
+    """An Env resolved against a throwaway home and nothing else."""
+    environment = {"HOME": str(home)}
+    environment.update({k: v for k, v in variables.items() if v is not None})
+    with patch.dict(os.environ, environment, clear=True):
+        return winsteam_env.Env()
+
+
+def make_steam_root(home, relative, games=0):
+    apps = Path(home) / relative / "steamapps"
+    apps.mkdir(parents=True)
+    for index in range(games):
+        (apps / f"appmanifest_{index}.acf").write_text("")
+    return apps.parent
+
+
+def make_compat_tool(compat_dir, name, patched=False, mtime=None):
+    directory = compat_dir / name
+    directory.mkdir(parents=True)
+    launcher = directory / "proton"
+    launcher.write_text(
+        "#!/usr/bin/env python3\nPROTON_NATIVE_STEAM = 1\n"
+        if patched else "#!/usr/bin/env python3\n"
+    )
+    if mtime is not None:
+        os.utime(directory, (mtime, mtime))
+    return directory
+
+
+class EnvResolutionTests(unittest.TestCase):
+    """The documented order is environment, then config file, then default."""
+
+    def test_environment_beats_config_file_which_beats_the_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "config"
+            config.write_text("WINSTEAM_REPO=from/config\n")
+
+            self.assertEqual(
+                build_env(home, WINSTEAM_CONFIG=str(config)).repo,
+                "from/config",
+            )
+            self.assertEqual(
+                build_env(
+                    home,
+                    WINSTEAM_CONFIG=str(config),
+                    WINSTEAM_REPO="from/environment",
+                ).repo,
+                "from/environment",
+            )
+            self.assertEqual(
+                build_env(home).repo, "nanomatters/proton-cachyos"
+            )
+
+    def test_config_is_read_from_the_xdg_location_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "xdg" / "winsteam" / "config"
+            config.parent.mkdir(parents=True)
+            config.write_text("WINSTEAM_APPID=4242\n")
+
+            resolved = build_env(home, XDG_CONFIG_HOME=str(home / "xdg"))
+
+            self.assertEqual(resolved.appid, "4242")
+            self.assertTrue(str(resolved.prefix).endswith("prefix-4242/pfx"))
+
+    def test_config_ignores_comments_blanks_and_foreign_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "config"
+            config.write_text(
+                "\n"
+                "# WINSTEAM_APPID=commented\n"
+                "   \n"
+                "PATH=/should/not/be/read\n"
+                "WINSTEAM_APPID_WITHOUT_VALUE\n"
+                "  WINSTEAM_APPID=1234  \n"
+                "WINSTEAM_REPO=owner/name\n"
+            )
+
+            resolved = build_env(home, WINSTEAM_CONFIG=str(config))
+
+            self.assertEqual(resolved.appid, "1234")
+            self.assertEqual(resolved.repo, "owner/name")
+
+    def test_config_values_keep_every_character_after_the_first_equals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "config"
+            config.write_text("WINSTEAM_REPO=owner/name=with=equals\n")
+
+            self.assertEqual(
+                build_env(home, WINSTEAM_CONFIG=str(config)).repo,
+                "owner/name=with=equals",
+            )
+
+    def test_an_unreadable_config_falls_back_to_the_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            missing = home / "does-not-exist" / "config"
+            unreadable = home / "config-directory"
+            unreadable.mkdir()
+
+            for candidate in (missing, unreadable):
+                resolved = build_env(home, WINSTEAM_CONFIG=str(candidate))
+                self.assertEqual(resolved.appid, "9999998")
+
+    def test_state_log_and_cache_follow_the_xdg_base_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+
+            default = build_env(home)
+            self.assertEqual(default.state, home / ".local/state/winsteam")
+            self.assertEqual(default.log_dir, default.state / "logs")
+            self.assertEqual(default.cache, home / ".cache/winsteam")
+
+            moved = build_env(
+                home,
+                XDG_STATE_HOME=str(home / "state"),
+                XDG_CACHE_HOME=str(home / "cache"),
+            )
+            self.assertEqual(moved.state, home / "state" / "winsteam")
+            self.assertEqual(moved.log_dir, moved.state / "logs")
+            self.assertEqual(moved.cache, home / "cache" / "winsteam")
+
+    def test_log_dir_can_be_moved_without_moving_the_state_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+
+            resolved = build_env(home, WINSTEAM_LOG_DIR=str(home / "logs"))
+
+            self.assertEqual(resolved.log_dir, home / "logs")
+            self.assertEqual(resolved.state, home / ".local/state/winsteam")
+
+
+class SteamRootSelectionTests(unittest.TestCase):
+    """Game count decides, not packaging: a leftover Flatpak must not win."""
+
+    def test_the_installation_with_the_most_games_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            make_steam_root(home, FLATPAK_ROOT, games=1)
+            native = make_steam_root(home, NATIVE_ROOT, games=7)
+
+            self.assertEqual(build_env(home).steam_root, native)
+
+    def test_candidate_order_only_breaks_a_tie(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            flatpak = make_steam_root(home, FLATPAK_ROOT, games=3)
+            make_steam_root(home, NATIVE_ROOT, games=3)
+
+            self.assertEqual(build_env(home).steam_root, flatpak)
+
+    def test_a_candidate_without_steamapps_is_not_an_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / FLATPAK_ROOT).mkdir(parents=True)
+            native = make_steam_root(home, NATIVE_ROOT, games=0)
+
+            self.assertEqual(build_env(home).steam_root, native)
+
+    def test_no_installation_leaves_the_root_unset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+
+            resolved = build_env(home)
+
+            self.assertIsNone(resolved.steam_root)
+            self.assertEqual(resolved.compat_dir, Path(""))
+            self.assertEqual(resolved.library_roots, [])
+
+    def test_an_explicit_root_overrides_the_detected_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            make_steam_root(home, NATIVE_ROOT, games=9)
+            chosen = home / "elsewhere" / "Steam"
+
+            resolved = build_env(home, WINSTEAM_STEAM_ROOT=str(chosen))
+
+            self.assertEqual(resolved.steam_root, chosen)
+            self.assertEqual(
+                resolved.compat_dir, chosen / "compatibilitytools.d"
+            )
+
+    def test_flatpak_is_decided_by_the_selected_root_not_the_app_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            sandboxed = home / ".var/app/org.example.Steam/data/Steam"
+
+            self.assertTrue(
+                build_env(home, WINSTEAM_STEAM_ROOT=str(sandboxed)).flatpak
+            )
+            self.assertFalse(
+                build_env(
+                    home, WINSTEAM_STEAM_ROOT=str(home / "Steam")
+                ).flatpak
+            )
+
+    def test_an_explicit_flatpak_flag_overrides_the_path_rule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            native = home / "Steam"
+
+            self.assertTrue(
+                build_env(
+                    home,
+                    WINSTEAM_STEAM_ROOT=str(native),
+                    WINSTEAM_FLATPAK="1",
+                ).flatpak
+            )
+            self.assertFalse(
+                build_env(
+                    home,
+                    WINSTEAM_STEAM_ROOT=str(home / FLATPAK_ROOT),
+                    WINSTEAM_FLATPAK="0",
+                ).flatpak
+            )
+
+
+class CompatToolSelectionTests(unittest.TestCase):
+    """A stock Proton starts but cannot run the Windows client."""
+
+    def test_a_patched_build_wins_over_a_newer_stock_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = make_steam_root(home, NATIVE_ROOT)
+            compat = root / "compatibilitytools.d"
+            make_compat_tool(compat, "patched-old", patched=True, mtime=1_000)
+            make_compat_tool(compat, "stock-new", patched=False, mtime=2_000)
+
+            resolved = build_env(home)
+
+            self.assertEqual(resolved.tool, "patched-old")
+            self.assertEqual(resolved.tool_dir, compat / "patched-old")
+
+    def test_the_newest_build_is_used_when_none_is_patched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            make_compat_tool(compat, "older", mtime=1_000)
+            make_compat_tool(compat, "newer", mtime=2_000)
+
+            self.assertEqual(build_env(home).tool, "newer")
+
+    def test_a_directory_without_a_proton_launcher_is_not_a_compat_tool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            (compat / "leftover").mkdir(parents=True)
+            (compat / "leftover" / "notes.txt").write_text("")
+            make_compat_tool(compat, "real", mtime=1_000)
+
+            self.assertEqual(build_env(home).tool, "real")
+
+    def test_an_empty_compat_directory_leaves_the_tool_unnamed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            compat.mkdir()
+
+            resolved = build_env(home)
+
+            self.assertEqual(resolved.tool, "")
+            self.assertEqual(resolved.tool_dir, compat)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any file")
+    def test_an_unreadable_launcher_counts_as_unpatched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            locked = make_compat_tool(compat, "locked", patched=True, mtime=1000)
+            make_compat_tool(compat, "readable", patched=False, mtime=2000)
+            launcher = locked / "proton"
+            os.chmod(launcher, 0o000)
+            try:
+                # A launcher whose contents cannot be read cannot be claimed as
+                # patched, so the newest-build fallback decides instead.
+                self.assertEqual(build_env(home).tool, "readable")
+            finally:
+                os.chmod(launcher, 0o644)
+
+    def test_a_named_tool_is_used_without_inspecting_the_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            make_compat_tool(compat, "patched", patched=True)
+
+            resolved = build_env(home, WINSTEAM_TOOL="chosen-by-hand")
+
+            self.assertEqual(resolved.tool, "chosen-by-hand")
+            self.assertEqual(resolved.tool_dir, compat / "chosen-by-hand")
+
+    def test_installed_tag_is_the_second_field_of_the_version_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            tool = make_compat_tool(compat, "wineland", patched=True)
+            resolved = build_env(home)
+
+            self.assertIsNone(resolved.installed_tag())
+
+            (tool / "version").write_text("1755000000 proton-cachyos-10.0\n")
+            self.assertEqual(resolved.installed_tag(), "proton-cachyos-10.0")
+
+            (tool / "version").write_text("1755000000\n")
+            self.assertIsNone(resolved.installed_tag())
+
+
+class LibraryAndConfTests(unittest.TestCase):
+    def test_extra_libraries_are_colon_separated_and_deduplicated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = make_steam_root(home, NATIVE_ROOT)
+
+            resolved = build_env(
+                home,
+                WINSTEAM_LIBRARIES=f"/mnt/one::/mnt/two:  :/mnt/one:{root}",
+            )
+
+            self.assertEqual(
+                resolved.library_roots,
+                [root, Path("/mnt/one"), Path("/mnt/two")],
+            )
+
+    def test_libraries_end_with_the_prefix_own_steamapps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = make_steam_root(home, NATIVE_ROOT)
+
+            resolved = build_env(home, WINSTEAM_LIBRARIES="/mnt/games")
+
+            self.assertEqual(
+                resolved.libraries,
+                [
+                    root / "steamapps",
+                    Path("/mnt/games/steamapps"),
+                    resolved.steam_dir / "steamapps",
+                ],
+            )
+            self.assertEqual(
+                resolved.steam_dir,
+                resolved.prefix / "drive_c" / "Program Files (x86)" / "Steam",
+            )
+
+    def test_an_empty_library_list_still_offers_the_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+
+            resolved = build_env(home, WINSTEAM_LIBRARIES="   ")
+
+            self.assertEqual(resolved.extra_libraries, [])
+            self.assertEqual(
+                resolved.libraries, [resolved.steam_dir / "steamapps"]
+            )
+
+    def test_games_conf_prefers_explicit_then_xdg_then_a_checkout_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config_home = home / "config"
+            xdg = config_home / "winsteam" / "games.conf"
+            xdg.parent.mkdir(parents=True)
+            checkout = home / "checkout"
+            checkout.mkdir()
+            legacy = checkout / "winsteam-games.conf"
+
+            settings = {
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(config_home),
+                "WINSTEAM_HOME": str(checkout),
+            }
+
+            def resolve_conf(**extra):
+                # conf is a live property, so it has to be read while the
+                # replacement environment is still in place.
+                with patch.dict(os.environ, settings | extra, clear=True):
+                    return winsteam_env.Env().conf
+
+            self.assertEqual(resolve_conf(), xdg)
+
+            legacy.write_text("")
+            self.assertEqual(resolve_conf(), legacy)
+
+            xdg.write_text("")
+            self.assertEqual(resolve_conf(), xdg)
+
+            chosen = home / "somewhere.conf"
+            self.assertEqual(
+                resolve_conf(WINSTEAM_GAMES_CONF=str(chosen)), chosen
+            )
+
+    def test_dump_reports_every_resolved_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            resolved = build_env(home, WINSTEAM_LIBRARIES="/mnt/games")
+
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                resolved.dump()
+            report = buffer.getvalue()
+
+            for name in (
+                "home", "state", "log_dir", "cache", "steam_root", "flatpak",
+                "compat_dir", "tool", "tool_dir", "appid", "prefix", "repo",
+                "extra_libraries",
+            ):
+                self.assertIn(name, report)
+            self.assertIn("/mnt/games", report)
+            self.assertIn(str(resolved.prefix), report)
+
+
+class DriveLetterTests(unittest.TestCase):
+    """Drives point at a library's parent, and existing mounts never move."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.dosdevices = self.root / "prefix" / "pfx" / "dosdevices"
+        self.dosdevices.mkdir(parents=True)
+
+    def mount(self, letter, target):
+        target.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, self.dosdevices / f"{letter}:")
+
+    def assign(self, paths):
+        return assign_drive_letters(paths, self.root / "prefix")
+
+    def test_libraries_sharing_a_parent_share_one_letter(self):
+        disk = self.root / "disk"
+        first = disk / "Steam"
+        second = disk / "SteamLibrary"
+        other = self.root / "second-disk" / "Games"
+
+        assigned = self.assign([first, second, other])
+
+        self.assertEqual(assigned[0][1], assigned[1][1])
+        self.assertNotEqual(assigned[0][1], assigned[2][1])
+        self.assertEqual([path for path, _ in assigned],
+                         [str(first), str(second), str(other)])
+
+    def test_an_already_mounted_parent_keeps_its_letter(self):
+        disk = self.root / "disk"
+        self.mount("k", disk)
+
+        assigned = self.assign([disk / "Steam", self.root / "other" / "Games"])
+
+        self.assertEqual(assigned[0][1], "k")
+        self.assertNotEqual(assigned[1][1], "k")
+
+    def test_c_and_z_are_never_handed_out(self):
+        parents = [self.root / f"disk{index}" for index in range(22)]
+
+        assigned = self.assign([parent / "Steam" for parent in parents])
+        letters = [letter for _, letter in assigned]
+
+        self.assertNotIn("c", letters)
+        self.assertNotIn("z", letters)
+        self.assertEqual(len(set(letters)), len(letters))
+
+    def test_letters_run_out_before_the_libraries_do(self):
+        parents = [self.root / f"disk{index}" for index in range(23)]
+
+        assigned = self.assign([parent / "Steam" for parent in parents])
+
+        self.assertEqual(assigned[-1][1], "?")
+        self.assertEqual(
+            [letter for _, letter in assigned[:22]].count("?"), 0
+        )
+
+    def test_a_mounted_letter_is_not_reused_for_a_different_disk(self):
+        self.mount("d", self.root / "mounted")
+
+        assigned = self.assign([self.root / "fresh" / "Steam"])
+
+        self.assertNotEqual(assigned[0][1], "d")
+
+    def test_a_missing_dosdevices_directory_still_assigns_letters(self):
+        assigned = assign_drive_letters(
+            [self.root / "disk" / "Steam"], self.root / "no-such-prefix"
+        )
+
+        self.assertEqual(assigned, [(str(self.root / "disk" / "Steam"), "d")])
+
+    def test_windows_paths_agree_with_the_assigned_letters(self):
+        disk = self.root / "disk"
+        paths = [disk / "Steam", disk / "SteamLibrary"]
+
+        assigned = self.assign(paths)
+        windows = [windows_path_for(path, letter) for path, letter in assigned]
+
+        self.assertEqual(windows, ["D:\\Steam", "D:\\SteamLibrary"])
+        for path, letter in assigned:
+            self.assertTrue(
+                windows_path_for(path, letter).startswith(f"{letter.upper()}:\\")
+            )
+
+    def test_a_windows_path_uses_the_folder_name_and_an_upper_case_letter(self):
+        self.assertEqual(windows_path_for("/mnt/disk/Games/", "e"), "E:\\Games")
+        self.assertEqual(windows_path_for(Path("/mnt/disk/Games"), "E"),
+                         "E:\\Games")
+
+
+class EnvironmentOptionTableTests(unittest.TestCase):
+    """Invariants the curated switch table has to satisfy as a whole."""
+
+    def test_every_pair_is_a_single_assignment_with_a_value(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertIn("=", option.pair)
+                self.assertTrue(option.key)
+                self.assertTrue(option.value)
+                self.assertEqual(option.pair, f"{option.key}={option.value}")
+                self.assertEqual(option.pair.strip(), option.pair)
+
+    def test_no_switch_is_offered_twice(self):
+        self.assertEqual(len(OPTION_BY_PAIR), len(ENV_OPTIONS))
+        self.assertEqual(len(OPTION_BY_KEY), len(ENV_OPTIONS))
+
+    def test_every_offered_name_is_read_by_the_installed_stack(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(key=option.key):
+                self.assertIn(option.key, KNOWN_NAMES)
+                self.assertNotIn(option.key, RETIRED)
+
+    def test_every_switch_lands_in_a_category_the_ui_can_order(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertIn(option.category, ENV_CATEGORY_ORDER)
+
+    def test_every_switch_names_renderers_the_launcher_knows(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertTrue(option.renderers)
+                self.assertLessEqual(option.renderers, ALL_RENDERERS)
+
+    def test_renderer_families_agree_with_the_catalog(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                if option.key in DXVK_ONLY:
+                    self.assertLessEqual(option.renderers, DXVK_RENDERERS)
+                if option.key in D7VK_ONLY:
+                    self.assertEqual(option.renderers, frozenset({"d7vk"}))
+                if option.key in VKD3D_ONLY:
+                    self.assertEqual(option.renderers, frozenset({"vkd3d"}))
+                if option.key in WINED3D_ONLY:
+                    self.assertEqual(option.renderers, frozenset({"opengl"}))
+
+    def test_vendor_restrictions_agree_with_the_catalog(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertLessEqual(option.vendors, {"nvidia", "amd"})
+                if option.key in NVIDIA_ONLY:
+                    self.assertEqual(option.vendors, frozenset({"nvidia"}))
+                if option.key in AMD_ONLY:
+                    self.assertEqual(option.vendors, frozenset({"amd"}))
+                if option.vendors:
+                    self.assertTrue(option.vendors <= NVIDIA_ONLY | AMD_ONLY
+                                    or option.key in NVIDIA_ONLY | AMD_ONLY)
+
+    def test_filtering_and_the_single_option_check_never_disagree(self):
+        for renderer in ("", *sorted(ALL_RENDERERS)):
+            for vendor in ("", "nvidia", "amd", "NVIDIA", "intel"):
+                with self.subTest(renderer=renderer, vendor=vendor):
+                    self.assertEqual(
+                        options_for_renderer(renderer, vendor),
+                        tuple(
+                            option for option in ENV_OPTIONS
+                            if option_supported(option, renderer, vendor)
+                        ),
+                    )
+
+    def test_an_unset_renderer_offers_every_vendor_neutral_switch(self):
+        offered = options_for_renderer("")
+
+        self.assertEqual(
+            offered,
+            tuple(option for option in ENV_OPTIONS if not option.vendors),
+        )
+        self.assertEqual(options_for_renderer(None), offered)
+
+    def test_showing_unsupported_switches_hides_nothing(self):
+        self.assertEqual(
+            options_for_renderer("d3d9", "", show_unsupported=True),
+            ENV_OPTIONS,
+        )
+        self.assertEqual(
+            options_for_renderer("nonsense", "nonsense", show_unsupported=True),
+            ENV_OPTIONS,
+        )
+
+    def test_vendor_matching_ignores_the_case_of_the_reported_vendor(self):
+        reflex = OPTION_BY_KEY["DXVK_NVAPI_VKREFLEX"]
+
+        self.assertTrue(option_supported(reflex, "dxvk", "NVIDIA"))
+        self.assertTrue(option_supported(reflex, "dxvk", "nvidia"))
+        self.assertFalse(option_supported(reflex, "dxvk", "amd"))
+        self.assertIn(reflex, options_for_renderer("dxvk", "NvIdIa"))
+
+    def test_an_unknown_renderer_offers_nothing(self):
+        self.assertEqual(options_for_renderer("glide"), ())
+
+
+class EnvironmentCatalogTests(unittest.TestCase):
+    """The name catalog is what tells a typo from a supported switch."""
+
+    families = {
+        "PROTON_NAMES": PROTON_NAMES,
+        "DXVK_NAMES": DXVK_NAMES,
+        "SAREK_NAMES": SAREK_NAMES,
+        "D7VK_NAMES": D7VK_NAMES,
+        "VKD3D_NAMES": VKD3D_NAMES,
+        "NVAPI_NAMES": NVAPI_NAMES,
+        "WINE_NAMES": WINE_NAMES,
+        "COMMON_NAMES": COMMON_NAMES,
+    }
+
+    def test_every_catalog_entry_is_a_usable_variable_name(self):
+        pattern = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+        for name in KNOWN_NAMES | MANAGED_GPU_NAMES | set(RETIRED):
+            with self.subTest(name=name):
+                self.assertRegex(name, pattern)
+                self.assertEqual(name, name.strip())
+
+    def test_the_families_do_not_claim_the_same_name_twice(self):
+        names = sorted(self.families)
+        for index, first in enumerate(names):
+            for second in names[index + 1:]:
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(
+                        self.families[first] & self.families[second],
+                        frozenset(),
+                    )
+
+    def test_known_names_is_exactly_the_union_of_the_families(self):
+        union = frozenset().union(*self.families.values())
+
+        self.assertEqual(KNOWN_NAMES, union)
+
+    def test_a_retired_name_is_never_also_advertised_as_supported(self):
+        self.assertEqual(set(RETIRED) & KNOWN_NAMES, set())
+        self.assertEqual(set(RETIRED) & MANAGED_GPU_NAMES, set())
+
+    def test_every_retirement_message_points_at_a_real_replacement(self):
+        for name, message in RETIRED.items():
+            with self.subTest(name=name):
+                self.assertTrue(message.endswith("."))
+                referenced = {
+                    word for word in re.findall(r"\b[A-Z][A-Z0-9_]*\b", message)
+                    if "_" in word
+                }
+                for candidate in referenced:
+                    self.assertIn(candidate, KNOWN_NAMES)
+                    self.assertNotEqual(candidate, name)
+
+    def test_renderer_partitions_are_disjoint_and_catalogued(self):
+        partitions = {
+            "DXVK_ONLY": DXVK_ONLY,
+            "D7VK_ONLY": D7VK_ONLY,
+            "VKD3D_ONLY": VKD3D_ONLY,
+            "WINED3D_ONLY": WINED3D_ONLY,
+            "SHARED_DXGI": SHARED_DXGI,
+        }
+        names = sorted(partitions)
+        for index, first in enumerate(names):
+            for second in names[index + 1:]:
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(
+                        partitions[first] & partitions[second], frozenset()
+                    )
+        for label, partition in partitions.items():
+            with self.subTest(partition=label):
+                self.assertLessEqual(partition, KNOWN_NAMES)
+
+    def test_a_name_belongs_to_at_most_one_gpu_vendor(self):
+        self.assertEqual(NVIDIA_ONLY & AMD_ONLY, frozenset())
+        self.assertLessEqual(NVIDIA_ONLY, KNOWN_NAMES)
+        self.assertLessEqual(AMD_ONLY, KNOWN_NAMES)
+
+    def test_gpu_selection_names_are_recognized_even_though_winsteam_owns_them(
+        self,
+    ):
+        recognized = KNOWN_NAMES | set(RETIRED) | MANAGED_GPU_NAMES
+
+        self.assertLessEqual(MANAGED_GPU_NAMES, recognized)
+        self.assertTrue(MANAGED_GPU_NAMES - KNOWN_NAMES)
+
+
+class EnvironmentIssueGroupingTests(unittest.TestCase):
+    def test_unknown_groups_are_listed_after_conflicts(self):
+        conflict = EnvEntry("PROTON_NO_ESYNC", "1", "global")
+        unknown = EnvEntry("PROTON_MADE_UP", "1", "game")
+        second_conflict = EnvEntry("PROTON_NO_FSYNC", "1", "game")
+
+        groups = group_environment_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", unknown, "Not read."),
+            EnvIssue(CONFLICT, "First conflict", conflict, "One."),
+            EnvIssue(CONFLICT, "Second conflict", second_conflict, "Two."),
+        ])
+
+        self.assertEqual(
+            [group.category for group in groups],
+            ["First conflict", "Second conflict", "Unknown variable"],
+        )
+        self.assertEqual(groups[-1].severity, UNKNOWN)
+
+    def test_one_entry_can_appear_under_several_categories(self):
+        entry = EnvEntry("DXVK_HDR", "1", "global")
+
+        groups = group_environment_issues([
+            EnvIssue(CONFLICT, "Renderer mismatch", entry, "Wrong renderer."),
+            EnvIssue(CONFLICT, "Display conflict", entry, "Two HDR paths."),
+        ])
+
+        self.assertEqual(len(groups), 2)
+        for group in groups:
+            self.assertEqual(group.entries, (entry,))
+
+    def test_a_repeated_reason_is_only_stored_once_per_group(self):
+        first = EnvEntry("DXVK_HDR", "1", "global")
+        second = EnvEntry("DXVK_NO_HDR", "1", "game")
+
+        groups = group_environment_issues([
+            EnvIssue(CONFLICT, "HDR conflict", first, "Pick one."),
+            EnvIssue(CONFLICT, "HDR conflict", second, "Pick one."),
+            EnvIssue(CONFLICT, "HDR conflict", first, "Pick one."),
+            EnvIssue(CONFLICT, "HDR conflict", first, "Also this."),
+        ])
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0].entries, (first, second))
+        self.assertEqual(groups[0].reasons, ("Pick one.", "Also this."))
+
+    def test_no_findings_produce_no_groups(self):
+        self.assertEqual(group_environment_issues([]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

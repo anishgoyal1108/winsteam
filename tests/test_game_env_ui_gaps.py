@@ -1,0 +1,446 @@
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QMimeData, Qt
+from PyQt6.QtGui import QTextCursor
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from winsteam_env_validation import (
+    CONFLICT,
+    UNKNOWN,
+    EnvEntry,
+    EnvIssue,
+    effective_env_values,
+    serialize_env_entries,
+)
+from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
+
+
+KEYS = {"DXVK_HDR", "DXVK_HUD", "MANGOHUD", "PROTON_LOG"}
+
+
+def _pairs(entries):
+    return [f"{entry.key}={entry.value}" for entry in entries]
+
+
+def _block_spans(editor, row):
+    block = editor.document().findBlockByNumber(row)
+    return [(run.start, run.length) for run in block.layout().formats()]
+
+
+class EnvironmentTextEditTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.editor = EnvironmentTextEdit(KEYS)
+        self.addCleanup(self.editor.deleteLater)
+
+    def test_paste_without_text_leaves_the_document_untouched(self):
+        self.editor.setPlainText("DXVK_HDR=1")
+
+        # A drop or paste carrying no text at all has to fall through to the
+        # base editor instead of inserting an empty line.
+        self.editor.insertFromMimeData(QMimeData())
+
+        self.assertEqual(self.editor.toPlainText(), "DXVK_HDR=1")
+
+    def test_pasting_a_block_normalizes_rows_and_keeps_blank_lines(self):
+        mime = QMimeData()
+        mime.setText(
+            "DXVK_HDR=1 MANGOHUD=1\r\nPROTON_LOG=1\n\nWINE_WMCLASS=Café"
+        )
+
+        self.editor.insertFromMimeData(mime)
+
+        self.assertEqual(
+            self.editor.toPlainText().splitlines(),
+            [
+                "DXVK_HDR=1",
+                "MANGOHUD=1",
+                "PROTON_LOG=1",
+                "",
+                "WINE_WMCLASS=Café",
+            ],
+        )
+
+    def test_a_byte_order_mark_never_reaches_the_first_name(self):
+        self.editor.setPlainText("﻿DXVK_HDR=1")
+
+        self.assertEqual(self.editor.toPlainText(), "DXVK_HDR=1")
+
+    def test_rendering_the_document_again_is_stable(self):
+        # Loading what the editor produced must never reshuffle the rows.
+        for text in (
+            "DXVK_HDR=1 MANGOHUD=1",
+            "A=1\n\n\nB=Café\nC=x=y",
+            "DXVK_HDR=1\nDXVK_HDR=0",
+            "FOO=" + "a" * 5000,
+        ):
+            self.editor.setPlainText(text)
+            once = self.editor.toPlainText()
+            self.editor.setPlainText(once)
+
+            self.assertEqual(self.editor.toPlainText(), once)
+
+    def test_a_very_long_value_is_kept_on_one_row(self):
+        value = "a" * 5000
+        self.editor.setPlainText(f"WINEDLLOVERRIDES={value}")
+
+        self.assertEqual(self.editor.document().blockCount(), 1)
+        self.assertEqual(
+            self.editor.toPlainText(), f"WINEDLLOVERRIDES={value}"
+        )
+
+    def test_completing_a_name_never_adds_a_second_equals_sign(self):
+        self.editor.show()
+        self.editor.setFocus()
+        self.editor.setPlainText("DXVK_H=1")
+        cursor = self.editor.textCursor()
+        cursor.setPosition(len("DXVK_H"))
+        self.editor.setTextCursor(cursor)
+        QApplication.processEvents()
+
+        QTest.keyClick(self.editor, Qt.Key.Key_Tab)
+        QTest.keyClick(self.editor, Qt.Key.Key_Return)
+
+        text = self.editor.toPlainText()
+        self.assertEqual(text.count("="), 1)
+        self.assertEqual(text, "DXVK_HDR=1")
+        self.editor.close()
+
+    def test_return_accepts_the_first_match_without_navigating_first(self):
+        self.editor.show()
+        self.editor.setFocus()
+        QTest.keyClicks(self.editor, "DXVK_H")
+        QApplication.processEvents()
+
+        self.assertFalse(self.editor.completer.popup().currentIndex().isValid())
+
+        QTest.keyClick(self.editor, Qt.Key.Key_Return)
+
+        self.assertEqual(
+            self.editor.toPlainText(), self.editor.completer.currentCompletion()
+        )
+        self.assertFalse(self.editor.completer.popup().isVisible())
+        self.editor.close()
+
+    def test_typing_the_equals_sign_keeps_the_completion_on_the_key(self):
+        self.editor.show()
+        self.editor.setFocus()
+        QTest.keyClicks(self.editor, "DXVK_H")
+        QApplication.processEvents()
+
+        QTest.keyClicks(self.editor, "=1")
+        QApplication.processEvents()
+
+        # Only the name is completed, so the prefix must not grow into the
+        # value that was just typed.
+        self.assertEqual(self.editor.completer.completionPrefix(), "DXVK_H")
+        self.assertEqual(self.editor.toPlainText(), "DXVK_H=1")
+        self.editor.close()
+
+    def test_completion_navigation_is_inert_when_nothing_matches(self):
+        self.editor.completer.setCompletionPrefix("ZZZ_NO_SUCH_NAME")
+
+        self.assertEqual(self.editor.completer.completionCount(), 0)
+
+        self.editor._move_completion_selection(1)
+        self.assertEqual(self.editor._completion_row, -1)
+
+        self.editor._move_completion_selection(-1)
+        self.assertEqual(self.editor._completion_row, -1)
+
+        self.editor._accept_selected_completion()
+        self.assertEqual(self.editor.toPlainText(), "")
+        self.assertFalse(self.editor.completer.popup().isVisible())
+
+    def test_backwards_navigation_wraps_to_the_last_match(self):
+        self.editor.show()
+        self.editor.setFocus()
+        QTest.keyClicks(self.editor, "DXVK_H")
+        QApplication.processEvents()
+
+        QTest.keyClick(self.editor, Qt.Key.Key_Backtab)
+        last = self.editor.completer.popup().currentIndex().data()
+        QTest.keyClick(self.editor, Qt.Key.Key_Tab)
+        wrapped = self.editor.completer.popup().currentIndex().data()
+
+        self.assertIn(last, {"DXVK_HDR", "DXVK_HUD"})
+        self.assertNotEqual(last, wrapped)
+        self.editor.close()
+
+    def test_undo_and_redo_return_the_document_to_a_known_state(self):
+        self.editor.setPlainText("DXVK_HDR=1 MANGOHUD=1")
+        loaded = self.editor.toPlainText()
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.editor.setTextCursor(cursor)
+        self.editor.insertPlainText("\nPROTON_LOG=1")
+        edited = self.editor.toPlainText()
+
+        self.editor.undo()
+        self.assertEqual(self.editor.toPlainText(), loaded)
+
+        self.editor.redo()
+        self.assertEqual(self.editor.toPlainText(), edited)
+        self.assertEqual(self.editor.document().blockCount(), 3)
+
+    def test_space_only_breaks_the_row_once_an_assignment_exists(self):
+        self.editor.show()
+        self.editor.setFocus()
+        QTest.keyClicks(self.editor, "DXVK")
+        QTest.keyClick(self.editor, Qt.Key.Key_Space)
+
+        # Without an equals sign on the row the key is still being typed, so a
+        # space must stay a space.
+        self.assertEqual(self.editor.toPlainText(), "DXVK ")
+        self.editor.close()
+
+
+class GameEnvironmentPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self, *args, **kwargs):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        if args or kwargs:
+            panel.load(*args, **kwargs)
+        return panel
+
+    def test_refresh_keeps_every_assignment_across_renderer_changes(self):
+        panel = self._panel(
+            "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "", allow_custom=True
+        )
+        expected = sorted(_pairs(panel.entries()))
+
+        for renderer, vendor in (
+            ("vkd3d", "nvidia"), ("opengl", "amd"), ("d7vk", "amd"), ("", ""),
+        ):
+            panel.refresh(renderer, vendor, "", allow_custom=True)
+
+            self.assertEqual(sorted(_pairs(panel.entries())), expected)
+
+    def test_rebuilding_replaces_the_option_rows_instead_of_stacking_them(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+        first = len(panel._boxes)
+
+        panel.refresh("dxvk", "amd", "", allow_custom=True)
+
+        self.assertGreater(first, 0)
+        self.assertEqual(len(panel._boxes), first)
+        self.assertEqual(len(panel._option_rows), first)
+
+    def test_syntax_issues_are_empty_while_the_custom_editor_is_hidden(self):
+        panel = self._panel("DXVK_HDR=1", "dxvk", "amd", "")
+
+        self.assertFalse(panel.custom.isVisibleTo(panel))
+        self.assertEqual(panel.syntax_issues(), [])
+
+    def test_two_assignments_on_one_row_are_reported_against_that_row(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+        panel.custom.textCursor().insertText("DXVK_HUD=fps MANGOHUD=1")
+
+        issues = panel.syntax_issues()
+
+        self.assertEqual(
+            [(issue.category, issue.entry.row) for issue in issues],
+            [("Multiple assignments on one line", 0)],
+        )
+        self.assertEqual(issues[0].severity, CONFLICT)
+        # Both assignments still round-trip so nothing typed is lost.
+        self.assertEqual(
+            _pairs(panel.entries()), ["DXVK_HUD=fps", "MANGOHUD=1"]
+        )
+
+    def test_blank_and_comment_rows_keep_the_row_numbering_aligned(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+        panel.custom.setPlainText("DXVK_HUD=fps\n\n# a note\nMANGOHUD=1")
+
+        entries = panel.entries()
+        issues = panel.syntax_issues()
+
+        self.assertEqual([(e.key, e.row) for e in entries],
+                         [("DXVK_HUD", 0), ("MANGOHUD", 3)])
+        # A comment is not an assignment format the launcher understands.
+        self.assertEqual({issue.entry.row for issue in issues}, {2})
+        self.assertTrue(all(
+            issue.category == "Invalid assignment" for issue in issues
+        ))
+
+    def test_duplicate_rows_are_preserved_with_the_last_one_winning(self):
+        panel = self._panel(
+            "", "dxvk", "amd", "", allow_custom=True
+        )
+        panel.custom.setPlainText("DXVK_HUD=fps\nDXVK_HUD=devinfo")
+
+        entries = panel.entries()
+
+        self.assertEqual(_pairs(entries), ["DXVK_HUD=fps", "DXVK_HUD=devinfo"])
+        self.assertEqual(effective_env_values(entries), {"DXVK_HUD": "devinfo"})
+        self.assertEqual(
+            serialize_env_entries(entries), "DXVK_HUD=fps DXVK_HUD=devinfo"
+        )
+
+    def test_issues_without_a_row_do_not_highlight_anything(self):
+        panel = self._panel("UNKNOWN_LOCAL=1", "dxvk", "amd", "", allow_custom=True)
+        global_entry = EnvEntry("DXVK_HDR", "1", "global")
+
+        panel.set_custom_issues([
+            EnvIssue(CONFLICT, "Renderer mismatch", global_entry, "elsewhere"),
+        ])
+
+        self.assertEqual(panel._highlighter._severities, {})
+        self.assertEqual(_block_spans(panel.custom, 0), [])
+        self.assertIn("elsewhere", panel.custom.toolTip())
+
+    def test_only_the_flagged_row_is_shaded(self):
+        panel = self._panel(
+            "UNKNOWN_LOCAL=1 WINE_WMCLASS=game",
+            "dxvk",
+            "amd",
+            "",
+            allow_custom=True,
+        )
+        entries = panel.entries()
+        flagged = next(e for e in entries if e.key == "UNKNOWN_LOCAL")
+
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", flagged, "not in the stack"),
+        ])
+
+        rows = {entry.key: entry.row for entry in entries}
+        self.assertEqual(
+            _block_spans(panel.custom, rows["UNKNOWN_LOCAL"]),
+            [(0, len("UNKNOWN_LOCAL=1"))],
+        )
+        self.assertEqual(_block_spans(panel.custom, rows["WINE_WMCLASS"]), [])
+
+    def test_clearing_the_issue_list_removes_the_shading(self):
+        panel = self._panel("UNKNOWN_LOCAL=1", "dxvk", "amd", "", allow_custom=True)
+        entry = panel.entries()[0]
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "not in the stack"),
+        ])
+
+        panel.set_custom_issues([])
+
+        self.assertEqual(panel._highlighter._severities, {})
+        self.assertEqual(_block_spans(panel.custom, 0), [])
+
+    def test_a_conflict_outranks_an_unknown_name_on_the_same_row(self):
+        panel = self._panel("UNKNOWN_LOCAL=1", "dxvk", "amd", "", allow_custom=True)
+        entry = panel.entries()[0]
+
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "unverified"),
+            EnvIssue(CONFLICT, "Renderer mismatch", entry, "wrong renderer"),
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "unverified again"),
+        ])
+
+        self.assertEqual(panel._highlighter._severities, {0: CONFLICT})
+
+    def test_validating_from_the_change_signal_does_not_re_enter(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+        rounds = []
+
+        def revalidate():
+            rounds.append(len(rounds))
+            panel.set_custom_issues([
+                EnvIssue(UNKNOWN, "Unknown variable", entry, "unverified")
+                for entry in panel.entries()
+            ])
+
+        panel.changed.connect(revalidate)
+        panel.custom.setPlainText("UNKNOWN_LOCAL=1\nDXVK_HUD=fps")
+
+        # Re-shading the document must not feed another edit back into the
+        # handler that produced it.
+        self.assertEqual(len(rounds), 1)
+        self.assertEqual(panel._highlighter._severities, {0: UNKNOWN, 1: UNKNOWN})
+        self.assertEqual(
+            panel.custom.toPlainText(), "UNKNOWN_LOCAL=1\nDXVK_HUD=fps"
+        )
+
+
+class SetAssignmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self, *args, **kwargs):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load(*args, **kwargs)
+        return panel
+
+    def test_a_curated_switch_is_ticked_instead_of_being_typed_out(self):
+        panel = self._panel("", "dxvk", "amd", "")
+        changes = []
+        panel.changed.connect(lambda: changes.append(True))
+
+        panel.set_assignment("DXVK_HDR", "1")
+
+        self.assertEqual(_pairs(panel.entries()), ["DXVK_HDR=1"])
+        self.assertEqual(panel.custom.toPlainText(), "")
+        self.assertTrue(panel._boxes["DXVK_HDR=1"][0].isChecked())
+        self.assertEqual(len(changes), 1)
+
+    def test_an_uncurated_name_is_appended_to_the_custom_rows(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+
+        panel.set_assignment("WINE_WMCLASS", "gamewindow")
+
+        self.assertEqual(panel.custom.toPlainText(), "WINE_WMCLASS=gamewindow")
+        self.assertEqual(_pairs(panel.entries()), ["WINE_WMCLASS=gamewindow"])
+
+    def test_setting_a_name_twice_replaces_the_row_it_already_owns(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+        panel.custom.setPlainText("WINEDEBUG=-all\nWINE_WMCLASS=first")
+
+        panel.set_assignment("WINE_WMCLASS", "second")
+
+        self.assertEqual(
+            panel.custom.toPlainText().splitlines(),
+            ["WINEDEBUG=-all", "WINE_WMCLASS=second"],
+        )
+        self.assertEqual(
+            _pairs(panel.entries()),
+            ["WINEDEBUG=-all", "WINE_WMCLASS=second"],
+        )
+
+    def test_setting_an_assignment_reveals_a_hidden_custom_editor(self):
+        panel = self._panel("", "dxvk", "amd", "")
+
+        self.assertFalse(panel.custom.isVisibleTo(panel))
+
+        panel.set_assignment("WINE_WMCLASS", "gamewindow")
+
+        self.assertTrue(panel.custom.isVisibleTo(panel))
+        self.assertTrue(panel.custom_label.isVisibleTo(panel))
+        self.assertEqual(panel.syntax_issues(), [])
+
+    def test_a_switch_hidden_by_the_renderer_filter_falls_back_to_text(self):
+        # PROTON_VKD3D_LOWLATENCY is curated but not offered while the game
+        # renders through DXVK, so there is no box to tick.
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+
+        panel.set_assignment("PROTON_VKD3D_LOWLATENCY", "1")
+
+        self.assertNotIn("PROTON_VKD3D_LOWLATENCY=1", panel._boxes)
+        self.assertEqual(
+            panel.custom.toPlainText(), "PROTON_VKD3D_LOWLATENCY=1"
+        )
+        self.assertEqual(
+            _pairs(panel.entries()), ["PROTON_VKD3D_LOWLATENCY=1"]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
