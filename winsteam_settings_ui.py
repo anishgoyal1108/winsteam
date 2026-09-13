@@ -301,11 +301,15 @@ class GpuAccelerationSection(SettingsSection):
         if not devices:
             self.gpu.addItem("No GPU detected", "")
         index = self._selected_index(devices, selected, display_card)
+        self._absent = ""
+        self._absent_index = -1
         if index < 0 and selected:
-            # Keep the stored selector on the item: the card may simply be
-            # unplugged or its driver not loaded, and saving unrelated
-            # settings must not throw the choice away.
-            self.gpu.addItem(f"Saved GPU is unavailable ({selected})", selected)
+            self.gpu.addItem(f"Saved GPU is unavailable ({selected})", "")
+            # Remembered rather than resolved: the card may only be unplugged
+            # or its driver not loaded, and a save must not throw the choice
+            # away just because it cannot be shown right now.
+            self._absent = selected
+            self._absent_index = self.gpu.count() - 1
             index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
@@ -346,6 +350,16 @@ class GpuAccelerationSection(SettingsSection):
 
     def selector(self):
         return self.gpu.currentData() or ""
+
+    def stored_selector(self):
+        """What a save should write: the picked card, or the saved one while
+        the picker is still showing it as unavailable."""
+        picked = self.selector()
+        if picked:
+            return picked
+        if self._absent and self.gpu.currentIndex() == self._absent_index:
+            return self._absent
+        return ""
 
 
 class HidSection(SettingsSection):

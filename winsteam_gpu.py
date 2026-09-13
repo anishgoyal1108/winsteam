@@ -31,6 +31,8 @@ import re
 from pathlib import Path
 
 DRM = Path("/sys/class/drm")
+VULKAN_ICD_DIRS = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
+                   "/usr/local/share/vulkan/icd.d")
 
 VENDORS = {
     "0x1002": "amd",
@@ -127,11 +129,13 @@ def resolve(selector):
     id, or a card name. "auto" and "" mean "change nothing", which is the
     default so that a machine with one GPU never has anything imposed on it.
     """
-    if not selector or selector in ("auto", "default"):
+    if selector is None or selector == "" or selector in ("auto", "default"):
         return None
     rows = gpus()
     sel = str(selector).strip().lower()
-    if sel.isdigit() and int(sel) < len(rows):
+    # isdecimal, not isdigit: int() rejects superscripts and the like, and the
+    # selector comes from a config file the user edits by hand.
+    if sel.isdecimal() and int(sel) < len(rows):
         return rows[int(sel)]
     for g in rows:
         if sel in (g["card"], g["pci_id"], g["pci_slot"]):
@@ -177,8 +181,7 @@ def device_label(device):
 
 def _nvidia_icd():
     """Path to the NVIDIA Vulkan ICD, or None."""
-    for base in ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
-                 "/usr/local/share/vulkan/icd.d"):
+    for base in VULKAN_ICD_DIRS:
         d = Path(base)
         if not d.is_dir():
             continue

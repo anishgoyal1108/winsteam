@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -906,16 +907,12 @@ class NvidiaDriverTests(unittest.TestCase):
     def use(self, text=None):
         if text is not None:
             self.file.write_text(text)
-        case = self
-
-        def fake_path(argument):
-            # The module must keep asking the kernel, not some other file.
-            case.assertEqual(str(argument), case.NVIDIA_VERSION_PATH)
-            return case.file
-
-        patcher = patch.object(display, "Path", fake_path)
+        patcher = patch.object(display, "NVIDIA_VERSION", self.file)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_the_driver_version_is_read_from_the_kernel_by_default(self):
+        self.assertEqual(str(display.NVIDIA_VERSION), self.NVIDIA_VERSION_PATH)
 
     def test_no_nvidia_driver_loaded(self):
         self.use()
@@ -1000,6 +997,98 @@ class ModuleContractTests(unittest.TestCase):
                 with contextlib.redirect_stdout(buffer):
                     print(display.describe())
         self.assertIn("compositor backend", buffer.getvalue())
+
+
+class NvidiaOpenModuleTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.file = Path(self.dir.name) / "version"
+
+    def use(self, text):
+        self.file.write_text(text)
+        patcher = patch.object(display, "NVIDIA_VERSION", self.file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_open_kernel_module_version_is_parsed(self):
+        # The open module is the only option on recent NVIDIA hardware, and it
+        # names the architecture between "Kernel Module" and the version.
+        self.use("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  "
+                 "610.57.04  Release Build  (root@archlinux)\n")
+        self.assertEqual(display.nvidia_driver_version(), (610, 57, 4))
+        self.assertFalse(display.nvidia_needs_hdr_layer())
+
+    def test_an_old_open_module_still_needs_the_layer(self):
+        self.use("NVRM version: NVIDIA UNIX Open Kernel Module for aarch64  "
+                 "570.86.16  Release Build\n")
+        self.assertEqual(display.nvidia_driver_version(), (570, 86, 16))
+        self.assertTrue(display.nvidia_needs_hdr_layer())
+
+    def test_both_module_spellings_agree_on_the_same_version(self):
+        for text in (
+            "NVRM version: NVIDIA UNIX x86_64 Kernel Module  610.57.04  x\n",
+            "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  "
+            "610.57.04  x\n",
+        ):
+            with self.subTest(text=text):
+                self.file.write_text(text)
+                with patch.object(display, "NVIDIA_VERSION", self.file):
+                    self.assertEqual(
+                        display.nvidia_driver_version(), (610, 57, 4)
+                    )
+
+
+class MalformedEdidTests(unittest.TestCase):
+    def base_block(self):
+        return bytes(128)
+
+    def test_a_truncated_extension_block_does_not_raise(self):
+        edid = self.base_block() + bytes(
+            [0x02, 0x03, 0x30, 0x00, (1 << 5) | 3, 0x01, 0x02, 0x03]
+        )
+        self.assertEqual(display._edid_hdr(edid), (False, []))
+
+    def test_a_data_block_running_past_the_end_does_not_raise(self):
+        block = bytearray(128)
+        block[0], block[1], block[2] = 0x02, 0x03, 0x7F
+        block[126] = (7 << 5) | 3
+        block[127] = 0x06
+        self.assertEqual(display._edid_hdr(self.base_block() + bytes(block)),
+                         (False, []))
+
+    def test_a_well_formed_hdr_block_is_still_read(self):
+        block = bytearray(128)
+        block[0], block[1], block[2] = 0x02, 0x03, 0x08
+        block[4] = (7 << 5) | 3
+        block[5] = 0x06
+        block[6] = 0x0C
+        capable, names = display._edid_hdr(self.base_block() + bytes(block))
+        self.assertTrue(capable)
+        self.assertTrue(names)
+
+
+class CompositorShapeTests(unittest.TestCase):
+    def reply(self, stdout):
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    def test_kde_json_of_the_wrong_shape_is_ignored(self):
+        for payload in ("[]", '"text"', "42", "null"):
+            with self.subTest(payload=payload):
+                with patch.object(display, "_run", return_value=self.reply(payload)):
+                    self.assertEqual(display._kde_state(), {})
+
+    def test_hyprland_json_of_the_wrong_shape_is_ignored(self):
+        for payload in ("{}", '["DP-1"]', "7"):
+            with self.subTest(payload=payload):
+                with patch.object(display, "_run", return_value=self.reply(payload)):
+                    self.assertEqual(display._hypr_state(), {})
+
+    def test_sway_json_of_the_wrong_shape_is_ignored(self):
+        for payload in ("{}", '["DP-1"]', "null"):
+            with self.subTest(payload=payload):
+                with patch.object(display, "_run", return_value=self.reply(payload)):
+                    self.assertEqual(display._sway_state(), {})
 
 
 if __name__ == "__main__":

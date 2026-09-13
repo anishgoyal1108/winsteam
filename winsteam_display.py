@@ -63,12 +63,15 @@ def _edid_hdr(edid: bytes):
         blk = edid[off:off + 128]
         if len(blk) < 4 or blk[0] != 0x02:
             continue
-        end = min(blk[2], 128)
+        # A monitor can report a truncated block, or one whose declared
+        # length runs past its end. Reading past it would take out the whole
+        # display listing for one bad EDID.
+        end = min(blk[2], len(blk))
         i = 4
         while i < end:
             tag = (blk[i] >> 5) & 0x07
             ln = blk[i] & 0x1F
-            if ln == 0:
+            if ln == 0 or i + ln >= len(blk):
                 break
             if tag == 7 and ln >= 2 and blk[i + 1] == 0x06:
                 eotf = blk[i + 2]
@@ -167,8 +170,12 @@ def _kde_state():
         data = json.loads(r.stdout)
     except Exception:
         return {}
+    if not isinstance(data, dict):
+        return {}
     state = {}
     for o in data.get("outputs", []):
+        if not isinstance(o, dict):
+            continue
         name = o.get("name")
         if not name:
             continue
@@ -194,8 +201,12 @@ def _hypr_state():
         mons = json.loads(r.stdout)
     except Exception:
         return {}
+    if not isinstance(mons, list):
+        return {}
     state = {}
     for m in mons:
+        if not isinstance(m, dict):
+            continue
         name = m.get("name")
         if not name:
             continue
@@ -216,6 +227,9 @@ def _sway_state():
         outs = json.loads(r.stdout)
     except Exception:
         return {}
+    if not isinstance(outs, list):
+        return {}
+    outs = [o for o in outs if isinstance(o, dict)]
     return {o.get("name"): {
         "enabled": bool(o.get("active")),
         "hdr_enabled": bool(o.get("hdr")) if "hdr" in o else None,
@@ -229,13 +243,21 @@ def outputs():
     EDID is the authority on what the panel can do; the compositor is the
     authority on what is currently on. Neither alone is enough.
     """
-    base = {o["name"]: o for o in drm_outputs()}
+    base = {}
+    for o in drm_outputs():
+        # Two cards can expose the same connector name (a render GPU and a
+        # scanout GPU both showing DP-1). The connected one is the display
+        # the user is actually looking at.
+        prior = base.get(o["name"])
+        if prior is None or (o["connected"] and not prior["connected"]):
+            base[o["name"]] = o
     b = backend()
     live = {"kde": _kde_state, "hyprland": _hypr_state,
             "sway": _sway_state}.get(b, dict)()
     for name, st in live.items():
         rec = base.setdefault(name, {"name": name, "connected": True,
                                      "hdr_capable": False, "eotf": [],
+                                     "hdr_enabled": None, "wcg_enabled": None,
                                      "source": b})
         rec.update({k: v for k, v in st.items() if v is not None})
         rec["source"] = b
@@ -331,15 +353,23 @@ def describe():
 # makes an HDR swapchain work at all.
 NVIDIA_HDR_NATIVE = (595, 58, 3)
 
+# Redirectable for the same reason DRM is: so this can be read anywhere.
+NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
+
 
 def nvidia_driver_version():
     """(major, minor, patch) or None when no NVIDIA driver is loaded."""
-    p = Path("/proc/driver/nvidia/version")
+    p = NVIDIA_VERSION
     try:
         text = p.read_text(errors="replace")
     except OSError:
         return None
-    m = re.search(r"Kernel Module\s+([0-9]+)\.([0-9]+)(?:\.([0-9]+))?", text)
+    # The open module writes "Kernel Module for x86_64  610.57.04", the
+    # proprietary one "Kernel Module  580.95.05".
+    m = re.search(
+        r"Kernel Module(?:\s+for\s+\S+)?\s+([0-9]+)\.([0-9]+)(?:\.([0-9]+))?",
+        text,
+    )
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))

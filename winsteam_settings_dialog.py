@@ -233,7 +233,7 @@ class SettingsDialog(SettingsActionsBase):
             )
 
         acceleration = self.gpu_section.acceleration.isChecked()
-        cef_gpu = self.gpu_section.selector()
+        cef_gpu = self.gpu_section.stored_selector()
         if acceleration and not cef_gpu:
             QMessageBox.warning(
                 self,
