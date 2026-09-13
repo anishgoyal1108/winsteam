@@ -1,0 +1,877 @@
+import importlib.util
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import QApplication
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_launcher_core", Path(__file__).parents[1] / "winsteam-launcher.py"
+)
+launcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launcher)
+
+
+MANIFEST = (
+    '"AppState"\n'
+    "{{\n"
+    '\t"appid"\t\t"{appid}"\n'
+    '\t"name"\t\t"{name}"\n'
+    '\t"installdir"\t\t"{installdir}"\n'
+    '\t"StateFlags"\t\t"{flags}"\n'
+    "}}\n"
+)
+
+
+def write_manifest(library, appid, name, installdir, flags=4):
+    library.mkdir(parents=True, exist_ok=True)
+    (library / f"appmanifest_{appid}.acf").write_text(
+        MANIFEST.format(appid=appid, name=name, installdir=installdir, flags=flags)
+    )
+
+
+def make_tree(library, installdir, files=("game.exe",)):
+    tree = library / "common" / installdir
+    tree.mkdir(parents=True, exist_ok=True)
+    for name in files:
+        target = tree / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"MZ")
+    return tree
+
+
+class ConfRoundTripTests(unittest.TestCase):
+    """The config file is edited line-wise, so a save has to leave everything
+    it does not own -- comments, blank lines, foreign keys -- untouched."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.path = self.dir / "games.conf"
+
+    def test_missing_file_reads_as_empty_and_is_created_on_save(self):
+        conf = launcher.Conf(self.path)
+
+        self.assertEqual(conf.sections(), {})
+        self.assertIsNone(conf.get("123"))
+
+        conf.put("123", {"NAME": "Alpha"})
+        self.assertTrue(conf.save())
+        self.assertTrue(self.path.exists())
+        self.assertEqual(launcher.Conf(self.path).get("123")["NAME"], "Alpha")
+
+    def test_sections_span_from_their_header_to_the_next_one(self):
+        self.path.write_text(
+            "# hand written\n"
+            "[123]\n"
+            "NAME=Alpha\n"
+            "\n"
+            "[456]\n"
+            "NAME=Beta\n"
+        )
+        conf = launcher.Conf(self.path)
+
+        self.assertEqual(set(conf.sections()), {"123", "456"})
+        self.assertEqual(conf.sections()["123"], (1, 4))
+        self.assertEqual(conf.sections()["456"], (4, 6))
+
+    def test_a_non_numeric_header_terminates_the_previous_section(self):
+        self.path.write_text("[123]\nNAME=Alpha\n[defaults]\nNAME=Wrong\n")
+        conf = launcher.Conf(self.path)
+
+        self.assertEqual(set(conf.sections()), {"123"})
+        self.assertEqual(conf.get("123"), {"NAME": "Alpha"})
+
+    def test_unknown_appid_has_no_values(self):
+        self.path.write_text("[123]\nNAME=Alpha\n")
+
+        self.assertIsNone(launcher.Conf(self.path).get("999"))
+
+    def test_keys_outside_the_known_set_are_ignored_but_preserved(self):
+        self.path.write_text(
+            "[123]\n"
+            "NAME=Alpha\n"
+            "FUTUREKEY=keep me\n"
+            "lowercase=keep me too\n"
+        )
+        conf = launcher.Conf(self.path)
+
+        self.assertEqual(conf.get("123"), {"NAME": "Alpha"})
+
+        conf.put("123", {"NAME": "Renamed", "ENV": "A=1"})
+        conf.save()
+        text = self.path.read_text()
+
+        self.assertIn("FUTUREKEY=keep me", text)
+        self.assertIn("lowercase=keep me too", text)
+        self.assertIn("NAME=Renamed", text)
+        self.assertNotIn("NAME=Alpha", text)
+
+    def test_comments_and_neighbouring_sections_survive_an_edit(self):
+        self.path.write_text(
+            "# top of file\n"
+            "[123]\n"
+            "# why this game is special\n"
+            "NAME=Alpha\n"
+            "ENV=OLD=1\n"
+            "\n"
+            "[456]\n"
+            "NAME=Beta\n"
+            "ENV=KEEP=1\n"
+        )
+        conf = launcher.Conf(self.path)
+        conf.put("123", {"NAME": "Alpha", "ENV": "NEW=2"})
+        conf.save()
+
+        text = self.path.read_text()
+        self.assertIn("# top of file", text)
+        self.assertIn("# why this game is special", text)
+        self.assertEqual(launcher.Conf(self.path).get("456"),
+                         {"NAME": "Beta", "ENV": "KEEP=1"})
+        self.assertEqual(launcher.Conf(self.path).get("123")["ENV"], "NEW=2")
+
+    def test_a_new_section_is_appended_without_disturbing_the_old_ones(self):
+        self.path.write_text("[123]\nNAME=Alpha\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("456", {"NAME": "Beta", "ARGS": "-novid"})
+        conf.save()
+
+        reloaded = launcher.Conf(self.path)
+        self.assertEqual(reloaded.get("123"), {"NAME": "Alpha"})
+        self.assertEqual(reloaded.get("456")["NAME"], "Beta")
+        self.assertEqual(reloaded.get("456")["ARGS"], "-novid")
+
+    def test_a_key_absent_from_the_section_is_added_to_it(self):
+        self.path.write_text("[123]\nNAME=Alpha\n\n[456]\nNAME=Beta\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("123", {"NAME": "Alpha", "ARGS": "-novid", "GPU": "card0"})
+        conf.save()
+
+        reloaded = launcher.Conf(self.path)
+        self.assertEqual(reloaded.get("123")["ARGS"], "-novid")
+        self.assertEqual(reloaded.get("123")["GPU"], "card0")
+        # The added lines belong to [123], not to the section after it.
+        self.assertEqual(reloaded.get("456"), {"NAME": "Beta"})
+
+    def test_values_survive_a_save_load_save_cycle_unchanged(self):
+        awkward = {
+            "NAME": 'Grüße "quoted" & <friends>',
+            "ENV": "DXVK_HDR=1 MANGOHUD=1",
+            "HDR": "DP-1,HDMI-A-1",
+            "GAMEMODE": "1",
+            "ARGS": "-novid -applaunch \"my game\"",
+            "PRELAUNCH": "./run.sh 'a b'",
+            "POSTLAUNCH": "",
+            "GPU": "card0",
+            "RENDERER": "dxvk",
+            "UIMODE": "bigpicture",
+        }
+        conf = launcher.Conf(self.path)
+        conf.put("123", awkward)
+        self.assertTrue(conf.save())
+        first_text = self.path.read_text()
+
+        reloaded = launcher.Conf(self.path)
+        stored = reloaded.get("123")
+        for key, value in awkward.items():
+            if value == "":
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(stored[key], value)
+
+        # Saving the same values again must be a no-op on disk, otherwise the
+        # file grows or reshuffles every time a game is opened and saved.
+        reloaded.put("123", awkward)
+        self.assertTrue(reloaded.save())
+        self.assertEqual(self.path.read_text(), first_text)
+
+    def test_a_very_long_value_is_stored_verbatim(self):
+        value = "-arg " * 4000
+        conf = launcher.Conf(self.path)
+        conf.put("123", {"ARGS": value})
+        conf.save()
+
+        self.assertEqual(launcher.Conf(self.path).get("123")["ARGS"], value)
+
+    def test_repeated_key_lines_read_back_the_value_that_was_written(self):
+        self.path.write_text("[123]\nENV=FIRST=1\nENV=SECOND=1\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("123", {"ENV": "THIRD=1"})
+        conf.save()
+
+        self.assertEqual(launcher.Conf(self.path).get("123")["ENV"], "THIRD=1")
+
+    def test_save_keeps_a_backup_of_the_previous_contents(self):
+        self.path.write_text("[123]\nNAME=Alpha\n")
+        conf = launcher.Conf(self.path)
+        conf.put("123", {"NAME": "Beta"})
+
+        self.assertTrue(conf.save())
+
+        backup = self.path.with_suffix(".conf.bak")
+        self.assertEqual(backup.read_text(), "[123]\nNAME=Alpha\n")
+
+    def test_save_reports_failure_when_the_file_cannot_be_written(self):
+        conf = launcher.Conf(self.dir / "no-such-dir" / "games.conf")
+        conf.put("123", {"NAME": "Alpha"})
+
+        self.assertFalse(conf.save())
+
+    def test_save_ends_the_file_with_exactly_one_newline(self):
+        conf = launcher.Conf(self.path)
+        conf.put("123", {"NAME": "Alpha"})
+        conf.save()
+
+        text = self.path.read_text()
+        self.assertTrue(text.endswith("\n"))
+        self.assertFalse(text.endswith("\n\n"))
+
+
+class LibraryScanTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.library = self.dir / "steamapps"
+
+    def test_manifest_name_and_install_directory_are_read(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            games = launcher.installed_games()
+
+        self.assertEqual(games, {"220": ("Half-Life 2", "Half-Life 2")})
+
+    def test_a_manifest_without_a_name_falls_back_to_its_appid(self):
+        (self.library).mkdir(parents=True)
+        (self.library / "appmanifest_770.acf").write_text(
+            '"AppState"\n{\n\t"installdir"\t\t"Thing"\n}\n'
+        )
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            games = launcher.installed_games()
+
+        self.assertEqual(games, {"770": ("770", "Thing")})
+
+    def test_compat_tools_and_shared_redistributables_are_not_games(self):
+        write_manifest(self.library, "1", "Proton 9.0", "Proton 9.0")
+        make_tree(self.library, "Proton 9.0", ["toolmanifest.vdf"])
+        write_manifest(self.library, "228980", "Steamworks Common",
+                       "Steamworks Shared")
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            games = launcher.installed_games()
+
+        self.assertEqual(set(games), {"220"})
+
+    def test_unicode_and_punctuation_in_a_title_survive_the_scan(self):
+        write_manifest(self.library, "391540", "UNDERTALE — あ", "Undertale")
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            games = launcher.installed_games()
+
+        self.assertEqual(games["391540"][0], "UNDERTALE — あ")
+
+    def test_the_same_game_in_two_libraries_yields_one_entry(self):
+        second = self.dir / "other" / "steamapps"
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+        write_manifest(second, "220", "Half-Life 2", "Half-Life 2")
+
+        with patch.object(launcher, "LIBRARIES", [self.library, second]):
+            games = launcher.installed_games()
+
+        self.assertEqual(len(games), 1)
+
+    def test_no_libraries_means_no_games_rather_than_an_error(self):
+        with patch.object(launcher, "LIBRARIES", []):
+            self.assertEqual(launcher.installed_games(), {})
+
+    def test_owned_games_keep_only_entries_that_carry_a_name(self):
+        metadata = {
+            "220": {"name": "Half-Life 2", "release_date": 100},
+            "440": {"release_date": 200},
+            "480": {"name": ""},
+        }
+
+        self.assertEqual(launcher.owned_games(metadata), {"220": "Half-Life 2"})
+
+    def test_installed_entries_win_over_the_owned_library(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+        metadata = {
+            "220": {"name": "Half-Life 2 (owned)"},
+            "440": {"name": "Team Fortress 2"},
+        }
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            games = launcher.all_games(metadata)
+
+        # The installed entry carries the install directory every state check
+        # needs, so it must not be replaced by the name-only owned entry.
+        self.assertEqual(games["220"], ("Half-Life 2", "Half-Life 2"))
+        self.assertEqual(games["440"], ("Team Fortress 2", ""))
+
+    def test_an_unreadable_appinfo_cache_leaves_the_installed_games_alone(self):
+        import winsteam_appinfo
+
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+
+        with (
+            patch.object(launcher, "LIBRARIES", [self.library]),
+            patch.object(launcher, "steam_client_roots", return_value=(self.dir,)),
+            patch.object(winsteam_appinfo, "load_appinfo",
+                         side_effect=OSError("appinfo.vdf is unreadable")),
+        ):
+            # A broken cache costs the not-installed half of the library and
+            # nothing else: the manifests still describe what is on disk.
+            self.assertEqual(launcher.steam_game_metadata(), {})
+            self.assertEqual(launcher.all_games(),
+                             {"220": ("Half-Life 2", "Half-Life 2")})
+
+    def test_release_dates_are_merged_across_steam_installations(self):
+        import winsteam_appinfo
+
+        first = SimpleNamespace(metadata=lambda: {"220": {"name": "HL2"}})
+        second = SimpleNamespace(
+            metadata=lambda: {"220": {"name": "HL2", "release_date": 42}}
+        )
+        with (
+            patch.object(launcher, "steam_client_roots",
+                         return_value=(self.dir / "a", self.dir / "b")),
+            patch.object(winsteam_appinfo, "load_appinfo",
+                         side_effect=[first, second]),
+        ):
+            metadata = launcher.steam_game_metadata()
+
+        self.assertEqual(metadata["220"]["release_date"], 42)
+
+    def test_a_steam_install_with_no_cache_contributes_nothing(self):
+        import winsteam_appinfo
+
+        with (
+            patch.object(launcher, "steam_client_roots",
+                         return_value=(self.dir,)),
+            patch.object(winsteam_appinfo, "load_appinfo", return_value=None),
+        ):
+            self.assertEqual(launcher.steam_game_metadata(), {})
+
+    def test_client_roots_are_deduplicated_and_skip_a_missing_steam(self):
+        prefix_steam = self.dir / "pfx-steam"
+        with patch.object(
+            launcher, "env",
+            SimpleNamespace(steam_dir=prefix_steam, steam_root=None),
+        ):
+            self.assertEqual(launcher.steam_client_roots(), (prefix_steam,))
+
+        with patch.object(
+            launcher, "env",
+            SimpleNamespace(steam_dir=prefix_steam, steam_root=prefix_steam),
+        ):
+            self.assertEqual(launcher.steam_client_roots(), (prefix_steam,))
+
+
+class InstallTreeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.library = self.dir / "steamapps"
+
+    def test_a_game_that_was_never_installed_is_missing(self):
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state(""), "missing")
+            self.assertEqual(launcher.install_state("Nowhere"), "missing")
+
+    def test_a_windows_build_in_the_second_library_makes_the_game_ready(self):
+        linux_lib = self.dir / "a" / "steamapps"
+        windows_lib = self.dir / "b" / "steamapps"
+        make_tree(linux_lib, "Undertale", ["UNDERTALE"])
+        make_tree(windows_lib, "Undertale", ["UNDERTALE.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [linux_lib, windows_lib]):
+            self.assertEqual(launcher.install_state("Undertale"), "ready")
+            self.assertTrue(launcher.has_windows_exe("Undertale"))
+
+    def test_an_installed_tree_with_no_windows_executable_needs_updating(self):
+        make_tree(self.library, "Undertale", ["UNDERTALE", "data.win"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Undertale"), "needs-update")
+            self.assertFalse(launcher.has_windows_exe("Undertale"))
+
+    def test_a_deeply_nested_tree_does_not_hide_the_executable_beside_it(self):
+        make_tree(self.library, "Game", ["a/b/c/d/e/f/readme.txt",
+                                         "zz/game.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Game"), "ready")
+
+    def test_an_executable_in_a_subdirectory_still_counts(self):
+        make_tree(self.library, "Game", ["bin/win64/game.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Game"), "ready")
+
+    def test_an_uppercase_extension_is_recognised(self):
+        make_tree(self.library, "Game", ["GAME.EXE"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Game"), "ready")
+
+    def test_a_game_with_no_tree_anywhere_is_not_reported_as_native(self):
+        # Nothing on disk to inspect, so the caller must not be told the game
+        # lacks a Windows build.
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertTrue(launcher.has_windows_exe("Absent"))
+
+    def test_the_install_root_prefers_the_tree_holding_the_windows_build(self):
+        linux_lib = self.dir / "a" / "steamapps"
+        windows_lib = self.dir / "b" / "steamapps"
+        make_tree(linux_lib, "Undertale", ["UNDERTALE"])
+        windows_tree = make_tree(windows_lib, "Undertale", ["UNDERTALE.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [linux_lib, windows_lib]):
+            self.assertEqual(launcher.game_install_root("Undertale"), windows_tree)
+
+    def test_the_install_root_falls_back_to_the_only_tree_there_is(self):
+        tree = make_tree(self.library, "Undertale", ["UNDERTALE"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.game_install_root("Undertale"), tree)
+
+    def test_there_is_no_install_root_for_a_game_that_is_not_installed(self):
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertIsNone(launcher.game_install_root("Absent"))
+
+    def test_an_unfinished_download_is_not_ready_despite_a_stray_executable(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2", flags=2)
+        make_tree(self.library, "Half-Life 2", ["hl2.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Half-Life 2"), "needs-update")
+
+    def test_a_manifest_without_state_flags_falls_back_to_the_tree(self):
+        (self.library).mkdir(parents=True)
+        (self.library / "appmanifest_220.acf").write_text(
+            '"AppState"\n{\n\t"installdir"\t\t"Half-Life 2"\n}\n'
+        )
+        make_tree(self.library, "Half-Life 2", ["hl2.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Half-Life 2"), "ready")
+
+    def test_manifest_state_is_only_read_for_the_matching_install_directory(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2", flags=2)
+        write_manifest(self.library, "440", "Team Fortress 2", "Team Fortress 2")
+        make_tree(self.library, "Team Fortress 2", ["tf2.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Team Fortress 2"), "ready")
+
+    def test_an_unreadable_manifest_does_not_stop_the_state_check(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+        # A directory where a manifest should be: reading it raises, and the
+        # scan has to carry on to the manifest that does describe this game.
+        (self.library / "appmanifest_999.acf").mkdir()
+        make_tree(self.library, "Half-Life 2", ["hl2.exe"])
+
+        with patch.object(launcher, "LIBRARIES", [self.library]):
+            self.assertEqual(launcher.install_state("Half-Life 2"), "ready")
+
+
+class LastPlayedTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+
+    def write_localconfig(self, root, entries):
+        path = root / "userdata" / "1234" / "config" / "localconfig.vdf"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = "".join(
+            f'\t\t\t\t\t"{appid}"\n'
+            "\t\t\t\t\t{\n"
+            f'\t\t\t\t\t\t"LastPlayed"\t"{stamp}"\n'
+            "\t\t\t\t\t}\n"
+            for appid, stamp in entries.items()
+        )
+        path.write_text(
+            '"UserLocalConfigStore"\n{\n'
+            '\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n'
+            '\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+            f"{body}"
+            "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+        )
+        return path
+
+    def test_a_missing_localconfig_is_not_an_error(self):
+        self.assertEqual(
+            launcher._localconfig_last_played(self.dir / "nope.vdf"), {}
+        )
+
+    def test_timestamps_outside_the_apps_block_are_ignored(self):
+        path = self.dir / "localconfig.vdf"
+        path.write_text(
+            '"UserLocalConfigStore"\n{\n'
+            '\t"news"\n\t{\n\t\t"4242"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"999"\n\t\t}\n\t}\n'
+            '\t"apps"\n\t{\n\t\t"220"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"1111"\n\t\t}\n\t}\n'
+            "}\n"
+        )
+
+        self.assertEqual(launcher._localconfig_last_played(path), {"220": 1111})
+
+    def test_the_newest_timestamp_across_clients_wins(self):
+        first = self.dir / "flatpak"
+        second = self.dir / "native"
+        # The newer stamp is in the client that is read first, so it has to
+        # survive the second client's older one.
+        self.write_localconfig(first, {"220": 900, "440": 500})
+        self.write_localconfig(second, {"220": 100})
+
+        with patch.object(
+            launcher, "steam_client_roots", return_value=(first, second)
+        ):
+            played = launcher.steam_last_played()
+
+        self.assertEqual(played, {"220": 900, "440": 500})
+
+    def test_a_client_root_that_does_not_exist_contributes_nothing(self):
+        with patch.object(
+            launcher, "steam_client_roots", return_value=(self.dir / "gone",)
+        ):
+            self.assertEqual(launcher.steam_last_played(), {})
+
+
+class SortOrderTests(unittest.TestCase):
+    # Deliberately mixed case: sorted by raw code point "Banana" would come
+    # first, which is not how a player reads the list.
+    GAMES = {
+        "1": ("Banana", ""),
+        "2": ("apple", ""),
+        "3": ("cherry", ""),
+    }
+
+    def test_alphabetical_order_ignores_case(self):
+        self.assertEqual(
+            [appid for appid, _ in launcher.sorted_game_items(self.GAMES)],
+            ["2", "1", "3"],
+        )
+
+    def test_alphabetical_order_reverses_on_request(self):
+        self.assertEqual(
+            [appid for appid, _ in
+             launcher.sorted_game_items(self.GAMES, "alphabetical", True)],
+            ["3", "1", "2"],
+        )
+
+    def test_an_empty_library_sorts_to_an_empty_list(self):
+        for mode in launcher.SORT_LABELS:
+            with self.subTest(mode=mode):
+                self.assertEqual(launcher.sorted_game_items({}, mode), [])
+
+    def test_games_sharing_a_date_fall_back_to_the_title(self):
+        metadata = {"1": {"release_date": 5}, "2": {"release_date": 5},
+                    "3": {"release_date": 5}}
+
+        self.assertEqual(
+            [appid for appid, _ in launcher.sorted_game_items(
+                self.GAMES, "release-date", False, metadata, {})],
+            ["2", "1", "3"],
+        )
+
+    def test_every_game_is_listed_exactly_once_in_every_mode(self):
+        metadata = {"1": {"release_date": 5}}
+        played = {"3": 9}
+        for mode in launcher.SORT_LABELS:
+            for descending in (False, True):
+                with self.subTest(mode=mode, descending=descending):
+                    ordered = launcher.sorted_game_items(
+                        self.GAMES, mode, descending, metadata, played)
+                    self.assertEqual(
+                        sorted(appid for appid, _ in ordered),
+                        sorted(self.GAMES),
+                    )
+
+    def test_an_unknown_sort_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            launcher.sorted_game_items(self.GAMES, "by-vibes")
+
+    def test_every_offered_sort_label_is_a_mode_the_sorter_accepts(self):
+        for mode in launcher.SORT_LABELS:
+            with self.subTest(mode=mode):
+                launcher.sorted_game_items(self.GAMES, mode, False, {}, {})
+
+
+class RendererDetectionTests(unittest.TestCase):
+    def setUp(self):
+        launcher._RENDERER_CACHE.clear()
+        launcher._GAME_BITNESS_CACHE.clear()
+        self.addCleanup(launcher._RENDERER_CACHE.clear)
+        self.addCleanup(launcher._GAME_BITNESS_CACHE.clear)
+
+    def completed(self, stdout):
+        return SimpleNamespace(stdout=stdout, stderr="", returncode=0)
+
+    def test_the_first_reported_engine_is_used(self):
+        with patch.object(
+            launcher.subprocess, "run",
+            return_value=self.completed("dxvk\nextra noise\n"),
+        ):
+            self.assertEqual(launcher.detect_renderer("220"), "dxvk")
+
+    def test_an_undetected_engine_reads_as_empty(self):
+        for stdout in ("unknown\n", "", "\n"):
+            with self.subTest(stdout=stdout):
+                launcher._RENDERER_CACHE.clear()
+                with patch.object(launcher.subprocess, "run",
+                                  return_value=self.completed(stdout)):
+                    self.assertEqual(launcher.detect_renderer("220"), "")
+
+    def test_a_detector_that_blows_up_does_not_take_the_launcher_with_it(self):
+        with patch.object(launcher.subprocess, "run",
+                          side_effect=OSError("no python3")):
+            self.assertEqual(launcher.detect_renderer("220"), "")
+
+    def test_a_detector_timeout_is_survivable(self):
+        with patch.object(
+            launcher.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired("winsteam-renderer.py", 30),
+        ):
+            self.assertEqual(launcher.detect_renderer("220"), "")
+
+    def test_the_detector_runs_once_per_game(self):
+        with patch.object(launcher.subprocess, "run",
+                          return_value=self.completed("dxvk\n")) as run:
+            launcher.detect_renderer("220")
+            launcher.detect_renderer("220")
+
+        run.assert_called_once()
+
+    def test_bitness_is_read_only_when_it_is_one_of_the_two_real_answers(self):
+        cases = {"32\n": 32, "64\n": 64, "48\n": None, "": None,
+                 "unknown\n": None}
+        for stdout, expected in cases.items():
+            with self.subTest(stdout=stdout):
+                launcher._GAME_BITNESS_CACHE.clear()
+                with patch.object(launcher.subprocess, "run",
+                                  return_value=self.completed(stdout)):
+                    self.assertEqual(launcher.detect_game_bitness("220"),
+                                     expected)
+
+    def test_a_bitness_probe_that_fails_reports_nothing_rather_than_raising(self):
+        with patch.object(launcher.subprocess, "run",
+                          side_effect=OSError("no python3")):
+            self.assertIsNone(launcher.detect_game_bitness("220"))
+
+    def test_bitness_is_detected_once_per_game(self):
+        with patch.object(launcher.subprocess, "run",
+                          return_value=self.completed("64\n")) as run:
+            launcher.detect_game_bitness("220")
+            launcher.detect_game_bitness("220")
+
+        run.assert_called_once()
+
+    def test_a_selection_matching_detection_is_not_an_override(self):
+        self.assertFalse(launcher.renderer_overrides_detection("dxvk", "dxvk"))
+
+    def test_nothing_detected_or_nothing_selected_is_not_an_override(self):
+        self.assertFalse(launcher.renderer_overrides_detection("", "dxvk"))
+        self.assertFalse(launcher.renderer_overrides_detection("dxvk", ""))
+
+    def test_swapping_the_two_legacy_direct3d_paths_is_not_an_override(self):
+        self.assertFalse(
+            launcher.renderer_overrides_detection("d7vk", "dxwrapper"))
+        self.assertFalse(
+            launcher.renderer_overrides_detection("dxwrapper", "d7vk"))
+
+    def test_choosing_a_different_engine_is_an_override(self):
+        self.assertTrue(launcher.renderer_overrides_detection("dxvk", "vkd3d"))
+        self.assertTrue(launcher.renderer_overrides_detection("d7vk", "dxvk"))
+
+    def test_every_offered_renderer_has_a_label_and_a_note(self):
+        for key, label, note in launcher.RENDERERS:
+            with self.subTest(key=key):
+                self.assertTrue(label.strip())
+                self.assertTrue(note.strip())
+                self.assertEqual(launcher.RENDERER_LABEL[key], label)
+
+
+class SessionProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+
+    def test_the_client_probes_ask_about_the_right_process_names(self):
+        found = SimpleNamespace(returncode=0)
+        missing = SimpleNamespace(returncode=1)
+
+        with patch.object(launcher.subprocess, "run",
+                          return_value=found) as run:
+            self.assertTrue(launcher.linux_steam_running())
+        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
+
+        with patch.object(launcher.subprocess, "run",
+                          return_value=missing) as run:
+            self.assertFalse(launcher.winsteam_running())
+        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
+
+    def test_the_session_appid_is_read_from_the_state_file(self):
+        state = self.dir / "session-appid"
+        state.write_text("220\n")
+
+        with patch.object(launcher, "STATE", state):
+            self.assertEqual(launcher.session_appid(), "220")
+
+    def test_a_missing_state_file_means_no_session(self):
+        with patch.object(launcher, "STATE", self.dir / "gone"):
+            self.assertEqual(launcher.session_appid(), "")
+
+    def test_an_unwritten_prefix_is_never_reported_as_running(self):
+        # A real /proc scan against a prefix path nothing can be using.
+        root = self.dir / "prefix-9999998"
+        with patch.object(
+            launcher, "env",
+            SimpleNamespace(prefix_root=root, prefix=root / "pfx"),
+        ):
+            self.assertFalse(launcher.winsteam_session_running())
+
+
+class ForceStopTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.script = self.dir / "winsteam-stop.sh"
+
+    def test_a_missing_stop_script_is_reported_rather_than_run(self):
+        with patch.object(launcher, "STOP_SCRIPT", self.script):
+            stopped, detail = launcher.Launcher._force_stop_steam()
+
+        self.assertFalse(stopped)
+        self.assertIn(str(self.script), detail)
+
+    def test_a_timeout_is_reported_as_a_failure(self):
+        self.script.touch()
+        with (
+            patch.object(launcher, "STOP_SCRIPT", self.script),
+            patch.object(
+                launcher.subprocess, "run",
+                side_effect=subprocess.TimeoutExpired("stop", 60),
+            ),
+        ):
+            stopped, detail = launcher.Launcher._force_stop_steam()
+
+        self.assertFalse(stopped)
+        self.assertIn("60 seconds", detail)
+
+    def test_a_failing_stop_reports_what_the_script_printed(self):
+        self.script.touch()
+        result = SimpleNamespace(returncode=3, stdout="", stderr="pid 42 survived")
+        with (
+            patch.object(launcher, "STOP_SCRIPT", self.script),
+            patch.object(launcher.subprocess, "run", return_value=result),
+        ):
+            stopped, detail = launcher.Launcher._force_stop_steam()
+
+        self.assertFalse(stopped)
+        self.assertEqual(detail, "pid 42 survived")
+
+    def test_standard_output_is_used_when_nothing_went_to_stderr(self):
+        self.script.touch()
+        result = SimpleNamespace(returncode=1, stdout="still running", stderr="")
+        with (
+            patch.object(launcher, "STOP_SCRIPT", self.script),
+            patch.object(launcher.subprocess, "run", return_value=result),
+        ):
+            self.assertEqual(
+                launcher.Launcher._force_stop_steam(), (False, "still running")
+            )
+
+    def test_a_silent_failure_still_says_something(self):
+        self.script.touch()
+        result = SimpleNamespace(returncode=1, stdout="   ", stderr="")
+        with (
+            patch.object(launcher, "STOP_SCRIPT", self.script),
+            patch.object(launcher.subprocess, "run", return_value=result),
+        ):
+            stopped, detail = launcher.Launcher._force_stop_steam()
+
+        self.assertFalse(stopped)
+        self.assertTrue(detail.strip())
+
+    def test_a_wall_of_output_is_trimmed_for_the_dialog(self):
+        self.script.touch()
+        result = SimpleNamespace(returncode=1, stdout="", stderr="x" * 9000)
+        with (
+            patch.object(launcher, "STOP_SCRIPT", self.script),
+            patch.object(launcher.subprocess, "run", return_value=result),
+        ):
+            _stopped, detail = launcher.Launcher._force_stop_steam()
+
+        self.assertEqual(len(detail), 1500)
+
+
+class ProcessEnvironmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_extra_variables_are_added_to_the_inherited_environment(self):
+        environment = launcher.Launcher._qenv({"FORCE_RESTART": "1"})
+
+        self.assertEqual(environment.value("FORCE_RESTART"), "1")
+        self.assertTrue(environment.contains("PATH"))
+
+    def test_no_extra_variables_still_yields_the_inherited_environment(self):
+        environment = launcher.Launcher._qenv({})
+
+        self.assertTrue(environment.contains("PATH"))
+        self.assertFalse(environment.contains("FORCE_RESTART"))
+
+
+class ShortcutRegenerationTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+
+    def test_a_missing_generator_is_reported_and_not_run(self):
+        warning = Mock()
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher.QMessageBox, "warning", warning),
+            patch.object(launcher.subprocess, "run") as run,
+        ):
+            launcher.Launcher.regen_shortcuts(SimpleNamespace())
+
+        run.assert_not_called()
+        self.assertIn("gen-game-shortcuts.sh", warning.call_args.args[2])
+
+    def test_the_generator_output_is_shown_to_the_user(self):
+        script = self.dir / "gen-game-shortcuts.sh"
+        script.write_text("#!/bin/sh\n")
+        information = Mock()
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher.QMessageBox, "information", information),
+            patch.object(
+                launcher.subprocess, "run",
+                return_value=SimpleNamespace(stdout="wrote 3 shortcuts\n",
+                                             stderr="", returncode=0),
+            ) as run,
+        ):
+            launcher.Launcher.regen_shortcuts(SimpleNamespace())
+
+        self.assertEqual(run.call_args.args[0], ["sh", str(script)])
+        self.assertEqual(information.call_args.args[2], "wrote 3 shortcuts")
+
+
+if __name__ == "__main__":
+    unittest.main()

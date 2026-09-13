@@ -1,0 +1,2660 @@
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import MethodType, SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QByteArray, QProcess, Qt
+from PyQt6.QtGui import QAction, QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QStackedWidget,
+    QTabWidget,
+    QWidget,
+)
+
+import winsteam_gpu
+from winsteam_env_validation import EnvEntry, EnvIssue
+from winsteam_renderer_ui import RendererWarningsPanel
+from winsteam_theme import color
+from winsteam_ui import EnvironmentWarningsPanel
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_launcher_widgets", Path(__file__).parents[1] / "winsteam-launcher.py"
+)
+launcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launcher)
+
+
+class FakeToast:
+    def __init__(self):
+        self.messages = []
+
+    def show_message(self, text, msecs=4000, kind="info"):
+        self.messages.append((text, msecs, kind))
+
+
+class FakeEnvPanel:
+    refreshed = None
+
+    def __init__(self, entries=(), syntax_issues=()):
+        self._entries = list(entries)
+        self._syntax_issues = list(syntax_issues)
+        self.assignments = {}
+        self.custom_issues = None
+        self.loaded = None
+
+    def entries(self):
+        return list(self._entries)
+
+    def syntax_issues(self):
+        return list(self._syntax_issues)
+
+    def set_assignment(self, key, value):
+        self.assignments[key] = value
+
+    def set_custom_issues(self, issues):
+        self.custom_issues = list(issues)
+
+    def load(self, *args):
+        self.loaded = args
+
+    def refresh(self, *args):
+        self.refreshed = args
+
+
+class FakeProcess:
+    """Stands in for QProcess so nothing is ever actually started."""
+
+    instances = []
+    ProcessChannelMode = QProcess.ProcessChannelMode
+
+    def __init__(self, parent=None):
+        self.parent = parent
+        self.started = None
+        self.environment = None
+        self.channel_mode = None
+        self.ready_read = []
+        self.finished_slots = []
+        self.readyRead = SimpleNamespace(connect=self.ready_read.append)
+        self.finished = SimpleNamespace(connect=self.finished_slots.append)
+        FakeProcess.instances.append(self)
+
+    def setProcessChannelMode(self, mode):
+        self.channel_mode = mode
+
+    def setProcessEnvironment(self, environment):
+        self.environment = environment
+
+    def start(self, program, args):
+        self.started = (program, list(args))
+
+    def readAll(self):
+        return QByteArray(b"")
+
+
+def gpu_combo(cards=("card0", "card1")):
+    combo = QComboBox()
+    for card in cards:
+        combo.addItem(card, card)
+    return combo
+
+
+def renderer_combo():
+    combo = QComboBox()
+    for key, label, _note in launcher.RENDERERS:
+        combo.addItem(label, key)
+    combo.setCurrentIndex(-1)
+    return combo
+
+
+def bind(window, *names):
+    """Give a stand-in window the real methods it calls on itself."""
+    for name in names:
+        setattr(window, name,
+                MethodType(getattr(launcher.Launcher, name), window))
+    return window
+
+
+def hdr_list(entries):
+    """entries: [(output name, checked)]"""
+    widget = QListWidget()
+    for name, checked in entries:
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        item = QListWidgetItem(name)
+        item.setData(Qt.ItemDataRole.UserRole, name)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(
+            Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        )
+        widget.addItem(item)
+    return widget
+
+
+class LauncherWidgetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        FakeProcess.instances.clear()
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+
+
+class ToastTests(LauncherWidgetTest):
+    def make_toast(self, parent=True):
+        # Held on the test case: a toast whose parent is collected takes its
+        # timer down with it while the test is still running.
+        self.parent = QWidget() if parent else None
+        if self.parent is not None:
+            self.parent.resize(900, 600)
+        self.toast = launcher.Toast(self.parent)
+        self.addCleanup(self.toast._timer.stop)
+        return self.parent, self.toast
+
+    def test_a_message_is_shown_and_raised_into_view(self):
+        parent, toast = self.make_toast()
+
+        toast.show_message("Settings saved", 3500, "good")
+
+        self.assertEqual(toast.label.text(), "Settings saved")
+        self.assertTrue(toast.isVisibleTo(parent))
+        self.assertEqual(toast.property("tone"), "success")
+
+    def test_every_message_kind_maps_onto_a_semantic_tone(self):
+        _parent, toast = self.make_toast()
+        for kind, tone in (("good", "success"), ("warn", "warning"),
+                           ("info", "info"), ("anything else", "info")):
+            with self.subTest(kind=kind):
+                toast.show_message("hello", 1000, kind)
+                self.assertEqual(toast.property("tone"), tone)
+
+    def test_a_long_message_stays_within_the_readable_width(self):
+        _parent, toast = self.make_toast()
+
+        toast.show_message("a very long message " * 20)
+
+        self.assertLessEqual(toast.width(), 420)
+        self.assertGreaterEqual(toast.width(), 220)
+
+    def test_the_toast_sits_inside_the_top_right_corner_of_its_parent(self):
+        parent, toast = self.make_toast()
+
+        toast.show_message("hello")
+
+        self.assertEqual(toast.y(), 18)
+        self.assertEqual(toast.x(), parent.width() - toast.width() - 18)
+        self.assertGreaterEqual(toast.x(), 0)
+
+    def test_a_parentless_toast_does_not_try_to_position_itself(self):
+        _parent, toast = self.make_toast(parent=False)
+
+        toast.reposition()
+
+        self.assertEqual(toast.pos().x(), 0)
+
+
+class LibraryListTests(LauncherWidgetTest):
+    def make_window(self, games, filter_text="", installed_only=False):
+        window = SimpleNamespace(
+            games=games,
+            filter=QLineEdit(filter_text),
+            installed_only=QCheckBox(),
+            list=QListWidget(),
+            count_lbl=QLabel(),
+            current=None,
+        )
+        window.installed_only.setChecked(installed_only)
+        return window
+
+    def refill(self, window, states=None):
+        states = states or {}
+        with (
+            patch.object(launcher, "art_icon", return_value=None),
+            patch.object(
+                launcher, "install_state",
+                side_effect=lambda installdir: states.get(installdir, "ready"),
+            ),
+        ):
+            launcher.Launcher.refill(window)
+        return [window.list.item(i) for i in range(window.list.count())]
+
+    def test_an_empty_library_says_so_instead_of_looking_broken(self):
+        window = self.make_window({})
+
+        items = self.refill(window)
+
+        self.assertEqual(items, [])
+        self.assertEqual(window.count_lbl.text(), "0 of 0 games")
+
+    def test_each_row_carries_its_appid_for_later_lookup(self):
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+
+        items = self.refill(window)
+
+        self.assertEqual(items[0].data(Qt.ItemDataRole.UserRole), "220")
+        self.assertIn("Half-Life 2", items[0].text())
+        self.assertEqual(items[0].toolTip(), "appid 220")
+
+    def test_the_filter_matches_a_title_regardless_of_case(self):
+        window = self.make_window(
+            {"1": ("Half-Life 2", "a"), "2": ("Portal", "b")}, filter_text="HALF"
+        )
+
+        items = self.refill(window)
+
+        self.assertEqual([i.data(Qt.ItemDataRole.UserRole) for i in items], ["1"])
+        self.assertEqual(window.count_lbl.text(), "1 of 2 games")
+
+    def test_the_filter_also_accepts_an_appid(self):
+        window = self.make_window(
+            {"220": ("Half-Life 2", "a"), "400": ("Portal", "b")},
+            filter_text="400",
+        )
+
+        items = self.refill(window)
+
+        self.assertEqual([i.data(Qt.ItemDataRole.UserRole) for i in items], ["400"])
+
+    def test_a_filter_matching_nothing_leaves_an_empty_list(self):
+        window = self.make_window({"220": ("Half-Life 2", "a")},
+                                  filter_text="no such game")
+
+        self.assertEqual(self.refill(window), [])
+        self.assertEqual(window.count_lbl.text(), "0 of 1 games")
+
+    def test_installed_only_hides_absent_games_but_keeps_pending_ones(self):
+        window = self.make_window(
+            {
+                "1": ("Ready", "ready-dir"),
+                "2": ("Pending", "pending-dir"),
+                "3": ("Absent", ""),
+            },
+            installed_only=True,
+        )
+
+        items = self.refill(window, {"pending-dir": "needs-update", "": "missing"})
+
+        self.assertEqual(
+            sorted(i.data(Qt.ItemDataRole.UserRole) for i in items), ["1", "2"]
+        )
+
+    def test_a_game_that_is_not_installed_is_shown_muted_with_an_explanation(self):
+        window = self.make_window({"1": ("Absent", "")})
+
+        items = self.refill(window, {"": "missing"})
+
+        self.assertEqual(items[0].foreground().color().name(), color("disabled"))
+        self.assertIn("Not installed", items[0].toolTip())
+
+    def test_titles_with_unusual_characters_are_listed_verbatim(self):
+        names = {
+            "1": ('He said "hi"', "a"),
+            "2": ("UNDERTALE — あ", "b"),
+            "3": ("A" * 400, "c"),
+        }
+        window = self.make_window(names)
+
+        items = self.refill(window)
+
+        listed = {i.data(Qt.ItemDataRole.UserRole): i.text().strip() for i in items}
+        self.assertEqual(listed, {k: v[0] for k, v in names.items()})
+
+    def test_two_games_sharing_a_title_both_stay_in_the_list(self):
+        window = self.make_window({"1": ("Doom", "a"), "2": ("Doom", "b")})
+
+        items = self.refill(window)
+
+        self.assertEqual(
+            sorted(i.data(Qt.ItemDataRole.UserRole) for i in items), ["1", "2"]
+        )
+
+    def test_the_selected_game_stays_selected_across_a_refill(self):
+        window = self.make_window({"1": ("Alpha", "a"), "2": ("Beta", "b")})
+        window.current = "2"
+
+        self.refill(window)
+
+        self.assertEqual(
+            window.list.currentItem().data(Qt.ItemDataRole.UserRole), "2"
+        )
+
+    def test_refilling_does_not_emit_a_selection_change(self):
+        window = self.make_window({"1": ("Alpha", "a")})
+        seen = []
+        window.list.currentItemChanged.connect(lambda *a: seen.append(a))
+
+        self.refill(window)
+
+        self.assertEqual(seen, [])
+
+    def test_available_artwork_is_used_as_the_row_thumbnail(self):
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+
+        with (
+            patch.object(launcher, "art_icon",
+                         return_value=QIcon(QPixmap(88, 41))),
+            patch.object(launcher, "install_state", return_value="ready"),
+        ):
+            launcher.Launcher.refill(window)
+
+        self.assertFalse(window.list.item(0).icon().isNull())
+
+    def test_a_pending_game_without_artwork_still_gets_a_warning_marker(self):
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+
+        items = self.refill(window, {"Half-Life 2": "needs-update"})
+
+        self.assertFalse(items[0].icon().isNull())
+
+    def test_the_sort_order_chosen_in_the_menu_is_the_order_shown(self):
+        window = self.make_window({"1": ("Alpha", "a"), "2": ("Beta", "b")})
+        window._sort_mode = "alphabetical"
+        window._sort_descending = True
+
+        items = self.refill(window)
+
+        self.assertEqual(
+            [i.data(Qt.ItemDataRole.UserRole) for i in items], ["2", "1"]
+        )
+
+
+class SortControlTests(LauncherWidgetTest):
+    def make_window(self, mode="alphabetical", descending=False):
+        window = SimpleNamespace(
+            _sort_mode=mode,
+            _sort_descending=descending,
+            sort_btn=QPushButton(),
+            sort_direction_btn=QPushButton(),
+            sort_actions={m: QAction(label) for m, label
+                          in launcher.SORT_LABELS.items()},
+            refill=Mock(),
+        )
+        for action in window.sort_actions.values():
+            action.setCheckable(True)
+        return bind(window, "_update_sort_controls")
+
+    def test_the_button_names_the_active_mode_and_ticks_only_that_entry(self):
+        window = self.make_window("recently-played")
+
+        launcher.Launcher._update_sort_controls(window)
+
+        self.assertIn("Recently played", window.sort_btn.text())
+        checked = [m for m, a in window.sort_actions.items() if a.isChecked()]
+        self.assertEqual(checked, ["recently-played"])
+
+    def test_the_direction_button_describes_what_a_click_will_do(self):
+        window = self.make_window(descending=False)
+
+        launcher.Launcher._update_sort_controls(window)
+
+        self.assertEqual(window.sort_direction_btn.accessibleName(),
+                         "Sort ascending")
+        self.assertIn("reverse", window.sort_direction_btn.toolTip())
+
+        window._sort_descending = True
+        launcher.Launcher._update_sort_controls(window)
+
+        self.assertEqual(window.sort_direction_btn.accessibleName(),
+                         "Sort descending")
+
+    def test_choosing_a_mode_applies_it_and_redraws_the_list(self):
+        window = self.make_window()
+
+        launcher.Launcher.set_sort_mode(window, "release-date")
+
+        self.assertEqual(window._sort_mode, "release-date")
+        window.refill.assert_called_once_with()
+
+    def test_a_mode_that_does_not_exist_is_ignored(self):
+        window = self.make_window()
+
+        launcher.Launcher.set_sort_mode(window, "by-vibes")
+
+        self.assertEqual(window._sort_mode, "alphabetical")
+        window.refill.assert_not_called()
+
+    def test_toggling_the_direction_flips_it_and_redraws_the_list(self):
+        window = self.make_window(descending=False)
+
+        launcher.Launcher.toggle_sort_direction(window)
+        self.assertTrue(window._sort_descending)
+
+        launcher.Launcher.toggle_sort_direction(window)
+        self.assertFalse(window._sort_descending)
+        self.assertEqual(window.refill.call_count, 2)
+
+
+class SelectionTests(LauncherWidgetTest):
+    def make_window(self):
+        stack = QStackedWidget()
+        stack.addWidget(QWidget())
+        stack.addWidget(QWidget())
+        return SimpleNamespace(
+            current=None,
+            right_stack=stack,
+            list=QListWidget(),
+            load_current=Mock(),
+        )
+
+    def test_selecting_nothing_returns_the_panel_to_its_empty_state(self):
+        window = self.make_window()
+        window.current = "220"
+
+        launcher.Launcher.select(window, None)
+
+        self.assertIsNone(window.current)
+        self.assertEqual(window.right_stack.currentIndex(), 0)
+        window.load_current.assert_not_called()
+
+    def test_selecting_a_row_opens_that_game_in_the_editor(self):
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        window = self.make_window()
+        item = QListWidgetItem("Half-Life 2")
+        item.setData(Qt.ItemDataRole.UserRole, "220")
+
+        launcher.Launcher.select(window, item)
+
+        self.assertEqual(window.current, "220")
+        self.assertEqual(window.right_stack.currentIndex(), 1)
+        window.load_current.assert_called_once_with()
+
+    def test_restoring_nothing_is_a_no_op(self):
+        window = self.make_window()
+
+        launcher.Launcher._restore_current_game(window, "")
+
+        self.assertIsNone(window.current)
+        window.load_current.assert_not_called()
+
+    def test_a_game_still_in_the_list_is_selected_again(self):
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        window = self.make_window()
+        for appid in ("1", "2"):
+            item = QListWidgetItem(appid)
+            item.setData(Qt.ItemDataRole.UserRole, appid)
+            window.list.addItem(item)
+
+        launcher.Launcher._restore_current_game(window, "2")
+
+        self.assertEqual(
+            window.list.currentItem().data(Qt.ItemDataRole.UserRole), "2"
+        )
+
+    def test_a_game_filtered_out_of_the_list_keeps_its_editor_open(self):
+        window = self.make_window()
+
+        launcher.Launcher._restore_current_game(window, "220")
+
+        self.assertEqual(window.current, "220")
+        self.assertEqual(window.right_stack.currentIndex(), 1)
+        window.load_current.assert_called_once_with()
+
+
+class WarningBannerTests(LauncherWidgetTest):
+    def make_window(self, outputs=(), backend="kde"):
+        return SimpleNamespace(
+            outputs=list(outputs),
+            hdr_backend=backend,
+            warn=QLabel(),
+            warn_box=QWidget(),
+            warn_icon=QLabel(),
+            launch_btn=QPushButton(),
+        )
+
+    def check(self, window, installdir, hdr, state="ready"):
+        with patch.object(launcher, "install_state", return_value=state):
+            launcher.Launcher.check_warnings(window, "220", installdir, hdr)
+
+    def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
+        window = self.make_window(outputs=[("DP-1", True)])
+
+        self.check(window, "Half-Life 2", [])
+
+        self.assertEqual(window.warn.text(), "")
+        self.assertFalse(window.warn_box.isVisible())
+        self.assertTrue(window.launch_btn.isEnabled())
+        self.assertEqual(window.launch_btn.toolTip(), "")
+
+    def test_a_game_still_holding_its_linux_build_blocks_the_launch_button(self):
+        window = self.make_window()
+
+        self.check(window, "Undertale", [], state="needs-update")
+
+        self.assertIn("Linux files", window.warn.text())
+        self.assertFalse(window.launch_btn.isEnabled())
+        self.assertIn("updating", window.launch_btn.toolTip())
+        self.assertEqual(window.warn_box.property("tone"), "warning-banner")
+
+    def test_an_hdr_output_no_longer_present_is_called_out_by_name(self):
+        window = self.make_window(outputs=[("DP-1", True)])
+
+        self.check(window, "Half-Life 2", ["HDMI-A-1"])
+
+        self.assertIn("HDMI-A-1", window.warn.text())
+        self.assertIn("DP-1", window.warn.text())
+        self.assertTrue(window.launch_btn.isEnabled())
+
+    def test_with_no_outputs_detected_the_warning_still_reads_sensibly(self):
+        window = self.make_window(outputs=[])
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        self.assertIn("none detected", window.warn.text())
+
+    def test_a_desktop_that_cannot_switch_hdr_says_so_once(self):
+        for backend in ("none", "gnome"):
+            with self.subTest(backend=backend):
+                window = self.make_window(outputs=[("DP-1", True)],
+                                          backend=backend)
+
+                self.check(window, "Half-Life 2", ["DP-1"])
+
+                self.assertIn("display settings", window.warn.text())
+
+    def test_a_supported_desktop_does_not_warn_about_switching_hdr(self):
+        window = self.make_window(outputs=[("DP-1", True)], backend="kde")
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        self.assertEqual(window.warn.text(), "")
+
+    def test_an_advisory_warning_uses_the_quieter_styling(self):
+        window = self.make_window(outputs=[])
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        self.assertEqual(window.warn_box.property("tone"), "warning")
+        self.assertTrue(window.launch_btn.isEnabled())
+
+
+class RendererHintTests(LauncherWidgetTest):
+    def make_window(self, detected="", selected=None, no_windows_build=False):
+        combo = renderer_combo()
+        if selected is not None:
+            combo.setCurrentIndex(combo.findData(selected))
+        window = SimpleNamespace(
+            renderer=combo,
+            rendernote=QLabel(),
+            _auto_renderer=detected,
+            _no_windows_build=no_windows_build,
+            _loading_game=False,
+            _loading_renderer=False,
+        )
+        return bind(window, "_mark_override")
+
+    def test_a_game_with_no_windows_build_explains_why_nothing_was_detected(self):
+        window = self.make_window(no_windows_build=True)
+
+        launcher.Launcher.renderer_hint(window)
+
+        self.assertIn("Linux files", window.rendernote.text())
+
+    def test_nothing_detected_and_nothing_chosen_asks_for_a_choice(self):
+        window = self.make_window()
+
+        launcher.Launcher.renderer_hint(window)
+
+        self.assertIn("Pick one", window.rendernote.text())
+
+    def test_the_note_describes_the_engine_that_is_selected(self):
+        window = self.make_window(detected="dxvk", selected="dxvk")
+
+        launcher.Launcher.renderer_hint(window)
+
+        self.assertEqual(
+            window.rendernote.text(),
+            dict((key, note) for key, _label, note in launcher.RENDERERS)["dxvk"],
+        )
+        self.assertEqual(window.renderer.property("tone"), "")
+
+    def test_overriding_detection_is_stated_and_marked(self):
+        window = self.make_window(detected="dxvk", selected="opengl")
+
+        launcher.Launcher.renderer_hint(window)
+
+        self.assertTrue(window.rendernote.text().startswith("Overriding"))
+        self.assertIn(launcher.RENDERER_LABEL["dxvk"], window.rendernote.text())
+        self.assertEqual(window.renderer.property("tone"), "warning")
+
+    def test_choosing_a_different_engine_asks_before_accepting_it(self):
+        window = self.make_window(detected="dxvk", selected="vkd3d")
+        window.renderer_hint = Mock()
+
+        with patch.object(launcher.QTimer, "singleShot") as schedule:
+            launcher.Launcher.renderer_changed(window)
+
+        schedule.assert_called_once()
+        window.renderer_hint.assert_not_called()
+
+    def test_loading_a_game_never_prompts_about_its_stored_engine(self):
+        window = self.make_window(detected="dxvk", selected="vkd3d")
+        window._loading_renderer = True
+        window.renderer_hint = Mock()
+
+        with patch.object(launcher.QTimer, "singleShot") as schedule:
+            launcher.Launcher.renderer_changed(window)
+
+        schedule.assert_not_called()
+        window.renderer_hint.assert_called_once_with()
+
+    def test_keeping_the_detected_engine_only_refreshes_the_note(self):
+        window = self.make_window(detected="dxvk", selected="dxvk")
+        window.renderer_hint = Mock()
+
+        with patch.object(launcher.QTimer, "singleShot") as schedule:
+            launcher.Launcher.renderer_changed(window)
+
+        schedule.assert_not_called()
+        window.renderer_hint.assert_called_once_with()
+
+    def test_the_environment_editor_follows_a_renderer_change(self):
+        window = self.make_window(detected="dxvk", selected="dxvk")
+        window.env_panel = FakeEnvPanel()
+        window._refresh_environment_panel = Mock()
+
+        launcher.Launcher.renderer_hint(window)
+
+        window._refresh_environment_panel.assert_called_once_with()
+
+    def test_the_environment_editor_is_left_alone_while_a_game_loads(self):
+        window = self.make_window(detected="dxvk", selected="dxvk")
+        window.env_panel = FakeEnvPanel()
+        window._loading_game = True
+        window._refresh_environment_panel = Mock()
+
+        launcher.Launcher.renderer_hint(window)
+
+        window._refresh_environment_panel.assert_not_called()
+
+    def test_declining_the_change_puts_the_detected_engine_back(self):
+        window = self.make_window(detected="dxvk", selected="vkd3d")
+        window.renderer_hint = Mock()
+
+        with patch.object(launcher.QMessageBox, "warning",
+                          return_value=QMessageBox.StandardButton.Cancel):
+            launcher.Launcher._confirm_renderer_change(window, "dxvk")
+
+        self.assertEqual(window.renderer.currentData(), "dxvk")
+        self.assertFalse(window._loading_renderer)
+
+    def test_accepting_the_change_keeps_the_chosen_engine(self):
+        window = self.make_window(detected="dxvk", selected="vkd3d")
+        window.renderer_hint = Mock()
+
+        with patch.object(launcher.QMessageBox, "warning",
+                          return_value=QMessageBox.StandardButton.Ok):
+            launcher.Launcher._confirm_renderer_change(window, "dxvk")
+
+        self.assertEqual(window.renderer.currentData(), "vkd3d")
+
+
+class EnvironmentTests(LauncherWidgetTest):
+    def test_an_unset_or_disabled_sarek_switch_reads_as_off(self):
+        for value in ("", "0", "false", "no", "off", "disable", "disabled",
+                      " OFF "):
+            with self.subTest(value=value):
+                window = SimpleNamespace(
+                    _effective_env_pairs=lambda v=value: {"PROTON_DXVK_SAREK": v}
+                )
+                self.assertFalse(launcher.Launcher._sarek_enabled(window))
+
+    def test_any_other_sarek_value_enables_it(self):
+        for value in ("1", "true", "yes", "on"):
+            with self.subTest(value=value):
+                window = SimpleNamespace(
+                    _effective_env_pairs=lambda v=value: {"PROTON_DXVK_SAREK": v}
+                )
+                self.assertTrue(launcher.Launcher._sarek_enabled(window))
+
+    def test_a_missing_sarek_setting_is_not_an_error(self):
+        window = SimpleNamespace(_effective_env_pairs=dict)
+
+        self.assertFalse(launcher.Launcher._sarek_enabled(window))
+
+    def test_global_assignments_come_before_the_per_game_ones(self):
+        window = SimpleNamespace(
+            _game_environment_entries=lambda: [
+                EnvEntry("DXVK_HDR", "0", "game", 0)
+            ]
+        )
+        with patch.object(
+            launcher, "read_config",
+            return_value={"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1 MANGOHUD=1"},
+        ):
+            entries = launcher.Launcher._environment_entries(window)
+
+        self.assertEqual([entry.source for entry in entries],
+                         ["global", "global", "game"])
+        self.assertEqual(entries[-1].key, "DXVK_HDR")
+
+    def test_the_per_game_table_alone_answers_for_the_game_environment(self):
+        panel = FakeEnvPanel([EnvEntry("MANGOHUD", "1", "game", 0)])
+        window = bind(SimpleNamespace(env_panel=panel),
+                      "_game_environment_entries")
+
+        self.assertEqual(
+            launcher.Launcher._env_pairs(window), {"MANGOHUD": "1"}
+        )
+        self.assertEqual(
+            launcher.Launcher._game_environment_entries(window), panel.entries()
+        )
+
+    def test_the_selected_card_decides_which_vendor_rules_apply(self):
+        window = SimpleNamespace(gpu=gpu_combo())
+        with patch.object(winsteam_gpu, "resolve",
+                          return_value={"card": "card0", "vendor": "amd"}):
+            self.assertEqual(launcher.Launcher._game_gpu_vendor(window), "amd")
+
+    def test_an_unresolvable_card_yields_no_vendor_rather_than_an_error(self):
+        window = SimpleNamespace(gpu=gpu_combo())
+        with patch.object(winsteam_gpu, "resolve", return_value=None):
+            self.assertEqual(launcher.Launcher._game_gpu_vendor(window), "")
+
+        with patch.object(winsteam_gpu, "resolve", side_effect=OSError):
+            self.assertEqual(launcher.Launcher._game_gpu_vendor(window), "")
+
+    def make_issue_window(self, entries, syntax_issues=()):
+        combo = renderer_combo()
+        combo.setCurrentIndex(combo.findData("dxvk"))
+        return SimpleNamespace(
+            current="220",
+            renderer=combo,
+            _auto_renderer="dxvk",
+            env_panel=FakeEnvPanel(entries, syntax_issues),
+            _game_environment_entries=lambda: list(entries),
+            _game_environment_syntax_issues=lambda: list(syntax_issues),
+            _environment_entries=lambda: list(entries),
+            _game_gpu_vendor=lambda: "nvidia",
+        )
+
+    def test_a_clean_environment_produces_no_issues(self):
+        window = self.make_issue_window([EnvEntry("DXVK_HDR", "1", "game", 0)])
+
+        with patch.object(launcher, "detect_game_bitness") as bitness:
+            issues = launcher.Launcher.environment_issues(window)
+
+        self.assertEqual(issues, [])
+        bitness.assert_not_called()
+
+    def test_syntax_problems_are_reported_before_semantic_ones(self):
+        syntax = [
+            EnvIssue("conflict", "syntax",
+                     EnvEntry("BROKEN", "", "game", 0), "no value")
+        ]
+        window = self.make_issue_window([], syntax)
+
+        with patch.object(launcher, "detect_game_bitness"):
+            issues = launcher.Launcher.environment_issues(window)
+
+        self.assertEqual(issues[0], syntax[0])
+
+    def test_smooth_motion_is_the_only_reason_to_probe_the_executable(self):
+        window = self.make_issue_window(
+            [EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "1", "game", 0)]
+        )
+
+        with patch.object(launcher, "detect_game_bitness",
+                          return_value=32) as bitness:
+            launcher.Launcher.environment_issues(window)
+
+        bitness.assert_called_once_with("220")
+
+    def test_a_disabled_smooth_motion_setting_probes_nothing(self):
+        window = self.make_issue_window(
+            [EnvEntry("NVPRESENT_ENABLE_SMOOTH_MOTION", "0", "game", 0)]
+        )
+
+        with patch.object(launcher, "detect_game_bitness") as bitness:
+            launcher.Launcher.environment_issues(window)
+
+        bitness.assert_not_called()
+
+    def test_without_an_environment_editor_there_is_nothing_to_validate(self):
+        window = SimpleNamespace()
+
+        self.assertEqual(launcher.Launcher.validate_environment_rows(window), [])
+
+    def test_only_the_editable_rows_are_marked_up_in_the_editor(self):
+        game_issue = EnvIssue("conflict", "duplicate",
+                              EnvEntry("DXVK_HDR", "1", "game", 2), "twice")
+        global_issue = EnvIssue("unknown", "unknown",
+                                EnvEntry("MYSTERY", "1", "global"), "unknown")
+        panel = FakeEnvPanel()
+        window = SimpleNamespace(
+            env_panel=panel,
+            environment_issues=lambda: [game_issue, global_issue],
+            _update_environment_warnings=Mock(),
+        )
+
+        issues = launcher.Launcher.validate_environment_rows(window)
+
+        self.assertEqual(issues, [game_issue, global_issue])
+        self.assertEqual(panel.custom_issues, [game_issue])
+        self.assertEqual(window._env_issues, issues)
+
+    def make_warnings_window(self, renderer_issues=()):
+        tabs = QTabWidget()
+        tabs.addTab(QWidget(), "Variables")
+        tabs.addTab(QWidget(), "Advanced")
+        index = tabs.addTab(QWidget(), "Warnings")
+        return SimpleNamespace(
+            env_tabs=tabs,
+            _warnings_tab_index=index,
+            environment_warnings=EnvironmentWarningsPanel(),
+            renderer_warnings=RendererWarningsPanel(),
+            compatibility=SimpleNamespace(
+                issues=lambda: list(renderer_issues)
+            ),
+        )
+
+    def test_a_clean_game_leaves_the_warnings_tab_unadorned(self):
+        window = self.make_warnings_window()
+
+        launcher.Launcher._update_environment_warnings(window, [])
+
+        index = window._warnings_tab_index
+        self.assertEqual(window.env_tabs.tabText(index), "Warnings")
+        self.assertTrue(window.env_tabs.tabIcon(index).isNull())
+
+    def test_the_warnings_tab_counts_the_categories_it_holds(self):
+        window = self.make_warnings_window()
+        issues = [
+            EnvIssue("conflict", "duplicate",
+                     EnvEntry("DXVK_HDR", "1", "game", 0), "set twice"),
+        ]
+
+        launcher.Launcher._update_environment_warnings(window, issues)
+
+        index = window._warnings_tab_index
+        self.assertEqual(window.env_tabs.tabText(index), "Warnings (1)")
+        self.assertFalse(window.env_tabs.tabIcon(index).isNull())
+        self.assertEqual(
+            window.env_tabs.tabBar().tabTextColor(index).name(), color("warning")
+        )
+
+    def test_advisory_findings_are_coloured_apart_from_conflicts(self):
+        window = self.make_warnings_window()
+        issues = [
+            EnvIssue("unknown", "unknown",
+                     EnvEntry("MYSTERY_VAR", "1", "game", 0), "not recognised"),
+        ]
+
+        launcher.Launcher._update_environment_warnings(window, issues)
+
+        index = window._warnings_tab_index
+        self.assertEqual(
+            window.env_tabs.tabBar().tabTextColor(index).name(), color("unknown")
+        )
+
+
+class GameLoadTests(LauncherWidgetTest):
+    def make_window(self, games, conf):
+        combo = renderer_combo()
+        window = SimpleNamespace(
+            current="220",
+            games=games,
+            conf=conf,
+            title=QLabel(),
+            name=QLineEdit(),
+            args=QLineEdit(),
+            prelaunch=QLineEdit(),
+            postlaunch=QLineEdit(),
+            gamemode=QCheckBox(),
+            gpu=gpu_combo(),
+            renderer=combo,
+            uimode=QComboBox(),
+            hdr=hdr_list([("DP-1", False), ("HDMI-A-1", False)]),
+            env_panel=FakeEnvPanel(),
+            _default_gpu="card1",
+            _auto_renderer="",
+            _no_windows_build=False,
+            _loading_renderer=False,
+            show_banner=Mock(),
+            renderer_hint=Mock(),
+            validate_environment_rows=Mock(),
+            _load_renderer_compatibility=Mock(),
+            check_warnings=Mock(),
+            _game_gpu_vendor=lambda: "nvidia",
+        )
+        window.uimode.addItem("Desktop", "desktop")
+        window.uimode.addItem("Big Picture", "bigpicture")
+        return window
+
+    def load(self, window, detected="dxvk", config=None):
+        with (
+            patch.object(launcher, "detect_renderer", return_value=detected),
+            patch.object(launcher, "read_config", return_value=config or {}),
+        ):
+            launcher.Launcher._load_current(window)
+
+    def test_nothing_is_loaded_without_a_selected_game(self):
+        window = self.make_window({}, launcher.Conf(self.dir / "games.conf"))
+        window.current = None
+
+        self.load(window)
+
+        self.assertEqual(window.title.text(), "")
+        window.check_warnings.assert_not_called()
+
+    def test_a_game_with_no_stored_section_falls_back_to_its_real_name(self):
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")},
+            launcher.Conf(self.dir / "games.conf"),
+        )
+
+        self.load(window)
+
+        self.assertEqual(window.title.text(), "Half-Life 2")
+        self.assertEqual(window.name.text(), "Half-Life 2")
+        self.assertEqual(window.args.text(), "")
+        self.assertFalse(window.gamemode.isChecked())
+        self.assertEqual(window.uimode.currentData(), "desktop")
+        window.check_warnings.assert_called_once_with("220", "Half-Life 2", [])
+
+    def test_stored_settings_are_put_back_into_the_editor(self):
+        path = self.dir / "games.conf"
+        path.write_text(
+            "[220]\n"
+            "NAME=My Label\n"
+            "ARGS=-novid\n"
+            "PRELAUNCH=./before.sh\n"
+            "POSTLAUNCH=./after.sh\n"
+            "GAMEMODE=1\n"
+            "UIMODE=bigpicture\n"
+            "RENDERER=vkd3d\n"
+            "GPU=card0\n"
+            "HDR=DP-1\n"
+            "ENV=DXVK_HDR=1\n"
+        )
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+        )
+
+        self.load(window)
+
+        self.assertEqual(window.name.text(), "My Label")
+        self.assertEqual(window.args.text(), "-novid")
+        self.assertEqual(window.prelaunch.text(), "./before.sh")
+        self.assertEqual(window.postlaunch.text(), "./after.sh")
+        self.assertTrue(window.gamemode.isChecked())
+        self.assertEqual(window.uimode.currentData(), "bigpicture")
+        self.assertEqual(window.renderer.currentData(), "vkd3d")
+        self.assertEqual(window.gpu.currentData(), "card0")
+        self.assertEqual(window.env_panel.loaded[0], "DXVK_HDR=1")
+        checked = [
+            window.hdr.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(window.hdr.count())
+            if window.hdr.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        self.assertEqual(checked, ["DP-1"])
+
+    def test_an_hdr_output_that_is_not_plugged_in_is_kept_and_ticked(self):
+        path = self.dir / "games.conf"
+        path.write_text("[220]\nHDR=DP-1,DP-9\n")
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+        )
+
+        self.load(window)
+
+        rows = {
+            window.hdr.item(i).data(Qt.ItemDataRole.UserRole): window.hdr.item(i)
+            for i in range(window.hdr.count())
+        }
+        self.assertIn("DP-9", rows)
+        self.assertEqual(rows["DP-9"].checkState(), Qt.CheckState.Checked)
+        self.assertIn("not currently detected", rows["DP-9"].text())
+
+    def test_a_legacy_gpu_name_is_mapped_onto_a_real_card(self):
+        path = self.dir / "games.conf"
+        path.write_text("[220]\nGPU=nvidia\n")
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+        )
+
+        with patch.object(winsteam_gpu, "resolve",
+                          return_value={"card": "card1", "vendor": "nvidia"}):
+            self.load(window)
+
+        self.assertEqual(window.gpu.currentData(), "card1")
+
+    def test_an_unusable_stored_gpu_falls_back_to_the_display_card(self):
+        path = self.dir / "games.conf"
+        path.write_text("[220]\nGPU=card9\n")
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+        )
+
+        with patch.object(winsteam_gpu, "resolve", return_value=None):
+            self.load(window)
+
+        self.assertEqual(window.gpu.currentData(), "card1")
+
+    def test_an_undetected_engine_leaves_the_renderer_box_empty(self):
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")},
+            launcher.Conf(self.dir / "games.conf"),
+        )
+
+        self.load(window, detected="")
+
+        self.assertEqual(window.renderer.currentIndex(), -1)
+        self.assertEqual(window._auto_renderer, "")
+
+    def test_a_game_without_a_windows_build_reports_no_detected_engine(self):
+        window = self.make_window(
+            {"220": ("Half-Life 2", "Half-Life 2")},
+            launcher.Conf(self.dir / "games.conf"),
+        )
+
+        self.load(window, detected="no-windows-build")
+
+        self.assertTrue(window._no_windows_build)
+        self.assertEqual(window._auto_renderer, "")
+        self.assertEqual(window.renderer.currentIndex(), -1)
+
+    def test_a_game_missing_from_the_library_still_opens(self):
+        window = self.make_window({}, launcher.Conf(self.dir / "games.conf"))
+
+        self.load(window)
+
+        self.assertEqual(window.title.text(), "220")
+        window.check_warnings.assert_called_once_with("220", "", [])
+
+
+class CollectAndSaveTests(LauncherWidgetTest):
+    def make_window(self, conf=None, entries=()):
+        renderer = renderer_combo()
+        renderer.setCurrentIndex(renderer.findData("dxvk"))
+        uimode = QComboBox()
+        uimode.addItem("Desktop", "desktop")
+        uimode.addItem("Big Picture", "bigpicture")
+        window = SimpleNamespace(
+            current="220",
+            conf=conf,
+            name=QLineEdit("  My Label  "),
+            args=QLineEdit("  -novid  "),
+            prelaunch=QLineEdit(""),
+            postlaunch=QLineEdit(" ./after.sh "),
+            gamemode=QCheckBox(),
+            gpu=gpu_combo(),
+            renderer=renderer,
+            uimode=uimode,
+            hdr=hdr_list([("DP-1", True), ("HDMI-A-1", False), ("DP-2", True)]),
+            env_panel=FakeEnvPanel(entries),
+            _game_environment_entries=lambda: list(entries),
+            compatibility=Mock(),
+            toast=FakeToast(),
+        )
+        window.uimode.setCurrentIndex(1)
+        return bind(window, "collect")
+
+    def test_the_editor_contents_become_the_stored_values(self):
+        window = self.make_window(
+            entries=[EnvEntry("DXVK_HDR", "1", "game", 0),
+                     EnvEntry("MANGOHUD", "1", "game", 1)]
+        )
+        window.gamemode.setChecked(True)
+
+        vals = launcher.Launcher.collect(window)
+
+        self.assertEqual(vals["NAME"], "My Label")
+        self.assertEqual(vals["ARGS"], "-novid")
+        self.assertEqual(vals["PRELAUNCH"], "")
+        self.assertEqual(vals["POSTLAUNCH"], "./after.sh")
+        self.assertEqual(vals["GAMEMODE"], "1")
+        self.assertEqual(vals["ENV"], "DXVK_HDR=1 MANGOHUD=1")
+        self.assertEqual(vals["RENDERER"], "dxvk")
+        self.assertEqual(vals["UIMODE"], "bigpicture")
+        self.assertEqual(vals["GPU"], "card0")
+
+    def test_only_the_ticked_outputs_are_stored_and_in_list_order(self):
+        window = self.make_window()
+
+        self.assertEqual(launcher.Launcher.collect(window)["HDR"], "DP-1,DP-2")
+
+    def test_a_blank_label_is_not_stored_at_all(self):
+        window = self.make_window()
+        window.name.setText("   ")
+
+        self.assertNotIn("NAME", launcher.Launcher.collect(window))
+
+    def test_gamemode_is_stored_as_an_explicit_off_rather_than_omitted(self):
+        window = self.make_window()
+
+        self.assertEqual(launcher.Launcher.collect(window)["GAMEMODE"], "0")
+
+    def test_saving_then_reloading_returns_the_same_settings(self):
+        path = self.dir / "games.conf"
+        window = self.make_window(
+            conf=launcher.Conf(path),
+            entries=[EnvEntry("DXVK_HDR", "1", "game", 0)],
+        )
+        window.name.setText('Grüße "quoted"')
+
+        with patch.object(launcher, "CONF", path):
+            self.assertTrue(launcher.Launcher.save(window))
+
+        stored = launcher.Conf(path).get("220")
+        collected = launcher.Launcher.collect(window)
+        for key, value in collected.items():
+            if value == "":
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(stored[key], value)
+        self.assertEqual(window.toast.messages[0][0], "Settings saved")
+
+    def test_a_backup_that_cannot_be_made_does_not_stop_the_save(self):
+        path = self.dir / "games.conf"
+        existing = self.dir / "installed.conf"
+        existing.write_text("[1]\n")
+        window = self.make_window(conf=launcher.Conf(path))
+
+        with (
+            patch.object(launcher, "CONF", existing),
+            patch.object(launcher.shutil, "copy2", side_effect=OSError),
+        ):
+            self.assertTrue(launcher.Launcher.save(window))
+
+        self.assertEqual(launcher.Conf(path).get("220")["RENDERER"], "dxvk")
+
+    def test_saving_without_a_game_selected_does_nothing(self):
+        window = self.make_window(conf=Mock())
+        window.current = None
+
+        self.assertFalse(launcher.Launcher.save(window))
+        window.conf.put.assert_not_called()
+
+    def test_a_config_that_cannot_be_written_is_reported_not_swallowed(self):
+        path = self.dir / "no-such-dir" / "games.conf"
+        window = self.make_window(conf=launcher.Conf(path))
+
+        with (
+            patch.object(launcher, "CONF", path),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+        ):
+            self.assertFalse(launcher.Launcher.save(window))
+
+        warning.assert_called_once()
+        self.assertIn(str(path), warning.call_args.args[2])
+        self.assertEqual(window.toast.messages, [])
+
+    def test_a_failing_compatibility_write_is_reported(self):
+        path = self.dir / "games.conf"
+        window = self.make_window(conf=launcher.Conf(path))
+        window.compatibility.save.side_effect = OSError("read-only file system")
+
+        with (
+            patch.object(launcher, "CONF", path),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+        ):
+            self.assertFalse(launcher.Launcher.save(window))
+
+        self.assertIn("read-only file system", warning.call_args.args[2])
+        self.assertEqual(window.toast.messages, [])
+
+
+class LaunchGuardTests(LauncherWidgetTest):
+    def make_window(self, **overrides):
+        renderer = renderer_combo()
+        renderer.setCurrentIndex(renderer.findData("dxvk"))
+        window = SimpleNamespace(
+            current="220",
+            renderer=renderer,
+            _auto_renderer="dxvk",
+            _needs_update=False,
+            _renderer_resolved=lambda: True,
+            gpu_advice=Mock(return_value=True),
+            hdr_advice=Mock(return_value=True),
+            validate_environment_rows=Mock(return_value=[]),
+            compatibility=SimpleNamespace(issues=lambda: []),
+            save=Mock(return_value=True),
+            _launch=Mock(),
+        )
+        for key, value in overrides.items():
+            setattr(window, key, value)
+        return window
+
+    def launch(self, window):
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            launcher.Launcher.launch(window)
+        return warning
+
+    def test_a_ready_game_runs_the_whole_pre_flight_then_starts(self):
+        window = self.make_window()
+
+        self.launch(window)
+
+        window.gpu_advice.assert_called_once_with()
+        window.hdr_advice.assert_called_once_with()
+        window.save.assert_called_once_with()
+        window._launch.assert_called_once_with()
+
+    def test_nothing_happens_without_a_selected_game(self):
+        window = self.make_window(current=None)
+
+        self.launch(window)
+
+        window._launch.assert_not_called()
+        window.gpu_advice.assert_not_called()
+
+    def test_a_game_that_still_needs_updating_is_refused(self):
+        window = self.make_window(_needs_update=True)
+
+        warning = self.launch(window)
+
+        self.assertIn("Linux files", warning.call_args.args[2])
+        window._launch.assert_not_called()
+        window.save.assert_not_called()
+
+    def test_an_unknown_engine_stops_the_launch_and_points_at_the_box(self):
+        window = self.make_window(_renderer_resolved=lambda: False)
+        window.renderer = Mock()
+
+        warning = self.launch(window)
+
+        self.assertIn("rendering engine", warning.call_args.args[2].lower())
+        window.renderer.setFocus.assert_called_once_with()
+        window._launch.assert_not_called()
+
+    def test_declining_the_gpu_advice_stops_the_launch(self):
+        window = self.make_window(gpu_advice=Mock(return_value=False))
+
+        self.launch(window)
+
+        window.hdr_advice.assert_not_called()
+        window._launch.assert_not_called()
+
+    def test_declining_the_hdr_advice_stops_the_launch(self):
+        window = self.make_window(hdr_advice=Mock(return_value=False))
+
+        self.launch(window)
+
+        window.save.assert_not_called()
+        window._launch.assert_not_called()
+
+    def test_unconfirmed_environment_problems_stop_the_launch(self):
+        issue = EnvIssue("conflict", "duplicate",
+                         EnvEntry("DXVK_HDR", "1", "game", 0), "set twice")
+        window = self.make_window(
+            validate_environment_rows=Mock(return_value=[issue])
+        )
+
+        with patch.object(launcher, "confirm_environment_issues",
+                          return_value=False) as confirm:
+            launcher.Launcher.launch(window)
+
+        confirm.assert_called_once()
+        window._launch.assert_not_called()
+
+    def test_confirmed_environment_problems_let_the_launch_continue(self):
+        issue = EnvIssue("conflict", "duplicate",
+                         EnvEntry("DXVK_HDR", "1", "game", 0), "set twice")
+        window = self.make_window(
+            validate_environment_rows=Mock(return_value=[issue])
+        )
+
+        with patch.object(launcher, "confirm_environment_issues",
+                          return_value=True):
+            launcher.Launcher.launch(window)
+
+        window._launch.assert_called_once_with()
+
+    def test_unconfirmed_renderer_problems_stop_the_launch(self):
+        window = self.make_window(
+            compatibility=SimpleNamespace(issues=lambda: ["something"])
+        )
+
+        with patch.object(launcher, "confirm_renderer_issues",
+                          return_value=False):
+            launcher.Launcher.launch(window)
+
+        window.save.assert_not_called()
+        window._launch.assert_not_called()
+
+    def test_a_failed_save_stops_the_launch(self):
+        window = self.make_window(save=Mock(return_value=False))
+
+        self.launch(window)
+
+        window._launch.assert_not_called()
+
+
+class LaunchCommandTests(LauncherWidgetTest):
+    def make_window(self):
+        return SimpleNamespace(
+            current="220",
+            games={"440": ("Team Fortress 2", "")},
+            out=QPlainTextEdit(),
+            proc=None,
+            _restart_for_gpu_alignment=False,
+            _qenv=launcher.Launcher._qenv,
+            _game_finished=Mock(),
+        )
+
+    def run_launch(self, window, winsteam=False, linux=False, session="",
+                   answer=QMessageBox.StandardButton.No):
+        with (
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "linux_steam_running", return_value=linux),
+            patch.object(launcher, "winsteam_running", return_value=winsteam),
+            patch.object(launcher, "session_appid", return_value=session),
+            patch.object(launcher, "GAME_SH", self.dir / "winsteam-game.sh"),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=answer) as question,
+        ):
+            launcher.Launcher._launch(window)
+        return warning, question
+
+    def test_the_session_script_is_run_with_the_selected_appid(self):
+        window = self.make_window()
+
+        self.run_launch(window)
+
+        self.assertEqual(
+            window.proc.started,
+            ("sh", [str(self.dir / "winsteam-game.sh"), "220"]),
+        )
+        self.assertIn("winsteam-game.sh 220", window.out.toPlainText())
+
+    def test_an_ordinary_launch_does_not_ask_for_a_restart(self):
+        window = self.make_window()
+
+        self.run_launch(window)
+
+        self.assertFalse(window.proc.environment.contains("FORCE_RESTART"))
+
+    def test_a_running_linux_client_blocks_the_launch(self):
+        window = self.make_window()
+
+        warning, _question = self.run_launch(window, linux=True)
+
+        self.assertIn("Linux Steam", warning.call_args.args[1])
+        self.assertEqual(FakeProcess.instances, [])
+
+    def test_a_gpu_realignment_restarts_the_client_without_asking(self):
+        window = self.make_window()
+        window._restart_for_gpu_alignment = True
+
+        _warning, question = self.run_launch(window, winsteam=True,
+                                             session="440")
+
+        question.assert_not_called()
+        self.assertEqual(window.proc.environment.value("FORCE_RESTART"), "1")
+        self.assertFalse(window._restart_for_gpu_alignment)
+
+    def test_a_session_belonging_to_another_game_offers_a_restart(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=True,
+                                             session="440")
+
+        self.assertIn("Team Fortress 2", question.call_args.args[2])
+
+    def test_declining_the_restart_leaves_the_session_alone(self):
+        window = self.make_window()
+
+        self.run_launch(window, winsteam=True, session="440",
+                        answer=QMessageBox.StandardButton.No)
+
+        self.assertIsNone(window.proc)
+        self.assertEqual(FakeProcess.instances, [])
+
+    def test_accepting_the_restart_passes_the_force_flag_through(self):
+        window = self.make_window()
+
+        self.run_launch(window, winsteam=True, session="440",
+                        answer=QMessageBox.StandardButton.Yes)
+
+        self.assertEqual(window.proc.environment.value("FORCE_RESTART"), "1")
+
+    def test_relaunching_the_same_game_does_not_ask_anything(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=True,
+                                             session="220")
+
+        question.assert_not_called()
+        self.assertFalse(window.proc.environment.contains("FORCE_RESTART"))
+
+    def test_a_clean_exit_is_noted_without_a_dialog(self):
+        window = self.make_window()
+        window.out.setPlainText("some output")
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._game_finished(window, 0)
+
+        dialog.assert_not_called()
+        self.assertIn("[exited rc=0]", window.out.toPlainText())
+
+    def test_a_failed_session_shows_what_went_wrong(self):
+        window = self.make_window()
+        window.out.setPlainText("wine: could not load ntdll")
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._game_finished(window, 3)
+
+        self.assertIn("[exited rc=3]", window.out.toPlainText())
+        dialog.assert_called_once()
+        dialog.return_value.exec.assert_called_once_with()
+
+
+class ClientLaunchTests(LauncherWidgetTest):
+    def make_window(self):
+        return bind(
+            SimpleNamespace(out=QPlainTextEdit(), toast=FakeToast()),
+            "_client_finished",
+        )
+
+    def test_a_missing_start_script_is_reported(self):
+        window = self.make_window()
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+            patch.object(launcher, "Runner") as runner,
+        ):
+            launcher.Launcher.launch_client(window)
+
+        runner.assert_not_called()
+        self.assertIn("run-winsteam-safe.sh", warning.call_args.args[2])
+
+    def test_a_client_that_is_already_running_is_not_started_twice(self):
+        window = self.make_window()
+        (self.dir / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher, "winsteam_running", return_value=True),
+            patch.object(launcher.QMessageBox, "information") as information,
+            patch.object(launcher, "Runner") as runner,
+        ):
+            launcher.Launcher.launch_client(window)
+
+        runner.assert_not_called()
+        self.assertIn("already running", information.call_args.args[2])
+
+    def test_the_client_is_started_through_the_shared_start_script(self):
+        window = self.make_window()
+        script = self.dir / "run-winsteam-safe.sh"
+        script.write_text("#!/bin/sh\n")
+        runner = Mock()
+        runner.return_value.start.return_value = True
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher, "winsteam_running", return_value=False),
+            patch.object(launcher, "Runner", runner),
+        ):
+            launcher.Launcher.launch_client(window)
+
+        self.assertEqual(
+            runner.return_value.start.call_args.args, ("sh", [str(script)])
+        )
+        self.assertIn(str(script), window.out.toPlainText())
+        self.assertTrue(window.toast.messages)
+
+    def test_a_client_that_refuses_to_start_says_nothing_encouraging(self):
+        window = self.make_window()
+        (self.dir / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
+        runner = Mock()
+        runner.return_value.start.return_value = False
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher, "winsteam_running", return_value=False),
+            patch.object(launcher, "Runner", runner),
+        ):
+            launcher.Launcher.launch_client(window)
+
+        self.assertEqual(window.toast.messages, [])
+
+    def test_a_normal_client_exit_is_logged_and_nothing_pops_up(self):
+        window = self.make_window()
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._client_finished(window, True, 0, 42.0, "")
+
+        dialog.assert_not_called()
+        self.assertIn("42s", window.out.toPlainText())
+
+    def test_a_client_failure_is_surfaced_with_its_output(self):
+        window = self.make_window()
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._client_finished(
+                window, False, 1, 0.5, "steam.exe: crashed"
+            )
+
+        self.assertIn("[failed: rc=1]", window.out.toPlainText())
+        self.assertEqual(window.toast.messages[0][2], "warn")
+        dialog.return_value.exec.assert_called_once_with()
+
+
+class OutputListTests(LauncherWidgetTest):
+    def make_window(self):
+        return SimpleNamespace(hdr=QListWidget(), outputs=None,
+                               hdr_backend=None)
+
+    def fill(self, window, rows, backend="kde"):
+        with (
+            patch.object(launcher.display, "outputs", return_value=rows),
+            patch.object(launcher.display, "backend", return_value=backend),
+        ):
+            launcher.Launcher.fill_outputs(window)
+
+    def output(self, name, connected=True, hdr_capable=True, eotf=("PQ",)):
+        return {"name": name, "connected": connected,
+                "hdr_capable": hdr_capable, "eotf": list(eotf)}
+
+    def test_a_connected_hdr_display_is_offered_with_its_transfer_curves(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1", eotf=["SDR", "PQ"])])
+
+        item = window.hdr.item(0)
+        self.assertEqual(item.data(Qt.ItemDataRole.UserRole), "DP-1")
+        self.assertIn("SDR/PQ", item.text())
+        self.assertEqual(item.checkState(), Qt.CheckState.Unchecked)
+        self.assertEqual(window.hdr_backend, "kde")
+
+    def test_a_usable_display_is_not_greyed_out(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1")])
+
+        self.assertNotEqual(
+            window.hdr.item(0).foreground().color().name(), color("disabled")
+        )
+
+    def test_a_display_that_cannot_do_hdr_is_labelled_as_such(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1", hdr_capable=False)])
+
+        self.assertIn("no HDR support", window.hdr.item(0).text())
+        self.assertEqual(
+            window.hdr.item(0).foreground().color().name(), color("disabled")
+        )
+
+    def test_a_known_but_unplugged_hdr_display_is_still_offered(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1", connected=False)])
+
+        self.assertIn("not connected", window.hdr.item(0).text())
+        self.assertEqual(
+            window.hdr.item(0).foreground().color().name(), color("disabled")
+        )
+
+    def test_an_unplugged_display_with_no_hdr_is_not_worth_listing(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1", connected=False,
+                                       hdr_capable=False)])
+
+        self.assertEqual(window.hdr.count(), 0)
+
+    def test_every_detected_output_is_remembered_even_when_not_listed(self):
+        window = self.make_window()
+
+        self.fill(window, [
+            self.output("DP-1"),
+            self.output("HDMI-A-1", connected=False, hdr_capable=False),
+        ])
+
+        self.assertEqual(window.outputs,
+                         [("DP-1", True), ("HDMI-A-1", False)])
+
+    def test_a_desktop_that_cannot_be_queried_leaves_an_empty_list(self):
+        window = self.make_window()
+
+        with (
+            patch.object(launcher.display, "outputs", side_effect=OSError),
+            patch.object(launcher.display, "backend", return_value="none"),
+        ):
+            launcher.Launcher.fill_outputs(window)
+
+        self.assertEqual(window.hdr.count(), 0)
+        self.assertEqual(window.outputs, [])
+
+    def test_refilling_replaces_the_previous_outputs(self):
+        window = self.make_window()
+
+        self.fill(window, [self.output("DP-1"), self.output("DP-2")])
+        self.fill(window, [self.output("DP-3")])
+
+        self.assertEqual(window.hdr.count(), 1)
+        self.assertEqual(window.outputs, [("DP-3", True)])
+
+
+class GpuListTests(LauncherWidgetTest):
+    DEVICES = [
+        {"card": "card0", "vendor": "amd", "pci_id": "1002:1111",
+         "driver": "amdgpu"},
+        {"card": "card1", "vendor": "nvidia", "pci_id": "10de:2222",
+         "driver": ""},
+    ]
+
+    def fill(self, rows, display_gpu=None, fail=False):
+        window = SimpleNamespace(gpu=QComboBox(), _default_gpu=None)
+        with (
+            patch.object(winsteam_gpu, "gpus",
+                         side_effect=OSError if fail else None,
+                         return_value=rows),
+            patch.object(winsteam_gpu, "display_gpu",
+                         return_value=display_gpu),
+        ):
+            launcher.Launcher._fill_gpus(window)
+        return window
+
+    def test_each_card_is_offered_with_the_details_needed_to_tell_them_apart(self):
+        window = self.fill(self.DEVICES)
+
+        self.assertEqual(window.gpu.count(), 2)
+        self.assertEqual(window.gpu.itemData(0), "card0")
+        self.assertIn("1002:1111", window.gpu.itemText(0))
+        self.assertIn("amdgpu", window.gpu.itemText(0))
+
+    def test_a_card_with_no_driver_is_still_listed(self):
+        window = self.fill(self.DEVICES)
+
+        self.assertIn("10de:2222", window.gpu.itemText(1))
+        self.assertNotIn(",", window.gpu.itemText(1))
+
+    def test_the_card_driving_the_desktop_is_marked_and_used_as_the_default(self):
+        window = self.fill(self.DEVICES, display_gpu=self.DEVICES[1])
+
+        self.assertIn("drives your display", window.gpu.itemText(1))
+        self.assertEqual(window._default_gpu, "card1")
+
+    def test_no_default_is_claimed_when_the_display_card_is_unknown(self):
+        window = self.fill(self.DEVICES, display_gpu=None)
+
+        self.assertEqual(window._default_gpu, "")
+
+    def test_a_machine_with_no_readable_cards_says_so_and_stops_offering(self):
+        window = self.fill([], fail=True)
+
+        self.assertEqual(window.gpu.count(), 1)
+        self.assertEqual(window.gpu.itemData(0), "")
+        self.assertFalse(window.gpu.isEnabled())
+
+
+class ForceStopButtonTests(LauncherWidgetTest):
+    def test_the_button_reports_a_stop_that_is_already_under_way(self):
+        window = SimpleNamespace(
+            _force_stop_process=object(),
+            force_stop_btn=QPushButton(),
+        )
+
+        with patch.object(launcher, "winsteam_session_running") as running:
+            launcher.Launcher.refresh_force_stop_button(window)
+
+        running.assert_not_called()
+        self.assertFalse(window.force_stop_btn.isEnabled())
+        self.assertIn("Force stopping", window.force_stop_btn.text())
+        self.assertIn("being stopped", window.force_stop_btn.toolTip())
+
+    def test_output_is_accumulated_across_reads(self):
+        process = Mock()
+        process.readAll.side_effect = [QByteArray(b"killing "),
+                                       QByteArray(b"pid 42")]
+        window = bind(
+            SimpleNamespace(
+                _force_stop_process=process,
+                _force_stop_output=bytearray(),
+            ),
+            "_read_force_stop_output",
+        )
+
+        launcher.Launcher._read_force_stop_output(window)
+        launcher.Launcher._read_force_stop_output(window)
+
+        self.assertEqual(bytes(window._force_stop_output), b"killing pid 42")
+
+    def test_nothing_is_read_once_the_process_is_gone(self):
+        window = bind(
+            SimpleNamespace(
+                _force_stop_process=None,
+                _force_stop_output=bytearray(b"earlier"),
+            ),
+            "_read_force_stop_output",
+        )
+
+        launcher.Launcher._read_force_stop_output(window)
+
+        self.assertEqual(bytes(window._force_stop_output), b"earlier")
+
+    def make_finish_window(self, output=b""):
+        return bind(
+            SimpleNamespace(
+                _force_stop_process=Mock(
+                    readAll=Mock(return_value=QByteArray(b""))),
+                _force_stop_output=bytearray(output),
+                refresh_force_stop_button=Mock(),
+                toast=FakeToast(),
+            ),
+            "_read_force_stop_output",
+        )
+
+    def test_a_successful_stop_is_confirmed_and_the_button_refreshed(self):
+        window = self.make_finish_window()
+
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            launcher.Launcher._force_stop_finished(window, 0)
+
+        warning.assert_not_called()
+        self.assertIn("force stopped", window.toast.messages[0][0])
+        self.assertIsNone(window._force_stop_process)
+        window.refresh_force_stop_button.assert_called_once_with()
+
+    def test_a_failed_stop_shows_the_output_it_produced(self):
+        window = self.make_finish_window(b"could not kill pid 42\n")
+
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            launcher.Launcher._force_stop_finished(window, 1)
+
+        self.assertEqual(warning.call_args.args[2], "could not kill pid 42")
+        self.assertEqual(window.toast.messages, [])
+
+    def test_a_silent_failure_still_explains_itself(self):
+        window = self.make_finish_window(b"")
+
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            launcher.Launcher._force_stop_finished(window, 1)
+
+        self.assertTrue(warning.call_args.args[2].strip())
+
+    def test_a_stop_requested_with_nothing_running_only_refreshes_the_button(self):
+        window = SimpleNamespace(refresh_force_stop_button=Mock())
+
+        with patch.object(launcher, "winsteam_session_running",
+                          return_value=False):
+            launcher.Launcher.force_stop_steam(window)
+
+        window.refresh_force_stop_button.assert_called_once_with()
+
+
+class BannerTests(LauncherWidgetTest):
+    def test_a_game_with_no_artwork_leaves_the_banner_empty_but_visible(self):
+        import winsteam_art
+
+        banner = Mock()
+        window = SimpleNamespace(banner=banner)
+
+        with (
+            patch.object(launcher, "read_config", return_value={}),
+            patch.object(winsteam_art, "art_path", return_value=None),
+        ):
+            launcher.Launcher.show_banner(window, "220")
+
+        banner.setVisible.assert_called_once_with(True)
+        banner.clear.assert_called_once_with()
+        banner.setPixmap.assert_not_called()
+
+    def test_cached_artwork_is_shown_at_a_fixed_width(self):
+        import winsteam_art
+
+        art = self.dir / "header.png"
+        QPixmap(920, 430).save(str(art))
+        banner = Mock()
+        window = SimpleNamespace(banner=banner)
+
+        with (
+            patch.object(launcher, "read_config", return_value={}),
+            patch.object(winsteam_art, "art_path", return_value=art),
+        ):
+            launcher.Launcher.show_banner(window, "220")
+
+        banner.clear.assert_not_called()
+        self.assertEqual(banner.setPixmap.call_args.args[0].width(), 460)
+
+    def test_unreadable_artwork_falls_back_to_an_empty_banner(self):
+        import winsteam_art
+
+        broken = self.dir / "header.png"
+        broken.write_text("not an image")
+        banner = Mock()
+        window = SimpleNamespace(banner=banner)
+
+        with (
+            patch.object(launcher, "read_config", return_value={}),
+            patch.object(winsteam_art, "art_path", return_value=broken),
+        ):
+            launcher.Launcher.show_banner(window, "220")
+
+        banner.clear.assert_called_once_with()
+
+    def test_an_art_cache_that_raises_leaves_the_banner_empty(self):
+        import winsteam_art
+
+        banner = Mock()
+        window = SimpleNamespace(banner=banner)
+
+        with (
+            patch.object(launcher, "read_config", return_value={}),
+            patch.object(winsteam_art, "art_path", side_effect=OSError),
+        ):
+            launcher.Launcher.show_banner(window, "220")
+
+        banner.clear.assert_called_once_with()
+
+    def test_the_open_game_gets_a_fresh_banner_when_artwork_arrives(self):
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        widget = QListWidget()
+        item = QListWidgetItem("Half-Life 2")
+        item.setData(Qt.ItemDataRole.UserRole, "220")
+        widget.addItem(item)
+        window = SimpleNamespace(list=widget, current="220",
+                                 show_banner=Mock())
+
+        with patch.object(launcher, "art_icon",
+                          return_value=QIcon(QPixmap(4, 4))):
+            launcher.Launcher.refresh_icons(window)
+
+        window.show_banner.assert_called_once_with("220")
+
+    def test_rows_without_artwork_are_given_it_when_it_appears(self):
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        widget = QListWidget()
+        item = QListWidgetItem("Half-Life 2")
+        item.setData(Qt.ItemDataRole.UserRole, "220")
+        widget.addItem(item)
+        window = SimpleNamespace(list=widget, current=None)
+
+        icon = QIcon(QPixmap(4, 4))
+        with patch.object(launcher, "art_icon", return_value=icon) as art:
+            launcher.Launcher.refresh_icons(window)
+
+        art.assert_called_once_with("220")
+        self.assertFalse(item.icon().isNull())
+
+
+class PrefixGateTests(LauncherWidgetTest):
+    def make_window(self):
+        stack = QStackedWidget()
+        stack.addWidget(QWidget())
+        stack.addWidget(QWidget())
+        return SimpleNamespace(
+            stack=stack,
+            gate_path=QLabel(),
+            _fit_gate_text=Mock(),
+            current=None,
+            toast=FakeToast(),
+            reload_game_data=Mock(),
+            refill=Mock(),
+            _restore_current_game=Mock(),
+            show_gate=Mock(return_value=True),
+        )
+
+    def test_a_registered_prefix_opens_straight_into_the_library(self):
+        window = self.make_window()
+
+        with patch.object(launcher, "prefix_registered", return_value=True):
+            self.assertTrue(launcher.Launcher.show_gate(window))
+
+        self.assertEqual(window.stack.currentIndex(), 1)
+
+    def test_without_a_prefix_the_setup_gate_says_where_it_looked(self):
+        window = self.make_window()
+
+        with (
+            patch.object(launcher, "prefix_registered", return_value=False),
+            patch.object(launcher.QTimer, "singleShot"),
+            patch.object(launcher, "env",
+                         SimpleNamespace(prefix_root=self.dir / "prefix-1")),
+        ):
+            self.assertFalse(launcher.Launcher.show_gate(window))
+
+        self.assertEqual(window.stack.currentIndex(), 0)
+        self.assertIn(str(self.dir / "prefix-1"), window.gate_path.text())
+
+    def test_cancelling_the_prefix_picker_changes_nothing(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+
+        with patch.object(launcher.QFileDialog, "getExistingDirectory",
+                          return_value=""):
+            launcher.Launcher.locate_prefix(window)
+
+        window.reload_env.assert_not_called()
+
+    def test_a_directory_that_is_not_a_prefix_is_refused_with_a_reason(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+
+        with (
+            patch.object(launcher.QFileDialog, "getExistingDirectory",
+                         return_value=str(self.dir)),
+            patch.object(launcher, "normalize_prefix_root",
+                         return_value=(None, "no wine prefix found there")),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+            patch.object(launcher, "register_prefix") as register,
+        ):
+            launcher.Launcher.locate_prefix(window)
+
+        self.assertIn("no wine prefix", warning.call_args.args[2])
+        register.assert_not_called()
+        window.reload_env.assert_not_called()
+
+    def test_a_valid_prefix_is_registered_and_the_launcher_reloads(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        root = self.dir / "prefix-9999998"
+
+        with (
+            patch.object(launcher.QFileDialog, "getExistingDirectory",
+                         return_value=str(root)),
+            patch.object(launcher, "normalize_prefix_root",
+                         return_value=(root, None)),
+            patch.object(launcher, "register_prefix") as register,
+        ):
+            launcher.Launcher.locate_prefix(window)
+
+        register.assert_called_once_with(root)
+        self.assertIn(str(root), window.reload_env.call_args.args[0])
+
+    def test_a_questionable_prefix_is_only_registered_once_confirmed(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        root = self.dir / "prefix"
+
+        with (
+            patch.object(launcher.QFileDialog, "getExistingDirectory",
+                         return_value=str(root)),
+            patch.object(launcher, "normalize_prefix_root",
+                         return_value=(root, "the name has no digits in it")),
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.No),
+            patch.object(launcher, "register_prefix") as register,
+        ):
+            launcher.Launcher.locate_prefix(window)
+
+        register.assert_not_called()
+
+        with (
+            patch.object(launcher.QFileDialog, "getExistingDirectory",
+                         return_value=str(root)),
+            patch.object(launcher, "normalize_prefix_root",
+                         return_value=(root, "the name has no digits in it")),
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.Yes),
+            patch.object(launcher, "register_prefix") as register,
+        ):
+            launcher.Launcher.locate_prefix(window)
+
+        register.assert_called_once_with(root)
+
+    def test_reloading_reports_through_a_toast_when_the_gate_is_open(self):
+        window = self.make_window()
+
+        with (
+            patch.object(launcher.env, "__init__", return_value=None),
+            patch.object(launcher.QMessageBox, "information") as information,
+        ):
+            launcher.Launcher.reload_env(window, "Registered prefix: /tmp/x")
+
+        self.assertEqual(window.toast.messages[0][0],
+                         "Registered prefix: /tmp/x")
+        information.assert_not_called()
+        window.reload_game_data.assert_called_once_with()
+        window.refill.assert_called_once_with()
+
+    def test_reloading_falls_back_to_a_dialog_while_the_gate_is_shut(self):
+        window = self.make_window()
+        window.show_gate = Mock(return_value=False)
+
+        with (
+            patch.object(launcher.env, "__init__", return_value=None),
+            patch.object(launcher.QMessageBox, "information") as information,
+        ):
+            launcher.Launcher.reload_env(window, "Registered prefix: /tmp/x")
+
+        self.assertEqual(window.toast.messages, [])
+        self.assertIn("/tmp/x", information.call_args.args[2])
+
+
+class LibraryRefreshTests(LauncherWidgetTest):
+    def test_a_refresh_rebuilds_the_library_and_drops_stale_detections(self):
+        launcher._RENDERER_CACHE["220"] = "dxvk"
+        launcher._GAME_BITNESS_CACHE["220"] = 64
+        self.addCleanup(launcher._RENDERER_CACHE.clear)
+        self.addCleanup(launcher._GAME_BITNESS_CACHE.clear)
+        window = SimpleNamespace(
+            current="220",
+            games={"220": ("Half-Life 2", "Half-Life 2")},
+            reload_game_data=Mock(),
+            refill=Mock(),
+            _restore_current_game=Mock(),
+            toast=FakeToast(),
+        )
+
+        launcher.Launcher.refresh_library(window)
+
+        window.reload_game_data.assert_called_once_with()
+        window.refill.assert_called_once_with()
+        window._restore_current_game.assert_called_once_with("220")
+        self.assertEqual(launcher._RENDERER_CACHE, {})
+        self.assertEqual(launcher._GAME_BITNESS_CACHE, {})
+        self.assertIn("1 games", window.toast.messages[0][0])
+
+    def test_reloading_game_data_takes_names_dates_and_play_times_together(self):
+        window = SimpleNamespace()
+        with (
+            patch.object(launcher, "steam_game_metadata",
+                         return_value={"220": {"name": "Half-Life 2"}}),
+            patch.object(launcher, "installed_games", return_value={}),
+            patch.object(launcher, "steam_last_played",
+                         return_value={"220": 99}),
+        ):
+            launcher.Launcher.reload_game_data(window)
+
+        self.assertEqual(window.games, {"220": ("Half-Life 2", "")})
+        self.assertEqual(window.last_played, {"220": 99})
+
+
+class UpdateNoticeTests(LauncherWidgetTest):
+    def test_a_newer_release_is_announced_once_it_is_known(self):
+        window = SimpleNamespace(
+            _upd=Mock(readAll=Mock(
+                return_value=QByteArray(b"newer release available: v9.1\n"))),
+            update_status=Mock(),
+        )
+
+        launcher.Launcher._update_checked(window)
+
+        self.assertEqual(window._update_tag, "v9.1")
+        window.update_status.assert_called_once_with()
+
+    def test_being_up_to_date_leaves_no_tag_behind(self):
+        window = SimpleNamespace(
+            _upd=Mock(readAll=Mock(return_value=QByteArray(b"up to date\n"))),
+            update_status=Mock(),
+        )
+
+        launcher.Launcher._update_checked(window)
+
+        self.assertEqual(window._update_tag, "")
+
+    def test_an_update_check_that_produced_nothing_readable_is_dropped(self):
+        window = SimpleNamespace(_upd=Mock(readAll=Mock(side_effect=OSError)),
+                                 update_status=Mock())
+
+        launcher.Launcher._update_checked(window)
+
+        self.assertFalse(hasattr(window, "_update_tag"))
+        window.update_status.assert_not_called()
+
+    def test_only_a_known_tag_is_worth_a_notification(self):
+        window = SimpleNamespace(_update_tag="", toast=FakeToast())
+        launcher.Launcher.update_status(window)
+        self.assertEqual(window.toast.messages, [])
+
+        window._update_tag = "v9.1"
+        launcher.Launcher.update_status(window)
+        self.assertIn("v9.1", window.toast.messages[0][0])
+        self.assertEqual(window.toast.messages[0][2], "warn")
+
+    def test_a_completed_update_clears_the_notice(self):
+        window = SimpleNamespace(
+            proc=Mock(), out=QPlainTextEdit(), _update_tag="v9.1",
+            update_status=Mock(),
+        )
+
+        with patch.object(launcher.QMessageBox, "information") as information:
+            launcher.Launcher._update_done(window, 0)
+
+        self.assertEqual(window._update_tag, "")
+        self.assertIsNone(window.proc)
+        self.assertIn("[exited rc=0]", window.out.toPlainText())
+        information.assert_called_once()
+
+    def test_a_failed_update_keeps_the_notice_and_says_what_happened(self):
+        window = SimpleNamespace(
+            proc=Mock(), out=QPlainTextEdit(), _update_tag="v9.1",
+            update_status=Mock(),
+        )
+
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            launcher.Launcher._update_done(window, 1)
+
+        self.assertEqual(window._update_tag, "v9.1")
+        self.assertIn("previous build", warning.call_args.args[2])
+
+
+class HdrAdviceTests(LauncherWidgetTest):
+    def make_window(self, checked, envs, engine="dxvk"):
+        renderer = renderer_combo()
+        renderer.setCurrentIndex(renderer.findData(engine))
+        panel = FakeEnvPanel()
+        return SimpleNamespace(
+            hdr=hdr_list([(name, name in checked)
+                          for name in ("DP-1", "HDMI-A-1")]),
+            renderer=renderer,
+            _auto_renderer=engine,
+            env_panel=panel,
+            _effective_env_pairs=lambda: dict(envs),
+            _set_env=lambda key, value: panel.set_assignment(key, value),
+        )
+
+    def advise(self, window, answer=None, needs_layer=False):
+        with (
+            patch.object(launcher.display, "nvidia_needs_hdr_layer",
+                         return_value=needs_layer),
+            patch.object(launcher.display, "nvidia_driver_version",
+                         return_value=(560, 35, 3)),
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=answer) as question,
+            patch.object(launcher.QMessageBox, "information") as information,
+        ):
+            result = launcher.Launcher.hdr_advice(window)
+        return result, question, information
+
+    def test_a_game_with_no_hdr_output_and_no_hdr_variable_asks_nothing(self):
+        window = self.make_window([], {})
+
+        result, question, information = self.advise(window)
+
+        self.assertTrue(result)
+        question.assert_not_called()
+        information.assert_not_called()
+
+    def test_hdr_on_a_direct3d_game_without_the_variable_offers_to_set_it(self):
+        window = self.make_window(["DP-1"], {})
+
+        result, _question, _information = self.advise(
+            window, QMessageBox.StandardButton.Yes)
+
+        self.assertTrue(result)
+        self.assertEqual(window.env_panel.assignments, {"DXVK_HDR": "1"})
+
+    def test_declining_the_offer_launches_the_game_unchanged(self):
+        window = self.make_window(["DP-1"], {})
+
+        result, _question, _information = self.advise(
+            window, QMessageBox.StandardButton.No)
+
+        self.assertTrue(result)
+        self.assertEqual(window.env_panel.assignments, {})
+
+    def test_cancelling_the_offer_stops_the_launch(self):
+        window = self.make_window(["DP-1"], {})
+
+        result, _question, _information = self.advise(
+            window, QMessageBox.StandardButton.Cancel)
+
+        self.assertFalse(result)
+        self.assertEqual(window.env_panel.assignments, {})
+
+    def test_a_game_already_rendering_hdr_is_left_alone(self):
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        _result, question, information = self.advise(window)
+
+        question.assert_not_called()
+        information.assert_not_called()
+
+    def test_an_engine_that_does_not_go_through_dxvk_is_not_asked_about(self):
+        window = self.make_window(["DP-1"], {}, engine="opengl")
+
+        _result, question, _information = self.advise(window)
+
+        question.assert_not_called()
+
+    def test_hdr_set_for_the_game_but_no_monitor_is_pointed_out(self):
+        window = self.make_window([], {"DXVK_HDR": "1"})
+
+        result, _question, information = self.advise(window)
+
+        self.assertTrue(result)
+        self.assertIn("no HDR output is selected", information.call_args.args[2])
+
+    def test_an_old_nvidia_driver_offers_the_presentation_layer_first(self):
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        result, question, _information = self.advise(
+            window, QMessageBox.StandardButton.Yes, needs_layer=True)
+
+        self.assertTrue(result)
+        self.assertEqual(window.env_panel.assignments, {"ENABLE_HDR_WSI": "1"})
+        self.assertIn("560.35.3", question.call_args.args[2])
+
+    def test_cancelling_the_driver_layer_offer_stops_the_launch(self):
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        result, _question, _information = self.advise(
+            window, QMessageBox.StandardButton.Cancel, needs_layer=True)
+
+        self.assertFalse(result)
+
+    def test_an_engine_is_resolved_from_detection_when_none_was_chosen(self):
+        renderer = renderer_combo()
+        window = SimpleNamespace(renderer=renderer, _auto_renderer="dxvk")
+
+        self.assertTrue(launcher.Launcher._renderer_resolved(window))
+
+        window._auto_renderer = ""
+        self.assertFalse(launcher.Launcher._renderer_resolved(window))
+
+
+class ArtworkTests(LauncherWidgetTest):
+    def png(self, width=920, height=430):
+        path = self.dir / "header.png"
+        pixmap = QPixmap(width, height)
+        pixmap.fill(Qt.GlobalColor.blue)
+        pixmap.save(str(path))
+        return path
+
+    def art(self, path, **kwargs):
+        import winsteam_art
+
+        with patch.object(winsteam_art, "art_path", return_value=path):
+            return launcher.art_icon("220", **kwargs)
+
+    def test_cached_header_art_becomes_a_list_thumbnail(self):
+        icon = self.art(self.png())
+
+        self.assertIsNotNone(icon)
+        self.assertFalse(icon.isNull())
+        size = icon.availableSizes()[0]
+        self.assertLessEqual(size.width(), 88)
+        self.assertLessEqual(size.height(), 41)
+
+    def test_a_game_with_no_cached_art_has_no_thumbnail(self):
+        self.assertIsNone(self.art(None))
+
+    def test_a_corrupt_image_is_treated_as_no_art_at_all(self):
+        broken = self.dir / "header.png"
+        broken.write_text("not an image")
+
+        self.assertIsNone(self.art(broken))
+
+    def test_an_art_cache_that_cannot_be_read_is_not_fatal(self):
+        import winsteam_art
+
+        with patch.object(winsteam_art, "art_path", side_effect=OSError):
+            self.assertIsNone(launcher.art_icon("220"))
+
+    def test_the_dimmed_and_flagged_variants_still_produce_a_thumbnail(self):
+        for kwargs in ({"dim": True}, {"warning": True},
+                       {"dim": True, "warning": True}):
+            with self.subTest(**kwargs):
+                icon = self.art(self.png(), **kwargs)
+                self.assertIsNotNone(icon)
+                self.assertFalse(icon.isNull())
+
+    def test_a_requested_thumbnail_size_is_honoured(self):
+        icon = self.art(self.png(), w=44, h=20)
+
+        size = icon.availableSizes()[0]
+        self.assertLessEqual(size.width(), 44)
+        self.assertLessEqual(size.height(), 20)
+
+
+class SteamIconTests(LauncherWidgetTest):
+    def look_up(self, extra_env=None, steam_root=None):
+        environment = {
+            "XDG_DATA_DIRS": str(self.dir / "share"),
+            "XDG_DATA_HOME": str(self.dir / "home-share"),
+        }
+        environment.update(extra_env or {})
+        with (
+            patch.object(launcher.QIcon, "fromTheme", return_value=QIcon()),
+            patch.dict(os.environ, environment),
+            patch.object(launcher, "env",
+                         SimpleNamespace(steam_root=steam_root)),
+        ):
+            return launcher.steam_icon()
+
+    def install_icon(self, root, relative):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pixmap = QPixmap(48, 48)
+        pixmap.fill(Qt.GlobalColor.darkBlue)
+        pixmap.save(str(path))
+        return path
+
+    def test_a_themed_icon_is_preferred_over_searching_the_disk(self):
+        with patch.object(launcher.QIcon, "fromTheme",
+                          return_value=QIcon(QPixmap(16, 16))) as from_theme:
+            icon = launcher.steam_icon()
+
+        self.assertIsNotNone(icon)
+        self.assertEqual(from_theme.call_args.args[0], "steam")
+
+    def test_an_installed_icon_is_found_in_the_xdg_data_directories(self):
+        self.install_icon(self.dir / "share",
+                          Path("icons/hicolor/48x48/apps/steam.png"))
+
+        icon = self.look_up()
+
+        self.assertIsNotNone(icon)
+        self.assertFalse(icon.isNull())
+
+    def test_a_flatpak_named_icon_is_found_too(self):
+        self.install_icon(
+            self.dir / "home-share",
+            Path("icons/hicolor/48x48/apps/com.valvesoftware.Steam.png"),
+        )
+
+        self.assertIsNotNone(self.look_up())
+
+    def test_the_client_install_itself_is_searched_last(self):
+        root = self.dir / "steam-root"
+        self.install_icon(root, Path("public/steam_icon.png"))
+
+        self.assertIsNotNone(self.look_up(steam_root=root))
+
+    def test_no_steam_anywhere_means_the_caller_falls_back_to_text(self):
+        self.assertIsNone(self.look_up())
+
+    def test_an_unreadable_data_directory_is_skipped_rather_than_fatal(self):
+        with patch.object(Path, "glob", side_effect=OSError):
+            self.assertIsNone(self.look_up())
+
+
+class GatePageTests(LauncherWidgetTest):
+    def test_the_empty_editor_explains_itself(self):
+        page = launcher.Launcher.build_empty_state(SimpleNamespace())
+
+        labels = page.findChildren(QLabel)
+        self.assertTrue(any("Ready to launch" in label.text()
+                            for label in labels))
+
+    def test_the_welcome_page_offers_setup_and_locating_a_prefix(self):
+        window = SimpleNamespace(open_setup=Mock(), locate_prefix=Mock(),
+                                 _fit_gate_text=Mock())
+
+        with patch.object(launcher.QTimer, "singleShot"):
+            page = launcher.Launcher.build_welcome(window)
+
+        buttons = page.findChildren(QPushButton)
+        self.assertEqual(len(buttons), 2)
+        for button in buttons:
+            button.click()
+        window.open_setup.assert_called_once()
+        window.locate_prefix.assert_called_once()
+        self.assertEqual(window.gate_path.text(), "")
+
+    def test_wrapped_gate_text_is_given_room_for_every_line(self):
+        window = SimpleNamespace(
+            _gate_sub=QLabel("word " * 200),
+            gate_path=QLabel("Looking in: /var/tmp/prefix-9999998"),
+        )
+        window._gate_sub.setWordWrap(True)
+        window._gate_sub.setFixedWidth(560)
+        window.gate_path.setFixedWidth(560)
+
+        launcher.Launcher._fit_gate_text(window)
+
+        self.assertGreater(window._gate_sub.minimumHeight(),
+                           window.gate_path.minimumHeight())
+
+    def test_the_gate_copes_with_labels_that_do_not_exist_yet(self):
+        launcher.Launcher._fit_gate_text(SimpleNamespace())
+
+    def test_running_setup_reloads_the_environment_afterwards(self):
+        window = SimpleNamespace(reload_env=Mock())
+        wizard = Mock()
+
+        with patch.object(launcher, "SetupWizard", return_value=wizard):
+            launcher.Launcher.open_setup(window)
+
+        wizard.exec.assert_called_once_with()
+        window.reload_env.assert_called_once_with()
+
+
+class WinelandUpdateTests(LauncherWidgetTest):
+    def test_the_update_check_runs_the_shared_update_script(self):
+        window = SimpleNamespace(_update_checked=Mock())
+
+        with (
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+        ):
+            launcher.Launcher.check_for_update(window)
+
+        self.assertEqual(
+            window._upd.started,
+            ("sh", [str(self.dir / "winsteam-update.sh"), "check"]),
+        )
+
+    def test_a_declined_update_starts_nothing(self):
+        window = SimpleNamespace(out=QPlainTextEdit(), proc=None,
+                                 _update_done=Mock())
+
+        with (
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.No),
+        ):
+            launcher.Launcher.run_update(window)
+
+        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(window.out.toPlainText(), "")
+
+    def test_an_accepted_update_runs_the_script_and_shows_its_output(self):
+        window = SimpleNamespace(out=QPlainTextEdit(), proc=None,
+                                 _update_done=Mock())
+
+        with (
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher.QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.Yes),
+        ):
+            launcher.Launcher.run_update(window)
+
+        self.assertEqual(
+            window.proc.started,
+            ("sh", [str(self.dir / "winsteam-update.sh"), "update"]),
+        )
+        self.assertIn("winsteam-update.sh update", window.out.toPlainText())
+
+
+class CompatibilityPanelTests(LauncherWidgetTest):
+    def make_window(self, entries=(), renderer="dxvk"):
+        combo = renderer_combo()
+        combo.setCurrentIndex(combo.findData(renderer))
+        panel = FakeEnvPanel(entries)
+        window = SimpleNamespace(
+            current="220",
+            games={"220": ("Half-Life 2", "Half-Life 2")},
+            renderer=combo,
+            _auto_renderer=renderer,
+            _loading_game=False,
+            env_panel=panel,
+            compatibility=Mock(),
+            environment_issues=Mock(return_value=[]),
+            _update_environment_warnings=Mock(),
+            validate_environment_rows=Mock(),
+            _load_renderer_compatibility=Mock(),
+            _game_environment_entries=lambda: list(entries),
+            _environment_entries=lambda: list(entries),
+            _game_gpu_vendor=lambda: "nvidia",
+        )
+        return bind(window, "_sarek_enabled", "_effective_env_pairs")
+
+    def test_the_compatibility_panel_is_given_the_whole_launch_context(self):
+        window = self.make_window(
+            [EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0)]
+        )
+
+        with (
+            patch.object(launcher, "read_config",
+                         return_value={"WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "1"}),
+            patch.object(launcher, "game_install_root",
+                         return_value=self.dir),
+        ):
+            launcher.Launcher._load_renderer_compatibility(window, reset=True)
+
+        context = window.compatibility.load.call_args.args[0]
+        self.assertEqual(context.appid, "220")
+        self.assertEqual(context.renderer, "dxvk")
+        self.assertTrue(context.sarek)
+        self.assertEqual(context.game_root, self.dir)
+        self.assertTrue(window.compatibility.load.call_args.kwargs["reset"])
+        window._update_environment_warnings.assert_called_once_with([])
+
+    def test_an_environment_edit_re_examines_the_renderer_choice(self):
+        window = self.make_window([EnvEntry("DXVK_HDR", "1", "game", 0)])
+
+        launcher.Launcher._environment_changed(window)
+
+        effective, sarek = window.compatibility.update_environment.call_args.args
+        self.assertEqual(effective, {"DXVK_HDR": "1"})
+        self.assertFalse(sarek)
+        window.validate_environment_rows.assert_called_once_with()
+
+    def test_edits_made_while_a_game_loads_are_not_re_examined(self):
+        window = self.make_window()
+        window._loading_game = True
+
+        launcher.Launcher._environment_changed(window)
+
+        window.compatibility.update_environment.assert_not_called()
+        window.validate_environment_rows.assert_not_called()
+
+    def test_changing_the_global_settings_reloads_the_editor(self):
+        window = self.make_window()
+
+        with patch.object(
+            launcher, "read_config",
+            return_value={
+                "WINSTEAM_GLOBAL_ENV": "MANGOHUD=1",
+                "WINSTEAM_ALLOW_CUSTOM_ENV": "1",
+                "WINSTEAM_SHOW_UNSUPPORTED_ENV": "0",
+            },
+        ):
+            launcher.Launcher._refresh_environment_panel(window)
+
+        self.assertEqual(
+            window.env_panel.refreshed,
+            ("dxvk", "nvidia", "MANGOHUD=1", True, False),
+        )
+        window.validate_environment_rows.assert_called_once_with()
+        window._load_renderer_compatibility.assert_called_once_with()
+
+    def test_the_editor_is_left_alone_while_a_game_is_being_loaded(self):
+        window = self.make_window()
+        window._loading_game = True
+
+        launcher.Launcher._refresh_environment_panel(window)
+
+        self.assertIsNone(window.env_panel.refreshed)
+
+    def test_a_variable_the_advice_adds_goes_into_the_per_game_table(self):
+        panel = FakeEnvPanel()
+        window = SimpleNamespace(env_panel=panel)
+
+        launcher.Launcher._set_env(window, "DXVK_HDR", "1")
+
+        self.assertEqual(panel.assignments, {"DXVK_HDR": "1"})
+
+    def test_syntax_problems_come_straight_from_the_editor(self):
+        issue = EnvIssue("conflict", "syntax",
+                         EnvEntry("BROKEN", "", "game", 0), "no value")
+        window = SimpleNamespace(env_panel=FakeEnvPanel([], [issue]))
+
+        self.assertEqual(
+            launcher.Launcher._game_environment_syntax_issues(window), [issue]
+        )
+
+
+class ForceStopDialogTests(LauncherWidgetTest):
+    def make_window(self):
+        window = QWidget()
+        self.window = window
+        window._force_stop_process = None
+        window._force_stop_output = bytearray(b"stale")
+        window.refresh_force_stop_button = Mock()
+        window._read_force_stop_output = Mock()
+        window._force_stop_finished = Mock()
+        return window
+
+    def test_cancelling_the_confirmation_stops_nothing(self):
+        window = self.make_window()
+        script = self.dir / "winsteam-stop.sh"
+        script.write_text("#!/bin/sh\n")
+
+        with (
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=True),
+            patch.object(launcher, "STOP_SCRIPT", script),
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher.QMessageBox, "exec", lambda self: 0),
+        ):
+            launcher.Launcher.force_stop_steam(window)
+
+        self.assertEqual(FakeProcess.instances, [])
+        self.assertIsNone(window._force_stop_process)
+
+    def test_a_missing_stop_script_is_reported_instead_of_run(self):
+        window = self.make_window()
+
+        with (
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=True),
+            patch.object(launcher, "STOP_SCRIPT", self.dir / "gone.sh"),
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher.QMessageBox, "exec", lambda self: 0),
+            patch.object(launcher.QMessageBox, "clickedButton",
+                         lambda self: next(
+                             button for button in self.buttons()
+                             if button.text() == "Force Kill Steam")),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+        ):
+            launcher.Launcher.force_stop_steam(window)
+
+        self.assertEqual(FakeProcess.instances, [])
+        self.assertIn("gone.sh", warning.call_args.args[2])
+
+    def test_confirming_runs_the_stop_script_and_updates_the_button(self):
+        window = self.make_window()
+        script = self.dir / "winsteam-stop.sh"
+        script.write_text("#!/bin/sh\n")
+
+        with (
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=True),
+            patch.object(launcher, "STOP_SCRIPT", script),
+            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher.QMessageBox, "exec", lambda self: 0),
+            patch.object(launcher.QMessageBox, "clickedButton",
+                         lambda self: next(
+                             button for button in self.buttons()
+                             if button.text() == "Force Kill Steam")),
+        ):
+            launcher.Launcher.force_stop_steam(window)
+
+        self.assertEqual(window._force_stop_process.started,
+                         ("/bin/sh", [str(script), "--force"]))
+        self.assertEqual(bytes(window._force_stop_output), b"")
+        window.refresh_force_stop_button.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()
