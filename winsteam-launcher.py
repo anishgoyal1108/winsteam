@@ -95,7 +95,16 @@ KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
 class Conf:
     def __init__(self, path):
         self.path = path
-        self.lines = path.read_text().splitlines() if path.exists() else []
+        self.lines = []
+        self.unreadable = ""
+        if path.exists():
+            try:
+                # errors="replace" for the same reason save() reports rather
+                # than raises: an unreadable config must not stop the window
+                # from opening, or there is no way to fix it from the UI.
+                self.lines = path.read_text(errors="replace").splitlines()
+            except OSError as e:
+                self.unreadable = e.strerror or str(e)
 
     def sections(self):
         """appid -> (start_index, end_index_exclusive)"""
@@ -195,7 +204,12 @@ def installed_games():
     for lib in LIBRARIES:
         for f in lib.glob("appmanifest_*.acf"):
             appid = f.name[len("appmanifest_"):-len(".acf")]
-            txt = f.read_text(errors="replace")
+            try:
+                txt = f.read_text(errors="replace")
+            except OSError:
+                # One unreadable manifest is one missing game, not an empty
+                # library.
+                continue
             n = re.search(r'"name"\s+"(.*)"', txt)
             d = re.search(r'"installdir"\s+"(.*)"', txt)
             installdir = d.group(1) if d else ""

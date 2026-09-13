@@ -170,14 +170,18 @@ def saved_theme_preferences():
     )
     values = {}
     try:
-        for raw_line in path.read_text().splitlines():
-            line = raw_line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, value = line.split("=", 1)
-                if key.strip() in THEME_DEFAULTS:
-                    values[key.strip()] = value.strip()
+        # This runs before any window exists, so a hand-edited config in an
+        # unexpected encoding must not be the reason nothing appears. The BOM
+        # is stripped explicitly, or it stays glued to the first key.
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        pass
+        return theme_preferences(values)
+    for raw_line in text.lstrip("\ufeff").splitlines():
+        line = raw_line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            if key.strip() in THEME_DEFAULTS:
+                values[key.strip()] = value.strip()
     return theme_preferences(values)
 
 

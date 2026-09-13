@@ -318,9 +318,14 @@ class WarningConfirmationDialog(QDialog):
 
         buttons = QDialogButtonBox(self)
         save = QPushButton(accept_text, self)
-        save.setDefault(False)
         buttons.addButton(save, QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        # Set after both are added: adding an accept-role button re-marks it
+        # as the default, so doing this earlier is silently undone and Return
+        # acknowledges the warning.
+        save.setDefault(False)
+        save.setAutoDefault(False)
+        cancel.setDefault(True)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -368,6 +373,9 @@ def confirm_environment_issues(
 ) -> bool:
     """Let the user review every environment issue before launching."""
     groups = group_environment_issues(issues)
+    if not groups:
+        # Otherwise the dialog reads "WinSteam found ." over empty details.
+        return True
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("Environment settings need attention")
     dialog.setIcon(QMessageBox.Icon.Warning)
@@ -408,6 +416,8 @@ def confirm_renderer_issues(parent, issues) -> bool:
     groups = {}
     for issue in issues:
         groups.setdefault((issue.severity, issue.category), []).append(issue)
+    if not groups:
+        return True
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("Compatibility settings need attention")
     dialog.setIcon(QMessageBox.Icon.Warning)
@@ -418,9 +428,11 @@ def confirm_renderer_issues(parent, issues) -> bool:
     unknown_count = len(groups) - conflict_count
     counts = []
     if conflict_count:
-        counts.append(f"{conflict_count} conflict categories")
+        label = "category" if conflict_count == 1 else "categories"
+        counts.append(f"{conflict_count} conflict {label}")
     if unknown_count:
-        counts.append(f"{unknown_count} unknown categories")
+        label = "category" if unknown_count == 1 else "categories"
+        counts.append(f"{unknown_count} unknown {label}")
     dialog.setInformativeText(
         f"WinSteam found {' and '.join(counts)}. Select Show Details to review "
         "every option and reason. You can still launch the game."

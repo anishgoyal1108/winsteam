@@ -49,7 +49,7 @@ def vet_prefix(path):
     """
     if not str(path).strip():
         return "invalid", "No location given."
-    p = Path(path).expanduser()
+    p = Path(str(path).strip()).expanduser()
     if p.exists() and not p.is_dir():
         return "invalid", f"{p} is a file, not a folder."
 
@@ -80,8 +80,11 @@ def vet_prefix(path):
         return "ok", f"{p} is empty; the prefix will be created in it."
 
     # Something is here, and it is not a prefix.
-    names = sorted(e.name for e in entries)[:6]
-    looks_like_home = any(n in names for n in
+    all_names = {e.name for e in entries}
+    # Shown truncated, but decided on the whole listing: a real home has
+    # dozens of dotfiles sorting ahead of the names worth spotting.
+    names = sorted(all_names)[:6]
+    looks_like_home = any(n in all_names for n in
                           (".bashrc", "Desktop", "Documents", ".config"))
     msg = (f"{p} already contains {len(entries)} item(s) and is not a wine "
            f"prefix: {', '.join(names)}"
@@ -160,7 +163,12 @@ class CommandRow(QWidget):
     def _copy(self):
         QGuiApplication.clipboard().setText(self.command)
         self.btn.setText("Copied")
-        QTimer.singleShot(1400, lambda: self.btn.setText("Copy"))
+        # Owned by the button: a re-check deletes these rows, and a timer that
+        # outlived one would call setText on a destroyed widget and abort.
+        timer = QTimer(self.btn)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self.btn.setText("Copy"))
+        timer.start(1400)
 
 
 class ChangeReview(QDialog):

@@ -15,7 +15,7 @@ from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
 
-from winsteam_theme import color
+from winsteam_theme import color, current_theme
 
 
 def _icons_dir():
@@ -109,12 +109,14 @@ def set_themed_pixmap(label, name, size=16, role="text"):
 
 
 def _themed_svg_text(path):
+    """Substitute every role the active theme defines.
+
+    A fixed subset silently left unknown tokens in the markup, where the
+    renderer discards the fill without complaint and nothing looks wrong.
+    """
     data = Path(path).read_text()
-    for role in (
-        "background", "background_deep", "surface", "surface_alt", "border",
-        "text", "text_strong", "accent", "warning", "peach",
-    ):
-        data = data.replace("{{" + role + "}}", color(role))
+    for role, value in current_theme().colors.items():
+        data = data.replace("{{" + role + "}}", value)
     return data
 
 
@@ -164,7 +166,10 @@ def themed_svg_icon(path, size=256):
 def refresh_themed_assets(root):
     """Repaint registered icons and logos after a live palette change."""
     _ICON_CACHE.clear()
-    widgets = root.allWidgets() if isinstance(root, QApplication) else root.findChildren(QWidget)
+    widgets = (root.allWidgets() if isinstance(root, QApplication)
+               # findChildren skips the widget itself, which is the one a
+               # caller passing a single label means.
+               else [root, *root.findChildren(QWidget)])
     for widget in widgets:
         name = widget.property("winsteam-icon-name")
         if name and isinstance(widget, QAbstractButton):

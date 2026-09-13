@@ -30,6 +30,11 @@ from PyQt6.QtWidgets import (
 
 from winsteam_env import env
 
+
+# Captured at import: a start failure emits no finished() signal, and the
+# comparison must not depend on the name QProcess still pointing here.
+_FAILED_TO_START = QProcess.ProcessError.FailedToStart
+
 # A client that exits sooner than this never really started: the launcher
 # script blocks for as long as Steam runs, so a quick return is a failure even
 # when the exit code is zero.
@@ -69,8 +74,6 @@ class Runner:
         self.proc.readyRead.connect(self._read)
         self.proc.finished.connect(self._finished)
         self.proc.errorOccurred.connect(self._error)
-        self._elapsed = QTimer(self.parent)
-        self._elapsed.start()
         self._started_at = _now()
         self.proc.start(program, args)
         return True
@@ -91,6 +94,10 @@ class Runner:
         self.buffer.append(f"[could not start: {err}]")
         if self.on_output:
             self.on_output(self.buffer[-1])
+        if err == _FAILED_TO_START:
+            # No finished() follows this one, so without releasing the slot
+            # here the runner stays busy and every later start is refused.
+            self._finished(-1)
 
     def _finished(self, code, _status=None):
         self.proc = None

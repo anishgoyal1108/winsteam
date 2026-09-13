@@ -6,6 +6,7 @@ answer each confirmation dialog returns are all specified here.
 """
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_theme
+import winsteam_ui as ui
 from winsteam_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
 from winsteam_theme import resolve_theme
 from winsteam_ui import (
@@ -731,6 +733,22 @@ class RendererConfirmationTests(WidgetTestCase):
         self.assertEqual(
             dialog.text(), "Some renderer compatibility settings may not work"
         )
+
+
+class EmptyIssueDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_no_environment_issues_raises_no_dialog(self):
+        with patch.object(ui.QMessageBox, "exec") as shown:
+            self.assertTrue(ui.confirm_environment_issues(None, []))
+        shown.assert_not_called()
+
+    def test_no_renderer_issues_raises_no_dialog(self):
+        with patch.object(ui.QMessageBox, "exec") as shown:
+            self.assertTrue(ui.confirm_renderer_issues(None, []))
+        shown.assert_not_called()
 
 
 if __name__ == "__main__":
