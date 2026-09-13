@@ -1,0 +1,465 @@
+import importlib.util
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "winsteam_launchopts", Path(__file__).parents[1] / "winsteam-launchopts.py"
+)
+launchopts = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launchopts)
+
+
+def config_text(apps):
+    """A localconfig.vdf shaped the way the Windows client writes one."""
+    body = []
+    for appid, keys in apps:
+        body.append(f'\t\t\t\t\t"{appid}"')
+        body.append("\t\t\t\t\t{")
+        for key, value in keys:
+            body.append(f'\t\t\t\t\t\t"{key}"\t\t"{value}"')
+        body.append("\t\t\t\t\t}")
+    return (
+        '"UserLocalConfigStore"\n{\n'
+        '\t"Software"\n\t{\n'
+        '\t\t"Valve"\n\t\t{\n'
+        '\t\t\t"Steam"\n\t\t\t{\n'
+        '\t\t\t\t"apps"\n\t\t\t\t{\n'
+        + "\n".join(body)
+        + ("\n" if body else "")
+        + "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+    )
+
+
+DEFAULT_APPS = [
+    ("620", [("LaunchOptions", "-novid"), ("cloud", "1")]),
+    ("440", [("Hidden", "0")]),
+    ("1091500", [("LaunchOptions", "")]),
+]
+
+
+class LaunchOptsCase(unittest.TestCase):
+    """Every test gets its own throwaway Steam directory."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.steam = Path(self._tmp.name) / "Steam"
+        self.enterContext(patch.object(launchopts, "STEAM", self.steam))
+        # Nothing in these tests may look for, or wait on, a real client.
+        self.enterContext(patch.object(launchopts, "client_running",
+                                       return_value=False))
+
+    def write_config(self, apps=None, user="123", text=None):
+        directory = self.steam / "userdata" / user / "config"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "localconfig.vdf"
+        path.write_text(config_text(apps if apps is not None else DEFAULT_APPS)
+                        if text is None else text)
+        return path
+
+
+class ConfigPathTests(LaunchOptsCase):
+    def test_the_single_user_config_is_found(self):
+        path = self.write_config()
+
+        self.assertEqual(launchopts.config_path(), path)
+
+    def test_no_config_at_all_is_a_clear_refusal_rather_than_a_traceback(self):
+        with self.assertRaises(SystemExit) as raised:
+            launchopts.config_path()
+
+        self.assertIn("no localconfig.vdf", str(raised.exception))
+        self.assertIn(str(self.steam), str(raised.exception))
+
+    def test_several_accounts_pick_one_deterministically_and_say_which(self):
+        for user in ("300", "100", "200"):
+            self.write_config(user=user)
+        stderr = io.StringIO()
+
+        with patch.object(launchopts.sys, "stderr", stderr):
+            first = launchopts.config_path()
+            second = launchopts.config_path()
+
+        self.assertEqual(first, second)
+        self.assertIn("3 user configs", stderr.getvalue())
+        self.assertIn(str(first), stderr.getvalue())
+
+    def test_a_stray_file_that_is_not_a_user_config_is_ignored(self):
+        path = self.write_config()
+        (self.steam / "userdata" / "localconfig.vdf").write_text("x")
+
+        self.assertEqual(launchopts.config_path(), path)
+
+
+class FindBlockTests(LaunchOptsCase):
+    def test_a_block_is_reported_as_key_open_and_close(self):
+        lines = ['"apps"', "{", '\t"620"', "\t{", "\t}", "}"]
+
+        self.assertEqual(launchopts.find_block(lines, 0, "apps"), (0, 1, 5))
+
+    def test_the_close_brace_is_the_matching_one_not_the_first(self):
+        lines = ['"apps"', "{", '\t"620"', "\t{", '\t\t"k"\t"v"', "\t}", "}"]
+        _key, _open, close = launchopts.find_block(lines, 0, "apps")
+
+        self.assertEqual(lines[close].strip(), "}")
+        self.assertEqual(close, 6)
+
+    def test_a_blank_line_between_the_key_and_its_brace_is_tolerated(self):
+        lines = ['"apps"', "", "   ", "{", "}"]
+
+        self.assertEqual(launchopts.find_block(lines, 0, "apps"), (0, 3, 4))
+
+    def test_an_absent_key_is_reported_as_nothing_found(self):
+        lines = ['"apps"', "{", "}"]
+
+        self.assertIsNone(launchopts.find_block(lines, 0, "shortcuts"))
+
+    def test_a_key_with_a_value_on_the_line_is_not_a_block(self):
+        lines = ['"apps"\t"3"', "{", "}"]
+
+        self.assertIsNone(launchopts.find_block(lines, 0, "apps"))
+
+    def test_the_search_starts_where_it_is_told_to(self):
+        lines = ['"620"', "{", "}", '"620"', "{", "}"]
+
+        self.assertEqual(launchopts.find_block(lines, 0, "620")[0], 0)
+        self.assertEqual(launchopts.find_block(lines, 1, "620")[0], 3)
+
+    def test_a_key_holding_regex_metacharacters_is_matched_literally(self):
+        lines = ['"a.c"', "{", "}"]
+
+        self.assertIsNotNone(launchopts.find_block(lines, 0, "a.c"))
+        self.assertIsNone(launchopts.find_block(lines, 0, "abc"))
+
+
+class GetTests(LaunchOptsCase):
+    def test_a_stored_value_comes_back_as_written(self):
+        self.write_config()
+
+        self.assertEqual(launchopts.get("620"), "-novid")
+
+    def test_an_app_with_no_launch_options_key_reads_as_empty(self):
+        self.write_config()
+
+        # Distinct from "no app block": the app is configured, the box is not.
+        self.assertEqual(launchopts.get("440"), "")
+
+    def test_an_empty_launch_options_value_reads_as_empty(self):
+        self.write_config()
+
+        self.assertEqual(launchopts.get("1091500"), "")
+
+    def test_an_app_that_was_never_configured_reads_as_nothing(self):
+        self.write_config()
+
+        self.assertIsNone(launchopts.get("999999"))
+
+    def test_an_appid_appearing_outside_the_apps_block_is_not_picked_up(self):
+        text = config_text([("620", [("LaunchOptions", "-novid")])])
+        text += '"AnotherSection"\n{\n\t"999"\n\t{\n\t\t"LaunchOptions"\t\t"-bad"\n\t}\n}\n'
+        self.write_config(text=text)
+
+        self.assertIsNone(launchopts.get("999"))
+
+    def test_a_file_with_no_apps_block_is_a_clear_refusal(self):
+        self.write_config(text='"UserLocalConfigStore"\n{\n}\n')
+
+        with self.assertRaises(SystemExit) as raised:
+            launchopts.get("620")
+
+        self.assertIn("apps", str(raised.exception))
+
+    def test_undecodable_bytes_do_not_stop_the_rest_being_read(self):
+        path = self.write_config()
+        path.write_bytes(config_text(DEFAULT_APPS).encode()
+                         .replace(b"-novid", b"-novid \xff\xfe"))
+
+        self.assertTrue(launchopts.get("620").startswith("-novid"))
+
+
+class SetTests(LaunchOptsCase):
+    def other_lines(self, path, appid):
+        """Everything in the file that is not the app's own block."""
+        lines = path.read_text().splitlines()
+        _key, opened, closed = launchopts.find_block(
+            lines, 0, appid
+        ) or (0, 0, 0)
+        return lines[:opened - 1] + lines[closed + 1:]
+
+    def test_an_existing_value_is_replaced(self):
+        path = self.write_config()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-novid -w 1920 -h 1080")
+
+        self.assertEqual(launchopts.get("620"), "-novid -w 1920 -h 1080")
+        self.assertIn('"cloud"', path.read_text())
+
+    def test_a_value_survives_the_round_trip_unchanged(self):
+        # Anything written must read back identically, or the next component to
+        # ask what a game's launch options are gets a different answer from the
+        # one that was set.
+        values = [
+            "-novid",
+            "-w 1920 -h 1080",
+            "  leading and trailing  ",
+            "--flag=value with spaces",
+            "-lang=français ☃",
+            "a;b && c | d",
+            "$(whoami) `id` ${HOME}",
+            "'single quoted'",
+            "%command% -extra",
+            "-x" * 400,
+            "",
+        ]
+        self.write_config()
+        for value in values:
+            with self.subTest(value=value):
+                with patch("sys.stdout", io.StringIO()):
+                    launchopts.set_("620", value)
+                self.assertEqual(launchopts.get("620"), value)
+
+    def test_writing_the_same_value_twice_changes_nothing_the_second_time(self):
+        path = self.write_config()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-novid -fullscreen")
+            once = path.read_text()
+            launchopts.set_("620", "-novid -fullscreen")
+
+        self.assertEqual(path.read_text(), once)
+
+    def test_other_apps_are_left_alone(self):
+        path = self.write_config()
+        before = self.other_lines(path, "620")
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-changed")
+
+        self.assertEqual(self.other_lines(path, "620"), before)
+        self.assertEqual(launchopts.get("440"), "")
+        self.assertEqual(launchopts.get("1091500"), "")
+
+    def test_an_app_with_no_launch_options_key_gains_one(self):
+        self.write_config()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("440", "-console")
+
+        self.assertEqual(launchopts.get("440"), "-console")
+        self.assertEqual(launchopts.get("620"), "-novid")
+
+    def test_an_unconfigured_app_gets_a_new_block(self):
+        self.write_config()
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            launchopts.set_("70", "-oldschool")
+
+        self.assertEqual(launchopts.get("70"), "-oldschool")
+        self.assertIn("created app block", stdout.getvalue())
+
+    def test_a_block_created_for_one_app_is_visible_to_the_listing(self):
+        self.write_config()
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            launchopts.set_("70", "-oldschool")
+            stdout.truncate(0)
+            stdout.seek(0)
+            launchopts.list_all()
+
+        self.assertIn("70: -oldschool", stdout.getvalue())
+
+    def test_clearing_a_value_leaves_the_app_configured_but_empty(self):
+        self.write_config()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "")
+
+        self.assertEqual(launchopts.get("620"), "")
+
+    def test_the_file_stays_parseable_after_a_write(self):
+        path = self.write_config()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-a")
+            launchopts.set_("70", "-b")
+            launchopts.set_("440", "-c")
+
+        lines = path.read_text().splitlines()
+        self.assertIsNotNone(launchopts.find_block(lines, 0, "apps"))
+        self.assertEqual(
+            path.read_text().count("{"), path.read_text().count("}")
+        )
+        for appid, expected in (("620", "-a"), ("70", "-b"), ("440", "-c")):
+            self.assertEqual(launchopts.get(appid), expected)
+
+    def test_a_running_client_blocks_the_edit_and_the_file_is_untouched(self):
+        # The client rewrites this file on exit, so an edit made now would be
+        # thrown away silently.
+        path = self.write_config()
+        before = path.read_bytes()
+
+        with patch.object(launchopts, "client_running", return_value=True):
+            with self.assertRaises(SystemExit) as raised:
+                launchopts.set_("620", "-lost")
+
+        self.assertIn("steam.exe is running", str(raised.exception))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse((Path(str(path) + ".bak")).exists())
+
+    def test_a_backup_is_left_beside_the_config(self):
+        path = self.write_config()
+        before = path.read_text()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-changed")
+
+        backup = Path(str(path) + ".bak")
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(), before)
+
+    def test_a_backup_that_cannot_be_written_does_not_block_the_edit(self):
+        # A .bak left behind by another user must not make the tool refuse.
+        self.write_config()
+        stderr = io.StringIO()
+
+        with (
+            patch.object(launchopts.shutil, "copy2",
+                         side_effect=PermissionError(13, "Permission denied")),
+            patch("sys.stdout", io.StringIO()),
+            patch.object(launchopts.sys, "stderr", stderr),
+        ):
+            launchopts.set_("620", "-still-written")
+
+        self.assertEqual(launchopts.get("620"), "-still-written")
+        self.assertIn("could not refresh backup", stderr.getvalue())
+
+
+class ListAllTests(LaunchOptsCase):
+    def run_list(self):
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            launchopts.list_all()
+        return stdout.getvalue()
+
+    def test_each_configured_app_is_listed_against_its_value(self):
+        self.write_config([
+            ("620", [("LaunchOptions", "-novid")]),
+            ("400", [("LaunchOptions", "-windowed")]),
+        ])
+        output = self.run_list()
+
+        self.assertIn("620: -novid", output)
+        self.assertIn("400: -windowed", output)
+
+    def test_apps_with_nothing_set_are_not_listed(self):
+        self.write_config()
+        output = self.run_list()
+
+        self.assertIn("620", output)
+        self.assertNotIn("440", output)
+        self.assertNotIn("1091500", output)
+
+    def test_an_empty_apps_block_lists_nothing(self):
+        self.write_config([])
+
+        self.assertEqual(self.run_list(), "")
+
+
+class ClientRunningTests(unittest.TestCase):
+    def test_a_matching_process_means_the_client_is_up(self):
+        with patch.object(launchopts.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(launchopts.client_running())
+
+    def test_no_matching_process_means_the_client_is_down(self):
+        with patch.object(launchopts.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            self.assertFalse(launchopts.client_running())
+
+    def test_the_probe_names_the_windows_client_and_avoids_a_shell(self):
+        # Going through a shell would hand this string to sh to interpret.
+        with patch.object(launchopts.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            launchopts.client_running()
+
+        argv, kwargs = run.call_args[0][0], run.call_args[1]
+        self.assertIsInstance(argv, list)
+        self.assertEqual(argv[0], "pgrep")
+        self.assertIn("steam.exe", argv)
+        self.assertFalse(kwargs.get("shell", False))
+
+    def test_the_probe_does_not_leak_output_to_the_terminal(self):
+        with patch.object(launchopts.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            launchopts.client_running()
+
+        self.assertTrue(run.call_args[1].get("capture_output"))
+
+
+class MainTests(LaunchOptsCase):
+    def run_main(self, argv):
+        stdout = io.StringIO()
+        with patch.object(launchopts.sys, "argv", ["winsteam-launchopts.py"] + argv):
+            with patch("sys.stdout", stdout):
+                code = launchopts.main()
+        return code, stdout.getvalue()
+
+    def test_get_prints_the_value(self):
+        self.write_config()
+
+        self.assertEqual(self.run_main(["get", "620"]), (0, "-novid\n"))
+
+    def test_get_distinguishes_an_unconfigured_app_from_an_empty_value(self):
+        self.write_config()
+        missing = self.run_main(["get", "999999"])
+        empty = self.run_main(["get", "440"])
+
+        self.assertEqual(missing, (0, "(no app block)\n"))
+        self.assertEqual(empty, (0, "\n"))
+
+    def test_set_writes_the_value_given(self):
+        self.write_config()
+        code, _output = self.run_main(["set", "620", "-w 800"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(launchopts.get("620"), "-w 800")
+
+    def test_list_needs_no_appid(self):
+        self.write_config()
+        code, output = self.run_main(["list"])
+
+        self.assertEqual(code, 0)
+        self.assertIn("620: -novid", output)
+
+    def test_usage_is_shown_and_refused_when_nothing_is_asked_for(self):
+        code, output = self.run_main([])
+
+        self.assertEqual(code, 2)
+        self.assertIn("winsteam-launchopts.py", output)
+
+    def test_a_command_needing_an_appid_without_one_is_refused(self):
+        for argv in (["get"], ["set"]):
+            with self.subTest(argv=argv):
+                code, output = self.run_main(argv)
+                self.assertEqual(code, 2)
+                self.assertIn("Usage", output)
+
+    def test_an_unknown_command_is_refused(self):
+        code, output = self.run_main(["frobnicate", "620"])
+
+        self.assertEqual(code, 2)
+        self.assertIn("Usage", output)
+
+
+if __name__ == "__main__":
+    unittest.main()
