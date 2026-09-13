@@ -241,7 +241,7 @@ class SetupWizard(QDialog):
         v.addStretch(2)
         big = QLabel()
         big.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pm = self._logo(330)
+        pm = set_themed_svg(big, env.home / "winsteam-logo.svg", width=330)
         if pm is not None:
             big.setPixmap(pm)
         v.addWidget(big)
@@ -953,7 +953,14 @@ class SetupWizard(QDialog):
             try:
                 out = fn()
             except Exception as e:
-                out = str(e)
+                # Carrying on past a client that would not stop is what the
+                # escalation exists to prevent: the migration would be
+                # overwritten when the client finally exits.
+                self.login_note.setText(f"{title}: {e}")
+                self.login_bar.setValue(0)
+                self._finishing = False
+                self._refresh_nav()
+                return
             if out:
                 self.login_note.setText(f"{title}: {out}")
             QApplication.processEvents()
@@ -972,18 +979,16 @@ class SetupWizard(QDialog):
         if r.returncode == 0:
             # Shown as "Closing Steam: <this>", so a whole sentence reads twice.
             return "done"
-        if r.returncode != 0:
-            # Escalate rather than carry on: migrating while the client is up
-            # loses the changes, because it rewrites its config when it exits.
-            r2 = subprocess.run(
-                ["sh", str(env.home / "winsteam-stop.sh"), "--force"],
-                capture_output=True, text=True, timeout=180)
-            if r2.returncode != 0:
-                raise RuntimeError(
-                    "Steam is still running: "
-                    + ((r2.stdout or r2.stderr).strip().splitlines() or [""])[-1])
-            return "force-stopped"
-        return "done"
+        # Escalate rather than carry on: migrating while the client is up
+        # loses the changes, because it rewrites its config when it exits.
+        r2 = subprocess.run(
+            ["sh", str(env.home / "winsteam-stop.sh"), "--force"],
+            capture_output=True, text=True, timeout=180)
+        if r2.returncode != 0:
+            raise RuntimeError(
+                "Steam is still running: "
+                + ((r2.stdout or r2.stderr).strip().splitlines() or [""])[-1])
+        return "force-stopped"
 
     def _migrate_launchopts(self):
         r = subprocess.run(
@@ -1023,7 +1028,7 @@ class SetupWizard(QDialog):
         v.addStretch(1)
         big = QLabel()
         big.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pm = self._logo(260)
+        pm = set_themed_svg(big, env.home / "winsteam-logo.svg", width=260)
         if pm is not None:
             big.setPixmap(pm)
         v.addWidget(big)
@@ -1056,10 +1061,12 @@ class SetupWizard(QDialog):
         try:
             # Not detached silently: if the launcher cannot start, say so here
             # rather than closing the wizard onto an empty desktop.
+            # No pipe: once this returns, nothing is left to drain it, and a
+            # launcher that keeps writing would block on a full buffer.
             proc = subprocess.Popen(["python3", str(script)],
                                     start_new_session=True,
-                                    stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT)
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
         except Exception as e:
             OutputDialog(self, "Could not start the launcher", str(e), "").exec()
             return

@@ -1346,5 +1346,58 @@ class DonePageTests(WizardCase):
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
 
+class ConstructionTests(WizardCase):
+    """The wizard is the whole first-run flow, so it has to open."""
+
+    def test_the_wizard_can_be_constructed(self):
+        dialog = wizard.SetupWizard()
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.windowTitle())
+
+    def test_the_welcome_and_done_pages_build(self):
+        dialog = wizard.SetupWizard()
+        self.addCleanup(dialog.deleteLater)
+        for builder in (dialog.page_welcome, dialog.page_done):
+            page, _layout = builder(), None
+            self.assertIsNotNone(page)
+
+    def test_no_page_builder_reaches_for_a_helper_that_is_gone(self):
+        dialog = wizard.SetupWizard()
+        self.addCleanup(dialog.deleteLater)
+        for name in dir(dialog):
+            if name.startswith("page_"):
+                with self.subTest(page=name):
+                    getattr(dialog, name)()
+
+
+class FinishingSequenceTests(WizardCase):
+    def test_a_client_that_will_not_stop_halts_the_sequence(self):
+        wiz = self.wiz
+        calls = []
+
+        def stop():
+            calls.append("stop")
+            raise RuntimeError("Steam is still running: nope")
+
+        wiz._stop_client = stop
+        wiz._migrate_launchopts = lambda: calls.append("migrate") or ""
+        wiz._rescan = lambda: calls.append("rescan") or ""
+        wiz.run_finishing()
+        # Migrating under a live client loses the changes it just wrote.
+        self.assertEqual(calls, ["stop"])
+        self.assertFalse(wiz._finishing)
+        self.assertIn("still running", wiz.login_note.text())
+
+    def test_a_clean_stop_runs_every_step(self):
+        wiz = self.wiz
+        calls = []
+        wiz._stop_client = lambda: calls.append("stop") or "done"
+        wiz._migrate_launchopts = lambda: calls.append("migrate") or ""
+        wiz._rescan = lambda: calls.append("rescan") or ""
+        wiz.go_next = lambda: calls.append("next")
+        wiz.run_finishing()
+        self.assertEqual(calls, ["stop", "migrate", "rescan", "next"])
+
+
 if __name__ == "__main__":
     unittest.main()
