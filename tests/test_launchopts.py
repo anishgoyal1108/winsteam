@@ -461,5 +461,51 @@ class MainTests(LaunchOptsCase):
         self.assertIn("Usage", output)
 
 
+class EscapeRoundTripTests(LaunchOptsCase):
+    def test_backslashes_and_quotes_survive_the_round_trip(self):
+        self.write_config()
+        values = [
+            r"-path C:\\games\\hl2",
+            'say "hi"',
+            r'mixed "quoted" and C:\\path',
+            "\\",
+            '"',
+            r"trailing\\",
+        ]
+        for value in values:
+            with self.subTest(value=value):
+                with patch("sys.stdout", io.StringIO()):
+                    launchopts.set_("620", value)
+                self.assertEqual(launchopts.get("620"), value)
+
+    def test_repeated_writes_do_not_accumulate_escaping(self):
+        # winsteam-game.sh writes on every launch, so a value that grows a
+        # backslash each time becomes unusable after a few starts.
+        self.write_config()
+        value = r"-path C:\\games"
+        for _ in range(5):
+            with patch("sys.stdout", io.StringIO()):
+                launchopts.set_(
+                    "620", launchopts.get("620") if _ else value
+                )
+        self.assertEqual(launchopts.get("620"), value)
+
+    def test_a_line_break_is_refused_rather_than_written(self):
+        path = self.write_config()
+        before = path.read_text()
+        with patch("sys.stdout", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                launchopts.set_("620", 'x"\n\t"999"')
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_carriage_return_is_refused_too(self):
+        path = self.write_config()
+        before = path.read_text()
+        with patch("sys.stdout", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                launchopts.set_("620", "a\rb")
+        self.assertEqual(path.read_text(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -83,6 +83,27 @@ def apps_block(lines):
     return b
 
 
+def _escape(value: str) -> str:
+    """VDF escaping for a value string: only backslash and quote matter."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _unescape(value: str) -> str:
+    """The inverse of _escape. Without it a value that survives a round trip
+    grows a backslash every time, and winsteam-game.sh writes on every launch.
+    """
+    out = []
+    i = 0
+    while i < len(value):
+        if value[i] == "\\" and i + 1 < len(value):
+            out.append(value[i + 1])
+            i += 2
+            continue
+        out.append(value[i])
+        i += 1
+    return "".join(out)
+
+
 def get(appid):
     lines = config_path().read_text(errors="replace").splitlines()
     _, o, c = apps_block(lines)
@@ -92,7 +113,7 @@ def get(appid):
     for i in range(app[1], app[2]):
         m = re.match(r'^\s*"LaunchOptions"\s+"(.*)"\s*$', lines[i])
         if m:
-            return m.group(1)
+            return _unescape(m.group(1))
     return ""
 
 
@@ -100,11 +121,13 @@ def set_(appid, value):
     if client_running():
         sys.exit("steam.exe is running: it rewrites localconfig.vdf on exit, so "
                  "this edit would be lost. Stop the client first.")
+    if any(ch in value for ch in "\n\r"):
+        sys.exit("launch options cannot contain a line break: the config is "
+                 "line oriented and writing one would corrupt it.")
     path = config_path()
     lines = path.read_text(errors="replace").splitlines()
     _, o, c = apps_block(lines)
-    # VDF escaping: only backslash and quote matter for a value string.
-    esc = value.replace("\\", "\\\\").replace('"', '\\"')
+    esc = _escape(value)
 
     app = find_block(lines, o, appid)
     if app is None or app[0] > c:
