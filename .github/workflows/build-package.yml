@@ -12,7 +12,13 @@ on:
         default: "1"
 
 jobs:
+  # The package is not built from a tree whose tests fail, so a release cannot
+  # ship a regression that the suite already knows about.
+  test:
+    uses: ./.github/workflows/tests.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -66,11 +72,6 @@ jobs:
         run: |
           mkdir -p extract && bsdtar -xf winsteam-*.pkg.tar.zst -C extract
           desktop-file-validate extract/usr/share/applications/*.desktop
-
-      - name: Check the sources parse
-        run: |
-          for f in *.py; do python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"; done
-          for f in *.sh; do sh -n "$f"; done
 
       - name: Upload package
         uses: actions/upload-artifact@v5

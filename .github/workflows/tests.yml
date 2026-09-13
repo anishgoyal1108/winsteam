@@ -1,0 +1,65 @@
+name: Tests
+
+# Runs on every push and pull request, and is called by the package build so a
+# release can never be cut from a tree whose tests do not pass.
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    # Arch, because that is what the package targets: the same python and the
+    # same PyQt6 the users get, rather than a pip build that drifts from it.
+    container:
+      image: archlinux:base-devel
+
+    steps:
+      - name: Install the runtime and test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git python python-pyqt6 python-pefile \
+            python-pytest python-pytest-cov
+
+      - uses: actions/checkout@v5
+
+      - name: Check the sources parse
+        run: |
+          for f in *.py; do python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"; done
+          for f in *.sh; do sh -n "$f"; done
+
+      # Much of the suite reports through unittest subTest. A runner that does
+      # not fail on a failing subtest would pass this whole job while ignoring
+      # thousands of assertions, so prove it fails before trusting it.
+      - name: Check the runner reports subtest failures
+        run: |
+          mkdir -p /tmp/probe
+          cat > /tmp/probe/test_probe.py <<'PROBE'
+          import unittest
+
+
+          class Probe(unittest.TestCase):
+              def test_a_failing_subtest_must_fail_the_run(self):
+                  with self.subTest(case="deliberate"):
+                      self.fail("expected")
+          PROBE
+          if python3 -m pytest /tmp/probe -q; then
+            echo "this runner ignores subtest failures; install pytest-subtests" >&2
+            exit 1
+          fi
+          echo "subtest failures are reported"
+
+      # No display in CI, and none needed: every widget test drives Qt through
+      # the offscreen platform plugin.
+      - name: Run the unit suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m pytest tests -q --cov=. --cov-report=
+
+      # Reported without the tests themselves, which would otherwise inflate
+      # the figure to near 100% and hide a drop in what actually ships.
+      - name: Check how much of the shipped code is covered
+        run: |
+          python3 -m coverage report --omit='tests/*' --show-missing \
+            --fail-under=90
