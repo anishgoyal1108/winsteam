@@ -28,6 +28,7 @@ what the user picks here is what they see afterwards.
 import os
 import re
 import subprocess
+from html import escape
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QProcess, QTimer
@@ -439,12 +440,21 @@ class SetupWizard(QDialog):
             found = json.loads(r.stdout) if r.stdout.strip() else []
         except Exception:
             found = []
-        if found:
-            d = found[0]
-            self.migrate_from = d["path"]
+        # Every field is defaulted rather than indexed. A payload missing one
+        # is a detection that did not work, and a KeyError raised here escapes
+        # a timer callback, leaving the step on "Looking for a Steam
+        # installation..." for good.
+        first = found[0] if isinstance(found, list) and found else None
+        d = first if isinstance(first, dict) else {}
+        path = str(d.get("path") or "")
+        if path:
+            self.migrate_from = path
+            kind = str(d.get("kind") or "").strip()
+            games = d.get("games")
             self.src_label.setText(
-                f"Found a {d['kind']} Steam install with {d['games']} games:"
-                f"<br><b>{d['path']}</b>")
+                f"Found a {escape(kind) + ' ' if kind else ''}Steam install"
+                + (f" with {escape(str(games))} games" if games is not None else "")
+                + f":<br><b>{escape(path)}</b>")
             self.src_btn.setText("Use a different folder...")
             self.src_hint.setText("")
         else:
@@ -478,8 +488,9 @@ class SetupWizard(QDialog):
             return
         info = res.get("info") or {}
         self.migrate_from = info.get("path", d)
-        self.src_label.setText(f"Using:<br><b>{self.migrate_from}</b><br>"
-                               f"{res.get('message','')}")
+        self.src_label.setText(
+            f"Using:<br><b>{escape(str(self.migrate_from))}</b><br>"
+            f"{escape(str(res.get('message', '')))}")
         self.src_btn.setText("Use a different folder...")
         self.refresh_library_list()
         self._refresh_nav()
@@ -685,7 +696,9 @@ class SetupWizard(QDialog):
             ui.set_tone(self.perm_status, "warning")
             for r in missing:
                 self.perm_layout.addWidget(ui.body(
-                    f"<b>{r.label}</b><br>cannot {r.mode}: {r.target}", ui.INK))
+                    f"<b>{escape(str(r.label))}</b><br>"
+                    f"cannot {escape(str(r.mode))}: {escape(str(r.target))}",
+                    ui.INK))
             for cmd in perms.override_commands(missing):
                 self.perm_layout.addWidget(CommandRow(cmd))
             for label, fix in caps:

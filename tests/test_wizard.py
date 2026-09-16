@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
     QPushButton,
@@ -496,6 +497,32 @@ class LibraryPageTests(WizardCase):
         self.assertIn(str(found), self.wiz.src_label.text())
         self.assertIn("12", self.wiz.src_label.text())
         self.assertEqual(self.wiz.extra_libraries(), [])
+
+    def test_a_payload_missing_its_fields_does_not_wedge_the_step(self):
+        for payload in ([{}], [{"kind": "native"}], [{"path": ""}], [None],
+                        [{"path": None, "games": 3}], {"path": "/x"}):
+            with self.subTest(payload=payload):
+                with self.detect(payload):
+                    self.wiz.detect_steam_install()
+                self.assertEqual(self.wiz.migrate_from, "")
+                self.assertIn("steamapps", self.wiz.src_hint.text())
+
+    def test_a_partial_payload_still_names_the_folder_it_found(self):
+        found = self.make_library("Steam")
+        with self.detect([{"path": str(found)}]):
+            self.wiz.detect_steam_install()
+
+        self.assertEqual(self.wiz.migrate_from, str(found))
+        self.assertIn(str(found), self.wiz.src_label.text())
+
+    def test_a_detected_path_with_markup_in_it_is_shown_verbatim(self):
+        awkward = str(self.root / "<b>Steam</b> & Games")
+        with self.detect([{"path": awkward, "kind": "native", "games": 2}]):
+            self.wiz.detect_steam_install()
+
+        doc = QTextDocument()
+        doc.setHtml(self.wiz.src_label.text())
+        self.assertIn(awkward, doc.toPlainText())
 
     def test_nothing_detected_asks_the_user_where_to_look(self):
         with self.detect([]):

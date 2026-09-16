@@ -19,6 +19,7 @@ So a change to any of them is reviewed rather than applied silently:
 The Flatpak part is the only difference between backends. A native install has
 nothing to grant, so it gets the explanation and the folder vetting alone.
 """
+from html import escape
 from pathlib import Path
 
 from PyQt6.QtCore import QTimer
@@ -195,9 +196,13 @@ class ChangeReview(QDialog):
         v.addWidget(head)
 
         for what, before, after in changes:
-            row = QLabel(f"<b>{what}</b><br>"
-                         f"<span style='color:{color('muted')}'>from</span> {before or '(none)'}<br>"
-                         f"<span style='color:{color('muted')}'>to</span> <b>{after or '(none)'}</b>")
+            # Escaped, not interpolated. QLabel auto-detects rich text, so a
+            # path with markup characters in it would be rendered rather than
+            # shown - and a dialog whose whole job is to state what is about
+            # to change must show the path that is actually being saved.
+            row = QLabel(f"<b>{escape(str(what))}</b><br>"
+                         f"<span style='color:{color('muted')}'>from</span> {escape(str(before or '(none)'))}<br>"
+                         f"<span style='color:{color('muted')}'>to</span> <b>{escape(str(after or '(none)'))}</b>")
             row.setWordWrap(True)
             row.setStyleSheet("padding:6px 0;")
             v.addWidget(row)
@@ -306,14 +311,16 @@ class ChangeReview(QDialog):
                 "Run the commands below in a terminal, then press Re-check.")
             set_tone(self.status, "warning")
             for r in failed:
-                lab = QLabel(f"<b>{r.label}</b><br>"
-                             f"<span style='color:{color('muted')}'>cannot {r.mode}</span> {r.target}")
+                lab = QLabel(f"<b>{escape(str(r.label))}</b><br>"
+                             f"<span style='color:{color('muted')}'>cannot {escape(str(r.mode))}</span> "
+                             f"{escape(str(r.target))}")
                 lab.setWordWrap(True)
                 self.perm_layout.addWidget(lab)
             for cmd in perms.override_commands(failed):
                 self.perm_layout.addWidget(CommandRow(cmd))
             for label, fix in caps:
-                self.perm_layout.addWidget(QLabel(f"<b>{label}</b> is unavailable"))
+                self.perm_layout.addWidget(
+                    QLabel(f"<b>{escape(str(label))}</b> is unavailable"))
                 self.perm_layout.addWidget(CommandRow(fix))
         self.perm_layout.addStretch(1)
         self._sync()

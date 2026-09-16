@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit
 
 import winsteam_perms as perms
@@ -393,6 +394,36 @@ class ChangeReviewTests(unittest.TestCase):
     def perm_texts(self, dialog):
         return [w.text() for w in self.perm_widgets(dialog)
                 if isinstance(w, QLabel)]
+
+    def rendered(self, label):
+        """What the user actually reads, after Qt has interpreted the text."""
+        doc = QTextDocument()
+        doc.setHtml(label.text())
+        return doc.toPlainText()
+
+    def test_a_path_with_markup_in_it_is_shown_as_it_will_be_saved(self):
+        awkward = "/games/<b>Half & Half</b>"
+        dialog = self.build(changes=[("Wine prefix", "/old/pfx", awkward)])
+
+        shown = [self.rendered(w) for w in dialog.findChildren(QLabel)]
+
+        self.assertTrue(any(awkward in text for text in shown), shown)
+
+    def test_an_unreachable_path_with_markup_in_it_is_shown_verbatim(self):
+        awkward = "/games/<i>Steam</i>"
+        denied = FakeRequirement(False, label="Steam library", target=awkward,
+                                 mode="read")
+        with (
+            patch.object(perms, "check", return_value=[denied]),
+            patch.object(perms, "missing_capabilities", return_value=[]),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+
+        shown = [self.rendered(w) for w in self.perm_widgets(dialog)
+                 if isinstance(w, QLabel)]
+
+        self.assertTrue(any(awkward in text for text in shown), shown)
 
     def test_a_native_install_has_nothing_to_verify(self):
         dialog = self.build(flatpak=False)
