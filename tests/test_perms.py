@@ -993,6 +993,33 @@ class CapabilityTests(unittest.TestCase):
                 self.assertIn("{app}", fix)
 
 
+class CapabilityProbeFailureTests(unittest.TestCase):
+    """A probe that never ran must not read as a probe that found nothing."""
+
+    def test_a_sandbox_that_cannot_be_reached_is_not_a_clean_bill(self):
+        stub = SandboxStub(raises=FileNotFoundError(2, "flatpak"))
+        with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+            with self.assertRaises(perms.ProbeUnavailable):
+                perms.missing_capabilities()
+
+    def test_an_answer_short_of_one_line_per_probe_is_not_a_clean_bill(self):
+        stub = SandboxStub(stdout="Y\n")
+        with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+            with self.assertRaises(perms.ProbeUnavailable):
+                perms.missing_capabilities()
+
+    def test_the_reason_the_sandbox_gave_is_part_of_the_message(self):
+        failed = SimpleNamespace(
+            stdout="", stderr="error: app/org.example.Steam not installed\n",
+            returncode=1)
+        with flatpak_env(), patch.object(perms.subprocess, "run",
+                                         return_value=failed):
+            with self.assertRaises(perms.ProbeUnavailable) as caught:
+                perms.missing_capabilities()
+
+        self.assertIn("not installed", str(caught.exception))
+
+
 class ReportTests(unittest.TestCase):
     def test_an_empty_configuration_reports_nothing(self):
         with native_env():

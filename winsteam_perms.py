@@ -459,9 +459,21 @@ CAPABILITY_PROBES = [
 ]
 
 
+class ProbeUnavailable(RuntimeError):
+    """The sandbox could not be asked, so there is no answer either way.
+
+    Raised rather than returned because the empty list means "nothing is
+    missing", and a caller that treats a probe which never ran as a probe that
+    passed is exactly the failure this exists to prevent.
+    """
+
+
 def missing_capabilities(app=None):
     """Capabilities the sandbox is missing. Empty on a native install, where
-    there is no sandbox for them to describe."""
+    there is no sandbox for them to describe.
+
+    Raises ProbeUnavailable when the question could not be put to the sandbox.
+    """
     if not is_flatpak_backend():
         return []
     app = app or _flatpak_app()
@@ -470,12 +482,16 @@ def missing_capabilities(app=None):
     try:
         r = subprocess.run(["flatpak", "run", "--command=sh", app, "-c", script],
                            capture_output=True, text=True, timeout=TIMEOUT)
-    except Exception:
-        return []
+    except Exception as e:
+        raise ProbeUnavailable(
+            f"could not ask the sandbox about its capabilities ({e})") from e
     v = [l.strip() for l in (r.stdout or "").splitlines()
          if l.strip() in ("Y", "N")]
     if len(v) != len(CAPABILITY_PROBES):
-        return []
+        complaint = (r.stderr or "").strip().splitlines()
+        raise ProbeUnavailable(
+            "the sandbox did not answer the capability probe"
+            + (": " + complaint[-1].strip() if complaint else ""))
     return [(label, fix.format(app=app))
             for (label, _t, fix), verdict in zip(CAPABILITY_PROBES, v)
             if verdict == "N"]
@@ -504,7 +520,11 @@ if __name__ == "__main__":
         raise SystemExit(0)
     text, failed = report(env)
     print(text)
-    caps = missing_capabilities()
+    try:
+        caps = missing_capabilities()
+    except ProbeUnavailable as e:
+        print(f"\nCapabilities could not be checked: {e}")
+        raise SystemExit(1)
     if not failed and not caps:
         print("\nEverything WinSteam needs is reachable.")
         raise SystemExit(0)

@@ -644,14 +644,18 @@ class SetupWizard(QDialog):
             failed = [r for r in reqs if r.ok is False]
             unknown = [r for r in reqs if r.ok is None]
             caps = perms.missing_capabilities()
-            if unknown and not failed:
+            # Reported whether or not something else also failed. Held back
+            # until the failures were cleared, it made the user grant the
+            # named folders, press Re-check, and only then find out there
+            # were questions nobody had answered.
+            if unknown:
                 err = (f"{len(unknown)} check(s) could not be run: "
                        + (unknown[0].detail or "no answer from the sandbox"))
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
         missing = failed
         self._perm_missing = missing
-        if err:
+        if err and not missing and not caps:
             # Cannot verify: block, and say why, rather than waving it through.
             self._perm_ok = False
             self.perm_status.setText(
@@ -676,7 +680,8 @@ class SetupWizard(QDialog):
                 bits.append(f"{len(missing)} folder(s) still unreachable")
             if caps:
                 bits.append(f"{len(caps)} capability issue(s)")
-            self.perm_status.setText(", ".join(bits) + ".")
+            self.perm_status.setText(
+                ", ".join(bits) + "." + (f"\n{err}" if err else ""))
             ui.set_tone(self.perm_status, "warning")
             for r in missing:
                 self.perm_layout.addWidget(ui.body(

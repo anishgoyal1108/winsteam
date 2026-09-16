@@ -277,12 +277,24 @@ class ChangeReview(QDialog):
         unknown = [r for r in reqs if r.ok is None]
         self._failed = failed
 
-        if not failed and not caps:
+        if not failed and not caps and unknown:
+            # Nothing came back denied, but nothing came back confirmed
+            # either. Calling that verified is how an unanswerable check ends
+            # up looking like a check that passed.
+            self._verified = False
+            self.status.setText(
+                f"{len(unknown)} check(s) could not be run, so these settings "
+                "are not verified: "
+                + (unknown[0].detail or "no answer from the sandbox"))
+            set_tone(self.status, "warning")
+            lab = QLabel("Press Re-check to try again.")
+            set_tone(lab, "muted")
+            self.perm_layout.addWidget(lab)
+        elif not failed and not caps:
             self._verified = True
             self.status.setText(
                 "Verified: the Steam sandbox can reach everything these "
-                "settings need."
-                + (f" ({len(unknown)} check(s) could not be run.)" if unknown else ""))
+                "settings need.")
             set_tone(self.status, "success")
             lab = QLabel("No permission changes are needed.")
             set_tone(lab, "muted")

@@ -803,6 +803,33 @@ class PermissionPageTests(WizardCase):
         self.assertFalse(self.wiz._perm_ok)
         self.assertIn("the sandbox never replied", self.wiz.perm_status.text())
 
+    def test_a_check_with_no_answer_is_reported_alongside_a_failure(self):
+        # Held back until the failures were cleared, an unanswered check only
+        # showed up after the user had already granted everything named.
+        denied = requirement("Steam library (Games)", self.root / "Games",
+                             "read", ok=False)
+        unknown = requirement("Wine prefix", self.prefix_root, "write", ok=None,
+                              detail="the sandbox never replied")
+        with patch.object(wizard.perms, "check",
+                          return_value=[denied, unknown]), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             return_value=[]):
+            self.wiz.refresh_perms()
+
+        self.assertFalse(self.wiz._perm_ok)
+        self.assertIn("could not be run", self.wiz.perm_status.text())
+        self.assertIn("the sandbox never replied", self.wiz.perm_status.text())
+
+    def test_a_capability_probe_that_could_not_run_blocks_the_install(self):
+        with patch.object(wizard.perms, "check", return_value=[]), \
+                patch.object(
+                    wizard.perms, "missing_capabilities",
+                    side_effect=wizard.perms.ProbeUnavailable("no flatpak")):
+            self.wiz.refresh_perms()
+
+        self.assertFalse(self.wiz._perm_ok)
+        self.assertIn("no flatpak", self.wiz.perm_status.text())
+
     def test_everything_reachable_unlocks_the_next_step(self):
         ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
         with patch.object(wizard.perms, "check", return_value=[ok]), \

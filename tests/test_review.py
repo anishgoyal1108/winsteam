@@ -18,11 +18,13 @@ LEVELS = ("ok", "caution", "danger", "invalid")
 class FakeRequirement:
     """Stands in for winsteam_perms.Requirement, which the dialog only reads."""
 
-    def __init__(self, ok, label="Prefix", target="/prefix", mode="write"):
+    def __init__(self, ok, label="Prefix", target="/prefix", mode="write",
+                 detail=""):
         self.ok = ok
         self.label = label
         self.target = target
         self.mode = mode
+        self.detail = detail
 
 
 class VetPrefixTests(unittest.TestCase):
@@ -549,6 +551,34 @@ class ChangeReviewTests(unittest.TestCase):
             dialog.run_check()
 
         self.assertIn("1 check(s) could not be run", dialog.status.text())
+
+    def test_checks_that_all_went_unanswered_are_not_a_verification(self):
+        with (
+            patch.object(perms, "check",
+                         return_value=[FakeRequirement(
+                             None, detail="the sandbox never replied")]),
+            patch.object(perms, "missing_capabilities", return_value=[]),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+            dialog.ack.setChecked(True)
+
+        self.assertFalse(dialog._verified)
+        self.assertFalse(dialog.ok.isEnabled())
+        self.assertIn("the sandbox never replied", dialog.status.text())
+
+    def test_a_capability_probe_that_could_not_run_blocks_the_save(self):
+        with (
+            patch.object(perms, "check", return_value=[]),
+            patch.object(perms, "missing_capabilities",
+                         side_effect=perms.ProbeUnavailable("no flatpak")),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+            dialog.ack.setChecked(True)
+
+        self.assertFalse(dialog._verified)
+        self.assertFalse(dialog.ok.isEnabled())
 
     def test_a_sandbox_that_cannot_be_asked_at_all_blocks_the_save(self):
         with patch.object(perms, "check", side_effect=OSError("no flatpak here")):
