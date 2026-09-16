@@ -1,9 +1,11 @@
 import importlib.util
 import io
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -341,7 +343,7 @@ class SetTests(LaunchOptsCase):
             launchopts.set_("620", "-still-written")
 
         self.assertEqual(launchopts.get("620"), "-still-written")
-        self.assertIn("could not refresh backup", stderr.getvalue())
+        self.assertIn("could not write backup", stderr.getvalue())
 
 
 class ListAllTests(LaunchOptsCase):
@@ -505,6 +507,179 @@ class EscapeRoundTripTests(LaunchOptsCase):
             with self.assertRaises(SystemExit):
                 launchopts.set_("620", "a\rb")
         self.assertEqual(path.read_text(), before)
+
+
+def config_text_with(apps, indent="\t\t\t\t\t", eol="\n"):
+    """The same config, written with the indentation and line ending given."""
+    text = config_text(apps)
+    out = []
+    for line in text.split("\n"):
+        stripped = line.lstrip("\t")
+        depth = len(line) - len(stripped)
+        if depth == 5:
+            line = indent + stripped
+        out.append(line)
+    return eol.join(out)
+
+
+class SignedInAccountTests(LaunchOptsCase):
+    def registry(self, active):
+        prefix = Path(self._tmp.name) / "prefix"
+        prefix.mkdir(parents=True, exist_ok=True)
+        (prefix / "user.reg").write_text(
+            'WINE REGISTRY Version 2\n\n'
+            '[Software\\\\Valve\\\\Steam]\n'
+            f'"ActiveUser"=dword:{active:08x}\n')
+        return patch.object(launchopts, "env", SimpleNamespace(prefix=prefix))
+
+    def test_the_account_the_client_is_signed_in_to_is_the_one_written_to(self):
+        for user in ("300", "100", "200"):
+            self.write_config(user=user)
+
+        with self.registry(300), patch.object(launchopts.sys, "stderr",
+                                              io.StringIO()):
+            chosen = launchopts.config_path()
+
+        self.assertEqual(chosen.parent.parent.name, "300")
+
+    def test_a_signed_out_registry_falls_back_and_says_it_could_not_tell(self):
+        for user in ("300", "100"):
+            self.write_config(user=user)
+        stderr = io.StringIO()
+
+        with self.registry(0), patch.object(launchopts.sys, "stderr", stderr):
+            chosen = launchopts.config_path()
+
+        self.assertEqual(chosen.parent.parent.name, "100")
+        self.assertIn("no signed-in account", stderr.getvalue())
+
+    def test_one_account_is_used_without_consulting_the_registry(self):
+        path = self.write_config(user="100")
+
+        with patch.object(launchopts, "_active_account_id",
+                          side_effect=AssertionError("asked anyway")):
+            self.assertEqual(launchopts.config_path(), path)
+
+
+class IndentationTests(LaunchOptsCase):
+    """A config the client indented some other way is still read and written."""
+
+    def test_a_listing_never_attributes_one_apps_options_to_another(self):
+        self.write_config(text=config_text_with(
+            [("620", [("LaunchOptions", "-novid")]),
+             ("440", [("LaunchOptions", "-console")])],
+            indent="\t\t\t\t"))
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            launchopts.list_all()
+
+        self.assertIn("620: -novid", stdout.getvalue())
+        self.assertIn("440: -console", stdout.getvalue())
+        self.assertNotIn("None:", stdout.getvalue())
+
+    def test_a_new_block_is_written_with_the_indentation_the_file_uses(self):
+        path = self.write_config(text=config_text_with(
+            [("620", [("LaunchOptions", "-novid")])], indent="\t\t\t\t"))
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("70", "-oldschool")
+
+        lines = path.read_text().split("\n")
+        indents = [re.match(r"^(\t*)", line).group(1)
+                   for line in lines if re.match(r'^\t*"\d+"$', line)]
+        self.assertEqual(set(indents), {"\t\t\t\t"})
+
+    def test_an_app_written_into_an_oddly_indented_file_is_read_back(self):
+        self.write_config(text=config_text_with(
+            [("620", [("LaunchOptions", "-novid")])], indent="\t\t\t\t"))
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            launchopts.set_("70", "-oldschool")
+            stdout.truncate(0)
+            stdout.seek(0)
+            launchopts.list_all()
+
+        self.assertIn("70: -oldschool", stdout.getvalue())
+
+
+class UntouchedBytesTests(LaunchOptsCase):
+    def test_carriage_returns_elsewhere_in_the_file_are_left_alone(self):
+        path = self.write_config()
+        path.write_bytes(config_text_with(DEFAULT_APPS, eol="\r\n")
+                         .encode("utf-8"))
+        before = path.read_bytes()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-w 800")
+
+        after = path.read_bytes()
+        self.assertEqual(after.count(b"\r\n"), before.count(b"\r\n"))
+        self.assertIn(b'"LaunchOptions"\t\t"-w 800"\r\n', after)
+        self.assertEqual(launchopts.get("620"), "-w 800")
+
+    def test_no_stray_newline_is_added_to_a_file_that_had_none(self):
+        path = self.write_config()
+        path.write_bytes(config_text(DEFAULT_APPS).encode("utf-8").rstrip(b"\n"))
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-w 800")
+
+        self.assertFalse(path.read_bytes().endswith(b"\n\n"))
+        self.assertFalse(path.read_bytes().endswith(b"\n"))
+
+    def test_bytes_that_are_not_valid_text_survive_an_edit(self):
+        path = self.write_config()
+        path.write_bytes(config_text(DEFAULT_APPS).encode("utf-8")
+                         .replace(b'"440"', b'"440\xff"'))
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-w 800")
+
+        self.assertIn(b'"440\xff"', path.read_bytes())
+
+
+class BackupTests(LaunchOptsCase):
+    def test_the_backup_keeps_what_the_client_wrote_across_repeated_edits(self):
+        path = self.write_config()
+        original = path.read_bytes()
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_("620", "-first")
+            launchopts.set_("620", "-second")
+
+        self.assertEqual(path.with_name(path.name + ".bak").read_bytes(),
+                         original)
+
+
+class ClearingTests(LaunchOptsCase):
+    def run_main(self, argv):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(launchopts.sys, "argv",
+                          ["winsteam-launchopts.py"] + argv), \
+                patch.object(launchopts.sys, "stderr", stderr), \
+                patch("sys.stdout", stdout):
+            code = launchopts.main()
+        return code, stdout.getvalue() + stderr.getvalue()
+
+    def test_set_with_no_value_at_all_does_not_quietly_empty_the_options(self):
+        self.write_config()
+
+        code, output = self.run_main(["set", "620"])
+
+        self.assertEqual(code, 2)
+        self.assertEqual(launchopts.get("620"), "-novid")
+        self.assertIn("--clear", output)
+
+    def test_clearing_is_still_possible_when_asked_for_plainly(self):
+        self.write_config()
+
+        for argv in (["set", "620", "--clear"], ["set", "440", ""]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_main(argv)[0], 0)
+        self.assertEqual(launchopts.get("620"), "")
+        self.assertEqual(launchopts.get("440"), "")
 
 
 if __name__ == "__main__":
