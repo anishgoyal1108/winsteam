@@ -71,14 +71,30 @@ def active_user():
     """The ActiveUser dword from the prefix registry, or None if unreadable.
 
     Steam writes the 32-bit account id here and zeroes it on logout.
+
+    The key can appear more than once: an older client leaves a copy under
+    Wow6432Node, and taking whichever came first in the file reported a
+    logged-out account as signed in, or the other way round. The plain key is
+    the one the current client writes, and a real id beats a zeroed one.
     """
     reg = env.prefix / "user.reg"
     try:
         text = reg.read_text(errors="replace")
     except OSError:
         return None
-    m = re.search(r'"ActiveUser"=dword:([0-9a-fA-F]+)', text)
-    return int(m.group(1), 16) if m else None
+    found, section = [], ""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            section = s.lower()
+            continue
+        m = re.match(r'"ActiveUser"=dword:([0-9a-fA-F]+)', s)
+        if m:
+            found.append(("wow6432node" in section, int(m.group(1), 16)))
+    if not found:
+        return None
+    found.sort(key=lambda f: (f[0], f[1] == 0))
+    return found[0][1]
 
 
 def account_ids_with_config():
@@ -122,6 +138,10 @@ def main():
     if "--json" in sys.argv:
         json.dump(st, sys.stdout, indent=1)
         print()
+        # The same three answers the human form gives, so that a caller can
+        # tell "the client is not installed" from "nobody is signed in".
+        if not st["client_installed"]:
+            return 2
         return 0 if st["signed_in"] else 1
     if not st["client_installed"]:
         print("the Windows Steam client is not installed yet")

@@ -190,6 +190,31 @@ class ActiveUserTests(LoginCase):
         self.assertIsNone(login.active_user())
 
 
+    def test_a_left_over_redirected_copy_does_not_win(self):
+        # An older client leaves a copy of the key under Wow6432Node. The
+        # plain one is what the current client writes.
+        (self.prefix / "user.reg").write_text(
+            "WINE REGISTRY Version 2\n\n"
+            "[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"
+            '"ActiveUser"=dword:00000000\n\n'
+            "[Software\\\\Valve\\\\Steam] 2\n"
+            '"ActiveUser"=dword:0000002a\n'
+        )
+
+        self.assertEqual(login.active_user(), 42)
+
+    def test_a_signed_in_id_beats_a_zeroed_one_wherever_it_sits(self):
+        (self.prefix / "user.reg").write_text(
+            "WINE REGISTRY Version 2\n\n"
+            "[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"
+            '"ActiveUser"=dword:0000002a\n\n'
+            "[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Old] 2\n"
+            '"ActiveUser"=dword:00000000\n'
+        )
+
+        self.assertEqual(login.active_user(), 42)
+
+
 class AccountIdsWithConfigTests(LoginCase):
     def test_an_account_the_client_has_written_config_for_is_listed(self):
         self.write_localconfig(1234567)
@@ -385,6 +410,25 @@ class MainTests(LoginCase):
         _code, output = self.run_main()
 
         self.assertNotIn("ActiveUser", output)
+
+    def test_the_json_form_gives_the_same_answers_as_the_human_one(self):
+        # A caller reading --json has to be able to tell "no client yet" from
+        # "client up, nobody signed in".
+        self.write_loginusers([(steamid_for(42), "player", "Player")])
+        code, output = self.run_main(["--json"])
+
+        self.assertEqual(code, 2)
+        self.assertIn('"client_installed": false', output)
+
+    def test_the_json_form_still_reports_a_signed_in_account_as_success(self):
+        self.signed_in_setup()
+
+        self.assertEqual(self.run_main(["--json"])[0], 0)
+
+    def test_the_json_form_reports_an_installed_client_with_nobody_in(self):
+        self.install_client()
+
+        self.assertEqual(self.run_main(["--json"])[0], 1)
 
     def test_a_missing_client_is_its_own_answer(self):
         # Setup needs to tell "no client yet" apart from "client up, nobody in".
