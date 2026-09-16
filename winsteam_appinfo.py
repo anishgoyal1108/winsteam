@@ -62,33 +62,61 @@ class AppInfo:
 
     # -- primitives ---------------------------------------------------------
     @staticmethod
-    def _cstr(b, i):
-        j = b.index(b"\x00", i)
+    def _cstr(b, i, end=None):
+        """Text up to the next NUL, which must arrive before `end`.
+
+        Bounded because these strings sit inside a record whose length the
+        container declares: a final node with no terminator of its own used to
+        run on into the next app's section and hand back its value.
+        """
+        limit = len(b) if end is None else min(end, len(b))
+        j = b.find(b"\x00", i, limit)
+        if j < 0:
+            raise ValueError("string is not terminated inside its record")
         return b[i:j].decode("utf-8", "replace"), j + 1
 
-    def _key(self, b, i):
+    def _key(self, b, i, end=None):
         """Key of a node: a string-table index from v29, inline text before."""
         if self.magic == MAGIC_V29:
+            limit = len(b) if end is None else min(end, len(b))
+            if i + 4 > limit:
+                raise ValueError("key index runs past the end of the record")
             idx = struct.unpack_from("<I", b, i)[0]
             name = self.strings[idx] if idx < len(self.strings) else ""
             return name, i + 4
-        return self._cstr(b, i)
+        return self._cstr(b, i, end)
 
     # -- one app's binary VDF ----------------------------------------------
+    MAX_DEPTH = 64
+
+    @staticmethod
+    def _keep(found, tail, depth, value):
+        """Record a value, preferring the shallowest path that named it.
+
+        appinfo/common/name and appinfo/extended/common/name have the same
+        tail; the canonical one is the one nearer the root, and taking
+        whichever came last let a deeper table shadow it.
+        """
+        best = found.get(tail)
+        if best is None or depth < best[0]:
+            found[tail] = (depth, value)
+
     def _walk(self, b, i, end, want, path=()):
         """Collect the values named in `want`, given as tuples of keys.
 
-        Returns (found, next_index). Stops descending once everything asked for
-        has been seen, because these trees are large and the caller wants two
-        fields out of them.
+        Returns ({tail: (depth, value)}, next_index). Every node of the app is
+        visited: the tree has to be walked to its end anyway to find where the
+        next one starts.
         """
+        if len(path) > self.MAX_DEPTH:
+            raise ValueError("binary vdf nested past any sensible depth")
         found = {}
         while i < end:
             t = b[i]
             i += 1
             if t in (BIN_END, BIN_END_ALT):
                 return found, i
-            name, i = self._key(b, i)
+            name, i = self._key(b, i, end)
             here = path + (name.lower(),)
             # Each app's payload is wrapped in a root "appinfo" table, so the
             # full path is appinfo/common/name. Match on the tail so the
@@ -96,21 +124,37 @@ class AppInfo:
             tail = here[-2:]
             if t == BIN_NONE:
                 sub, i = self._walk(b, i, end, want, here)
-                found.update(sub)
+                for key, value in sub.items():
+                    self._keep(found, key, value[0], value[1])
             elif t == BIN_STRING:
-                val, i = self._cstr(b, i)
+                val, i = self._cstr(b, i, end)
                 if tail in want:
-                    found[tail] = val
+                    self._keep(found, tail, len(here), val)
             elif t == BIN_WIDESTRING:
-                j = b.index(b"\x00\x00", i)
+                # UTF-16, so the terminator is a NUL pair an even number of
+                # bytes from the start of the value. Searching for any NUL
+                # pair finds the one straddling the last character's high byte
+                # and the terminator, which misaligns every type tag after it
+                # and costs the whole app.
+                j = i
+                while j + 2 <= end and b[j:j + 2] != b"\x00\x00":
+                    j += 2
+                if j + 2 > end:
+                    raise ValueError("widestring is not terminated in its record")
                 i = j + 2
             elif t in (BIN_INT32, BIN_FLOAT32, BIN_POINTER, BIN_COLOR):
+                if i + 4 > end:
+                    raise ValueError("value runs past the end of the record")
                 if tail in want:
-                    found[tail] = struct.unpack_from("<i", b, i)[0]
+                    self._keep(found, tail, len(here),
+                               struct.unpack_from("<i", b, i)[0])
                 i += 4
             elif t in (BIN_UINT64, BIN_INT64):
+                if i + 8 > end:
+                    raise ValueError("value runs past the end of the record")
                 if tail in want:
-                    found[tail] = struct.unpack_from("<q", b, i)[0]
+                    self._keep(found, tail, len(here),
+                               struct.unpack_from("<q", b, i)[0])
                 i += 8
             else:
                 # Unknown node type: the rest of this app cannot be trusted,
@@ -120,6 +164,18 @@ class AppInfo:
 
     # -- the container ------------------------------------------------------
     def load(self):
+        """Parse the file. OSError if it cannot be read, ValueError if it can
+        be read but is not an appinfo.vdf this understands.
+
+        struct raises its own error type, which is neither, so a caller
+        catching (OSError, ValueError) still crashed on a truncated file.
+        """
+        try:
+            return self._load()
+        except struct.error as e:
+            raise ValueError(f"malformed appinfo.vdf: {e}") from e
+
+    def _load(self):
         b = self.path.read_bytes()
         self.magic, _universe = struct.unpack_from("<II", b, 0)
         if self.magic not in (MAGIC_V27, MAGIC_V28, MAGIC_V29):
@@ -163,9 +219,13 @@ class AppInfo:
             if self.magic >= MAGIC_V28:
                 off += 20
             try:
-                found, _ = self._walk(b, off, end, want)
+                walked, _ = self._walk(b, off, end, want)
+                found = {k: v[1] for k, v in walked.items()}
                 nm = found.get(("common", "name"))
-                if nm:
+                # Only text is a name. A number here is the file saying
+                # something this reader does not understand, and storing it
+                # verbatim handed the launcher an appid mapped to an int.
+                if isinstance(nm, str) and nm:
                     release_date = (
                         found.get(("common", "original_release_date"))
                         or found.get(("common", "steam_release_date"))
@@ -175,9 +235,13 @@ class AppInfo:
                         release_date = int(release_date)
                     except (TypeError, ValueError):
                         release_date = 0
+                    kind = found.get(("common", "type"))
                     self.apps[str(appid)] = {
                         "name": nm,
-                        "type": (found.get(("common", "type")) or "").lower(),
+                        # Anything but text is no type at all. Calling .lower()
+                        # on it raised, and the blanket handler below then lost
+                        # the whole app over one odd field.
+                        "type": kind.lower() if isinstance(kind, str) else "",
                         "release_date": release_date,
                     }
             except Exception:

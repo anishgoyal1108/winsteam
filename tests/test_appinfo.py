@@ -650,5 +650,134 @@ class HeaderBoundsTests(unittest.TestCase):
             self.load(payload).load()
 
 
+def wide(s):
+    """A UTF-16 value, terminated the way the format terminates one."""
+    return Value(T_WIDESTRING, s.encode("utf-16-le") + b"\x00\x00")
+
+
+class RecordBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+
+    def load(self, data):
+        path = self.tmp / "appinfo.vdf"
+        path.write_bytes(data)
+        return AppInfo(path).load()
+
+    def test_a_wide_value_does_not_swallow_the_rest_of_the_app(self):
+        for greeting in ("H", "Hi", "Hello"):
+            with self.subTest(greeting=greeting):
+                f = AppInfoFile()
+                f.app(620, {"common": {"greeting": wide(greeting),
+                                       "name": text("Portal 2"),
+                                       "type": text("game")}})
+
+                self.assertEqual(self.load(f.to_bytes()).names(),
+                                 {"620": "Portal 2"})
+
+    def test_an_empty_wide_value_is_stepped_over(self):
+        f = AppInfoFile()
+        f.app(620, {"common": {"greeting": wide(""),
+                               "name": text("Portal 2"),
+                               "type": text("game")}})
+
+        self.assertEqual(self.load(f.to_bytes()).names(), {"620": "Portal 2"})
+
+    def test_a_value_with_no_terminator_stops_at_its_own_record(self):
+        f = AppInfoFile()
+        unterminated = (bytes([T_NONE]) + f.key("appinfo")
+                        + bytes([T_NONE]) + f.key("common")
+                        + bytes([T_STRING]) + f.key("name") + b"Half-Life")
+        f.raw_app(70, unterminated)
+        f.app(620, game("Portal 2"))
+
+        apps = self.load(f.to_bytes()).apps
+
+        self.assertNotIn("70", apps)
+        self.assertIn("620", apps)
+
+    def test_the_shallowest_table_naming_a_field_is_the_one_that_counts(self):
+        f = AppInfoFile()
+        f.app(620, {"common": {"name": text("Portal 2"),
+                               "type": text("game"),
+                               "extended": {"common": {"name": text("Wrong"),
+                                                       "type": text("dlc")}}}})
+
+        apps = self.load(f.to_bytes()).apps
+
+        self.assertEqual(apps["620"]["name"], "Portal 2")
+        self.assertEqual(apps["620"]["type"], "game")
+
+    def test_a_tree_nested_past_all_reason_costs_only_that_app(self):
+        f = AppInfoFile()
+        tree = {"common": {"name": text("Deep"), "type": text("game")}}
+        for _ in range(AppInfo.MAX_DEPTH + 5):
+            tree = {"nested": tree}
+        f.app(70, tree)
+        f.app(620, game("Portal 2"))
+
+        apps = self.load(f.to_bytes()).apps
+
+        self.assertNotIn("70", apps)
+        self.assertIn("620", apps)
+
+
+class OddFieldTypeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+
+    def load(self, data):
+        path = self.tmp / "appinfo.vdf"
+        path.write_bytes(data)
+        return AppInfo(path).load()
+
+    def test_a_type_that_is_not_text_does_not_cost_the_whole_app(self):
+        f = AppInfoFile()
+        f.app(620, {"common": {"name": text("Portal 2"), "type": int32(3)}})
+
+        apps = self.load(f.to_bytes()).apps
+
+        self.assertEqual(apps["620"]["name"], "Portal 2")
+        self.assertEqual(apps["620"]["type"], "")
+
+    def test_a_name_that_is_not_text_is_not_offered_as_one(self):
+        f = AppInfoFile()
+        f.app(620, {"common": {"name": int32(5), "type": text("game")}})
+        f.app(440, game("Team Fortress 2"))
+
+        loaded = self.load(f.to_bytes())
+
+        self.assertNotIn("620", loaded.apps)
+        for value in loaded.names(types=()).values():
+            self.assertIsInstance(value, str)
+
+
+class ErrorContractTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "appinfo.vdf"
+
+    def test_a_file_too_short_to_have_a_header_is_a_value_error(self):
+        # A caller catching (OSError, ValueError) has to be enough.
+        for payload in (b"", b"\x29", struct.pack("<I", MAGIC_V29),
+                        struct.pack("<II", MAGIC_V29, 1) + b"\x00"):
+            with self.subTest(length=len(payload)):
+                self.path.write_bytes(payload)
+                with self.assertRaises(ValueError):
+                    AppInfo(self.path).load()
+
+    def test_the_convenience_loader_still_answers_none(self):
+        root = self.path.parent / "root"
+        (root / "appcache").mkdir(parents=True)
+        (root / "appcache" / "appinfo.vdf").write_bytes(b"\x29\x44")
+
+        self.assertIsNone(load_appinfo(root))
+
+
 if __name__ == "__main__":
     unittest.main()
