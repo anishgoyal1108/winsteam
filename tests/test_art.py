@@ -264,5 +264,85 @@ class ArtNameTableTests(ArtTestCase):
                     self.assertTrue(name.endswith((".jpg", ".png")))
 
 
+class MissCacheTests(ArtTestCase):
+    def test_artwork_that_arrives_after_a_miss_is_picked_up(self):
+        root = self.make_root("Steam")
+        (root / "appcache" / "librarycache" / "440").mkdir(parents=True)
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            self.assertIsNone(art_path(440))
+
+            wanted = self.put(root, 440, "header.jpg")
+
+            self.assertEqual(art_path(440), wanted)
+
+    def test_artwork_arriving_in_a_hashed_folder_is_picked_up(self):
+        root = self.make_root("Steam")
+        folder = root / "appcache" / "librarycache" / "440" / "abc123"
+        folder.mkdir(parents=True)
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            self.assertIsNone(art_path(440))
+
+            wanted = self.put(root, 440, "abc123/library_header.jpg")
+
+            self.assertEqual(art_path(440), wanted)
+
+    def test_nothing_is_blacklisted_when_there_was_nowhere_to_look(self):
+        root = self.make_root("Steam")
+        wanted = self.put(root, 440, "header.jpg")
+
+        with self.environment():
+            self.assertIsNone(art_path(440))
+
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            self.assertEqual(art_path(440), wanted)
+
+    def test_a_recorded_miss_still_saves_the_second_search(self):
+        root = self.make_root("Steam")
+        (root / "appcache" / "librarycache" / "440").mkdir(parents=True)
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            self.assertIsNone(art_path(440))
+            self.assertIn(("440", "header"), winsteam_art._MISS)
+
+    def test_the_recorded_misses_can_be_forgotten(self):
+        root = self.make_root("Steam")
+        (root / "appcache" / "librarycache" / "440").mkdir(parents=True)
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            art_path(440)
+
+        winsteam_art.clear_cache()
+
+        self.assertEqual(winsteam_art._MISS, {})
+
+    def test_the_record_of_misses_does_not_grow_without_end(self):
+        root = self.make_root("Steam")
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            for appid in range(winsteam_art._MISS_LIMIT + 5):
+                art_path(appid)
+
+        self.assertLessEqual(len(winsteam_art._MISS),
+                             winsteam_art._MISS_LIMIT)
+
+
+class DeterministicLookupTests(ArtTestCase):
+    def test_the_same_appid_always_gives_the_same_file(self):
+        root = self.make_root("Steam")
+        for folder in ("zzz", "aaa", "mmm"):
+            self.put(root, 440, f"{folder}/library_header.jpg")
+
+        with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
+            first = art_path(440)
+            winsteam_art.clear_cache()
+            second = art_path(440)
+
+        self.assertEqual(first, second)
+        self.assertEqual(first.parent.name, "aaa")
+
+    def test_digits_from_another_script_are_not_a_path(self):
+        # str.isdigit() is true for these, but a path is built from ASCII.
+        for appid in ("\u0660\u0664\u0660", "\u06f4\u06f4\u06f0", "\u2074"):
+            with self.subTest(appid=appid):
+                self.assertEqual(_safe_appid(appid), "")
+
+
 if __name__ == "__main__":
     unittest.main()

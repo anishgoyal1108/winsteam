@@ -37,18 +37,48 @@ NAMES = {
     "logo": ("logo.png",),
 }
 
-_MISS = set()          # appid/kind pairs with nothing on disk, so we look once
+# appid/kind pairs with nothing on disk, each remembered against the state of
+# the folders that were searched. Steam downloads artwork while the launcher is
+# open, so a miss is only worth reusing until those folders change.
+_MISS = {}
+_MISS_LIMIT = 4096
+
+
+def clear_cache():
+    """Forget every recorded miss, so the next lookup searches again."""
+    _MISS.clear()
 
 
 def _safe_appid(appid) -> str:
-    """Only digits reach the filesystem.
+    """Only ASCII digits reach the filesystem.
 
     appids come from parsed .acf files and from Steam's own caches, so they are
     influenced by file contents; letting a non-numeric one through would allow
-    a crafted name to walk out of the cache directory.
+    a crafted name to walk out of the cache directory. str.isdigit() alone is
+    true for other scripts' digits, which are not what a path is built from.
     """
     s = str(appid).strip()
-    return s if s.isdigit() else ""
+    return s if s.isascii() and s.isdigit() else ""
+
+
+def _stamp(roots, aid):
+    """What a search for this appid depended on: the folders and their times.
+
+    A miss recorded without this never expired, so artwork Steam downloaded
+    while the window was open could not appear until the next restart.
+    """
+    out = []
+    for root in roots:
+        folder = root / "appcache" / "librarycache" / aid
+        try:
+            times = [folder.stat().st_mtime_ns]
+            for child in sorted(folder.iterdir()):
+                if child.is_dir():
+                    times.append(child.stat().st_mtime_ns)
+        except OSError:
+            times = None
+        out.append((str(folder), tuple(times) if times else None))
+    return tuple(out)
 
 
 def steam_roots():
@@ -90,10 +120,17 @@ def art_path(appid, kind="header"):
     if not aid or kind not in NAMES:
         return None
     key = (aid, kind)
-    if key in _MISS:
+    roots = steam_roots()
+    if not roots:
+        # Nothing was searched, so nothing is known to be missing. Recording a
+        # miss here blacklisted every appid for the life of the process when
+        # the prefix happened not to be mounted as the window opened.
+        return None
+    stamp = _stamp(roots, aid)
+    if _MISS.get(key) == stamp:
         return None
     wanted = NAMES[kind]
-    for root in steam_roots():
+    for root in roots:
         folder = root / "appcache" / "librarycache" / aid
         if not folder.is_dir():
             continue
@@ -103,17 +140,23 @@ def art_path(appid, kind="header"):
             p = folder / name
             try:
                 if p.is_file() and p.stat().st_size > 0:
+                    _MISS.pop(key, None)
                     return p
             except OSError:
                 pass
         for name in wanted:
             try:
-                for hit in folder.rglob(name):
+                # Sorted: a hashed layout can hold the same filename more than
+                # once, and the answer should not depend on directory order.
+                for hit in sorted(folder.rglob(name)):
                     if hit.is_file() and hit.stat().st_size > 0:
+                        _MISS.pop(key, None)
                         return hit
             except OSError:
                 continue
-    _MISS.add(key)
+    if len(_MISS) >= _MISS_LIMIT:
+        _MISS.clear()
+    _MISS[key] = stamp
     return None
 
 
