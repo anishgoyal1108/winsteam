@@ -1049,5 +1049,153 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
 
+_REAL_RUN = subprocess.run
+
+
+class LocalShellSandbox:
+    """Runs the generated script for real, against the host filesystem.
+
+    Models the case that matters most and is hardest to fake by hand: a
+    sandbox that genuinely shares everything. Whatever the script asks, it
+    gets the true answer, so any requirement coming back denied is the check
+    disagreeing with itself rather than a permission problem.
+    """
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(SimpleNamespace(cmd=list(cmd), kwargs=dict(kwargs)))
+        done = _REAL_RUN(["sh", "-c", cmd[-1]], capture_output=True, text=True)
+        return SimpleNamespace(stdout=done.stdout, stderr=done.stderr,
+                               returncode=done.returncode)
+
+
+class DirectoryReadTests(unittest.TestCase):
+    """A read requirement whose target is a folder rather than a file."""
+
+    def check_against_a_sharing_sandbox(self, env):
+        shell = LocalShellSandbox()
+        with flatpak_env(), patch.object(perms.subprocess, "run", shell):
+            return perms.check(env)
+
+    def test_a_shared_folder_is_not_reported_as_a_different_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            reqs = self.check_against_a_sharing_sandbox(make_env(steam_root=root))
+
+        self.assertEqual([r.mode for r in reqs], ["read"])
+        self.assertIs(reqs[0].ok, True, reqs[0].detail)
+
+    def test_a_first_install_with_no_proton_yet_is_unknown_not_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = Path(d) / "compatibilitytools.d" / "Proton"
+            tool.mkdir(parents=True)
+            reqs = self.check_against_a_sharing_sandbox(make_env(tool_dir=tool))
+
+        self.assertIsNone(reqs[0].ok, reqs[0].detail)
+        self.assertTrue(reqs[0].detail)
+
+    def test_a_folder_the_sandbox_cannot_see_is_still_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            reqs = self.check_against_a_sharing_sandbox(
+                make_env(steam_root=Path(d) / "gone"))
+
+        self.assertIs(reqs[0].ok, False)
+
+    def test_a_folder_holding_something_else_is_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            stub = SandboxStub(replies={0: "L " + "0" * 32})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(steam_root=root))
+
+        self.assertIs(reqs[0].ok, False)
+        self.assertIn(str(root), reqs[0].detail)
+
+
+class CheckDoesNotCreateDirectoriesTests(unittest.TestCase):
+    def test_an_unmounted_library_is_not_created_by_the_sandbox_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "mnt" / "games"
+            stub = SandboxStub(replies={0: "N"}, targets={0: lib})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                perms.check(make_env(library_roots=[lib]))
+
+            self.assertFalse(lib.exists())
+
+    def test_an_unmounted_library_is_not_created_by_the_native_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "mnt" / "games"
+            with native_env():
+                reqs = perms.check(make_env(library_roots=[lib]))
+
+            self.assertFalse(lib.exists())
+            self.assertIs(reqs[0].ok, False)
+
+    def test_the_wine_prefix_is_still_created_so_it_can_be_tested(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            with native_env():
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+            self.assertTrue(prefix.is_dir())
+            self.assertIs(reqs[0].ok, True)
+
+
+class ProbeCleanupTests(unittest.TestCase):
+    def test_a_writable_folder_passes_even_if_the_probe_cannot_be_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            with native_env(), patch.object(
+                    perms.Path, "unlink",
+                    side_effect=PermissionError(13, "Permission denied")):
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+        self.assertIs(reqs[0].ok, True, reqs[0].detail)
+
+
+class SampleFileOrderTests(unittest.TestCase):
+    def test_the_same_folder_always_yields_the_same_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("m.bin", "a.bin", "z.bin"):
+                (Path(d) / name).write_text("content")
+            scrambled = [(d, [], ["z.bin", "m.bin", "a.bin"])]
+
+            with patch.object(perms.os, "walk", return_value=iter(scrambled)):
+                first = perms._sample_file(d)
+
+            self.assertEqual(first, Path(d) / "a.bin")
+            self.assertEqual(perms._sample_file(d), first)
+
+
+class SandboxErrorReportingTests(unittest.TestCase):
+    def test_the_reason_flatpak_gave_is_carried_into_the_detail(self):
+        failed = SimpleNamespace(
+            stdout="", stderr="error: app/org.example.Steam/x86_64/stable not "
+                              "installed\n", returncode=1)
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            with flatpak_env(), patch.object(perms.subprocess, "run",
+                                             return_value=failed):
+                reqs = perms.check(make_env(prefix_root=prefix))
+
+        self.assertIsNone(reqs[0].ok)
+        self.assertIn("not installed", reqs[0].detail)
+
+
+class DuplicateRequirementTests(unittest.TestCase):
+    def test_a_library_listed_twice_is_only_checked_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            (lib / "steamapps" / "appmanifest_1.acf").write_text("body")
+
+            reqs = perms.requirements(make_env(library_roots=[lib, lib]))
+
+        keys = [(r.mode, str(r.target)) for r in reqs]
+        self.assertEqual(len(keys), len(set(keys)))
+
+
 if __name__ == "__main__":
     unittest.main()

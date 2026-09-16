@@ -56,12 +56,18 @@ class Requirement:
     useful test is whether a file can be created inside it.
     """
 
-    def __init__(self, label, target, mode, grant_path=None, why=""):
+    def __init__(self, label, target, mode, grant_path=None, why="",
+                 create=False):
         self.label = label
         self.target = Path(target)
         self.mode = mode                      # read | exec | write
         self.grant_path = Path(grant_path or target)
         self.why = why
+        # Whether the checker may create the target before testing it. Only
+        # the wine prefix wants this; a library root that is missing because
+        # its drive is not mounted must stay missing, or the check shadows the
+        # mount point with an empty directory on the root filesystem.
+        self.create = create
         self.ok = None                        # None means "could not ask"
         self.detail = ""
 
@@ -90,20 +96,27 @@ def _runtime_entry_points(steam_root):
 def _sample_file(directory, limit=400):
     """A real, non-empty file inside a directory, for proving readability.
 
-    Bounded: a Steam library can hold hundreds of thousands of files, and the
-    first readable one answers the question as well as the last would.
+    Bounded by the number of files looked at: a Steam library can hold hundreds
+    of thousands of them, and the first readable one answers the question as
+    well as the last would.
+
+    The walk is ordered so one directory always yields the same file. An
+    unordered walk made a single unreadable file an intermittent DENIED.
     """
+    seen = 0
     try:
-        for i, (root, _dirs, files) in enumerate(os.walk(directory)):
-            for f in files:
+        for root, dirs, files in os.walk(directory):
+            dirs.sort()
+            for f in sorted(files):
+                if seen >= limit:
+                    return None
+                seen += 1
                 p = Path(root) / f
                 try:
                     if p.is_file() and p.stat().st_size > 0:
                         return p
                 except OSError:
-                    continue
-            if i > limit:
-                break
+                    pass
     except OSError:
         pass
     return None
@@ -150,10 +163,12 @@ def requirements(env):
                 "Proton build", tool_dir, "read", grant_path=grant,
                 why="not installed yet"))
 
-    # The wine prefix: written, not merely read.
+    # The wine prefix: written, not merely read. This is the one target the
+    # check is allowed to create, because a first install has not made it yet
+    # and the override the user is offered names that exact path.
     if getattr(env, "prefix_root", None):
         reqs.append(Requirement(
-            "Wine prefix", Path(env.prefix_root), "write",
+            "Wine prefix", Path(env.prefix_root), "write", create=True,
             why="Proton creates and writes the prefix here"))
 
     # Every library folder, each verified against a real file inside it.
@@ -169,7 +184,23 @@ def requirements(env):
             f"Steam library writable ({lib.name})",
             apps if apps.is_dir() else lib, "write", grant_path=lib,
             why="Steam writes app manifests and downloads here"))
-    return reqs
+    return _deduplicated(reqs)
+
+
+def _deduplicated(reqs):
+    """One requirement per distinct operation.
+
+    Listing the Steam root again in WINSTEAM_LIBRARIES is an easy thing to do
+    and produces the same question twice, which reads as two problems.
+    """
+    seen, out = set(), []
+    for r in reqs:
+        key = (r.mode, str(r.target), str(r.grant_path))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
 
 
 SAMPLE_BYTES = 4096
@@ -183,6 +214,30 @@ def _host_digest(path):
             return hashlib.md5(f.read(SAMPLE_BYTES)).hexdigest()
     except OSError:
         return ""
+
+
+def _host_listing(path):
+    """Checksum of a directory's entry names, as the host sees them.
+
+    A directory has no bytes to compare, so this is how its identity is proved
+    instead: the sandbox's private home shows an empty directory at the same
+    location, which cannot match a real one. Empty or unreadable gives "",
+    meaning the question cannot be answered rather than answered "no" - the
+    sandbox's empty stand-in would otherwise match an empty real directory.
+
+    Matches `ls -A | LC_ALL=C sort | md5sum`. UTF-8 sorts the same by byte as
+    by code point, so the two orderings agree; a name containing a newline
+    cannot be lined up at all and gives up instead of reporting a mismatch.
+    """
+    import hashlib
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        return ""
+    if not names or any("\n" in n for n in names):
+        return ""
+    blob = "".join(n + "\n" for n in names).encode("utf-8", "surrogateescape")
+    return hashlib.md5(blob).hexdigest()
 
 
 def _build_script(reqs, token):
@@ -201,11 +256,21 @@ def _build_script(reqs, token):
     lines = []
     for i, r in enumerate(reqs):
         t = shlex.quote(str(r.target))
-        if r.mode in ("read", "exec"):
-            xtest = f'[ -x {t} ] && ' if r.mode == "exec" else ""
+        digest = (f'echo "{i} D $(head -c {SAMPLE_BYTES} {t} 2>/dev/null '
+                  f'| md5sum | cut -d" " -f1)"')
+        if r.mode == "read":
+            # A directory answers with a listing: it has no bytes to compare,
+            # and md5ing one gives the empty digest on both sides, which read
+            # as "the sandbox has a different file" for every directory.
             lines.append(
-                f'if {xtest}[ -r {t} ]; then '
-                f'echo "{i} D $(head -c {SAMPLE_BYTES} {t} 2>/dev/null | md5sum | cut -d" " -f1)"; '
+                f'if [ -d {t} ]; then '
+                f'echo "{i} L $(ls -A {t} 2>/dev/null | LC_ALL=C sort '
+                f'| md5sum | cut -d" " -f1)"; '
+                f'elif [ -r {t} ]; then {digest}; '
+                f'else echo "{i} N"; fi')
+        elif r.mode == "exec":
+            lines.append(
+                f'if [ -x {t} ] && [ -r {t} ]; then {digest}; '
                 f'else echo "{i} N"; fi')
         else:
             probe = shlex.quote(str(r.target / f".{token}-{i}"))
@@ -226,15 +291,23 @@ def _check_native(reqs):
     for r in reqs:
         try:
             if r.mode == "write":
-                r.target.mkdir(parents=True, exist_ok=True)
+                if r.create:
+                    r.target.mkdir(parents=True, exist_ok=True)
                 probe = r.target / f".winsteam-probe-{uuid.uuid4().hex[:8]}"
                 try:
                     probe.touch()
                     r.ok = True
-                    probe.unlink()
                 except OSError as e:
                     r.ok = False
                     r.detail = f"cannot write to {r.target} ({e.strerror})"
+                else:
+                    # Removing the probe is tidying up, not part of the
+                    # question: a directory that can be written to but not
+                    # unlinked from still satisfies the requirement.
+                    try:
+                        probe.unlink()
+                    except OSError:
+                        pass
             elif r.mode == "exec":
                 r.ok = os.access(r.target, os.R_OK | os.X_OK)
                 r.detail = "" if r.ok else f"cannot execute {r.target}"
@@ -266,8 +339,11 @@ def check(env, app=None):
 
     # The prefix may not exist during a first install. Creating it makes the
     # test exact, and the path tested is then the same one the override names.
+    # Nothing else is created: this is a query, and a library root missing
+    # because its drive is not mounted must not gain a directory over the
+    # mount point.
     for r in reqs:
-        if r.mode == "write":
+        if r.mode == "write" and r.create:
             try:
                 r.target.mkdir(parents=True, exist_ok=True)
             except OSError:
@@ -284,6 +360,11 @@ def check(env, app=None):
             r.detail = f"could not ask the sandbox ({e})"
         return reqs
 
+    # flatpak's own complaint is the useful part when the run itself failed,
+    # and dropping it leaves every requirement saying "no answer".
+    complaint = (proc.stderr or "").strip().splitlines()
+    complaint = complaint[-1].strip() if complaint else ""
+
     answers = {}
     for line in (proc.stdout or "").splitlines():
         parts = line.strip().split()
@@ -292,12 +373,26 @@ def check(env, app=None):
     for i, r in enumerate(reqs):
         a = answers.get(i)
         if a is None:
-            r.detail = "no answer from the sandbox"
+            r.detail = ("could not ask the sandbox (" + complaint + ")"
+                        if complaint else "no answer from the sandbox")
             continue
         kind = a[0]
         if kind == "N":
             r.ok = False
             r.detail = f"cannot {r.mode} {r.target}"
+        elif kind == "L":
+            # A directory, compared by what it holds. An empty or unreadable
+            # one on the host cannot be told apart from the sandbox's private
+            # stand-in, so it stays unknown rather than becoming a denial the
+            # user cannot clear with any override.
+            host = _host_listing(r.target)
+            if not host:
+                r.detail = (f"cannot tell whether the sandbox sees the host's "
+                            f"{r.target}")
+            else:
+                r.ok = (a[1] if len(a) > 1 else "") == host
+                r.detail = "" if r.ok else (
+                    f"reads a different folder than the host at {r.target}")
         elif kind == "D":
             # Identity, not readability: the sandbox must have read the same
             # bytes the host sees, not a same-named file in its private home.
