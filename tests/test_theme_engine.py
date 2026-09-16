@@ -908,5 +908,138 @@ class ApplicationThemeTests(ThemeStateTestCase):
         self.assertEqual(current_theme().name, "system")
 
 
+class ReadabilityTests(ThemeStateTestCase):
+    def test_the_overlay_on_the_accent_is_the_more_readable_of_the_two(self):
+        for theme in self.every_theme():
+            with self.subTest(theme=theme.name, mode=theme.mode,
+                              accent=theme["accent"]):
+                other = ("#000000" if theme["accent_text"] == "#ffffff"
+                         else "#ffffff")
+                self.assertGreaterEqual(
+                    contrast_ratio(theme["accent_text"], theme["accent"]),
+                    contrast_ratio(other, theme["accent"]),
+                )
+
+    def test_a_saturated_accent_gets_the_dark_overlay_it_needs(self):
+        theme = resolve_theme({
+            "WINSTEAM_THEME_PALETTE": "winsteam",
+            "WINSTEAM_THEME_MODE": "dark",
+            "WINSTEAM_THEME_ACCENT": "green",
+        }, LIGHT_SYSTEM)
+
+        self.assertEqual(theme["accent_text"], "#000000")
+        self.assertGreaterEqual(
+            contrast_ratio(theme["accent_text"], theme["accent"]), 4.5)
+
+    def test_high_contrast_never_lowers_the_contrast_it_promises(self):
+        for window in ("#6a6a6a", "#757575", "#7f7f7f", "#8a8a8a", "#8f8f8f",
+                       "#404040", "#d0d0d0"):
+            palette = palette_with(window)
+            plain = resolve_theme({"WINSTEAM_HIGH_CONTRAST": "0"}, palette)
+            strong = resolve_theme({"WINSTEAM_HIGH_CONTRAST": "1"}, palette)
+            with self.subTest(window=window):
+                self.assertGreaterEqual(
+                    contrast_ratio(strong["text"], strong["background"]),
+                    contrast_ratio(plain["text"], plain["background"]),
+                )
+
+    def test_secondary_text_clears_the_body_text_minimum_everywhere(self):
+        for theme in self.every_theme(accents=("system",)):
+            with self.subTest(theme=theme.name, mode=theme.mode):
+                self.assertGreaterEqual(
+                    contrast_ratio(theme["muted"], theme["background"]), 4.5)
+
+    def test_secondary_text_is_readable_on_the_stock_desktop_palette(self):
+        theme = resolve_theme({}, QPalette())
+
+        self.assertGreaterEqual(
+            contrast_ratio(theme["muted"], theme["background"]), 4.5)
+
+    def test_contours_clear_the_non_text_minimum(self):
+        for theme in self.every_theme(accents=("system",)):
+            with self.subTest(theme=theme.name, mode=theme.mode):
+                self.assertGreaterEqual(
+                    contrast_ratio(theme["border"], theme["background"]), 3.0)
+
+
+class SystemPaletteConsistencyTests(ThemeStateTestCase):
+    def test_status_hues_match_the_desktop_the_surfaces_came_from(self):
+        # The desktop palette decides the surfaces, so it has to decide these
+        # too: dark-mode hues on a light desktop landed at 2:1.
+        for palette in (LIGHT_SYSTEM, DARK_SYSTEM):
+            for mode in CONCRETE_MODES:
+                theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "system",
+                                       "WINSTEAM_THEME_MODE": mode}, palette)
+                for role in ("warning", "unknown", "success", "danger"):
+                    with self.subTest(mode=mode, role=role,
+                                      window=palette.color(
+                                          QPalette.ColorRole.Window).name()):
+                        self.assertGreaterEqual(
+                            contrast_ratio(theme[role], theme["background"]),
+                            3.0)
+
+
+class ThemeImmutabilityTests(ThemeStateTestCase):
+    def test_the_resolved_colours_cannot_be_written_to(self):
+        theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "winsteam"},
+                              LIGHT_SYSTEM)
+
+        with self.assertRaises(TypeError):
+            theme.colors["text"] = "#ff0000"
+
+    def test_one_caller_cannot_repaint_every_other_one(self):
+        theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "winsteam"},
+                              LIGHT_SYSTEM)
+        source = dict(theme.colors)
+        source["text"] = "#ff0000"
+
+        self.assertNotEqual(theme["text"], "#ff0000")
+
+
+class ThemeResetTests(ThemeStateTestCase):
+    def test_the_resolved_theme_can_be_thrown_away(self):
+        apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "rose-pine",
+                                   "WINSTEAM_THEME_MODE": "dark"})
+        self.assertIsNotNone(winsteam_theme._active_theme)
+
+        winsteam_theme.reset_theme()
+
+        self.assertIsNone(winsteam_theme._active_theme)
+        self.assertIsNone(winsteam_theme._system_palette)
+        self.assertEqual(winsteam_theme._theme_config, THEME_DEFAULTS)
+
+    def test_the_next_lookup_resolves_from_scratch(self):
+        apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "rose-pine",
+                                   "WINSTEAM_THEME_MODE": "dark"})
+        winsteam_theme.reset_theme()
+
+        self.assertEqual(current_theme().name, "system")
+
+
+class StylesheetScopeTests(ThemeStateTestCase):
+    def sheet(self):
+        return winsteam_theme._qss(resolve_theme(
+            {"WINSTEAM_THEME_PALETTE": "winsteam",
+             "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM))
+
+    def test_the_desktop_font_size_is_left_to_the_desktop(self):
+        # Setting it on the universal selector overrides the accessibility
+        # setting for every widget in the application.
+        self.assertNotIn("font-size", self.sheet())
+
+    def test_every_named_widget_rule_matches_a_widget_that_exists(self):
+        root = Path(__file__).resolve().parents[1]
+        sources = "\n".join(path.read_text(errors="replace")
+                             for path in sorted(root.glob("winsteam*.py")))
+        names = {token for token in re.findall(r"#([A-Za-z][\w-]*)",
+                                               self.sheet())
+                 if not re.fullmatch(r"[0-9a-fA-F]{3,8}", token)}
+
+        self.assertTrue(names)
+        for name in sorted(names):
+            with self.subTest(object_name=name):
+                self.assertIn(f'setObjectName("{name}")', sources)
+
+
 if __name__ == "__main__":
     unittest.main()

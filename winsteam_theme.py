@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from types import MappingProxyType
 
 from PyQt6.QtCore import QObject
 from PyQt6.QtGui import QColor, QPalette
@@ -55,6 +56,12 @@ class Theme:
     name: str
     mode: str
     colors: dict[str, str]
+
+    def __post_init__(self):
+        # Frozen means the fields cannot be rebound; the dict behind one could
+        # still be written to, and it is handed out process-wide by
+        # current_theme(), so one caller's edit would reach every widget.
+        object.__setattr__(self, "colors", MappingProxyType(dict(self.colors)))
 
     def __getitem__(self, role):
         return self.colors[role]
@@ -205,19 +212,65 @@ def _system_colors(palette, mode):
         "border_strong": _hex(palette.color(role.Dark)),
         "text": _hex(palette.color(role.WindowText)),
         "text_strong": _hex(palette.color(role.Text)),
-        "muted": _hex(palette.color(QPalette.ColorGroup.Disabled, role.Text)),
+        # Secondary text, not disabled text. The Disabled group is deliberately
+        # hard to read -- 1.6:1 with Qt's stock palette -- and this role is
+        # used for live captions, placeholders and hints.
+        "muted": _mix(_hex(palette.color(role.WindowText)),
+                      _hex(palette.color(role.Window)), 0.35),
         "accent": _hex(palette.color(role.Highlight)),
         "blue": _hex(palette.color(role.Link)),
         "mauve": _hex(palette.color(role.LinkVisited)),
     }
-    fallback = _SOURCES[("winsteam", mode)]
+    # The desktop's own palette decides the surfaces, so it has to decide the
+    # status hues as well. Taking these from the requested mode instead put
+    # dark-mode hues on a light desktop, at 2:1 against the background.
+    fallback = _SOURCES[("winsteam", "dark" if _system_is_dark(palette) else "light")]
     for name in ("rose", "teal", "green", "peach", "red", "warning", "unknown", "success", "danger"):
         result[name] = fallback[name]
     return result
 
 
+def _relative_luminance(value):
+    """WCAG relative luminance, which is what contrast is measured from."""
+    channels = []
+    for component in QColor(value).getRgbF()[:3]:
+        channels.append(component / 12.92 if component <= 0.04045
+                        else ((component + 0.055) / 1.055) ** 2.4)
+    red, green, blue = channels
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast_ratio(one, other):
+    """Contrast between two colours, from 1:1 to 21:1."""
+    first, second = _relative_luminance(one), _relative_luminance(other)
+    lighter, darker = max(first, second), min(first, second)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
 def _contrast_text(background):
-    return "#000000" if QColor(background).lightnessF() > 0.5 else "#ffffff"
+    """Black or white, whichever is genuinely easier to read on this colour.
+
+    HSL lightness picks the worse of the two for saturated colours: it puts
+    white on the green accent at 2.6:1 where black would give 7.8:1, and it
+    made "High contrast" lower the contrast of body text on a mid-grey
+    desktop.
+    """
+    return ("#000000"
+            if contrast_ratio("#000000", background)
+            >= contrast_ratio("#ffffff", background)
+            else "#ffffff")
+
+
+def _readable(colour, background, toward, minimum):
+    """`colour` moved toward `toward` until it clears `minimum` against the
+    background, or as close as `toward` itself can get."""
+    if contrast_ratio(colour, background) >= minimum:
+        return _hex(colour)
+    for step in range(1, 21):
+        candidate = _mix(colour, toward, step / 20)
+        if contrast_ratio(candidate, background) >= minimum:
+            return _hex(candidate)
+    return _hex(toward)
 
 
 def _mix(left, right, amount):
@@ -251,6 +304,15 @@ def resolve_theme(config=None, system_palette=None):
     colors["accent_text"] = _contrast_text(colors["accent"])
     colors["selection"] = colors["accent"]
     colors["selection_text"] = colors["accent_text"]
+    # Secondary text has to clear the ordinary body-text minimum, and a
+    # contour has to clear the non-text one, whatever the source palette says.
+    colors["muted"] = _readable(colors["muted"], colors["background"],
+                                colors["text"], 4.5)
+    colors["border"] = _readable(colors["border"], colors["background"],
+                                 colors["text"], 3.0)
+    colors["border_strong"] = _readable(colors["border_strong"],
+                                        colors["background"], colors["text"],
+                                        3.0)
     colors["disabled"] = _mix(colors["muted"], colors["background"], 0.35)
     colors["hover"] = _mix(colors["surface_alt"], colors["accent"], 0.18)
     colors["warning_surface"] = _mix(colors["background"], colors["warning"], 0.16)
@@ -272,6 +334,15 @@ def current_theme():
     if _active_theme is None:
         _active_theme = resolve_theme()
     return _active_theme
+
+
+def reset_theme():
+    """Forget the resolved theme, the captured desktop palette and the saved
+    preferences, so the next caller resolves from scratch."""
+    global _active_theme, _system_palette, _theme_config
+    _active_theme = None
+    _system_palette = None
+    _theme_config = dict(THEME_DEFAULTS)
 
 
 def color(role):
@@ -296,7 +367,7 @@ def _qss(theme):
     c = theme.colors
     return f"""
 QMainWindow, QDialog, QWidget#pane, QScrollArea, QStackedWidget {{ background: {c['background']}; }}
-QWidget {{ color: {c['text']}; font-size: 10.5pt; }}
+QWidget {{ color: {c['text']}; }}
 QSplitter::handle {{ background: {c['border']}; width: 2px; }}
 QScrollArea {{ border: none; }}
 QScrollArea > QWidget > QWidget#pane {{ background: {c['background']}; }}
@@ -322,7 +393,6 @@ QPushButton:disabled {{ color: {c['disabled']}; background: {c['surface_alt']}; 
 QPushButton#accent, QPushButton#next {{ background: {c['accent']}; border-color: {c['accent']}; color: {c['accent_text']}; font-weight: bold; padding: 8px 20px; }}
 QPushButton#accent:hover, QPushButton#next:hover {{ background: {c['hover']}; border-color: {c['accent']}; color: {c['text_strong']}; }}
 QPushButton#accent:disabled, QPushButton#next:disabled {{ background: {c['surface_alt']}; border-color: {c['border']}; color: {c['disabled']}; }}
-QPushButton#steam {{ background: {c['surface_alt']}; border: 1px solid {c['accent']}; color: {c['accent']}; font-weight: bold; padding: 8px 12px; }}
 QPushButton#danger {{ background: {c['danger_surface']}; border-color: {c['danger']}; color: {c['text_strong']}; font-weight: bold; }}
 QPushButton#danger:hover {{ background: {c['danger']}; color: {c['accent_text']}; }}
 QPushButton#danger:disabled {{ background: {c['surface_alt']}; border-color: {c['border']}; color: {c['disabled']}; }}
