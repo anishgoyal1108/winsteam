@@ -29,7 +29,7 @@ class _Response:
 def _archive_bytes():
     output = BytesIO()
     with zipfile.ZipFile(output, "w") as bundle:
-        for destination, member in runtime.ARCHIVE_MEMBERS.items():
+        for member, destination in runtime.ARCHIVE_MEMBERS.items():
             bundle.writestr(member, f"payload:{destination}".encode())
     return output.getvalue()
 
@@ -46,7 +46,7 @@ def _served(archive):
 
 def _populate(root):
     base = runtime.runtime_root(root)
-    for name in runtime.ARCHIVE_MEMBERS:
+    for name in runtime.ARCHIVE_MEMBERS.values():
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(name.encode())
@@ -142,7 +142,7 @@ class ReadinessTests(unittest.TestCase):
             base = _populate(directory)
             self.assertTrue(runtime.runtime_ready(directory))
 
-            for name in runtime.ARCHIVE_MEMBERS:
+            for name in runtime.ARCHIVE_MEMBERS.values():
                 (base / name).unlink()
                 self.assertFalse(runtime.runtime_ready(directory), name)
                 (base / name).write_bytes(b"x")
@@ -311,6 +311,59 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("usage:", err)
+
+
+class DurableWriteTests(unittest.TestCase):
+    def test_the_bytes_are_on_the_disk_before_the_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "vulkan-1.dll"
+            synced = []
+            real_fsync = os.fsync
+
+            def record(fileno):
+                synced.append(fileno)
+                return real_fsync(fileno)
+
+            with patch.object(runtime.os, "fsync", record):
+                runtime._atomic_write(target, b"payload")
+
+            self.assertTrue(synced)
+            self.assertEqual(target.read_bytes(), b"payload")
+
+    def test_a_staged_loader_is_readable_by_more_than_its_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "vulkan-1.dll"
+            runtime._atomic_write(target, b"payload")
+
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+
+class ArchiveContentsTests(unittest.TestCase):
+    def test_a_zip_without_the_expected_members_is_a_value_error(self):
+        output = BytesIO()
+        with zipfile.ZipFile(output, "w") as bundle:
+            bundle.writestr("something-else.dll", b"payload")
+        archive = output.getvalue()
+
+        with tempfile.TemporaryDirectory() as directory, _served(archive):
+            with self.assertRaises(ValueError):
+                runtime.install_runtime(directory)
+
+    def test_the_two_installers_describe_their_archives_the_same_way(self):
+        # One module mapping member to destination and the other mapping
+        # destination to member reads alike and means the opposite.
+        import winsteam_dxwrapper as dxwrapper
+
+        for table in (runtime.ARCHIVE_MEMBERS, dxwrapper.ARCHIVE_MEMBERS):
+            with self.subTest(table=sorted(table)):
+                installed = set(table.values())
+                self.assertTrue(installed & {"x64/vulkan-1.dll", "ddraw.dll"})
+                for member, destination in table.items():
+                    self.assertLessEqual(destination.count("/"),
+                                         member.count("/"))
+        self.assertIn(f"{runtime.ARCHIVE_ROOT}/x64/vulkan-1.dll",
+                      runtime.ARCHIVE_MEMBERS)
+        self.assertIn("Stub/ddraw.dll", dxwrapper.ARCHIVE_MEMBERS)
 
 
 if __name__ == "__main__":

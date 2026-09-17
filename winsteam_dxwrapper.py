@@ -29,6 +29,13 @@ ARCHIVE_MEMBERS = {
     "License.txt": "License.txt",
 }
 MARKER_NAME = ".winsteam-dxwrapper.json"
+# The conversion switches this module owns. They are decided by the mode, not
+# by a stored setting, so they are dropped on the way in and on the way out;
+# one list for both directions, because a setting that renders but does not
+# parse silently turns the conversion off in the mode that requires it.
+MANAGED_COMPATIBILITY_KEYS = frozenset({
+    "Dd7to9", "D3d8to9", "EnableD3d9Wrapper",
+})
 MANAGED_NAMES = frozenset({
     "ddraw.dll", "d3d8.dll", "d3d9.dll", "dxwrapper.dll", "dxwrapper.ini",
 })
@@ -54,6 +61,13 @@ class DxvkSelection:
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
+    """Replace a file in one step, with the bytes already on the disk.
+
+    Without the flush and fsync, a power loss between the rename and the
+    writeback leaves a zero-length DLL that runtime_ready() counts as
+    installed. NamedTemporaryFile also creates 0600, which would leave a
+    staged DLL readable only by the user who downloaded it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -64,6 +78,9 @@ def _atomic_write(path: Path, data: bytes) -> None:
         ) as output:
             temporary = Path(output.name)
             output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, 0o644)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -109,7 +126,14 @@ def install_runtime(root: str | Path | None = None) -> Path:
         )
     with zipfile.ZipFile(BytesIO(archive)) as bundle:
         for member, destination in ARCHIVE_MEMBERS.items():
-            _atomic_write(base / destination, bundle.read(member))
+            try:
+                payload = bundle.read(member)
+            except KeyError as error:
+                # Every other thing wrong with an archive is a ValueError; a
+                # valid zip that is not this one should not be the exception.
+                raise ValueError(
+                    f"dxwrapper archive has no {member}") from error
+            _atomic_write(base / destination, payload)
     return base
 
 
@@ -130,9 +154,7 @@ def parse_ini(text: str) -> dict[str, str]:
         name, separator, value = line.partition("=")
         if separator and section:
             name = name.strip()
-            if section == "Compatibility" and name in {
-                "Dd7to9", "D3d8to9", "EnableD3d9Wrapper",
-            }:
+            if section == "Compatibility" and name in MANAGED_COMPATIBILITY_KEYS:
                 continue
             values[_config_key(section, name)] = value.strip()
     return values
@@ -170,12 +192,24 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
 
 
 def _ini_value(value: str) -> str:
-    lowered = value.strip().lower()
+    """One INI value, normalised. Raises ValueError for one that cannot be
+    written as a single setting.
+
+    The file has no escaping, so a value carrying a line break comes back as
+    two settings and one starting with "[" comes back as a section header:
+    either lets a stored value write dxwrapper configuration of its own.
+    """
+    text = value.strip()
+    if any(character in value for character in "\r\n"):
+        raise ValueError("a dxwrapper value cannot contain a line break")
+    if text.startswith("["):
+        raise ValueError("a dxwrapper value cannot start with '['")
+    lowered = text.lower()
     if lowered in TRUE_VALUES:
         return "1"
     if lowered in FALSE_VALUES:
         return "0"
-    return value.strip()
+    return text
 
 
 def render_ini(values: Mapping[str, str], mode: str | None = None) -> str:
@@ -193,11 +227,12 @@ def render_ini(values: Mapping[str, str], mode: str | None = None) -> str:
     for key, value in values.items():
         prefix, separator, remainder = key.partition(".")
         section, nested, name = remainder.partition(".")
-        if prefix != "dxwrapper" or not separator or not nested or not name:
+        # The section itself has to be there: testing only the separator let a
+        # key with an empty section write a "[]" header, which is then dropped
+        # on re-read and leaves a bogus section behind.
+        if prefix != "dxwrapper" or not separator or not section or not name:
             continue
-        if mode in {"ddraw", "d3d8"} and (
-            section == "Compatibility" and name == "EnableD3d9Wrapper"
-        ):
+        if section == "Compatibility" and name in MANAGED_COMPATIBILITY_KEYS:
             continue
         sections[section].append((name, _ini_value(value)))
     lines = [
@@ -335,9 +370,11 @@ def cleanup(game_root: str | Path) -> tuple[Path, ...]:
         if not isinstance(files, dict):
             preserved.append(marker)
             continue
+        kept_here = False
         for name, digest in files.items():
             if not isinstance(name, str) or name not in MANAGED_NAMES:
                 preserved.append(marker.parent / str(name))
+                kept_here = True
                 continue
             path = marker.parent / name
             if not path.exists():
@@ -346,7 +383,12 @@ def cleanup(game_root: str | Path) -> tuple[Path, ...]:
                 path.unlink()
             else:
                 preserved.append(path)
-        marker.unlink(missing_ok=True)
+                kept_here = True
+        # The marker is the only record that WinSteam put anything here. While
+        # something it names is still on disk, removing it would leave those
+        # files behind with nothing to say where they came from.
+        if not kept_here:
+            marker.unlink(missing_ok=True)
     return tuple(preserved)
 
 

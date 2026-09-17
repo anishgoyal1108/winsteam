@@ -26,7 +26,7 @@ class VulkanRuntimeTests(unittest.TestCase):
     def _archive(self):
         output = BytesIO()
         with zipfile.ZipFile(output, "w") as bundle:
-            for destination, member in runtime.ARCHIVE_MEMBERS.items():
+            for member, destination in runtime.ARCHIVE_MEMBERS.items():
                 bundle.writestr(member, destination.encode())
         return output.getvalue()
 

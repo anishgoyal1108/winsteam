@@ -741,5 +741,137 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("usage:", err)
 
 
+class ManagedSwitchTests(unittest.TestCase):
+    """The conversion switch belongs to the mode, not to a stored setting."""
+
+    def test_a_stored_setting_cannot_turn_the_conversion_back_off(self):
+        for mode, switch in (("ddraw", "Dd7to9"), ("d3d8", "D3d8to9")):
+            with self.subTest(mode=mode):
+                text = dxwrapper.render_ini(
+                    {f"dxwrapper.Compatibility.{switch}": "0"}, mode)
+
+                self.assertIn(f"{switch}=1", text)
+                self.assertNotIn(f"{switch}=0", text)
+
+    def test_the_overlay_hook_setting_still_cannot_be_overridden(self):
+        text = dxwrapper.render_ini(
+            {"dxwrapper.Compatibility.EnableD3d9Wrapper": "1"}, "ddraw")
+
+        self.assertIn("EnableD3d9Wrapper=0", text)
+        self.assertNotIn("EnableD3d9Wrapper=1", text)
+
+    def test_what_is_written_is_what_comes_back(self):
+        for mode in (None, "ddraw", "d3d8"):
+            with self.subTest(mode=mode):
+                values = {"dxwrapper.Compatibility.Dd7to9": "0",
+                          "dxwrapper.Compatibility.D3d8to9": "0",
+                          "dxwrapper.d3d9.EnableWindowMode": "1"}
+                round_tripped = dxwrapper.parse_ini(
+                    dxwrapper.render_ini(values, mode))
+
+                self.assertEqual(
+                    round_tripped,
+                    dxwrapper.parse_ini(dxwrapper.render_ini(round_tripped,
+                                                             mode)))
+                self.assertNotIn("dxwrapper.Compatibility.Dd7to9",
+                                 round_tripped)
+
+
+class IniSafetyTests(unittest.TestCase):
+    def test_a_key_with_no_section_is_dropped_rather_than_written(self):
+        text = dxwrapper.render_ini({"dxwrapper..Fullscreen": "1"})
+
+        self.assertNotIn("[]", text)
+        self.assertNotIn("Fullscreen", text)
+
+    def test_a_value_carrying_a_section_of_its_own_is_refused(self):
+        for value in ("1\nDd7to9=0", "1\r\n[Compatibility]", "[Compatibility]"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    dxwrapper.render_ini({"dxwrapper.d3d9.Fullscreen": value})
+
+    def test_an_ordinary_value_is_still_written(self):
+        text = dxwrapper.render_ini({"dxwrapper.d3d9.Fullscreen": " yes "})
+
+        self.assertIn("Fullscreen=1", text)
+
+
+class DurableWriteTests(unittest.TestCase):
+    def test_the_bytes_are_on_the_disk_before_the_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "ddraw.dll"
+            synced = []
+            real_fsync = os.fsync
+
+            def record(fileno):
+                synced.append(fileno)
+                return real_fsync(fileno)
+
+            with patch.object(dxwrapper.os, "fsync", record):
+                dxwrapper._atomic_write(target, b"payload")
+
+            self.assertTrue(synced)
+            self.assertEqual(target.read_bytes(), b"payload")
+
+    def test_a_staged_file_is_readable_by_more_than_its_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "ddraw.dll"
+            dxwrapper._atomic_write(target, b"payload")
+
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+
+class ArchiveContentsTests(unittest.TestCase):
+    def test_a_zip_without_the_expected_members_is_a_value_error(self):
+        output = BytesIO()
+        with zipfile.ZipFile(output, "w") as bundle:
+            bundle.writestr("something-else.dll", b"payload")
+        archive = output.getvalue()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            dxwrapper, "ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
+        ), patch.object(
+            dxwrapper.urllib.request, "urlopen", return_value=_Response(archive)
+        ):
+            with self.assertRaises(ValueError):
+                dxwrapper.install_runtime(directory)
+
+
+class PreservedMarkerTests(unittest.TestCase):
+    def test_a_marker_that_still_names_a_kept_file_stays_put(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            managed = target / "ddraw.dll"
+            managed.write_bytes(b"ours")
+            digest = dxwrapper._file_digest(managed)
+            other = target / "d3d8.dll"
+            other.write_bytes(b"ours")
+            marker = target / dxwrapper.MARKER_NAME
+            marker.write_text(json.dumps({"files": {
+                "ddraw.dll": digest,
+                "d3d8.dll": dxwrapper._file_digest(other),
+            }}))
+            managed.write_bytes(b"the game replaced this")
+
+            preserved = dxwrapper.cleanup(target)
+
+            self.assertEqual(preserved, (managed,))
+            self.assertTrue(managed.exists())
+            self.assertFalse(other.exists())
+            self.assertTrue(marker.exists())
+
+    def test_a_marker_with_nothing_left_to_record_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            managed = target / "ddraw.dll"
+            managed.write_bytes(b"ours")
+            marker = target / dxwrapper.MARKER_NAME
+            marker.write_text(json.dumps({
+                "files": {"ddraw.dll": dxwrapper._file_digest(managed)}}))
+
+            self.assertEqual(dxwrapper.cleanup(target), ())
+            self.assertFalse(marker.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

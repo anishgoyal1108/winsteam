@@ -20,14 +20,24 @@ ARCHIVE_URL = (
 ARCHIVE_SHA256 = "e0429f91cf356fe99e381f7d22e568ac81945669f1be1772d933a0d189230452"
 MAX_ARCHIVE_SIZE = 32 * 1024 * 1024
 ARCHIVE_ROOT = f"VulkanRT-{VERSION}-Components"
+# Archive member -> where it goes under the runtime root, the same way round
+# as the dxwrapper installer's table. Written the other way round in one of
+# the two modules, the pair read alike and meant opposite things.
 ARCHIVE_MEMBERS = {
-    "VulkanRT-License.txt": f"{ARCHIVE_ROOT}/VulkanRT-License.txt",
-    "x86/vulkan-1.dll": f"{ARCHIVE_ROOT}/x86/vulkan-1.dll",
-    "x64/vulkan-1.dll": f"{ARCHIVE_ROOT}/x64/vulkan-1.dll",
+    f"{ARCHIVE_ROOT}/VulkanRT-License.txt": "VulkanRT-License.txt",
+    f"{ARCHIVE_ROOT}/x86/vulkan-1.dll": "x86/vulkan-1.dll",
+    f"{ARCHIVE_ROOT}/x64/vulkan-1.dll": "x64/vulkan-1.dll",
 }
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
+    """Replace a file in one step, with the bytes already on the disk.
+
+    Without the flush and fsync, a power loss between the rename and the
+    writeback leaves a zero-length loader that runtime_ready() counts as
+    installed. NamedTemporaryFile also creates 0600, which would leave a
+    staged DLL readable only by the user who downloaded it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -38,6 +48,9 @@ def _atomic_write(path: Path, data: bytes) -> None:
         ) as output:
             temporary = Path(output.name)
             output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, 0o644)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -66,7 +79,7 @@ def loader_path(bits: int, root: str | Path | None = None) -> Path:
 
 def runtime_ready(root: str | Path | None = None) -> bool:
     base = runtime_root(root)
-    return all((base / name).is_file() for name in ARCHIVE_MEMBERS)
+    return all((base / name).is_file() for name in ARCHIVE_MEMBERS.values())
 
 
 def install_runtime(root: str | Path | None = None) -> Path:
@@ -89,8 +102,15 @@ def install_runtime(root: str | Path | None = None) -> Path:
     if digest != ARCHIVE_SHA256:
         raise ValueError(f"Vulkan runtime archive checksum mismatch: {digest}")
     with zipfile.ZipFile(BytesIO(archive)) as bundle:
-        for destination, member in ARCHIVE_MEMBERS.items():
-            _atomic_write(base / destination, bundle.read(member))
+        for member, destination in ARCHIVE_MEMBERS.items():
+            try:
+                payload = bundle.read(member)
+            except KeyError as error:
+                # Every other thing wrong with an archive is a ValueError; a
+                # valid zip that is not this one should not be the exception.
+                raise ValueError(
+                    f"Vulkan runtime archive has no {member}") from error
+            _atomic_write(base / destination, payload)
     return base
 
 
