@@ -922,5 +922,150 @@ class LogViewerTests(unittest.TestCase):
             self.assertEqual(view.result(), QDialog.DialogCode.Accepted.value)
 
 
+class SplitLineTests(unittest.TestCase):
+    """A read returns whatever the pipe had, not whole lines."""
+
+    def start_runner(self, on_output=None, on_finished=None):
+        runner = Runner(None, on_output=on_output, on_finished=on_finished)
+        runner.start("prog", [])
+        return runner, FakeProcess.instances[-1]
+
+    def test_a_line_split_across_two_reads_arrives_once_and_whole(self):
+        seen = []
+        with fake_processes():
+            runner, proc = self.start_runner(on_output=seen.append)
+            proc.feed(b"wine: could not start ")
+            proc.feed(b"the game\n")
+
+        self.assertEqual(seen, ["wine: could not start the game"])
+        self.assertEqual(runner.buffer, ["wine: could not start the game"])
+
+    def test_a_line_split_three_ways_is_still_one_line(self):
+        with fake_processes():
+            runner, proc = self.start_runner()
+            for chunk in (b"a" * 4096, b"b" * 4096, b"c" * 10 + b"\n"):
+                proc.feed(chunk)
+
+        self.assertEqual(runner.buffer, ["a" * 4096 + "b" * 4096 + "c" * 10])
+
+    def test_a_last_line_with_no_newline_is_not_lost(self):
+        with fake_processes():
+            runner, proc = self.start_runner()
+            proc.feed(b"one\ntruncated tail")
+            self.assertEqual(runner.buffer, ["one"])
+
+            proc.finished.emit(1)
+
+        self.assertEqual(runner.buffer, ["one", "truncated tail"])
+
+    def test_a_second_run_does_not_inherit_the_first_ones_tail(self):
+        with fake_processes():
+            runner, proc = self.start_runner()
+            proc.feed(b"unfinished")
+            proc.finished.emit(0)
+
+            runner.start("prog", [])
+            second = FakeProcess.instances[-1]
+            second.feed(b"fresh\n")
+
+            self.assertEqual(runner.buffer, ["fresh"])
+
+    def test_the_count_of_printed_lines_is_not_inflated_by_a_split(self):
+        # failure_message keeps the last 14 lines; a line delivered as two
+        # pushes a real one off the end.
+        with fake_processes():
+            runner, proc = self.start_runner()
+            proc.feed(b"first line\n")
+            proc.feed(b"a long line that ")
+            proc.feed(b"came in two pieces\n")
+
+        self.assertEqual(len(runner.text().splitlines()), 2)
+
+
+class TailCountTests(unittest.TestCase):
+    def test_asking_for_no_lines_gives_no_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "run.log"
+            path.write_text("one\ntwo\nthree\n")
+
+            self.assertEqual(log_tail(path, lines=0), "")
+
+    def test_a_negative_count_does_not_drop_lines_off_the_front(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "run.log"
+            path.write_text("one\ntwo\nthree\n")
+
+            for count in (-1, -3, -100):
+                with self.subTest(lines=count):
+                    self.assertEqual(log_tail(path, lines=count), "")
+
+
+class LogEncodingTests(unittest.TestCase):
+    """A wine or Proton message is the point; the locale must not eat it."""
+
+    def encodings_used(self, call):
+        seen = []
+        real = Path.read_text
+
+        def record(self, *args, **kwargs):
+            seen.append(kwargs.get("encoding"))
+            return real(self, *args, **kwargs)
+
+        with patch.object(Path, "read_text", record):
+            call()
+        return seen
+
+    def test_a_tail_is_read_as_utf8_whatever_the_locale_says(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "run.log"
+            path.write_bytes(
+                "wine: no se pudo iniciar «café»\n".encode("utf-8"))
+
+            used = self.encodings_used(lambda: log_tail(path))
+
+            self.assertEqual(used, ["utf-8"])
+            self.assertEqual(log_tail(path), "wine: no se pudo iniciar «café»")
+
+    def test_the_viewer_reads_a_log_as_utf8_too(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "run.log").write_bytes("café\n".encode("utf-8"))
+            with patch.object(winsteam_logs, "env",
+                              SimpleNamespace(log_dir=Path(d))):
+                view = LogViewer()
+                used = self.encodings_used(view.load)
+
+            self.assertEqual(used, ["utf-8"])
+            self.assertIn("café", view.view.toPlainText())
+
+
+class RotatedLogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_a_log_rotated_while_the_dialog_opens_is_simply_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.log", "b.log"):
+                (Path(d) / name).write_text("entry\n")
+            with patch.object(winsteam_logs, "env",
+                              SimpleNamespace(log_dir=Path(d))):
+                view = LogViewer()
+                real_stat = Path.stat
+                gone = Path(d) / "a.log"
+
+                def rotate(self, *args, **kwargs):
+                    if self == gone:
+                        gone.unlink(missing_ok=True)
+                        raise FileNotFoundError(2, "No such file", str(gone))
+                    return real_stat(self, *args, **kwargs)
+
+                with patch.object(Path, "stat", rotate):
+                    listed = view.log_files()
+
+            self.assertEqual([p.name for p in listed], ["b.log"])
+
+
 if __name__ == "__main__":
     unittest.main()

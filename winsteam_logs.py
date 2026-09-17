@@ -55,6 +55,10 @@ class Runner:
         self.on_finished = on_finished
         self.proc = None
         self.buffer = []
+        # Whatever arrived after the last newline. A read returns whatever the
+        # pipe had, not whole lines, so a line longer than the buffer used to
+        # be delivered as two.
+        self._partial = ""
         self._label = ""
         self._elapsed = None
 
@@ -63,6 +67,7 @@ class Runner:
             return False
         self._label = label or program
         self.buffer = []
+        self._partial = ""
         self.proc = QProcess(self.parent)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         if env_extra:
@@ -83,17 +88,28 @@ class Runner:
             text = bytes(self.proc.readAll()).decode("utf-8", "replace")
         except Exception:
             return
-        for line in text.splitlines():
-            self.buffer.append(line)
-            if self.on_output:
-                self.on_output(line)
+        parts = (self._partial + text).split("\n")
+        # The last piece is whatever came after the final newline, which is
+        # only a line once the rest of it has arrived.
+        self._partial = parts.pop()
+        for line in parts:
+            self._emit(line.rstrip("\r"))
+
+    def _emit(self, line):
+        self.buffer.append(line)
+        if self.on_output:
+            self.on_output(line)
+
+    def _flush(self):
+        """Whatever was left without a newline of its own."""
+        if self._partial:
+            leftover, self._partial = self._partial, ""
+            self._emit(leftover.rstrip("\r"))
 
     def _error(self, err):
         # A process that cannot even be started reports no exit code, so
         # without this the failure would be silent.
-        self.buffer.append(f"[could not start: {err}]")
-        if self.on_output:
-            self.on_output(self.buffer[-1])
+        self._emit(f"[could not start: {err}]")
         if err == _FAILED_TO_START:
             # No finished() follows this one, so without releasing the slot
             # here the runner stays busy and every later start is refused.
@@ -101,6 +117,7 @@ class Runner:
 
     def _finished(self, code, _status=None):
         self.proc = None
+        self._flush()
         ran_for = _now() - self._started_at
         quick = ran_for < TOO_QUICK_SECONDS
         ok = code == 0 and not quick
@@ -117,9 +134,19 @@ def _now():
 
 
 def log_tail(path, lines=25):
-    """The end of a log file, which is where the failure is."""
+    """The last `lines` non-blank lines of a log file, where the failure is.
+
+    Nothing at all for a count of zero or less: [-0:] is the whole file, and a
+    negative count dropped that many lines off the front instead.
+
+    Read as UTF-8 rather than in the locale's encoding. Under LANG=C every
+    non-ASCII byte of a wine or Proton message would be replaced, and showing
+    that message as it was written is the point of this.
+    """
+    if lines <= 0:
+        return ""
     try:
-        data = Path(path).read_text(errors="replace")
+        data = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
     kept = [l for l in data.splitlines() if l.strip()][-lines:]
@@ -239,17 +266,25 @@ class LogViewer(QDialog):
         self.reload_list()
 
     def log_files(self):
-        """Newest first: the interesting one is almost always the last written."""
+        """Newest first: the interesting one is almost always the last written.
+
+        Each file is stat'ed once, inside the guard. Asking whether it exists
+        and then stat'ing it left a race that a log rotated while the dialog
+        opened would lose, raising out of the constructor.
+        """
         out = []
         try:
-            for p in env.log_dir.iterdir():
-                if p.is_file():
-                    out.append(p)
+            entries = list(env.log_dir.iterdir())
         except OSError:
-            pass
-        out.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0,
-                 reverse=True)
-        return out
+            return out
+        for p in entries:
+            try:
+                if p.is_file():
+                    out.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+        out.sort(key=lambda item: item[0], reverse=True)
+        return [p for _mtime, p in out]
 
     def reload_list(self):
         current = self.picker.currentData()
@@ -278,7 +313,7 @@ class LogViewer(QDialog):
             return
         p = Path(path)
         try:
-            data = p.read_text(errors="replace")
+            data = p.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
             data = f"Could not read {p}: {e.strerror}"
         # Long logs are read from the end: the failure is at the bottom.
