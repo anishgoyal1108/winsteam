@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Sizes a desktop actually asks for: panel and menu at the small end, dock and
@@ -23,45 +24,105 @@ SIZES = [16, 22, 24, 32, 48, 64, 128, 256]
 
 ICON_NAME = "winsteam"
 
+# A converter that never returns must not take the installer with it, and the
+# cache refresh runs on a desktop that may be busy.
+RENDER_TIMEOUT = 60
+REFRESH_TIMEOUT = 30
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
 
 def data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
 
 
 def source_svg() -> Path:
-    return Path(__file__).resolve().parent / "winsteam-mark.svg"
+    """The mark to install, from WINSTEAM_HOME when it is set.
+
+    The same seam data_home() has: without one, the source is wherever this
+    file happens to sit, which nothing outside a checkout can redirect.
+    """
+    base = os.environ.get("WINSTEAM_HOME")
+    root = Path(base) if base else Path(__file__).resolve().parent
+    return root / "winsteam-mark.svg"
+
+
+def _looks_like_png(png: Path) -> bool:
+    """Whether a rendered file is a PNG at all.
+
+    A converter that exits 0 having written nothing useful, or that left an
+    older file in place, otherwise counts as a rendered size.
+    """
+    try:
+        with open(png, "rb") as handle:
+            return handle.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE
+    except OSError:
+        return False
+
+
+def _run(argv, timeout):
+    """A converter run that cannot hang the installer."""
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 
 def _render_external(svg: Path, png: Path, size: int) -> bool:
     """rsvg-convert or Inkscape, if either is installed."""
     if shutil.which("rsvg-convert"):
-        r = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size),
-                            "-o", str(png), str(svg)], capture_output=True)
-        if r.returncode == 0 and png.exists():
+        r = _run(["rsvg-convert", "-w", str(size), "-h", str(size),
+                  "-o", str(png), str(svg)], RENDER_TIMEOUT)
+        if r is not None and r.returncode == 0 and _looks_like_png(png):
             return True
     if shutil.which("inkscape"):
-        r = subprocess.run(["inkscape", str(svg), "--export-type=png",
-                            f"--export-filename={png}",
-                            f"--export-width={size}", f"--export-height={size}"],
-                           capture_output=True)
-        if r.returncode == 0 and png.exists():
+        r = _run(["inkscape", str(svg), "--export-type=png",
+                  f"--export-filename={png}",
+                  f"--export-width={size}", f"--export-height={size}"],
+                 RENDER_TIMEOUT)
+        if r is not None and r.returncode == 0 and _looks_like_png(png):
             return True
     return False
+
+
+# The one QGuiApplication this process makes. Held at module level because Qt
+# does not support creating a second one after the first is destroyed on every
+# platform, and install() renders eight sizes in a row.
+_QT_APP = None
+
+
+def _qt_application():
+    """The one Qt application object this process makes.
+
+    Only one may exist at a time, and a widget cannot be created under a bare
+    QGuiApplication, so the wider of the two is used wherever it is available.
+    """
+    from PyQt6.QtGui import QGuiApplication
+    global _QT_APP
+    existing = QGuiApplication.instance()
+    if existing is not None:
+        return existing
+    # Offscreen so this works over ssh and in an install script with no
+    # display.
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        _QT_APP = QGuiApplication([])
+    else:
+        _QT_APP = QApplication([])
+    return _QT_APP
 
 
 def _render_qt(svg: Path, png: Path, size: int) -> bool:
     """Qt's SVG renderer. Present wherever the launcher runs."""
     try:
         from PyQt6.QtCore import QSize, Qt
-        from PyQt6.QtGui import QGuiApplication, QImage, QPainter
+        from PyQt6.QtGui import QImage, QPainter
         from PyQt6.QtSvg import QSvgRenderer
     except ImportError:
         return False
-    # A QGuiApplication is needed before any painting happens; offscreen so this
-    # works over ssh and in an install script with no display.
-    if QGuiApplication.instance() is None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _app = QGuiApplication([])          # noqa: F841  (kept alive by scope)
+    _qt_application()
     try:
         r = QSvgRenderer(str(svg))
         if not r.isValid():
@@ -88,43 +149,58 @@ def install(verbose=True):
     theme = data_home() / "icons" / "hicolor"
     scalable = theme / "scalable" / "apps"
     installed_svg = scalable / f"{ICON_NAME}.svg"
+    themed = None
     try:
         from winsteam_icons import _themed_svg_text
-        scalable.mkdir(parents=True, exist_ok=True)
-        installed_svg.write_text(_themed_svg_text(svg))
-        svg_ok = True
-        if verbose:
-            print(f"  installed {installed_svg}")
+        themed = _themed_svg_text(svg)
     except (ImportError, OSError) as e:
-        svg_ok = False
-        errors.append(f"could not install the SVG: {e}")
+        errors.append(f"could not prepare the SVG: {e}")
+
+    svg_ok = False
+    if themed is not None:
+        try:
+            scalable.mkdir(parents=True, exist_ok=True)
+            installed_svg.write_text(themed)
+            svg_ok = True
+            if verbose:
+                print(f"  installed {installed_svg}")
+        except OSError as e:
+            errors.append(f"could not install the SVG: {e}")
 
     made = 0
-    for size in SIZES:
-        d = theme / f"{size}x{size}" / "apps"
-        png = d / f"{ICON_NAME}.png"
-        try:
-            d.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            errors.append(f"{d}: {e.strerror}")
-            continue
-        if svg_ok and (
-            _render_external(installed_svg, png, size)
-            or _render_qt(installed_svg, png, size)
-        ):
-            made += 1
+    # The PNGs are rendered from the same artwork whether or not the scalable
+    # directory could be written. Reading it back from there meant one
+    # unwritable folder cost all eight sizes, and said so eight times.
+    with tempfile.TemporaryDirectory() as staging:
+        if svg_ok:
+            artwork = installed_svg
+        elif themed is not None:
+            artwork = Path(staging) / f"{ICON_NAME}.svg"
+            artwork.write_text(themed)
         else:
-            errors.append(f"could not render {size}x{size}")
+            artwork = None
+        for size in SIZES if artwork is not None else []:
+            d = theme / f"{size}x{size}" / "apps"
+            png = d / f"{ICON_NAME}.png"
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                errors.append(f"{d}: {e.strerror}")
+                continue
+            if (_render_external(artwork, png, size)
+                    or _render_qt(artwork, png, size)):
+                made += 1
+            else:
+                errors.append(f"could not render {size}x{size}")
     if verbose and made:
         print(f"  rendered {made} PNG size(s) under {theme}")
 
     # Tell the desktop the theme changed. Both are best-effort: the icon is
     # already on disk and will be picked up on the next login regardless.
     if shutil.which("gtk-update-icon-cache"):
-        subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(theme)],
-                       capture_output=True)
+        _run(["gtk-update-icon-cache", "-f", "-t", str(theme)], REFRESH_TIMEOUT)
     if shutil.which("xdg-icon-resource"):
-        subprocess.run(["xdg-icon-resource", "forceupdate"], capture_output=True)
+        _run(["xdg-icon-resource", "forceupdate"], REFRESH_TIMEOUT)
     try:
         # Touching the theme root is what several loaders watch for.
         os.utime(theme, None)
@@ -139,8 +215,15 @@ def main():
     svg_ok, made, errors = install(verbose=verbose)
     for e in errors:
         print(f"  warning: {e}", file=sys.stderr)
-    if not svg_ok and not made:
+    # Both halves have to land. The PNG sizes exist for the panels that do not
+    # rasterise SVG well, so an install with none of them is the case they
+    # were added for, and reporting success hides it.
+    if not svg_ok:
         print("the application icon could not be installed", file=sys.stderr)
+        return 1
+    if not made:
+        print("the application icon was installed with no PNG sizes at all",
+              file=sys.stderr)
         return 1
     return 0
 

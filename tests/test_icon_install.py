@@ -463,5 +463,160 @@ class MainTests(unittest.TestCase):
             self.assertIn("could not be installed", err)
 
 
+class SourceOverrideTests(unittest.TestCase):
+    def test_the_drawing_can_be_pointed_somewhere_else(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"WINSTEAM_HOME": directory}):
+                self.assertEqual(icon.source_svg(),
+                                 Path(directory) / "winsteam-mark.svg")
+
+    def test_without_an_override_it_sits_beside_the_script(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_HOME", None)
+
+            self.assertEqual(icon.source_svg().name, "winsteam-mark.svg")
+            self.assertTrue(icon.source_svg().is_absolute())
+
+
+class RenderVerificationTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def _workspace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            svg = root / "mark.svg"
+            svg.write_text(TINY_SVG)
+            yield svg, root / "out.png"
+
+    def test_a_file_that_is_not_a_png_does_not_count_as_rendered(self):
+        def writes_rubbish(argv, **_kwargs):
+            for index, item in enumerate(argv):
+                if item == "-o":
+                    Path(argv[index + 1]).write_bytes(b"<html>error</html>")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with self._workspace() as (svg, png), patch.object(
+            icon.shutil, "which", side_effect=_tools(**{
+                "rsvg-convert": "/usr/bin/rsvg-convert"})
+        ), patch.object(icon.subprocess, "run", side_effect=writes_rubbish):
+            self.assertFalse(icon._render_external(svg, png, 32))
+
+    def test_a_truncated_file_does_not_count_as_rendered(self):
+        def writes_nothing_much(argv, **_kwargs):
+            for index, item in enumerate(argv):
+                if item == "-o":
+                    Path(argv[index + 1]).write_bytes(b"")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with self._workspace() as (svg, png), patch.object(
+            icon.shutil, "which", side_effect=_tools(**{
+                "rsvg-convert": "/usr/bin/rsvg-convert"})
+        ), patch.object(icon.subprocess, "run",
+                        side_effect=writes_nothing_much):
+            self.assertFalse(icon._render_external(svg, png, 32))
+
+    def test_a_stale_file_from_an_earlier_run_is_not_a_rendered_size(self):
+        # rsvg-convert exits 0 without touching the file; the previous
+        # rendering is still there and must not be counted as this one.
+        with self._workspace() as (svg, png):
+            png.write_bytes(b"not a png either")
+            with patch.object(
+                icon.shutil, "which",
+                side_effect=_tools(**{"rsvg-convert": "/usr/bin/rsvg-convert"})
+            ), patch.object(icon.subprocess, "run",
+                            side_effect=_writes_png(write=False)):
+                self.assertFalse(icon._render_external(svg, png, 32))
+
+
+class ConverterTimeoutTests(unittest.TestCase):
+    def test_every_external_command_is_given_a_deadline(self):
+        seen = []
+
+        def record(argv, **kwargs):
+            seen.append((argv[0], kwargs.get("timeout")))
+            for index, item in enumerate(argv):
+                if item == "-o":
+                    Path(argv[index + 1]).write_bytes(PNG_MAGIC)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with sandbox(which=_tools(**{
+            "rsvg-convert": "/usr/bin/rsvg-convert",
+            "gtk-update-icon-cache": "/usr/bin/gtk-update-icon-cache",
+            "xdg-icon-resource": "/usr/bin/xdg-icon-resource",
+        }), run=record):
+            icon.install(verbose=False)
+
+        self.assertTrue(seen)
+        for program, timeout in seen:
+            with self.subTest(program=program):
+                self.assertIsNotNone(timeout)
+                self.assertGreater(timeout, 0)
+
+    def test_a_converter_that_hangs_does_not_hang_the_installer(self):
+        def hang(argv, **_kwargs):
+            raise subprocess.TimeoutExpired(argv, 60)
+
+        with sandbox(which=_tools(**{
+            "rsvg-convert": "/usr/bin/rsvg-convert"}), run=hang):
+            svg_ok, made, _errors = icon.install(verbose=False)
+
+        self.assertTrue(svg_ok)
+        self.assertEqual(made, len(icon.SIZES))
+
+
+@unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
+                 "permission bits do not restrict root")
+class UnwritableScalableTests(unittest.TestCase):
+    def test_the_png_sizes_survive_an_unwritable_scalable_folder(self):
+        with sandbox() as (home, _runner):
+            scalable = home / "icons" / "hicolor" / "scalable"
+            scalable.mkdir(parents=True)
+            scalable.chmod(0o500)
+            try:
+                svg_ok, made, errors = icon.install(verbose=False)
+            finally:
+                scalable.chmod(0o700)
+
+            self.assertFalse(svg_ok)
+            self.assertEqual(made, len(icon.SIZES))
+            self.assertEqual(len(errors), 1, errors)
+            for size in icon.SIZES:
+                png = (home / "icons" / "hicolor" / f"{size}x{size}" / "apps"
+                       / "winsteam.png")
+                self.assertTrue(png.is_file(), png)
+
+
+class OneApplicationTests(unittest.TestCase):
+    def test_the_qt_application_is_made_once_and_kept(self):
+        first = icon._qt_application()
+        second = icon._qt_application()
+
+        self.assertIs(first, second)
+        self.assertIsNotNone(first)
+
+
+class ExitStatusTests(unittest.TestCase):
+    def run_main(self, argv=("--quiet",)):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(icon.sys, "argv", ["winsteam-icon.py", *argv]), \
+                patch("sys.stdout", out), patch("sys.stderr", err):
+            code = icon.main()
+        return code, out.getvalue() + err.getvalue()
+
+    def test_an_svg_with_no_png_sizes_is_not_reported_as_success(self):
+        with sandbox(), patch.object(icon, "_render_external",
+                                     return_value=False), \
+                patch.object(icon, "_render_qt", return_value=False):
+            code, output = self.run_main()
+
+        self.assertEqual(code, 1)
+        self.assertIn("PNG", output)
+
+    def test_a_complete_install_still_succeeds(self):
+        with sandbox():
+            code, _output = self.run_main()
+
+        self.assertEqual(code, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
