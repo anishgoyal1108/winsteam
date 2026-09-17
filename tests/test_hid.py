@@ -465,10 +465,12 @@ class MainTests(unittest.TestCase):
             self.assertEqual(json.loads(out), hid.devices())
 
     def test_the_json_form_is_valid_when_nothing_is_attached(self):
+        # Still valid JSON, and the same "nothing here" status the human form
+        # reports, so a caller can tell an empty bus from a listing.
         with sysfs():
             code, out, _ = self._run(["winsteam-hid.py", "--json"])
 
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 1)
             self.assertEqual(json.loads(out), [])
 
     def test_the_human_listing_shows_what_a_user_has_to_pick_from(self):
@@ -512,6 +514,84 @@ class MainTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("no HID devices found", out)
             self.assertNotIn("VID/PID", out)
+
+
+class UnreadableDeviceTests(unittest.TestCase):
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
+                     "permission bits do not restrict root")
+    def test_a_device_that_cannot_be_read_is_said_out_loud(self):
+        with sysfs() as tree:
+            tree.device("0003:000028DE:00001142.0001",
+                        "0003:000028DE:00001142", "Steam Controller")
+            hidden = tree.device("0003:000028DE:00001142.0002",
+                                 "0003:000028DE:00001142", "Hidden")
+            (hidden / "uevent").chmod(0o000)
+            try:
+                found, unreadable = hid.scan()
+            finally:
+                (hidden / "uevent").chmod(0o600)
+
+            self.assertEqual([d["vidpid"] for d in found], ["0x28DE/0x1142"])
+            self.assertEqual(unreadable, [hidden])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
+                     "permission bits do not restrict root")
+    def test_the_listing_says_which_device_it_could_not_read(self):
+        with sysfs() as tree:
+            hidden = tree.device("0003:000028DE:00001142.0001",
+                                 "0003:000028DE:00001142", "Hidden")
+            (hidden / "uevent").chmod(0o000)
+            try:
+                with patch.object(hid.sys, "argv", ["winsteam-hid.py"]), \
+                        patch("sys.stdout", io.StringIO()), \
+                        patch("sys.stderr", io.StringIO()) as err:
+                    code = hid.main()
+            finally:
+                (hidden / "uevent").chmod(0o600)
+
+        self.assertEqual(code, 1)
+        self.assertIn(str(hidden), err.getvalue())
+
+    def test_a_device_with_no_uevent_at_all_is_still_just_skipped(self):
+        with sysfs() as tree:
+            tree.add("empty")
+
+            self.assertEqual(hid.scan(), ([], []))
+
+
+class UeventShapeTests(unittest.TestCase):
+    def test_a_line_that_is_not_a_setting_is_not_stored_as_one(self):
+        with sysfs() as tree:
+            node = tree.add("node", "\nrubbish\n   \nHID_NAME=Pad\n=orphan\n")
+
+            values = hid.parse_uevent(node)
+
+            self.assertEqual(values, {"HID_NAME": "Pad"})
+
+
+class HidRootTests(unittest.TestCase):
+    def test_the_device_tree_can_be_pointed_somewhere_else(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"WINSTEAM_SYS_HID": directory}):
+                self.assertEqual(hid.hid_root(), Path(directory))
+
+    def test_without_an_override_the_kernel_location_is_used(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_SYS_HID", None)
+
+            self.assertEqual(hid.hid_root(), hid.SYS_HID)
+
+    def test_an_override_is_what_the_listing_reads(self):
+        with sysfs() as tree:
+            tree.device("0003:000028DE:00001142.0001",
+                        "0003:000028DE:00001142", "Steam Controller")
+            elsewhere = tree.root
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ,
+                            {"WINSTEAM_SYS_HID": str(elsewhere)}), \
+                    patch.object(hid, "SYS_HID", Path(directory)):
+                self.assertEqual(hid.hid_root(), elsewhere)
 
 
 if __name__ == "__main__":

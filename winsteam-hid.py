@@ -15,11 +15,23 @@ title stalled for 26 seconds before its own watchdog fired.
     winsteam-hid.py --json     machine-readable, for the GUI
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 SYS_HID = Path("/sys/bus/hid/devices")
+
+
+def hid_root():
+    """Where the HID devices are listed.
+
+    WINSTEAM_SYS_HID overrides it, the way XDG_DATA_HOME overrides where the
+    icons go: without a seam, this cannot be pointed at a container's own /sys
+    or anywhere else the tree is mounted.
+    """
+    override = os.environ.get("WINSTEAM_SYS_HID")
+    return Path(override) if override else SYS_HID
 
 # HID usage pages worth calling out, so the list is skimmable.
 KIND = {
@@ -40,10 +52,28 @@ def read(p, default=""):
 
 
 def parse_uevent(d):
+    """The KEY=VALUE settings in a device's uevent.
+
+    None when the file is there and cannot be read, which is not the same as
+    a device with nothing in it: an unreadable one otherwise disappears from
+    the listing with nothing said, on exactly the hardened /sys or container
+    where this tool is most needed.
+    """
+    try:
+        text = (d / "uevent").read_text(errors="replace")
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
     out = {}
-    for line in read(d / "uevent").splitlines():
-        k, _, v = line.partition("=")
-        out[k] = v
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        # Anything that is not KEY=VALUE is not a setting. Storing it as a key
+        # with an empty value invented settings the file never carried, blank
+        # lines included.
+        if not separator or not key.strip():
+            continue
+        out[key.strip()] = value
     return out
 
 
@@ -72,12 +102,22 @@ def guess_kind(d):
 
 
 def devices():
-    out = []
-    if not SYS_HID.is_dir():
-        return out
+    """Every HID device that could be read."""
+    return scan()[0]
+
+
+def scan():
+    """(devices, unreadable) -- what was found, and what could not be asked."""
+    out, unreadable = [], []
+    root = hid_root()
+    if not root.is_dir():
+        return out, unreadable
     seen = {}
-    for d in sorted(SYS_HID.iterdir()):
+    for d in sorted(root.iterdir()):
         ue = parse_uevent(d)
+        if ue is None:
+            unreadable.append(d)
+            continue
         # HID_ID looks like "0003:000028DE:00001304" (bus:vendor:product)
         m = re.match(r"^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)$", ue.get("HID_ID", ""))
         if not m:
@@ -95,15 +135,20 @@ def devices():
         k = guess_kind(d)
         if k and k not in rec["kinds"]:
             rec["kinds"].append(k)
-    return out
+    return out, unreadable
 
 
 def main():
-    devs = devices()
+    devs, unreadable = scan()
+    for d in unreadable:
+        print(f"  warning: {d} could not be read, so it is not listed",
+              file=sys.stderr)
     if "--json" in sys.argv:
         json.dump(devs, sys.stdout, indent=1)
         print()
-        return 0
+        # The same answer the human form gives: an empty bus is a machine with
+        # no HID devices on it, and a caller has to be able to tell.
+        return 0 if devs else 1
     if not devs:
         print("no HID devices found (is /sys/bus/hid mounted?)")
         return 1
