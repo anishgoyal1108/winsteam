@@ -237,6 +237,77 @@ class ConfRoundTripTests(unittest.TestCase):
         self.assertFalse(text.endswith("\n\n"))
 
 
+class DuplicateSectionTests(unittest.TestCase):
+    """winsteam-game.sh reads the first block for an appid, so this must too."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.path = self.dir / "games.conf"
+
+    def test_the_first_block_for_an_appid_is_the_one_read(self):
+        self.path.write_text(
+            "[220]\nNAME=First\nARGS=-first\n\n[220]\nNAME=Second\n")
+
+        self.assertEqual(launcher.Conf(self.path).get("220")["NAME"], "First")
+
+    def test_the_first_block_for_an_appid_is_the_one_written(self):
+        self.path.write_text(
+            "[220]\nNAME=First\n\n[220]\nNAME=Second\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("220", {"NAME": "Edited"})
+        conf.save()
+
+        text = self.path.read_text()
+        self.assertIn("NAME=Edited", text)
+        self.assertIn("NAME=Second", text)
+        self.assertEqual(launcher.Conf(self.path).get("220")["NAME"], "Edited")
+
+    def test_a_foreign_section_between_two_blocks_is_not_swallowed(self):
+        self.path.write_text(
+            "[220]\nNAME=First\n\n[global]\nX=1\n\n[220]\nNAME=Second\n")
+
+        sections = launcher.Conf(self.path).sections()
+
+        start, end = sections["220"]
+        self.assertEqual(start, 0)
+        self.assertLess(end, 4)
+
+
+class RepeatedKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.path = self.dir / "games.conf"
+
+    def test_a_saved_section_does_not_keep_saying_two_things_at_once(self):
+        self.path.write_text(
+            "[123]\nENV=FIRST=1\nARGS=-a\nENV=SECOND=1\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("123", {"ENV": "THIRD=1", "ARGS": "-a"})
+        conf.save()
+
+        text = self.path.read_text()
+        self.assertEqual(text.count("ENV="), 1)
+        self.assertIn("ENV=THIRD=1", text)
+        self.assertIn("ARGS=-a", text)
+
+    def test_lines_that_are_not_settings_are_still_left_alone(self):
+        self.path.write_text(
+            "[123]\n# a note\nENV=FIRST=1\n\nENV=SECOND=1\nOTHER=keep\n")
+        conf = launcher.Conf(self.path)
+
+        conf.put("123", {"ENV": "THIRD=1"})
+        conf.save()
+
+        text = self.path.read_text()
+        self.assertIn("# a note", text)
+        self.assertIn("OTHER=keep", text)
+        self.assertEqual(text.count("ENV="), 1)
+
+
 class LibraryScanTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

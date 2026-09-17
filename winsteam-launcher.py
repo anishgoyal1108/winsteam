@@ -107,19 +107,24 @@ class Conf:
                 self.unreadable = e.strerror or str(e)
 
     def sections(self):
-        """appid -> (start_index, end_index_exclusive)"""
+        """appid -> (start_index, end_index_exclusive)
+
+        The first block wins when an appid appears twice, which is the one
+        winsteam-game.sh reads. Taking the last meant the window edited one
+        block and the launch script obeyed another.
+        """
         out, cur, start = {}, None, None
         for i, ln in enumerate(self.lines):
             m = re.match(r"^\[(\d+)\]\s*$", ln)
             if m:
                 if cur is not None:
-                    out[cur] = (start, i)
+                    out.setdefault(cur, (start, i))
                 cur, start = m.group(1), i
             elif re.match(r"^\[", ln) and cur is not None:
-                out[cur] = (start, i)
+                out.setdefault(cur, (start, i))
                 cur = None
         if cur is not None:
-            out[cur] = (start, len(self.lines))
+            out.setdefault(cur, (start, len(self.lines)))
         return out
 
     def get(self, appid):
@@ -143,14 +148,21 @@ class Conf:
         start, end = sec
         body = self.lines[start + 1:end]
         seen = set()
-        for i, ln in enumerate(body):
+        kept = []
+        for ln in body:
             m = re.match(r"^([A-Z]+)=(.*)$", ln)
             if m and m.group(1) in KEYS:
                 k = m.group(1)
+                # Later copies of a key are dropped, not left behind. The
+                # reader takes the first, so an untouched second line made the
+                # file say two different things about the same setting.
                 if k in seen:
                     continue
                 seen.add(k)
-                body[i] = f"{k}={vals.get(k, '')}"
+                kept.append(f"{k}={vals.get(k, '')}")
+                continue
+            kept.append(ln)
+        body = kept
         # append keys that had no line yet, after the last KEY= line (keeps
         # trailing blank lines and comments where they were)
         missing = [k for k in KEYS if k not in seen and vals.get(k, "") != ""]
@@ -1056,6 +1068,13 @@ class Launcher(QMainWindow):
         self.game_metadata = steam_game_metadata()
         self.games = all_games(self.game_metadata)
         self.last_played = steam_last_played()
+        # What the list needs per game and cannot change under it: whether the
+        # game is installed, and its decoded header art. Both are worked out
+        # once here rather than once per game per keystroke in the filter box,
+        # and both are forgotten by the refresh that calls this.
+        self._install_states = {}
+        self._art_icons = {}
+
 
     def set_sort_mode(self, mode):
         if mode not in SORT_LABELS:
@@ -1087,14 +1106,25 @@ class Launcher(QMainWindow):
         )
 
     def _restore_current_game(self, appid):
+        """Put the editor back on the game that was open, and reload it.
+
+        refill() has already re-selected the row with signals blocked, so
+        setting the current item to the row that is already current emits
+        nothing and load_current() never runs: after Steam finished an update
+        the pane kept the stale banner and the disabled launch button until
+        the user clicked away and back.
+        """
         if not appid:
             return
+        self.current = appid
         for index in range(self.list.count()):
             item = self.list.item(index)
             if item.data(Qt.ItemDataRole.UserRole) == appid:
-                self.list.setCurrentItem(item)
-                return
-        self.current = appid
+                if self.list.currentItem() is not item:
+                    # The selection really did change, so select() reloads.
+                    self.list.setCurrentItem(item)
+                    return
+                break
         self.right_stack.setCurrentIndex(1)
         self.load_current()
 
@@ -1216,7 +1246,15 @@ class Launcher(QMainWindow):
         for appid, (name, _d) in ordered_games:
             if want and want not in name.lower() and want not in appid:
                 continue
-            state = install_state(_d)
+            # Remembered per game until the next refresh. install_state walks
+            # the install tree looking for a Windows executable, and this
+            # runs for every game on every keystroke in the filter box.
+            states = getattr(self, "_install_states", None)
+            if states is None:
+                states = self._install_states = {}
+            state = states.get(appid)
+            if state is None:
+                state = states[appid] = install_state(_d)
             # Only hides games that are not installed at all. A game that is
             # installed but still needs its update is exactly the one the user
             # has to act on, so hiding it would bury the problem.
@@ -1229,7 +1267,13 @@ class Launcher(QMainWindow):
             # there is nothing wrong with it, it is simply not here yet.
             it = QListWidgetItem("   " + name)
             it.setData(Qt.ItemDataRole.UserRole, appid)
-            ic = art_icon(appid, dim=gone, warning=needs)
+            art = getattr(self, "_art_icons", None)
+            if art is None:
+                art = self._art_icons = {}
+            art_key = (appid, gone, needs)
+            if art_key not in art:
+                art[art_key] = art_icon(appid, dim=gone, warning=needs)
+            ic = art[art_key]
             if ic:
                 it.setIcon(ic)
             elif needs:
@@ -1272,11 +1316,11 @@ class Launcher(QMainWindow):
         appid = self.current
         if not appid:
             return
-        name, installdir = self.games.get(appid, (appid, ""))
-        self.title.setText(name)
+        game_name, installdir = self.games.get(appid, (appid, ""))
+        self.title.setText(game_name)
         self.show_banner(appid)
         vals = self.conf.get(appid) or {}
-        self.name.setText(vals.get("NAME", name))
+        self.name.setText(vals.get("NAME", game_name))
         self.args.setText(vals.get("ARGS", ""))
         self.prelaunch.setText(vals.get("PRELAUNCH", ""))
         self.postlaunch.setText(vals.get("POSTLAUNCH", ""))
@@ -1284,11 +1328,11 @@ class Launcher(QMainWindow):
         # Legacy values ("amd", "nvidia", "auto", or nothing at all) are mapped
         # onto a real card so an old config still selects something sensible
         # rather than silently landing on whichever entry happens to be first.
-        stored = (vals.get("GPU", "") or "").strip()
-        idx = self.gpu.findData(stored)
-        if idx < 0 and stored and stored != "auto":
+        stored_gpu = (vals.get("GPU", "") or "").strip()
+        idx = self.gpu.findData(stored_gpu)
+        if idx < 0 and stored_gpu and stored_gpu != "auto":
             import winsteam_gpu as gpumod
-            g = gpumod.resolve(stored)
+            g = gpumod.resolve(stored_gpu)
             if g:
                 idx = self.gpu.findData(g["card"])
         if idx < 0:
@@ -1298,8 +1342,8 @@ class Launcher(QMainWindow):
         det = detect_renderer(appid)
         self._no_windows_build = (det == "no-windows-build")
         self._auto_renderer = "" if self._no_windows_build else det
-        stored = vals.get("RENDERER", "")
-        show = stored or self._auto_renderer
+        stored_renderer = vals.get("RENDERER", "")
+        show = stored_renderer or self._auto_renderer
         self._loading_renderer = True
         # -1 when nothing was detected and nothing is stored, so the combo does
         # not imply a choice that was never made. The launch guard blocks then.
@@ -1315,14 +1359,14 @@ class Launcher(QMainWindow):
         # Keep a configured output that is not currently detected, rather than
         # dropping it: opening the game and pressing Save would otherwise erase
         # a monitor that is merely switched off right now.
-        for name in want:
-            if name not in have:
-                it = QListWidgetItem(f"{name}  (not currently detected)")
-                it.setData(Qt.ItemDataRole.UserRole, name)
+        for output_name in want:
+            if output_name not in have:
+                it = QListWidgetItem(f"{output_name}  (not currently detected)")
+                it.setData(Qt.ItemDataRole.UserRole, output_name)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setForeground(QBrush(QColor(color("disabled"))))
                 self.hdr.addItem(it)
-                have[name] = self.hdr.count() - 1
+                have[output_name] = self.hdr.count() - 1
         for i in range(self.hdr.count()):
             nm = self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
             self.hdr.item(i).setCheckState(
@@ -1618,11 +1662,20 @@ class Launcher(QMainWindow):
             msgs.append("This game still has its Linux files, so it cannot "
                         "start here yet. Open Windows Steam and let it update "
                         "the game, then press Refresh.")
-        known = {n for n, _ in self.outputs}
+        known = {n for n, _connected in self.outputs}
+        # Connected is what matters, and it was thrown away here: an output
+        # the desktop reports but has nothing plugged into it read as fine,
+        # and the warning could only ever fire for one that had vanished.
+        connected = {n for n, is_connected in self.outputs if is_connected}
         for name in (hdr_output or []):
             if name not in known:
-                msgs.append(f"HDR output {name} is not currently connected "
+                msgs.append(f"HDR output {name} is not among the outputs this "
+                            f"desktop reports "
                             f"({', '.join(sorted(known)) or 'none detected'}). "
+                            "The HDR switch will do nothing and the game will "
+                            "run in SDR.")
+            elif name not in connected:
+                msgs.append(f"HDR output {name} is not currently connected. "
                             "The HDR switch will do nothing and the game will "
                             "run in SDR.")
         if hdr_output and getattr(self, "hdr_backend", "none") in ("none", "gnome"):

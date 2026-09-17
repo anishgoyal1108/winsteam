@@ -234,6 +234,52 @@ class LibraryListTests(LauncherWidgetTest):
             launcher.Launcher.refill(window)
         return [window.list.item(i) for i in range(window.list.count())]
 
+    def test_the_install_tree_is_walked_once_per_game_not_once_per_keystroke(self):
+        window = self.make_window({
+            "220": ("Half-Life 2", "Half-Life 2"),
+            "440": ("Team Fortress 2", "Team Fortress 2"),
+        })
+        counter = Mock(side_effect=lambda installdir: "ready")
+
+        with (
+            patch.object(launcher, "art_icon", return_value=None),
+            patch.object(launcher, "install_state", counter),
+        ):
+            for text in ("", "h", "ha", "hal"):
+                window.filter.setText(text)
+                launcher.Launcher.refill(window)
+
+        self.assertEqual(counter.call_count, 2)
+
+    def test_the_header_art_is_decoded_once_per_game(self):
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+        counter = Mock(return_value=None)
+
+        with (
+            patch.object(launcher, "art_icon", counter),
+            patch.object(launcher, "install_state", return_value="ready"),
+        ):
+            for _ in range(4):
+                launcher.Launcher.refill(window)
+
+        self.assertEqual(counter.call_count, 1)
+
+    def test_a_refresh_forgets_what_it_remembered(self):
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+        window.reload_game_data = lambda: None
+        counter = Mock(side_effect=lambda installdir: "ready")
+
+        with (
+            patch.object(launcher, "art_icon", return_value=None),
+            patch.object(launcher, "install_state", counter),
+        ):
+            launcher.Launcher.refill(window)
+            window._install_states = {}
+            window._art_icons = {}
+            launcher.Launcher.refill(window)
+
+        self.assertEqual(counter.call_count, 2)
+
     def test_an_empty_library_says_so_instead_of_looking_broken(self):
         window = self.make_window({})
 
@@ -508,6 +554,50 @@ class SelectionTests(LauncherWidgetTest):
         window.load_current.assert_called_once_with()
 
 
+class RefreshReloadsTests(LauncherWidgetTest):
+    """A refresh has to reload the open game, not just re-select its row."""
+
+    def make_window(self, appids=("1", "2")):
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        stack = QStackedWidget()
+        stack.addWidget(QWidget())
+        stack.addWidget(QWidget())
+        window = SimpleNamespace(
+            current=None,
+            right_stack=stack,
+            list=QListWidget(),
+            load_current=Mock(),
+        )
+        for appid in appids:
+            item = QListWidgetItem(appid)
+            item.setData(Qt.ItemDataRole.UserRole, appid)
+            window.list.addItem(item)
+        return window
+
+    def test_the_open_game_is_reloaded_even_when_its_row_is_already_current(self):
+        # refill() re-selects with signals blocked, so setting the current
+        # item to the row that is already current emits nothing.
+        window = self.make_window()
+        window.list.setCurrentRow(1)
+
+        launcher.Launcher._restore_current_game(window, "2")
+
+        self.assertEqual(window.current, "2")
+        window.load_current.assert_called_once_with()
+
+    def test_a_row_that_really_changes_is_reloaded_exactly_once(self):
+        window = self.make_window()
+        window.list.setCurrentRow(0)
+        window.list.currentItemChanged.connect(
+            lambda item, _prev=None: launcher.Launcher.select(window, item))
+
+        launcher.Launcher._restore_current_game(window, "2")
+
+        self.assertEqual(window.current, "2")
+        window.load_current.assert_called_once_with()
+
+
 class WarningBannerTests(LauncherWidgetTest):
     def make_window(self, outputs=(), backend="kde"):
         return SimpleNamespace(
@@ -558,6 +648,24 @@ class WarningBannerTests(LauncherWidgetTest):
         self.check(window, "Half-Life 2", ["DP-1"])
 
         self.assertIn("none detected", window.warn.text())
+
+    def test_an_output_with_nothing_plugged_into_it_is_called_out(self):
+        # The warning could never fire for a disconnected output: only for one
+        # that had disappeared from the list entirely.
+        window = self.make_window(outputs=[("DP-1", True), ("HDMI-A-1", False)])
+
+        self.check(window, "Half-Life 2", ["HDMI-A-1"])
+
+        self.assertIn("HDMI-A-1", window.warn.text())
+        self.assertIn("not currently connected", window.warn.text())
+        self.assertTrue(window.launch_btn.isEnabled())
+
+    def test_a_connected_output_draws_no_warning_of_its_own(self):
+        window = self.make_window(outputs=[("DP-1", True)])
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        self.assertNotIn("DP-1 is", window.warn.text())
 
     def test_a_desktop_that_cannot_switch_hdr_says_so_once(self):
         for backend in ("none", "gnome"):
