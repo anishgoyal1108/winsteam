@@ -353,8 +353,18 @@ class SetupWizard(QDialog):
         self._check_prefix()
         return w
 
+    def prefix_choice(self):
+        """The prefix location as typed, with ~ resolved.
+
+        Left as typed, a leading ~ reported free space for the wrong
+        filesystem, went into the config verbatim, and produced a directory
+        literally named "~".
+        """
+        return Path(self.prefix_edit.text().strip()
+                    or str(env.prefix_root)).expanduser()
+
     def _pick_prefix(self):
-        cur = Path(self.prefix_edit.text().strip() or str(env.prefix_root))
+        cur = self.prefix_choice()
         start = cur if cur.is_dir() else cur.parent
         d = QFileDialog.getExistingDirectory(self, "Choose a location", str(start))
         if d:
@@ -370,7 +380,7 @@ class SetupWizard(QDialog):
             ui.set_tone(self.prefix_note, "warning")
             self._refresh_nav()
             return
-        p = Path(t)
+        p = self.prefix_choice()
         msgs = []
         colour = ui.DIM
         if (p / "pfx" / "drive_c").is_dir():
@@ -642,8 +652,12 @@ class SetupWizard(QDialog):
         os.environ["WINSTEAM_FLATPAK_APP"] = env.flatpak_app
         # The choices from earlier steps decide which paths matter, so they are
         # applied to the environment before asking.
-        env.prefix_root = Path(self.prefix_edit.text().strip() or env.prefix_root)
-        env.extra_libraries = [Path(x) for x in self.extra_libraries()]
+        # A copy, not the live environment. Assigning prefix_root to the
+        # singleton left env.prefix and env.steam_dir pointing at the old
+        # location for the rest of the process, and cancelling the wizard left
+        # the reconfiguration behind for the Settings window.
+        proposed = env.proposed(prefix_root=self.prefix_choice(),
+                                extra_libraries=self.extra_libraries())
         # No blanket try/except around the check itself. An earlier version
         # wrapped this and set missing=[] on any exception, so when the module
         # API changed underneath it the AttributeError was swallowed and the
@@ -651,7 +665,7 @@ class SetupWizard(QDialog):
         # check that cannot run must never look like a check that passed.
         failed, caps, err = [], [], ""
         try:
-            reqs = perms.check(env)
+            reqs = perms.check(proposed)
             failed = [r for r in reqs if r.ok is False]
             unknown = [r for r in reqs if r.ok is None]
             caps = perms.missing_capabilities()
@@ -788,7 +802,7 @@ class SetupWizard(QDialog):
         updates = {}
         chosen = self.prefix_edit.text().strip()
         if chosen:
-            updates["WINSTEAM_PREFIX_ROOT"] = chosen
+            updates["WINSTEAM_PREFIX_ROOT"] = str(self.prefix_choice())
         extra = self.extra_libraries()
         updates["WINSTEAM_LIBRARIES"] = ":".join(extra)
         if updates:
@@ -804,13 +818,16 @@ class SetupWizard(QDialog):
         self.log.appendPlainText("$ winsteam-setup.sh " + " ".join(args))
         self.bar.setBusy(True)
         self.stage_label.setText("Starting...")
-        self.next_btn.setEnabled(False)
-        self.back_btn.setEnabled(False)
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyRead.connect(self._read)
         self.proc.finished.connect(self._finished)
         self.proc.start("sh", [str(env.home / "winsteam-setup.sh")] + args)
+        # Once the process exists the navigation rules already say what the
+        # buttons should look like. Setting them by hand here and never asking
+        # again is why Back stayed on screen, greyed out, for the whole
+        # install.
+        self._refresh_nav()
 
     def _read(self):
         try:
@@ -828,13 +845,57 @@ class SetupWizard(QDialog):
                 self.bar.setBusy(False)
                 self.bar.setValue(int(m.group(1)))
                 continue
-            m = re.match(r"@@DONE (ok|fail) (.*)", line)
+            # The message is optional: a bare "@@DONE ok" used to fall through
+            # and get echoed to the user as a raw marker.
+            m = re.match(r"@@DONE (ok|fail)\s*(.*)$", line)
             if m:
-                self.substep.setText(m.group(2))
+                if m.group(2).strip():
+                    self.substep.setText(m.group(2).strip())
                 continue
             if line.strip():
                 self.substep.setText(line.strip()[:120])
                 self.log.appendPlainText(line)
+
+    def confirm_close_during_install(self):
+        """What to do about a running install when the window is closed."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Setup is still running")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(
+            "Setup is still running. Closing this window now would leave it "
+            "running with nothing showing what it is doing.")
+        stop = box.addButton("Stop setup and close",
+                             QMessageBox.ButtonRole.DestructiveRole)
+        keep = box.addButton("Keep installing",
+                             QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        box.exec()
+        return "stop" if box.clickedButton() is stop else "keep"
+
+    def _may_close(self):
+        """Whether the window may go away, stopping the install if it must."""
+        if self.proc is None:
+            return True
+        if self.confirm_close_during_install() != "stop":
+            return False
+        proc, self.proc = self.proc, None
+        proc.kill()
+        proc.waitForFinished(3000)
+        return True
+
+    def closeEvent(self, event):
+        if not self._may_close():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def reject(self):
+        # Escape closes a QDialog without going through closeEvent, so both
+        # doors need the same question asked at them.
+        if not self._may_close():
+            return
+        super().reject()
 
     def _finished(self, code, _status=None):
         self.proc = None

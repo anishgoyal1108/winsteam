@@ -11,6 +11,7 @@ environment variable, then ~/.config/winsteam/config, then auto-detection. The
 two implementations must agree, so both read the same variable names and the
 same config file.
 """
+import copy
 import os
 from pathlib import Path
 
@@ -139,8 +140,7 @@ class Env:
         self.appid = get("WINSTEAM_APPID", "9999998")
         self.prefix_root = Path(get("WINSTEAM_PREFIX_ROOT",
                                     str(self.state / f"prefix-{self.appid}")))
-        self.prefix = self.prefix_root / "pfx"
-        self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
+        self._derive_prefix()
 
         # Extra library folders the user mounted, colon separated like PATH.
         raw = get("WINSTEAM_LIBRARIES", "") or ""
@@ -149,6 +149,28 @@ class Env:
         ]
 
         self.repo = get("WINSTEAM_REPO", "nanomatters/proton-cachyos")
+
+    def _derive_prefix(self):
+        """Everything that follows from where the prefix root is."""
+        self.prefix = self.prefix_root / "pfx"
+        self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
+
+    def proposed(self, prefix_root=None, extra_libraries=None):
+        """A copy of this environment with somewhere else chosen.
+
+        For asking questions about a configuration that has not been saved
+        yet. Assigning to prefix_root on the live environment instead leaves
+        prefix, steam_dir and libraries pointing at the old location, and the
+        change outlives whatever made it: a cancelled dialog would leave the
+        rest of the process reconfigured.
+        """
+        other = copy.copy(self)
+        if prefix_root is not None:
+            other.prefix_root = Path(prefix_root)
+        if extra_libraries is not None:
+            other.extra_libraries = [Path(p) for p in extra_libraries]
+        other._derive_prefix()
+        return other
 
     # ---- convenience ------------------------------------------------------
     @property

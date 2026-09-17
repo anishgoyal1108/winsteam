@@ -69,6 +69,67 @@ class SheenTests(unittest.TestCase):
             self.assertFalse(bar.grab().isNull())
 
 
+class SheenAnimationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def shown(self):
+        bar = ui.Sheen()
+        self.addCleanup(bar.deleteLater)
+        bar.resize(240, 8)
+        bar.show()
+        self.addCleanup(bar.hide)
+        return bar
+
+    def test_a_bar_nobody_is_looking_at_does_not_animate(self):
+        bar = ui.Sheen()
+        self.addCleanup(bar.deleteLater)
+
+        self.assertFalse(bar._timer.isActive())
+
+    def test_a_busy_bar_on_screen_animates(self):
+        bar = self.shown()
+        bar.setBusy(True)
+
+        self.assertTrue(bar._timer.isActive())
+
+    def test_the_sweep_stops_when_the_work_does(self):
+        bar = self.shown()
+        bar.setBusy(True)
+        bar.setBusy(False)
+        bar.setValue(100)
+
+        self.assertFalse(bar._timer.isActive())
+
+    def test_the_sweep_stops_when_the_bar_is_taken_off_screen(self):
+        bar = self.shown()
+        bar.setBusy(True)
+        self.assertTrue(bar._timer.isActive())
+
+        bar.hide()
+
+        self.assertFalse(bar._timer.isActive())
+
+
+class BodyLabelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_a_sized_label_keeps_the_colour_it_was_given(self):
+        label = ui.body("Careful", "#ff8800", 9)
+
+        self.assertIn("#ff8800", label.styleSheet())
+        self.assertIn("9pt", label.styleSheet())
+
+    def test_a_semantic_colour_still_becomes_a_tone(self):
+        label = ui.body("Careful", ui.WARN, 9)
+
+        self.assertEqual(label.property("tone"), "warning")
+        self.assertIn("9pt", label.styleSheet())
+
+
 class StepRailTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

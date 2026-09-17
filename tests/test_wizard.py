@@ -1125,6 +1125,126 @@ class InstallTests(WizardCase):
         self.assertNotIn("some old output", self.wiz.log.toPlainText())
 
 
+class ClosingDuringInstallTests(WizardCase):
+    """The real dialog, because this is about the window itself closing."""
+
+    def setUp(self):
+        super().setUp()
+        self.process = self.enterContext(patch.object(wizard, "QProcess"))
+        self.enterContext(patch("winsteam_settings.write_config"))
+        self.dialog = wizard.SetupWizard()
+        self.addCleanup(self.dialog.deleteLater)
+
+    def answer(self, verdict):
+        return patch.object(wizard.SetupWizard,
+                            "confirm_close_during_install",
+                            return_value=verdict)
+
+    def test_closing_mid_install_does_not_abandon_the_run(self):
+        self.dialog.start_install()
+        running = self.dialog.proc
+
+        with self.answer("keep"):
+            self.dialog.close()
+
+        self.assertIs(self.dialog.proc, running)
+        self.assertFalse(running.kill.called)
+
+    def test_escape_asks_the_same_question_the_close_button_does(self):
+        self.dialog.start_install()
+        running = self.dialog.proc
+
+        with self.answer("keep"):
+            self.dialog.reject()
+
+        self.assertIs(self.dialog.proc, running)
+        self.assertFalse(running.kill.called)
+
+    def test_choosing_to_stop_leaves_nothing_running_behind(self):
+        self.dialog.start_install()
+        running = self.dialog.proc
+
+        with self.answer("stop"):
+            self.dialog.close()
+
+        self.assertIsNone(self.dialog.proc)
+        self.assertTrue(running.kill.called)
+
+    def test_closing_with_no_install_running_asks_nothing(self):
+        with patch.object(wizard.SetupWizard, "confirm_close_during_install",
+                          side_effect=AssertionError("asked anyway")):
+            self.dialog.close()
+            self.dialog.reject()
+
+
+class InstallNavigationTests(WizardCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(wizard, "QProcess"))
+        self.enterContext(patch("winsteam_settings.write_config"))
+
+    def test_back_is_out_of_the_way_while_the_install_runs(self):
+        # Greyed out but still on screen reads as "this might come back";
+        # while a process is live it cannot.
+        self.goto(wizard.SetupWizard.PAGE_INSTALL)
+        self.wiz.start_install()
+
+        self.assertTrue(self.wiz.back_btn.isHidden())
+
+        self.wiz._finished(0)
+
+        self.assertFalse(self.wiz.back_btn.isHidden())
+
+
+class ProposedConfigurationTests(WizardCase):
+    flatpak = True
+
+    def test_the_check_never_reconfigures_the_running_process(self):
+        chosen = self.root / "elsewhere-9999998"
+        extra = self.root / "Games"
+        (extra / "steamapps").mkdir(parents=True)
+        before = (wizard.env.prefix_root, wizard.env.prefix,
+                  wizard.env.steam_dir, list(wizard.env.extra_libraries))
+        self.wiz.prefix_edit.setText(str(chosen))
+        self.wiz._extra_paths = [str(extra)]
+
+        with patch.object(wizard.perms, "check", return_value=[]), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             return_value=[]):
+            self.wiz.refresh_perms()
+
+        self.assertEqual((wizard.env.prefix_root, wizard.env.prefix,
+                          wizard.env.steam_dir,
+                          list(wizard.env.extra_libraries)), before)
+
+    def test_the_configuration_asked_about_is_consistent_with_itself(self):
+        chosen = self.root / "elsewhere-9999998"
+        self.wiz.prefix_edit.setText(str(chosen))
+        seen = {}
+
+        def record(proposed, *_a, **_k):
+            seen["root"] = Path(proposed.prefix_root)
+            seen["prefix"] = Path(proposed.prefix)
+            seen["steam_dir"] = Path(proposed.steam_dir)
+            return []
+
+        with patch.object(wizard.perms, "check", side_effect=record), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             return_value=[]):
+            self.wiz.refresh_perms()
+
+        self.assertEqual(seen["root"], chosen)
+        self.assertEqual(seen["prefix"], chosen / "pfx")
+        self.assertTrue(str(seen["steam_dir"]).startswith(str(chosen)))
+
+    def test_a_typed_home_shortcut_is_resolved_before_it_is_used(self):
+        self.wiz.prefix_edit.setText("~/winsteam-9999998")
+
+        self.assertEqual(self.wiz.prefix_choice(),
+                         Path.home() / "winsteam-9999998")
+        self.assertNotIn("~", str(self.wiz.prefix_choice()))
+
+
 class InstallOutputTests(WizardCase):
     def setUp(self):
         super().setUp()
@@ -1171,6 +1291,20 @@ class InstallOutputTests(WizardCase):
         self.wiz.proc.readAll.return_value = b"\xff\xfe broken but readable\n"
         self.wiz._read()
         self.assertIn("broken but readable", self.wiz.log.toPlainText())
+
+    def test_a_completion_marker_with_no_message_is_not_echoed_raw(self):
+        for line in ("@@DONE ok", "@@DONE fail", "@@DONE ok "):
+            with self.subTest(line=line):
+                self.wiz.substep.setText("working")
+                self.feed(line + "\n")
+
+                self.assertNotIn("@@DONE", self.wiz.substep.text())
+                self.assertNotIn("@@DONE", self.wiz.log.toPlainText())
+
+    def test_a_completion_marker_with_a_message_still_shows_it(self):
+        self.feed("@@DONE ok graphics installed\n")
+
+        self.assertEqual(self.wiz.substep.text(), "graphics installed")
 
     def test_a_read_that_fails_does_not_take_the_wizard_down(self):
         self.wiz.proc.readAll.return_value = None

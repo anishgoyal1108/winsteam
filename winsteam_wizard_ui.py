@@ -36,14 +36,38 @@ class Sheen(QWidget):
         self._busy = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(16)                     # ~60fps, cheap: one rect
 
     def _tick(self):
         self._phase = (self._phase + 0.006) % 1.6
         self.update()
 
+    def _sweeping(self):
+        """Whether there is anything for the sweep to say right now.
+
+        Started unconditionally in the constructor, it woke the process 60
+        times a second from the moment the dialog opened and carried on after
+        the install had finished.
+        """
+        return self.isVisible() and (self._busy or 0.0 < self._value < 1.0)
+
+    def _sync_sweep(self):
+        if self._sweeping():
+            if not self._timer.isActive():
+                self._timer.start(16)             # ~60fps, cheap: one rect
+        else:
+            self._timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_sweep()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sync_sweep()
+
     def setValue(self, v):
         self._value = max(0.0, min(100.0, float(v))) / 100.0
+        self._sync_sweep()
         self.update()
 
     def value(self):
@@ -51,6 +75,7 @@ class Sheen(QWidget):
 
     def setBusy(self, on):
         self._busy = bool(on)
+        self._sync_sweep()
         self.update()
 
     def paintEvent(self, _e):
@@ -213,12 +238,17 @@ def body(text, colour=None, size=None):
          if colour == theme_color(role)),
         None,
     ) if colour else None
+    # One stylesheet, built once: a second setStyleSheet call replaces the
+    # first, so setting a size used to throw the colour away.
+    rules = []
     if semantic:
         set_tone(lab, semantic)
     elif colour:
-        lab.setStyleSheet(f"color:{colour};")
+        rules.append(f"color:{colour};")
     if size:
-        lab.setStyleSheet(f"font-size:{size}pt;")
+        rules.append(f"font-size:{size}pt;")
+    if rules:
+        lab.setStyleSheet("".join(rules))
     lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lab
 
