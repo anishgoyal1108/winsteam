@@ -546,5 +546,89 @@ class CommandTests(LibraryTestCase):
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
 
 
+class DriveMappingTests(LibraryTestCase):
+    def test_a_letter_with_no_mapping_resolves_to_nothing(self):
+        for winpath in ("Z:\\Games", "z:\\", "Q:\\SteamLibrary"):
+            with self.subTest(winpath=winpath):
+                self.assertIsNone(library.win_to_host(winpath))
+
+    def test_a_mapped_letter_still_resolves(self):
+        self.assertEqual(library.win_to_host("D:\\SteamLibrary"),
+                         self.host_library)
+
+    def test_a_path_cannot_climb_out_of_the_drive_it_names(self):
+        for winpath in ("D:\\..\\..\\etc", "D:\\..", "D:\\a\\..\\..\\.."):
+            with self.subTest(winpath=winpath):
+                self.assertIsNone(library.win_to_host(winpath))
+
+    def test_a_harmless_dot_segment_is_simply_dropped(self):
+        self.assertEqual(library.win_to_host("D:\\.\\SteamLibrary"),
+                         self.host_library)
+        self.assertEqual(library.win_to_host("D:\\Games\\..\\SteamLibrary"),
+                         self.host_library)
+
+
+class RecordEscapingTests(LibraryTestCase):
+    def test_a_quote_in_a_folder_name_does_not_break_the_record(self):
+        block = library.entry_block(2, 'D:\\My "Games"', "3333", 0,
+                                    label='My "Games"')
+
+        # Four quoted fields plus the index line: eighteen quotes that end a
+        # string, and every quote from the folder name escaped rather than
+        # ending one early.
+        self.assertEqual(len(re.findall(r'(?<!\\)"', block)), 18)
+        self.assertIn('\\"Games\\"', block)
+
+    def test_a_written_record_reads_back_as_one_entry(self):
+        self.vdf.write_text(SAMPLE)
+        awkward = self.disk / 'Odd "Name"'
+        awkward.mkdir()
+
+        code, _out, _err = self.call(library.add, 'D:\\Odd "Name"')
+
+        self.assertEqual(code, 0)
+        text = self.vdf.read_text()
+        self.assertEqual(text.count('"path"'), 3)
+        self.assertEqual(len(library.entries(text)), 3)
+
+
+class SlotAllocationTests(LibraryTestCase):
+    def test_a_block_without_a_path_still_holds_its_slot(self):
+        self.vdf.write_text(
+            '"libraryfolders"\n{\n'
+            '\t"0"\n\t{\n\t\t"label"\t\t""\n\t}\n'
+            '\t"1"\n\t{\n\t\t"label"\t\t""\n\t}\n'
+            '}\n')
+
+        code, out, _err = self.call(library.add, "D:\\SteamLibrary")
+
+        self.assertEqual(code, 0)
+        self.assertIn("index 2", out)
+        self.assertEqual(sorted(library.used_indices(self.vdf.read_text())),
+                         ["0", "1", "2"])
+
+    def test_an_app_id_inside_a_block_is_not_mistaken_for_a_slot(self):
+        self.vdf.write_text(SAMPLE.replace(
+            '\t\t"totalsize"\t\t"500107862016"\n',
+            '\t\t"totalsize"\t\t"500107862016"\n'
+            '\t\t"apps"\n\t\t{\n\t\t\t"220"\t\t"12345"\n\t\t}\n'))
+
+        self.assertEqual(sorted(library.used_indices(self.vdf.read_text())),
+                         ["0", "1"])
+
+
+class RefusalLeavesNothingBehindTests(LibraryTestCase):
+    def test_a_file_it_cannot_edit_is_refused_before_any_marker_is_written(self):
+        self.vdf.write_text('"libraryfolders"\n{\n\t"0"\n')
+
+        code, _out, err = self.call(library.add, "D:\\SteamLibrary")
+
+        self.assertEqual(code, 1)
+        self.assertIn("closing brace", err)
+        self.assertFalse((self.host_library / "libraryfolder.vdf").exists())
+        self.assertFalse(
+            (self.client_dir / "libraryfolder.vdf").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

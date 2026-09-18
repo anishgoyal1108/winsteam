@@ -54,12 +54,29 @@ def win_to_host(winpath):
     if not m:
         return None
     drive = env.prefix / "dosdevices" / (m.group(1).lower() + ":")
-    rest = m.group(2).replace("\\", "/")
+    # A letter with no link in dosdevices is not mapped in this prefix.
+    # resolve() is happy to hand back a path for it anyway, and the caller
+    # then reports a directory that does not exist as one it cannot use.
+    if not drive.is_symlink() and not drive.exists():
+        return None
     try:
         base = drive.resolve()
     except OSError:
         return None
-    return base / rest if rest else base
+    # The rest is normalised here rather than handed to the filesystem: a
+    # path such as D:\..\..\etc otherwise resolves outside the drive it
+    # names.
+    parts = []
+    for piece in m.group(2).replace("\\", "/").split("/"):
+        if piece in ("", "."):
+            continue
+        if piece == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        parts.append(piece)
+    return base.joinpath(*parts) if parts else base
 
 
 def _recorded_contentid(host_dir: Path):
@@ -173,6 +190,17 @@ def entries(text):
     return out
 
 
+def used_indices(text):
+    """Every slot number already spoken for, whether or not it names a path.
+
+    entries() only sees a slot that is followed by a path line, so a block
+    without one was invisible and its number was handed out a second time,
+    leaving two records claiming one index.
+    """
+    return {m.group(1)
+            for m in re.finditer(r'^\s*"(\d+)"\s*$', text, re.MULTILINE)}
+
+
 def used_labels(text):
     """Labels already spoken for, so a new one can avoid colliding."""
     return {m.group(1) for m in re.finditer(r'"label"\s+"([^"]*)"', text)
@@ -203,9 +231,19 @@ def entry_label(host_dir: Path, text):
     return f"{base} ({n})"
 
 
+def _vdf_escape(value):
+    """VDF escaping for a quoted string: backslash first, then the quote.
+
+    A folder named with a quote in it produced a record that ended its own
+    string early, which is a structurally broken file rather than a wrong one.
+    """
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def entry_block(index, win_path, cid, total, label=""):
     """One libraryfolders.vdf record. VDF escapes the path separators."""
-    esc = win_path.replace("\\", "\\\\")
+    esc = _vdf_escape(win_path)
+    label = _vdf_escape(label)
     return (f'\t"{index}"\n'
             f'\t{{\n'
             f'\t\t"path"\t\t"{esc}"\n'
@@ -230,10 +268,23 @@ def add(path):
     # point at itself on first run, keeping whatever contentid was there, so an
     # adopted library written into slot 0 is silently turned into an entry for
     # the client's own directory rather than dropped. Adopted entries start at 1.
-    used = {i for i, _ in existing}
+    used = used_indices(text)
     nxt = 1
     while str(nxt) in used:
         nxt += 1
+
+    # Where the new record will go, worked out before anything is written.
+    # Finding out only at the end that this file cannot be edited left the
+    # folder marker, and the seeded slot-0 marker, behind on a run that then
+    # refused to do anything.
+    lines = text.splitlines(keepends=True)
+    insert_at = next(
+        (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip() == "}"),
+        None)
+    if insert_at is None:
+        print("libraryfolders.vdf has no closing brace; refusing to guess",
+              file=sys.stderr)
+        return 1
 
     # The entry must carry the same contentid as the folder's own marker, or
     # the client drops it the next time it writes this file.
@@ -272,18 +323,7 @@ def add(path):
                 blocks.append(entry_block("0", self_win, scid, stotal))
                 print("seeded index 0 with the client's own install")
     blocks.append(block)
-    block = "".join(blocks)
-
-    lines = text.splitlines(keepends=True)
-    # Insert before the final closing brace of the root block.
-    for i in range(len(lines) - 1, -1, -1):
-        if lines[i].strip() == "}":
-            lines.insert(i, block)
-            break
-    else:
-        print("libraryfolders.vdf has no closing brace; refusing to guess",
-              file=sys.stderr)
-        return 1
+    lines.insert(insert_at, "".join(blocks))
 
     VDF.parent.mkdir(parents=True, exist_ok=True)
     if VDF.exists():
