@@ -666,6 +666,46 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.assertIn("app 620", text)
         self.assertIn("2 game(s) have launch options", text)
 
+    def test_one_game_configured_twice_is_not_resolved_in_silence(self):
+        self.fx.launch_options("11111111", [("570", "%command% -novid")])
+        self.fx.launch_options("22222222", [("570", "%command% -console")])
+        self.fx.windows_login()
+
+        with captured() as (out, err):
+            rc = migrate.do_launchopts(True)
+
+        self.assertEqual(rc, 0)
+        self.assertIn("11111111", err.getvalue())
+        self.assertIn("22222222", err.getvalue())
+        # One write, not one per account overwriting the last.
+        writes = [call for call in self.calls if "set" in call]
+        self.assertEqual(len(writes), 1)
+        self.assertIn("-novid", writes[0])
+        self.assertIn("wrote LaunchOptions for 1 game(s)", out.getvalue())
+
+    def test_the_same_options_under_two_accounts_are_no_disagreement(self):
+        self.fx.launch_options("11111111", [("570", "%command% -novid")])
+        self.fx.launch_options("22222222", [("570", "%command% -novid")])
+        self.fx.windows_login()
+
+        with captured() as (out, err):
+            rc = migrate.do_launchopts(True)
+
+        self.assertEqual(rc, 0)
+        self.assertNotIn("!!", err.getvalue())
+        self.assertEqual(
+            len([call for call in self.calls if "set" in call]), 1)
+
+    def test_two_different_games_are_both_written(self):
+        self.fx.launch_options("11111111", [("570", "%command% -novid")])
+        self.fx.launch_options("22222222", [("620", "%command% -console")])
+        self.fx.windows_login()
+
+        with captured() as (out, _err):
+            migrate.do_launchopts(True)
+
+        self.assertIn("wrote LaunchOptions for 2 game(s)", out.getvalue())
+
     def test_a_wrapper_is_flagged_rather_than_dropped(self):
         self.fx.launch_options("11111111", [("570", "gamemoderun %command%")])
         with captured() as (out, _):

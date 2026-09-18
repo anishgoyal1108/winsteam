@@ -215,6 +215,25 @@ def classify_leading(leading: str):
     return envs, other
 
 
+def one_row_per_app(rows):
+    """(rows to write, disagreements) -- one row per appid.
+
+    The Windows client keeps one set of launch options per game, so several
+    accounts carrying different ones for the same appid cannot all be written.
+    Handing every row to the writer meant the last account silently won.
+    """
+    kept = {}
+    disagreements = []
+    for row in rows:
+        first = kept.get(row["appid"])
+        if first is None:
+            kept[row["appid"]] = row
+            continue
+        if (first["trailing"], first["env"]) != (row["trailing"], row["env"]):
+            disagreements.append((row["appid"], first, row))
+    return list(kept.values()), disagreements
+
+
 # ---------------------------------------------------------------------------
 def do_launchopts(apply_):
     root = linux_root()
@@ -223,7 +242,7 @@ def do_launchopts(apply_):
               "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
         return 1
     rows = []
-    for acc in accounts(root):
+    for acc in sorted(accounts(root), key=lambda a: a.name):
         lc = acc / "config" / "localconfig.vdf"
         for appid, opts in vdf_apps_launchopts(lc).items():
             lead, trail = split_command(opts)
@@ -232,14 +251,17 @@ def do_launchopts(apply_):
                 other = other + [trail]
                 trail = ""
             rows.append({"appid": appid, "raw": opts, "trailing": trail,
-                         "env": envs, "unrepresentable": other})
+                         "env": envs, "unrepresentable": other,
+                         "account": acc.name})
     if not rows:
         print("no launch options found on the Linux side")
         return 0
 
+    chosen, disagreements = one_row_per_app(rows)
+
     print(f"{len(rows)} game(s) have launch options:\n")
     for r in rows:
-        print(f"  app {r['appid']}")
+        print(f"  app {r['appid']}  (account {r['account']})")
         if r["trailing"]:
             print(f"    -> LaunchOptions : {r['trailing'][:100]}")
         if r["env"]:
@@ -247,6 +269,17 @@ def do_launchopts(apply_):
         if r["unrepresentable"]:
             print(f"    !! needs attention (no %command% in Windows Steam): "
                   f"{' '.join(r['unrepresentable'])}")
+
+    # Multi-account is a first-class case here, and one appid can carry
+    # different options under each. There is one place to write them, so the
+    # disagreement is named rather than resolved by whichever came last.
+    for appid, kept, other in disagreements:
+        print(f"\n  !! app {appid} has different launch options under "
+              f"accounts {kept['account']} and {other['account']}:\n"
+              f"       {kept['account']}: {kept['raw'][:80]}\n"
+              f"       {other['account']}: {other['raw'][:80]}\n"
+              f"     writing the {kept['account']} one; set the other by hand "
+              "if it is the one you want.", file=sys.stderr)
 
     if not apply_:
         print("\n(dry run, pass --apply to write)")
@@ -268,7 +301,7 @@ def do_launchopts(apply_):
 
     tool = env.home / "winsteam-launchopts.py"
     ok = failed = 0
-    for r in rows:
+    for r in chosen:
         if not r["trailing"]:
             continue
         p = subprocess.run(["python3", str(tool), "set", r["appid"], r["trailing"]],
