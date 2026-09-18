@@ -54,6 +54,11 @@ def _environment_entry_label(group: EnvIssueGroup) -> str:
     return ", ".join(labels)
 
 
+# One wording for one state: the panel used to say one thing when it was built
+# and another when it was emptied, for the same empty list.
+NO_WARNINGS_TEXT = "No environment warnings for this game."
+
+
 class EnvironmentWarningsPanel(QWidget):
     """Compact category list with a readable detail area for env findings."""
 
@@ -64,7 +69,7 @@ class EnvironmentWarningsPanel(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        self.summary = WrappingLabel("No environment warnings")
+        self.summary = WrappingLabel(NO_WARNINGS_TEXT)
         layout.addWidget(self.summary)
 
         self.list = QListWidget()
@@ -82,7 +87,7 @@ class EnvironmentWarningsPanel(QWidget):
         self.groups = group_environment_issues(issues)
         self.list.clear()
         if not self.groups:
-            self.summary.setText("No environment warnings for this game.")
+            self.summary.setText(NO_WARNINGS_TEXT)
             self.list.setVisible(False)
             self.details.clear()
             self.details.setVisible(False)
@@ -260,8 +265,13 @@ def apply_screen_aware_size(dialog):
         dialog.resize(920, 760)
         return
     available = screen.availableGeometry().size()
-    width = min(980, max(680, int(available.width() * 0.82)))
-    height = min(820, max(540, int(available.height() * 0.86)))
+    # The desktop has the last word. Clamping up to a minimum after taking a
+    # fraction of the available space made the dialog wider than the screen on
+    # anything narrower than about 830 pixels, which is the opposite of what
+    # this is for.
+    width = min(980, max(680, int(available.width() * 0.82)), available.width())
+    height = min(820, max(540, int(available.height() * 0.86)),
+                 available.height())
     dialog.resize(width, height)
 
 

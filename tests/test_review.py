@@ -354,6 +354,34 @@ class ProtonChangeNoteTests(unittest.TestCase):
                 self.assertTrue(message.strip())
 
 
+class UnreadableLibraryTests(unittest.TestCase):
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
+                     "permission bits do not restrict root")
+    def test_a_folder_nobody_can_read_is_not_called_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "library"
+            (root / "steamapps").mkdir(parents=True)
+            root.chmod(0o000)
+            try:
+                level, message = review.vet_library(root)
+            finally:
+                root.chmod(0o700)
+
+        self.assertEqual(level, "invalid")
+        self.assertIn("cannot be read", message)
+        self.assertNotIn("steamapps", message)
+
+    def test_a_readable_folder_without_steamapps_still_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "library"
+            root.mkdir()
+
+            level, message = review.vet_library(root)
+
+        self.assertEqual(level, "danger")
+        self.assertIn("steamapps", message)
+
+
 class ChangeReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -424,6 +452,24 @@ class ChangeReviewTests(unittest.TestCase):
                  if isinstance(w, QLabel)]
 
         self.assertTrue(any(awkward in text for text in shown), shown)
+
+    def test_old_permission_rows_leave_the_layout_at_once(self):
+        # deleteLater only queues the deletion; until the event loop runs
+        # again an old label with a parent is still painted over the new one.
+        denied = FakeRequirement(False, label="Steam library", target="/games")
+        with (
+            patch.object(perms, "check", return_value=[denied]),
+            patch.object(perms, "missing_capabilities", return_value=[]),
+            patch.object(perms, "override_commands", return_value=["flatpak x"]),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+            stale = [w for w in self.perm_widgets(dialog)]
+            self.assertTrue(stale)
+            dialog.run_check()
+
+        for widget in stale:
+            self.assertIsNone(widget.parent())
 
     def test_a_native_install_has_nothing_to_verify(self):
         dialog = self.build(flatpak=False)

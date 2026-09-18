@@ -212,6 +212,24 @@ class SvgIconTests(IconTestCase):
         self.icon_home(rubbish="this is not markup <<<")
         self.assertTrue(svg_icon("rubbish").isNull())
 
+    def test_a_file_that_is_not_markup_is_only_parsed_once(self):
+        # It is on disk, so nothing is going to change under us; re-parsing it
+        # on every repaint is pure waste.
+        self.icon_home(rubbish="this is not markup <<<")
+        first = svg_icon("rubbish", 8)
+
+        self.assertTrue(first.isNull())
+        self.assertIs(svg_icon("rubbish", 8), first)
+
+    def test_a_repaired_asset_is_picked_up_after_a_palette_change(self):
+        root = self.icon_home(rubbish="this is not markup <<<")
+        self.assertTrue(svg_icon("rubbish", 8).isNull())
+
+        (root / "icons" / "rubbish.svg").write_text(FILL_ICON)
+        winsteam_icons._ICON_CACHE.clear()
+
+        self.assertFalse(svg_icon("rubbish", 8).isNull())
+
     def test_results_are_cached_per_name_size_and_colour(self):
         self.icon_home(cross=FILL_ICON)
         first = svg_icon("cross", 16, "#ff0000")

@@ -68,13 +68,20 @@ def svg_icon(name, size=16, colour=None, *, role="text"):
         return _ICON_CACHE[key]
     path = _icons_dir() / f"{name}.svg"
     if not path.is_file():
+        # Deliberately not cached: an asset installed after this call should
+        # appear without a restart.
         return QIcon()
     try:
         from PyQt6.QtSvg import QSvgRenderer
         data = path.read_text().replace("currentColor", colour)
         r = QSvgRenderer(QByteArray(data.encode()))
         if not r.isValid():
-            return QIcon()
+            # A file that is there but is not usable markup. Cached like any
+            # other answer, or a malformed asset is re-read and re-parsed on
+            # every repaint of every widget asking for it; a palette change
+            # clears the cache, which is when it is worth looking again.
+            _ICON_CACHE[key] = QIcon()
+            return _ICON_CACHE[key]
         scr = QApplication.primaryScreen()
         dpr = scr.devicePixelRatio() if scr else 1.0
         pm = QPixmap(int(size * dpr), int(size * dpr))

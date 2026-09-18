@@ -42,6 +42,18 @@ LONG_TEXT = (
 )
 
 
+
+def _screen_of(width, height):
+    """A stand-in QGuiApplication reporting one screen of the given size."""
+    from types import SimpleNamespace
+
+    screen = SimpleNamespace(
+        availableGeometry=lambda: SimpleNamespace(
+            size=lambda: SimpleNamespace(width=lambda: width,
+                                         height=lambda: height)))
+    return SimpleNamespace(primaryScreen=lambda: screen)
+
+
 class RendererIssue:
     def __init__(self, severity, category, key, reason):
         self.severity = severity
@@ -360,6 +372,37 @@ class SettingsWindowShellTests(WidgetTestCase):
         self.assertLessEqual(dialog.height(), available.height())
         self.assertGreaterEqual(dialog.width(), 680)
         self.assertGreaterEqual(dialog.height(), 540)
+
+    def test_a_small_desktop_is_never_exceeded(self):
+        # The minimum was applied after taking a fraction of the available
+        # space, so on a narrow screen the dialog came out wider than it.
+        for width, height in ((800, 600), (640, 480), (1024, 768)):
+            with self.subTest(size=(width, height)):
+                dialog = self.build_dialog()
+                with patch.object(ui, "QGuiApplication",
+                                  _screen_of(width, height)):
+                    apply_screen_aware_size(dialog)
+
+                self.assertLessEqual(dialog.width(), width)
+                self.assertLessEqual(dialog.height(), height)
+
+    def test_a_roomy_desktop_still_gets_the_intended_size(self):
+        dialog = self.build_dialog()
+        with patch.object(ui, "QGuiApplication",
+                          _screen_of(2560, 1440)):
+            apply_screen_aware_size(dialog)
+
+        self.assertGreaterEqual(dialog.width(), 680)
+        self.assertLessEqual(dialog.width(), 980)
+
+    def test_the_empty_panel_says_the_same_thing_however_it_got_there(self):
+        panel = EnvironmentWarningsPanel()
+        self.addCleanup(panel.deleteLater)
+        built = panel.summary.text()
+
+        panel.set_issues([])
+
+        self.assertEqual(panel.summary.text(), built)
 
     def test_the_size_is_only_chosen_once_so_a_resize_survives(self):
         dialog = self.build_dialog()

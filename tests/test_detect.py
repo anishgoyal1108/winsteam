@@ -114,6 +114,44 @@ class ScoreTests(DetectCase):
         self.assertEqual(present, ["steamapps"])
 
 
+class CandidateListTests(DetectCase):
+    def test_no_folder_is_offered_twice(self):
+        paths = [path for path, _kind in detect.candidate_roots()]
+
+        self.assertEqual(len(paths), len(set(paths)))
+
+    def test_the_usual_locations_are_all_still_there(self):
+        paths = {path for path, _kind in detect.candidate_roots()}
+
+        for relative in (".local/share/Steam", ".steam/steam", ".steam/root",
+                         ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+                         "snap/steam/common/.local/share/Steam"):
+            with self.subTest(relative=relative):
+                self.assertIn(self.home / relative, paths)
+
+
+class MarkerIndependenceTests(DetectCase):
+    def test_one_directory_is_not_counted_twice_over(self):
+        root = self.home / "Games"
+        (root / "steamapps").mkdir(parents=True)
+        (root / "steamapps" / "libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n}\n')
+
+        hits, present = detect.score(root)
+
+        self.assertEqual(hits, 1)
+        self.assertEqual(present, ["steamapps"])
+
+    def test_a_real_installation_still_outranks_a_library(self):
+        install = self.make_install(self.home / "Steam", runner="steam.sh",
+                                    accounts=("42",))
+        library = self.home / "Games"
+        (library / "steamapps").mkdir(parents=True)
+        (library / "steamapps" / "libraryfolders.vdf").write_text("{}")
+
+        self.assertGreater(detect.score(install)[0], detect.score(library)[0])
+
+
 class IsFullInstallTests(DetectCase):
     def test_a_bare_library_folder_is_not_an_installation(self):
         root = self.home / "SteamLibrary"

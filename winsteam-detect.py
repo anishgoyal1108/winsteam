@@ -35,7 +35,10 @@ from winsteam_env import STEAM_ROOT_CANDIDATES
 # What a Steam directory looks like. Nothing here is a hard requirement on its
 # own -- a library-only folder has steamapps and nothing else -- so the check
 # is scored rather than all-or-nothing.
-MARKERS = ("steamapps", "userdata", "config", "steam.sh", "steamapps/libraryfolders.vdf")
+# One marker per distinct piece of evidence. steamapps/libraryfolders.vdf was
+# listed as well, so a folder with a steamapps directory scored twice for it
+# and outranked installs carrying more of the other markers.
+MARKERS = ("steamapps", "userdata", "config", "steam.sh")
 
 HINT = (
     "A Steam folder contains a 'steamapps' directory (your games), and usually "
@@ -52,7 +55,7 @@ HINT = (
 def candidate_roots():
     """Every place a Steam install is plausibly installed, in priority order."""
     home = Path.home()
-    out = [
+    candidates = [
         # Same candidates the rest of the tool searches, imported rather than
         # repeated: a list that exists in two places drifts, and this one
         # decides which Steam gets adopted.
@@ -63,6 +66,14 @@ def candidate_roots():
         (home / ".steam/root", "native"),
         (home / "snap/steam/common/.local/share/Steam", "snap"),
     ]
+    # The shared list already holds two of the paths spelled out below, and a
+    # folder offered twice is reported twice.
+    out, seen = [], set()
+    for path, kind in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
+        out.append((path, kind))
     return out
 
 

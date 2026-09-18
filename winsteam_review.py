@@ -106,7 +106,14 @@ def vet_library(path):
         return "invalid", f"{p} does not exist."
     if not p.is_dir():
         return "invalid", f"{p} is not a folder."
-    if not (p / "steamapps").is_dir():
+    try:
+        names = {entry.name for entry in p.iterdir()}
+    except OSError as e:
+        # Told apart from an empty one, the way vet_prefix already tells them
+        # apart: a folder nobody can read has not been shown to be missing
+        # anything.
+        return "invalid", f"{p} cannot be read ({e.strerror})."
+    if "steamapps" not in names or not (p / "steamapps").is_dir():
         return "danger", (f"{p} has no steamapps folder, so Steam will not "
                           "recognise it as a library.")
     common = p / "steamapps" / "common"
@@ -261,8 +268,13 @@ class ChangeReview(QDialog):
     def _clear_perms(self):
         for i in reversed(range(self.perm_layout.count())):
             item = self.perm_layout.takeAt(i)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget is not None:
+                # Unparented first: deleteLater only queues the deletion, so
+                # until the event loop runs again the old labels are still
+                # painted, over whatever has replaced them.
+                widget.setParent(None)
+                widget.deleteLater()
 
     def run_check(self):
         """Verify the sandbox against the NEW settings, not the saved ones."""

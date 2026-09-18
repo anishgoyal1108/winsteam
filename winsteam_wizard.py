@@ -646,8 +646,13 @@ class SetupWizard(QDialog):
     def refresh_perms(self):
         for i in reversed(range(self.perm_layout.count())):
             item = self.perm_layout.takeAt(i)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget is not None:
+                # Unparented first: deleteLater only queues the deletion, so
+                # until the event loop runs again the old rows are still
+                # painted, over whatever has replaced them.
+                widget.setParent(None)
+                widget.deleteLater()
         os.environ["WINSTEAM_FLATPAK"] = "1" if env.flatpak else "0"
         os.environ["WINSTEAM_FLATPAK_APP"] = env.flatpak_app
         # The choices from earlier steps decide which paths matter, so they are
