@@ -154,7 +154,9 @@ def exe_imports(path, names):
     except OSError:
         return set()
     low = blob.lower()
-    return {n for n in names if n.encode() in low}
+    # The needle is lowered too. Only the haystack was, so a caller passing
+    # "Vulkan-1.dll" got a silent no rather than the match it asked for.
+    return {n for n in names if n.lower().encode() in low}
 
 
 def candidate_exes(root):
@@ -167,7 +169,7 @@ def candidate_exes(root):
     engine tools outright.
     """
     skip = re.compile(r"(crashhandler|crashpad|unitycrash|redist|vcredist|dxsetup|"
-                      r"uninstall|launcher_|eac|battleye|touchup|dotnet|"
+                      r"uninstall|unins\d*|launcher_|eac|battleye|touchup|dotnet|"
                       # Source/Source2 SDK tools that ship inside the game
                       r"vconsole|hammer|resourcecompiler|vpk|glview|shadercompile|"
                       r"steamerrorreporter|installscript|setup)", re.I)
@@ -275,7 +277,10 @@ def engine_from_apis(apis):
             return "d3d9"
         if top >= 8:
             return "d3d8"
-        if top >= 3:
+        if vers:
+            # Everything below Direct3D 8, DirectDraw included. These are the
+            # titles that need d7vk or dxwrapper; falling through to OpenGL
+            # here picked the one renderer that cannot run them.
             return "d7vk"
     if gl:
         return "opengl"

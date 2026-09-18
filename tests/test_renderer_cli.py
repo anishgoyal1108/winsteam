@@ -1567,5 +1567,46 @@ class CommandLineTests(RendererTestCase):
         reverted.assert_called_once_with("1")
 
 
+class DirectDrawEraTests(unittest.TestCase):
+    """The titles that need d7vk are exactly the ones below Direct3D 8."""
+
+    def test_an_early_direct3d_version_still_selects_the_directdraw_path(self):
+        for versions in ("2.0", "1", "2", "0.9"):
+            with self.subTest(versions=versions):
+                self.assertEqual(
+                    renderer.engine_from_apis({"d3d": versions}), "d7vk")
+
+    def test_opengl_listed_alongside_it_does_not_win(self):
+        self.assertEqual(
+            renderer.engine_from_apis({"d3d": "2.0", "gl": "1.1"}), "d7vk")
+
+    def test_a_direct3d_column_with_no_version_in_it_decides_nothing(self):
+        self.assertEqual(
+            renderer.engine_from_apis({"d3d": "yes", "gl": "1.1"}), "opengl")
+        self.assertIsNone(renderer.engine_from_apis({"d3d": "unknown"}))
+
+
+class ImportNameCaseTests(RendererTestCase):
+    def test_the_case_of_the_name_asked_about_does_not_matter_either(self):
+        binary = write_pe(self.root / "game.exe", imports=("vulkan-1.dll",))
+
+        self.assertEqual(
+            renderer.exe_imports(binary, ("Vulkan-1.dll",)), {"Vulkan-1.dll"})
+
+
+class InstallerSkipTests(RendererTestCase):
+    def test_an_inno_setup_uninstaller_is_not_taken_for_the_game(self):
+        root = self.root / "Some Game"
+        root.mkdir()
+        write_pe(root / "unins000.exe", imports=("d3d9.dll",),
+                 padding=1 << 20)
+        wanted = write_pe(root / "Some Game.exe", imports=("d3d9.dll",))
+
+        found = renderer.candidate_exes(root)
+
+        self.assertIn(wanted, found)
+        self.assertNotIn(root / "unins000.exe", found)
+
+
 if __name__ == "__main__":
     unittest.main()
