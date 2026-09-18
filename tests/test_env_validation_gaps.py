@@ -620,5 +620,147 @@ class EnvironmentCombinationTests(unittest.TestCase):
         )
 
 
+class NvapiBlockerTests(unittest.TestCase):
+    def test_hiding_the_nvidia_gpu_conflicts_with_forcing_nvapi(self):
+        issues = _check([("PROTON_HIDE_NVIDIA_GPU", "1"),
+                         ("PROTON_FORCE_NVAPI", "1")])
+
+        self.assertIn(("NVAPI conflict", "PROTON_FORCE_NVAPI"), _marks(issues))
+        self.assertIn(("NVAPI conflict", "PROTON_HIDE_NVIDIA_GPU"),
+                      _marks(issues))
+
+    def test_the_two_nvapi_predicates_agree_about_the_same_option(self):
+        # The Sarek rule already treats PROTON_FORCE_NVAPI as an NVAPI
+        # feature; the blocker rule used to disagree.
+        sarek = _check([("PROTON_DXVK_SAREK", "1"),
+                        ("PROTON_FORCE_NVAPI", "1")], renderer="dxvk")
+        hidden = _check([("PROTON_HIDE_NVIDIA_GPU", "1"),
+                         ("PROTON_FORCE_NVAPI", "1")], renderer="dxvk")
+
+        self.assertTrue(_reasons(sarek, "PROTON_FORCE_NVAPI"))
+        self.assertTrue(_reasons(hidden, "PROTON_FORCE_NVAPI"))
+
+    def test_disabling_and_forcing_nvapi_is_still_reported_once(self):
+        issues = _check([("PROTON_DISABLE_NVAPI", "1"),
+                         ("PROTON_FORCE_NVAPI", "1")])
+
+        self.assertEqual(len(_reasons(issues, "PROTON_FORCE_NVAPI")), 1)
+
+
+class HidrawConflictTests(unittest.TestCase):
+    def test_enabling_and_disabling_raw_hid_at_once_is_a_conflict(self):
+        issues = _check([("PROTON_ENABLE_HIDRAW", "0x28de/0x1142"),
+                         ("PROTON_DISABLE_HIDRAW", "1")])
+
+        self.assertIn(("Controller input conflict", "PROTON_ENABLE_HIDRAW"),
+                      _marks(issues))
+        self.assertIn(("Controller input conflict", "PROTON_DISABLE_HIDRAW"),
+                      _marks(issues))
+
+    def test_either_one_alone_draws_no_conflict(self):
+        for pairs in ([("PROTON_ENABLE_HIDRAW", "0x28de/0x1142")],
+                      [("PROTON_DISABLE_HIDRAW", "1")]):
+            with self.subTest(pairs=pairs):
+                categories = {category for category, _key in _marks(_check(pairs))}
+                self.assertNotIn("Controller input conflict", categories)
+
+
+class SyncPrimitiveTests(unittest.TestCase):
+    PAIRS = (("PROTON_NO_ESYNC", "WINEESYNC"),
+             ("PROTON_NO_FSYNC", "WINEFSYNC"),
+             ("PROTON_NO_NTSYNC", "WINENTSYNC"))
+
+    def test_opposite_intents_for_one_switch_are_reported(self):
+        for disable_key, enable_key in self.PAIRS:
+            with self.subTest(pair=(disable_key, enable_key)):
+                issues = _check([(disable_key, "1"), (enable_key, "1")])
+
+                self.assertIn(("Sync primitive conflict", disable_key),
+                              _marks(issues))
+                self.assertIn(("Sync primitive conflict", enable_key),
+                              _marks(issues))
+
+    def test_one_of_the_pair_on_its_own_is_fine(self):
+        for disable_key, enable_key in self.PAIRS:
+            for pairs in ([(disable_key, "1")], [(enable_key, "1")]):
+                with self.subTest(pairs=pairs):
+                    categories = {c for c, _k in _marks(_check(pairs))}
+                    self.assertNotIn("Sync primitive conflict", categories)
+
+
+class DuplicateRendererReportTests(unittest.TestCase):
+    def test_the_d3d8_frontend_is_reported_once_per_wrong_renderer(self):
+        for renderer in ("opengl", "vulkan", "vkd3d", "d3d9"):
+            with self.subTest(renderer=renderer):
+                reasons = _reasons(
+                    _check([("PROTON_DXVK_D3D8", "1")], renderer=renderer),
+                    "PROTON_DXVK_D3D8")
+
+                self.assertEqual(len(reasons), 1, reasons)
+
+    def test_the_right_renderer_still_draws_nothing(self):
+        self.assertEqual(
+            _reasons(_check([("PROTON_DXVK_D3D8", "1")], renderer="d3d8"),
+                     "PROTON_DXVK_D3D8"),
+            [])
+
+
+class WineD3dNumberTests(unittest.TestCase):
+    def test_a_hexadecimal_memory_size_is_a_number_like_any_other(self):
+        issues = _check([("WINE_D3D_CONFIG", "VideoMemorySize=0x400")])
+
+        self.assertEqual(_reasons(issues, "WINE_D3D_CONFIG"), [])
+
+    def test_a_memory_size_that_is_not_a_number_is_still_refused(self):
+        for value in ("VideoMemorySize=lots", "VideoMemorySize=0",
+                      "VideoMemorySize=-512"):
+            with self.subTest(value=value):
+                self.assertTrue(
+                    _reasons(_check([("WINE_D3D_CONFIG", value)]),
+                             "WINE_D3D_CONFIG"))
+
+    def test_a_dword_option_cannot_be_negative(self):
+        issues = _check([("WINE_D3D_CONFIG", "SampleCount=-1")])
+
+        self.assertTrue(_reasons(issues, "WINE_D3D_CONFIG"))
+
+    def test_an_ordinary_dword_option_is_accepted(self):
+        for value in ("SampleCount=4", "SampleCount=0", "csmt=0x3"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _reasons(_check([("WINE_D3D_CONFIG", value)]),
+                             "WINE_D3D_CONFIG"), [])
+
+
+class NvapiOnOtherGpusTests(unittest.TestCase):
+    def test_turning_nvapi_on_for_an_amd_gpu_is_worth_saying(self):
+        for key in ("DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"):
+            with self.subTest(key=key):
+                issues = _check([(key, "1")], renderer="dxvk", vendor="amd")
+
+                self.assertIn(("GPU requirement", key), _marks(issues))
+
+    def test_asking_for_other_drivers_explicitly_settles_it(self):
+        issues = _check([("DXVK_ENABLE_NVAPI", "1"),
+                         ("DXVK_NVAPI_ALLOW_OTHER_DRIVERS", "1")],
+                        renderer="dxvk", vendor="amd")
+
+        self.assertNotIn(("GPU requirement", "DXVK_ENABLE_NVAPI"),
+                         _marks(issues))
+
+    def test_an_nvidia_gpu_draws_nothing(self):
+        issues = _check([("DXVK_ENABLE_NVAPI", "1")], renderer="dxvk",
+                        vendor="nvidia")
+
+        self.assertNotIn(("GPU requirement", "DXVK_ENABLE_NVAPI"),
+                         _marks(issues))
+
+    def test_an_unknown_gpu_draws_nothing(self):
+        issues = _check([("DXVK_ENABLE_NVAPI", "1")], renderer="dxvk")
+
+        self.assertNotIn(("GPU requirement", "DXVK_ENABLE_NVAPI"),
+                         _marks(issues))
+
+
 if __name__ == "__main__":
     unittest.main()

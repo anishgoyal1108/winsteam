@@ -217,6 +217,11 @@ def _validate_renderer_family(
     target = _renderer_name(renderer)
     key = entry.key
     dxvk_renderers = {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}
+    if key == "PROTON_DXVK_D3D8":
+        # It has a rule of its own that says something more specific. Letting
+        # the family rule run as well reported one setting twice, with two
+        # different reasons, which no deduplication can collapse.
+        return
     if key == "PROTON_DXVK_SAREK" and renderer not in dxvk_renderers:
         collector.add(
             entry,
@@ -492,8 +497,11 @@ def _validate_wined3d_option(
     collector: _IssueCollector,
 ) -> None:
     if name in dword_names:
-        if _parse_integer(value) is None:
-            collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a whole number, optionally written in hexadecimal as 0xNN.")
+        # A DWORD, so it cannot be negative: the registry has no way to store
+        # one, and WineD3D reads whatever it finds as unsigned.
+        number = _parse_integer(value)
+        if number is None or number < 0:
+            collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a whole number of zero or more, optionally written in hexadecimal as 0xNN.")
         return
     if name in {"VideoPciDeviceID", "VideoPciVendorID"}:
         _validate_wined3d_pci_id(entry, name, value, collector)
@@ -520,11 +528,10 @@ def _validate_wined3d_memory(
     value: str,
     collector: _IssueCollector,
 ) -> None:
-    try:
-        valid_memory = int(value, 10) > 0
-    except ValueError:
-        valid_memory = False
-    if not valid_memory:
+    # Parsed the way every other number in this file is, so that 0x400 is a
+    # number here as much as it is in VideoPciDeviceID.
+    memory = _parse_integer(value)
+    if memory is None or memory <= 0:
         collector.add(entry, CONFLICT, "Invalid value", "VideoMemorySize needs a positive whole number of MiB.")
 
 
@@ -667,26 +674,39 @@ def _validate_nvapi_conflicts(
         collector.add(smooth, CONFLICT, "Frame generation conflict", reason)
         collector.add(dlss_fg, CONFLICT, "Frame generation conflict", reason)
 
-    nvapi_feature = next(
-        (
-            entry for key, entry in active.items()
-            if key.startswith("DXVK_NVAPI_")
-            or key.startswith("PROTON_DLSS_")
-            or "DLSS_" in key
-            or key in NVIDIA_ONLY
-            or key == "DXVK_ENABLE_NVAPI"
-        ),
-        None,
-    )
     for blocker, reason in (
         ("PROTON_DISABLE_NVAPI", "turns off the NVAPI path required by"),
         ("PROTON_HIDE_NVIDIA_GPU", "reports the GPU as AMD while this option needs"),
     ):
         blocked = active.get(blocker)
-        if blocked and nvapi_feature:
-            detail = f"{blocker} {reason} {nvapi_feature.key}. Remove one of these incompatible settings."
+        if not blocked:
+            continue
+        for key, feature in active.items():
+            if key == blocker or not _needs_nvapi(key):
+                continue
+            if blocker == "PROTON_DISABLE_NVAPI" and key == "PROTON_FORCE_NVAPI":
+                # Already reported as a plain pair of opposite switches.
+                continue
+            detail = f"{blocker} {reason} {key}. Remove one of these incompatible settings."
             collector.add(blocked, CONFLICT, "NVAPI conflict", detail)
-            collector.add(nvapi_feature, CONFLICT, "NVAPI conflict", detail)
+            collector.add(feature, CONFLICT, "NVAPI conflict", detail)
+            break
+
+
+def _needs_nvapi(key: str) -> bool:
+    """Whether a variable needs the NVAPI path to be there at all.
+
+    PROTON_FORCE_NVAPI belongs here as much as any DLSS option does. Left out,
+    hiding the NVIDIA GPU alongside it produced no warning, while the sibling
+    Sarek rule flagged the same pairing.
+    """
+    return (
+        key in {"DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"}
+        or key.startswith("DXVK_NVAPI_")
+        or key.startswith("PROTON_DLSS_")
+        or "DLSS_" in key
+        or key in NVIDIA_ONLY
+    )
 
 
 def _validate_sarek_conflicts(
@@ -823,6 +843,39 @@ def _validate_frame_limiter_conflict(
     collector.add(renderer_cap, CONFLICT, "Frame limiter conflict", reason)
 
 
+def _validate_sync_conflicts(
+    active: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    """The PROTON_NO_* switches and their wine aliases are one setting each.
+
+    Written with opposite intent they do not both apply: Proton sets its own
+    value last, so the wine variable is discarded without a word.
+    """
+    pairs = (
+        ("PROTON_NO_ESYNC", "WINEESYNC", "esync"),
+        ("PROTON_NO_FSYNC", "WINEFSYNC", "fsync"),
+        ("PROTON_NO_NTSYNC", "WINENTSYNC", "ntsync"),
+    )
+    for disable_key, enable_key, name in pairs:
+        disable = active.get(disable_key)
+        enable = active.get(enable_key)
+        if not disable or not enable:
+            continue
+        # They agree when one turns the primitive off and the other does not
+        # ask for it, so only opposite intents are worth saying anything about.
+        if _is_enabled(disable.value) != _is_enabled(enable.value):
+            continue
+        reason = (
+            f"{disable_key} and {enable_key} are the same {name} switch with "
+            f"opposite meanings, and they are set to opposite intents here. "
+            f"Proton applies {disable_key} last, so {enable_key} is discarded. "
+            "Keep only one of them."
+        )
+        collector.add(disable, CONFLICT, "Sync primitive conflict", reason)
+        collector.add(enable, CONFLICT, "Sync primitive conflict", reason)
+
+
 def _validate_active_conflicts(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
@@ -838,9 +891,11 @@ def _validate_active_conflicts(
         (("PROTON_DXVK_LOWLATENCY", "PROTON_VKD3D_LOWLATENCY", "LOW_LATENCY_LAYER"), "Low latency renderer conflict", "These options select low-latency paths for different renderers. Keep the option for this game's selected renderer so one Steam session does not install or enable unrelated pacing paths."),
         (("DXVK_FRAME_RATE", "VKD3D_FRAME_RATE", "PROTON_FRAME_RATE"), "Frame limiter conflict", "These variables are different frame-cap inputs. The installed protonfixes code gives DXVK_FRAME_RATE first priority, then VKD3D_FRAME_RATE, then PROTON_FRAME_RATE. Keep only the cap for the selected renderer."),
         (("WINE_ENABLE_HARDWARE_SCHEDULING", "WINE_DISABLE_HARDWARE_SCHEDULING"), "Hardware scheduling conflict", "One variable enables hardware scheduling while the other disables it. Keep only the behavior this game needs."),
+        (("PROTON_ENABLE_HIDRAW", "PROTON_DISABLE_HIDRAW"), "Controller input conflict", "One variable enables raw HID while the other disables it. Keep only the behavior this game needs."),
     )
     for keys, category, reason in groups:
         collector.conflict_group(active, keys, category, reason)
+    _validate_sync_conflicts(active, collector)
     _validate_nvapi_conflicts(active, collector, game_bitness)
     _validate_sarek_conflicts(active, collector)
     _validate_prerequisites(active, collector)
@@ -896,6 +951,37 @@ def _validate_fullscreen_hack_conflicts(
         )
 
 
+def _validate_nvapi_gpu(
+    active: dict[str, EnvEntry],
+    collector: _IssueCollector,
+    gpu_vendor: str,
+) -> None:
+    """Turning NVAPI on for a GPU that is not NVIDIA.
+
+    Not an outright mistake: DXVK-NVAPI can be pointed at another driver with
+    DXVK_NVAPI_ALLOW_OTHER_DRIVERS, and that variable is what tells a
+    deliberate choice apart from a setting copied off an NVIDIA machine. So
+    the warning is raised only when nothing here asks for that.
+    """
+    vendor = gpu_vendor.lower()
+    if vendor in ("", "nvidia"):
+        return
+    if active.get("DXVK_NVAPI_ALLOW_OTHER_DRIVERS"):
+        return
+    for key in ("DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"):
+        entry = active.get(key)
+        if entry:
+            collector.add(
+                entry,
+                CONFLICT,
+                "GPU requirement",
+                f"{key} turns on the NVIDIA NVAPI path, but the selected game "
+                f"GPU is {vendor.upper()}. Add "
+                "DXVK_NVAPI_ALLOW_OTHER_DRIVERS=1 if this driver is meant to "
+                "answer for it, or remove this option.",
+            )
+
+
 def validate_environment(
     entries: Sequence[EnvEntry],
     renderer: Renderer,
@@ -916,5 +1002,6 @@ def validate_environment(
         for key, matching in by_key.items()
         if _is_enabled(matching[-1].value)
     }
+    _validate_nvapi_gpu(active, collector, gpu_vendor)
     _validate_active_conflicts(active, collector, game_bitness)
     return collector.issues
