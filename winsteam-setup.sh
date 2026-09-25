@@ -322,8 +322,12 @@ run_setup() {
     _any=0
 
     # Next drive letter that is not already taken by something we did not make.
+    # s: and t: are missing on purpose: Proton recreates s: for
+    # PROTON_SET_GAME_DRIVE and t: for PROTON_SET_STEAM_DRIVE on every launch,
+    # and removes whichever one it is not asked for. A library mounted there
+    # would be repointed or unmounted between launches.
     next_letter() {
-        for _c in d e f g h i j k l m n o p q r s t u v w x y; do
+        for _c in d e f g h i j k l m n o p q r u v w x y; do
             # Free means nothing is there at all. -e follows symlinks, so a
             # dangling one needs -L as well. An earlier version treated any
             # symlink as free, which handed the same letter to every library

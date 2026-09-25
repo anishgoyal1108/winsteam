@@ -264,7 +264,13 @@ def assign_drive_letters(paths, prefix_root=None):
         pass
 
     out = []
-    pool = [c for c in "defghijklmnopqrstuvwxy" if c not in taken]
+    # s: and t: are left out on purpose. Proton owns them: setup_dir_drive()
+    # recreates s: for PROTON_SET_GAME_DRIVE and t: for PROTON_SET_STEAM_DRIVE
+    # on every launch, and deletes whichever one its compat config does not
+    # ask for. A library mounted on either letter would be repointed at the
+    # game's own directory, or removed outright, between one launch and the
+    # next.
+    pool = [c for c in "defghijklmnopqruvwxy" if c not in taken]
     for path in paths:
         parent = str(Path(path).parent)
         letter = existing.get(parent)
