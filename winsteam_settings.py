@@ -6,7 +6,7 @@ the long-lived configuration and setup helpers remain in
 import surface for launchers and third-party callers.
 """
 from winsteam_settings_services import (
-    CONFIG, GLOBAL_ENV_CHOICES, SetupWizard, hid_devices, login_status,
+    CONFIG, GLOBAL_ENV_CHOICES, SetupWizard, hid_devices,
     normalize_prefix_root, prefix_registered, read_config, register_prefix,
     write_config,
 )
@@ -18,7 +18,6 @@ __all__ = [
     "SettingsDialog",
     "SetupWizard",
     "hid_devices",
-    "login_status",
     "normalize_prefix_root",
     "prefix_registered",
     "read_config",

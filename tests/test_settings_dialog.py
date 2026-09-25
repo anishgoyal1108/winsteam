@@ -990,7 +990,7 @@ class PublicApiTests(unittest.TestCase):
     def test_the_facade_reuses_the_service_implementations(self):
         for name in (
             "CONFIG", "GLOBAL_ENV_CHOICES", "SetupWizard", "hid_devices",
-            "login_status", "normalize_prefix_root", "prefix_registered",
+            "normalize_prefix_root", "prefix_registered",
             "read_config", "register_prefix", "write_config",
         ):
             with self.subTest(name=name):

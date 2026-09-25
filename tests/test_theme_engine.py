@@ -492,11 +492,18 @@ class SavedPreferenceFileTests(ThemeStateTestCase):
             saved_theme_preferences()["WINSTEAM_THEME_MODE"], "light"
         )
 
-    def test_values_may_contain_further_equals_signs(self):
-        self.write_config("WINSTEAM_THEME_PALETTE=a=b\n")
-        self.assertEqual(
-            saved_theme_preferences()["WINSTEAM_THEME_PALETTE"], "a=b"
+    def test_a_line_with_further_equals_signs_does_not_derail_the_read(self):
+        # Split on the first "=" only, so the rest of the line is the value.
+        # Nothing offers "a=b" as a palette, so that setting lands on the
+        # default while the settings around it are still read.
+        self.write_config(
+            "WINSTEAM_THEME_PALETTE=a=b\nWINSTEAM_THEME_MODE=dark\n"
         )
+        preferences = saved_theme_preferences()
+
+        self.assertEqual(preferences["WINSTEAM_THEME_PALETTE"],
+                         THEME_DEFAULTS["WINSTEAM_THEME_PALETTE"])
+        self.assertEqual(preferences["WINSTEAM_THEME_MODE"], "dark")
 
     def test_a_missing_file_yields_the_documented_defaults(self):
         self.set_env(WINSTEAM_CONFIG=str(self.temp_dir() / "absent"))
@@ -977,6 +984,44 @@ class SystemPaletteConsistencyTests(ThemeStateTestCase):
                         self.assertGreaterEqual(
                             contrast_ratio(theme[role], theme["background"]),
                             3.0)
+
+
+class OneFallbackRuleTests(ThemeStateTestCase):
+    """What a stored appearance value means is decided in one place."""
+
+    def test_a_value_nothing_offers_falls_back_to_the_default(self):
+        preferences = theme_preferences({
+            "WINSTEAM_THEME_MODE": "sepia",
+            "WINSTEAM_THEME_PALETTE": "gruvbox",
+            "WINSTEAM_THEME_ACCENT": "chartreuse",
+            "WINSTEAM_HIGH_CONTRAST": "maybe",
+        })
+
+        self.assertEqual(preferences, THEME_DEFAULTS)
+
+    def test_a_value_that_is_offered_is_left_alone(self):
+        chosen = {
+            "WINSTEAM_THEME_MODE": "dark",
+            "WINSTEAM_THEME_PALETTE": "rose-pine",
+            "WINSTEAM_THEME_ACCENT": "rose",
+            "WINSTEAM_HIGH_CONTRAST": "1",
+        }
+
+        self.assertEqual(theme_preferences(chosen), chosen)
+
+    def test_the_appearance_controls_show_what_would_be_restored(self):
+        from winsteam_settings_ui import ThemeSection
+
+        stored = {
+            "WINSTEAM_THEME_MODE": "sepia",
+            "WINSTEAM_THEME_PALETTE": "gruvbox",
+            "WINSTEAM_THEME_ACCENT": "chartreuse",
+            "WINSTEAM_HIGH_CONTRAST": "maybe",
+        }
+        section = ThemeSection(stored)
+        self.addCleanup(section.deleteLater)
+
+        self.assertEqual(section.values(), theme_preferences(stored))
 
 
 class ThemeImmutabilityTests(ThemeStateTestCase):

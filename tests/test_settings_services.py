@@ -27,9 +27,7 @@ import winsteam_settings_services as services
 from winsteam_settings_services import (
     SettingsActions,
     _PendingEnv,
-    detect_steam,
     hid_devices,
-    login_status,
     normalize_prefix_root,
     prefix_registered,
     read_config,
@@ -619,58 +617,6 @@ class HelperProcessTests(ServiceTestCase):
         self.assertEqual(argv[:2], ["sh", str(fake.home / "winsteam-update.sh")])
         self.assertIn("list", argv)
         self.assertEqual(kwargs["timeout"], 3)
-
-    # ---- login_status ----
-    def test_login_status_returns_the_helpers_parsed_json(self):
-        self.make_env()
-        self.run_with(completed(stdout='{"logged_in": true, "account": "me"}'))
-
-        self.assertEqual(
-            login_status(), {"logged_in": True, "account": "me"}
-        )
-
-    def test_login_status_is_empty_when_the_helper_says_nothing(self):
-        self.make_env()
-        self.run_with(completed(stdout="   \n"))
-
-        self.assertEqual(login_status(), {})
-
-    def test_login_status_is_empty_when_the_helper_output_is_not_json(self):
-        self.make_env()
-        self.run_with(completed(stdout="Traceback"))
-
-        self.assertEqual(login_status(), {})
-
-    def test_login_status_is_empty_when_the_helper_cannot_be_run(self):
-        self.make_env()
-        self.run_with(FileNotFoundError(2, "No such file or directory"))
-
-        self.assertEqual(login_status(), {})
-
-    # ---- detect_steam ----
-    def test_detect_steam_returns_the_helpers_parsed_json(self):
-        self.make_env()
-        self.run_with(completed(stdout='[{"root": "/disk1/Steam"}]'))
-
-        self.assertEqual(detect_steam(), [{"root": "/disk1/Steam"}])
-
-    def test_detect_steam_is_empty_when_the_helper_says_nothing(self):
-        self.make_env()
-        self.run_with(completed(stdout=""))
-
-        self.assertEqual(detect_steam(), [])
-
-    def test_detect_steam_is_empty_when_the_helper_output_is_not_json(self):
-        self.make_env()
-        self.run_with(completed(stdout="no steam here"))
-
-        self.assertEqual(detect_steam(), [])
-
-    def test_detect_steam_is_empty_when_the_helper_cannot_be_run(self):
-        self.make_env()
-        self.run_with(OSError(13, "Permission denied"))
-
-        self.assertEqual(detect_steam(), [])
 
 
 # ---------------------------------------------------------------------------

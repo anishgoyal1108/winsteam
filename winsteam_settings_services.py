@@ -236,34 +236,6 @@ def wineland_releases(timeout=25):
         return []
 
 
-def login_status():
-    """Ask winsteam-login.py whether an account is signed in."""
-    try:
-        r = subprocess.run(
-            ["python3", str(env.home / "winsteam-login.py"), "--json"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        return json.loads(r.stdout) if r.stdout.strip() else {}
-    except Exception:
-        return {}
-
-
-def detect_steam():
-    """Ask winsteam-detect.py what Linux Steam installs exist."""
-    try:
-        r = subprocess.run(
-            ["python3", str(env.home / "winsteam-detect.py"), "--json"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        return json.loads(r.stdout) if r.stdout.strip() else []
-    except Exception:
-        return []
-
-
 # ---------------------------------------------------------------------------
 class _PendingEnv:
     """The settings as they would be after saving.

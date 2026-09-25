@@ -18,7 +18,8 @@ from winsteam_icons import set_themed_icon
 from winsteam_ui import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
 )
-from winsteam_theme import ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES
+from winsteam_theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
+                            theme_preferences)
 
 
 SAREK_WARNING = (
@@ -40,12 +41,17 @@ class ThemeSection(SettingsSection):
         )
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.mode = self._combo(THEME_MODES, config.get("WINSTEAM_THEME_MODE", "system"))
+        # One rule for what a stored value means, shared with the theme
+        # engine: falling back per combo to whichever entry happens to be
+        # first is a second rule, and the two disagreed about what Cancel
+        # should restore.
+        stored = theme_preferences(config)
+        self.mode = self._combo(THEME_MODES, stored["WINSTEAM_THEME_MODE"])
         self.palette = self._combo(
-            PALETTE_CHOICES, config.get("WINSTEAM_THEME_PALETTE", "system")
+            PALETTE_CHOICES, stored["WINSTEAM_THEME_PALETTE"]
         )
         self.accent = self._combo(
-            ACCENT_CHOICES, config.get("WINSTEAM_THEME_ACCENT", "system")
+            ACCENT_CHOICES, stored["WINSTEAM_THEME_ACCENT"]
         )
         form.addRow("Brightness:", self.mode)
         form.addRow("Color palette:", self.palette)
@@ -54,9 +60,7 @@ class ThemeSection(SettingsSection):
         self.high_contrast = WrappingCheckBox(
             "High contrast text, controls, focus outlines, and contours"
         )
-        self.high_contrast.setChecked(
-            config.get("WINSTEAM_HIGH_CONTRAST", "0") == "1"
-        )
+        self.high_contrast.setChecked(stored["WINSTEAM_HIGH_CONTRAST"] == "1")
         self.body.addWidget(self.high_contrast)
         self.add_description(
             "Rosé Pine adapts between Dawn and Moon. Catppuccin adapts "

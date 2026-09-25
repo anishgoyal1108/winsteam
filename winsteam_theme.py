@@ -49,6 +49,8 @@ ACCENT_CHOICES = (
 
 
 _ACCENT_VALUES = frozenset(value for value, _label in ACCENT_CHOICES)
+_MODE_VALUES = frozenset(value for value, _label in THEME_MODES)
+_PALETTE_VALUES = frozenset(value for value, _label in PALETTE_CHOICES)
 
 
 @dataclass(frozen=True)
@@ -159,11 +161,22 @@ _theme_config = dict(THEME_DEFAULTS)
 
 
 def theme_preferences(config=None):
+    """The appearance settings, with anything unrecognised replaced.
+
+    Every value is checked, not just the accent. The settings combos fall back
+    to their first entry for a value they cannot show, so a rule that let one
+    of the others through unchecked meant two answers for one stored setting,
+    and Cancel could re-apply a value the window never presented.
+    """
     values = dict(THEME_DEFAULTS)
     if config:
         values.update({key: str(config.get(key, default)) for key, default in values.items()})
-    if values["WINSTEAM_THEME_ACCENT"] not in _ACCENT_VALUES:
-        values["WINSTEAM_THEME_ACCENT"] = THEME_DEFAULTS["WINSTEAM_THEME_ACCENT"]
+    for key, allowed in (("WINSTEAM_THEME_MODE", _MODE_VALUES),
+                         ("WINSTEAM_THEME_PALETTE", _PALETTE_VALUES),
+                         ("WINSTEAM_THEME_ACCENT", _ACCENT_VALUES),
+                         ("WINSTEAM_HIGH_CONTRAST", frozenset({"0", "1"}))):
+        if values[key] not in allowed:
+            values[key] = THEME_DEFAULTS[key]
     return values
 
 
