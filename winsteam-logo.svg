@@ -23,19 +23,36 @@
     <path d="M78 20 L134 116 L22 116 Z" fill="none" stroke="{{border}}"
           stroke-width="2.5" stroke-linejoin="round" opacity="0.65"/>
 
-    <!-- Generic game controller. This is original geometry, using the familiar
-         gamepad silhouette without any platform logo or branded button marks. -->
+    <!-- Game controller. The same drawing as winsteam-mark.svg, from
+         kevinkace's controller gist (021f85fb715076d5b5a62bbd3cbe61df), scaled
+         by 0.149 from its 500x500 art board. The nexus button is left out on
+         purpose, and the face buttons keep their positions but not their
+         branded colours. See winsteam-mark.svg for the reasoning. -->
     <g transform="translate(78,42)">
       <circle r="30" fill="url(#badge)" stroke="{{accent}}" stroke-width="2.5"/>
-      <g fill="none" stroke="{{accent}}" stroke-width="3"
-         stroke-linecap="round" stroke-linejoin="round">
-        <path d="M-17 10 C-20 4 -17 -8 -11 -11 C-7 -13 -4 -9 0 -9
-                 C4 -9 7 -13 11 -11 C17 -8 20 4 17 10
-                 C15 15 11 14 8 9 L5 5 H-5 L-8 9 C-11 14 -15 15 -17 10 Z"/>
-        <path d="M-11 -1 H-3 M-7 -5 V3"/>
-        <circle cx="8" cy="-3" r="1.6" fill="{{accent}}" stroke="none"/>
-        <circle cx="12" cy="1" r="1.6" fill="{{accent}}" stroke="none"/>
-        <path d="M-1 -2 H1 M4 -2 H6" stroke-width="2.2"/>
+      <g transform="scale(0.149) translate(-250,-249.9)">
+        <g fill="none" stroke="{{accent}}" stroke-width="12"
+           stroke-linecap="round" stroke-linejoin="round">
+          <path d="M351,172.4c-1-2.6-3.1-4.6-5.7-5.5l-32.5-12.3c-5.5-2.1-11.5-1.7-16.7,1l-8.4,4.4h-75.4l-8.3-4.4
+		c-5.2-2.7-11.3-3.1-16.7-1l-32.6,12.3c-2.6,1-4.7,3-5.7,5.5l-2.5,6.2v34.4h207v-34.3L351,172.4z"/>
+          <path d="M360,184.4c-1.3-2.8-3.7-4.9-6.6-5.9l-38.3-12.8c-6-2-12.5-0.2-16.7,4.5L278.5,193
+		c-1.2,1.4-3,2.2-4.9,2.3h-47.2c-1.9,0-3.7-0.8-4.9-2.3l-19.9-22.9c-4.1-4.7-10.7-6.5-16.7-4.5l-38.3,12.8c-2.9,1-5.3,3.1-6.6,5.9
+		c-11.7,25-66.2,148.8-9.9,162c3.4,0.8,7-0.2,9.5-2.8l40.5-40.5c3.5-3.5,8.3-5.5,13.3-5.5h113.2c5,0,9.8,2,13.3,5.5l40.5,40.5
+		c2.5,2.5,6.1,3.5,9.5,2.8C426.3,333.2,371.7,209.5,360,184.4z"/>
+          <circle cx="177" cy="211.6" r="22.2"/>
+          <circle cx="289" cy="256.2" r="22.2"/>
+          <path d="M226.1,252.9h-6.9V246c0-3.3-2.7-6.1-6.1-6.1c-3.3,0-6.1,2.7-6.1,6.1v6.9h-6.9
+		c-3.3,0-6.1,2.7-6.1,6.1c0,3.3,2.7,6.1,6.1,6.1h6.9v6.9c0,3.3,2.7,6.1,6.1,6.1c3.3,0,6.1-2.7,6.1-6.1V265h6.9
+		c3.3,0,6.1-2.7,6.1-6.1C232.1,255.6,229.4,252.9,226.1,252.9C226.1,252.9,226.1,252.9,226.1,252.9L226.1,252.9z"/>
+        </g>
+        <g fill="{{accent}}" stroke="none">
+          <circle cx="177" cy="211.6" r="9.1"/>
+          <circle cx="289" cy="256.2" r="9.1"/>
+          <circle cx="323" cy="191.5" r="10"/>
+          <circle cx="343.1" cy="211.6" r="10"/>
+          <circle cx="323" cy="231.8" r="10"/>
+          <circle cx="302.9" cy="211.7" r="10"/>
+        </g>
       </g>
     </g>
 

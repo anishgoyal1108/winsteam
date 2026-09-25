@@ -536,3 +536,116 @@ class IconLabelTests(IconTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApplicationMarkTests(IconTestCase):
+    """The app icon is a fixed brand mark, not a themed asset.
+
+    It is baked once when the icon theme is written and then sits on a desktop
+    panel whose colour the application does not know, so it cannot follow the
+    running palette and must not try. Resolving it against "System colors" on
+    this machine produced a black gradient carrying navy artwork, which drew
+    as three featureless discs in the task bar.
+    """
+
+    MARK = REPO_ROOT / "winsteam-mark.svg"
+    LOGO = REPO_ROOT / "winsteam-logo.svg"
+
+    def test_the_mark_carries_no_palette_tokens(self):
+        self.assertNotIn("{{", self.MARK.read_text())
+
+    def test_the_in_app_logo_still_follows_the_palette(self):
+        """The other half of the rule, so this is a decision and not an oversight.
+
+        The wordmark is drawn on the application's own surfaces, where
+        following the theme is the whole point.
+        """
+        self.assertIn("{{", self.LOGO.read_text())
+
+    def test_the_baked_colours_are_the_brand_palette(self):
+        """Kept honest against winsteam_theme so the two cannot drift."""
+        from winsteam_theme import _SOURCES
+
+        brand = _SOURCES[("winsteam", "dark")]
+        text = self.MARK.read_text()
+        for role in ("accent", "surface", "surface_alt", "background_deep"):
+            with self.subTest(role=role):
+                self.assertIn(brand[role], text)
+
+    def test_the_two_files_draw_the_same_controller(self):
+        """The mark and the logo are one drawing at two croppings.
+
+        The file says to keep them in sync by hand, which is exactly the kind
+        of instruction that stops being true. The controller geometry is long
+        enough to be worth comparing directly.
+        """
+        signature = 'transform="scale(0.149) translate(-250,-249.9)"'
+        for path in (self.MARK, self.LOGO):
+            with self.subTest(file=path.name):
+                self.assertIn(signature, path.read_text())
+
+    def test_the_controller_carries_no_console_trademark(self):
+        """The nexus button and the branded colour arrangement stay out.
+
+        This file is the application's own icon, so a console maker's mark on
+        it is a claim the application should not be making.
+        """
+        for path in (self.MARK, self.LOGO):
+            with self.subTest(file=path.name):
+                text = path.read_text().lower()
+                # The nexus glyph is two crossed strokes drawn inside an
+                # 11.2-radius disc, and the face buttons are the only place
+                # the source used yellow, red, green and blue together.
+                self.assertNotIn('r="11.2"', text)
+                for branded in ("#f7d500", "#c21f1b", "#479d23", "#0081c8"):
+                    self.assertNotIn(branded, text)
+
+    def test_the_mark_renders_with_real_content_at_panel_sizes(self):
+        """A regression that leaves flat discs still renders, so count colours.
+
+        The broken icon was a valid SVG that drew three shapes. What it had
+        lost was everything on top of them.
+        """
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QImage, QPainter
+        from PyQt6.QtSvg import QSvgRenderer
+
+        renderer = QSvgRenderer(self.MARK.read_bytes())
+        self.assertTrue(renderer.isValid())
+        for size in (22, 48, 128):
+            with self.subTest(size=size):
+                image = QImage(size, size, QImage.Format.Format_ARGB32)
+                image.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(image)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                renderer.render(painter)
+                painter.end()
+                opaque = [
+                    image.pixel(x, y) & 0xFFFFFF
+                    for y in range(size) for x in range(size)
+                    if (image.pixel(x, y) >> 24) & 0xFF > 200
+                ]
+                self.assertGreater(len(opaque), size)
+                self.assertGreater(len(set(opaque)), 8)
+
+    def test_the_accent_is_actually_painted_and_not_lost_on_the_badges(self):
+        """The specific failure: artwork the same colour as what is under it."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QImage, QPainter
+        from PyQt6.QtSvg import QSvgRenderer
+        from winsteam_theme import _SOURCES
+
+        accent = _SOURCES[("winsteam", "dark")]["accent"].lstrip("#").lower()
+        renderer = QSvgRenderer(self.MARK.read_bytes())
+        image = QImage(128, 128, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        renderer.render(painter)
+        painter.end()
+        painted = {
+            f"{image.pixel(x, y) & 0xFFFFFF:06x}"
+            for y in range(128) for x in range(128)
+        }
+
+        self.assertIn(accent, painted)
