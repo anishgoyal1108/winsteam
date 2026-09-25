@@ -442,5 +442,73 @@ class SetAssignmentTests(unittest.TestCase):
         )
 
 
+class ReloadResetsHighlightingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        return panel
+
+    def test_the_previous_games_shading_does_not_follow_the_next_one(self):
+        panel = self._panel()
+        panel.load("BROKEN_ONE=1", "dxvk", "nvidia", "", allow_custom=True)
+        entry = EnvEntry("BROKEN_ONE", "1", "game", 0)
+        panel.set_custom_issues([
+            EnvIssue(CONFLICT, "Unknown variable", entry, "Nothing reads it."),
+        ])
+        self.assertTrue(panel._highlighter._severities)
+
+        panel.load("MANGOHUD=1", "dxvk", "nvidia", "", allow_custom=True)
+
+        self.assertEqual(panel._highlighter._severities, {})
+
+    def test_the_previous_games_tooltip_does_not_follow_the_next_one(self):
+        panel = self._panel()
+        panel.load("BROKEN_ONE=1", "dxvk", "nvidia", "", allow_custom=True)
+        entry = EnvEntry("BROKEN_ONE", "1", "game", 0)
+        panel.set_custom_issues([
+            EnvIssue(UNKNOWN, "Unknown variable", entry, "Nothing reads it."),
+        ])
+        self.assertIn("Unknown variable", panel.custom.toolTip())
+
+        panel.load("MANGOHUD=1", "dxvk", "nvidia", "", allow_custom=True)
+
+        self.assertEqual(panel.custom.toolTip(), "")
+
+
+class InheritedAssignmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self, *args, **kwargs):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load(*args, **kwargs)
+        return panel
+
+    def test_an_inherited_switch_is_not_copied_into_the_custom_rows(self):
+        # A per-game copy of a global assignment is dropped by the next save
+        # and reload, so writing one only makes the editor disagree with what
+        # is stored.
+        panel = self._panel("", "dxvk", "amd", "DXVK_HDR=1", allow_custom=True)
+        self.assertTrue(panel._boxes["DXVK_HDR=1"][1])
+
+        panel.set_assignment("DXVK_HDR", "1")
+
+        self.assertEqual(panel.custom.toPlainText(), "")
+        self.assertEqual(_pairs(panel.entries()), [])
+
+    def test_a_switch_of_its_own_is_still_ticked(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+
+        panel.set_assignment("DXVK_HDR", "1")
+
+        self.assertEqual(_pairs(panel.entries()), ["DXVK_HDR=1"])
+
+
 if __name__ == "__main__":
     unittest.main()

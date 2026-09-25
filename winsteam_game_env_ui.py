@@ -41,21 +41,12 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
     def __init__(self, document):
         super().__init__(document)
         self._severities = {}
-        self._rehighlighting = False
 
     def set_severities(self, severities: dict[int, str]) -> None:
         if severities == self._severities:
             return
         self._severities = severities
-        self._rehighlighting = True
-        try:
-            self.rehighlight()
-        finally:
-            self._rehighlighting = False
-
-    @property
-    def is_rehighlighting(self) -> bool:
-        return self._rehighlighting
+        self.rehighlight()
 
     def highlightBlock(self, text: str) -> None:
         severity = self._severities.get(self.currentBlock().blockNumber())
@@ -224,7 +215,6 @@ class GameEnvironmentPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._boxes = {}
-        self._loading = False
         self._custom_entries = []
         self._hidden_entries = []
         self._global_entries = []
@@ -260,7 +250,7 @@ class GameEnvironmentPanel(QWidget):
         self.custom.setMaximumHeight(130)
         layout.addWidget(self.custom)
         self._highlighter = EnvironmentLineHighlighter(self.custom.document())
-        self.custom.textChanged.connect(self._custom_text_changed)
+        self.custom.textChanged.connect(self._changed)
 
     def load(
         self,
@@ -316,7 +306,6 @@ class GameEnvironmentPanel(QWidget):
         allow_custom: bool,
         show_unsupported: bool,
     ) -> None:
-        self._loading = True
         self.renderer = renderer or ""
         self.vendor = vendor or ""
         self._global_entries = list(
@@ -370,7 +359,11 @@ class GameEnvironmentPanel(QWidget):
         self._custom_enabled = allow_custom or bool(self._custom_entries)
         self.custom_label.setVisible(self._custom_enabled)
         self.custom.setVisible(self._custom_enabled)
-        self._loading = False
+        # The rows belong to the game that was just loaded. Left alone, the
+        # previous game's shading stayed on whatever now sits on those line
+        # numbers, and a valid line kept a stale tooltip explaining a problem
+        # it does not have.
+        self.set_custom_issues([])
 
     def _add_option_row(
         self,
@@ -423,12 +416,7 @@ class GameEnvironmentPanel(QWidget):
             heading.setVisible(any(not row.isHidden() for row in rows))
 
     def _changed(self, *_args: object) -> None:
-        if not self._loading:
-            self.changed.emit()
-
-    def _custom_text_changed(self) -> None:
-        if not self._highlighter.is_rehighlighting:
-            self._changed()
+        self.changed.emit()
 
     def entries(self) -> list[EnvEntry]:
         entries = list(self._hidden_entries)
@@ -477,8 +465,9 @@ class GameEnvironmentPanel(QWidget):
                 severities[row] = issue.severity
         # QSyntaxHighlighter updates the document's character formats. Qt can
         # surface that as a textChanged notification even though no text was
-        # edited. Keep completion and validation slots out of that internal
-        # document update so they cannot rebuild widgets re-entrantly.
+        # edited, so the editor's signals are blocked around it: that block,
+        # and the one around the rebuild's setPlainText, are what keep the
+        # completion and validation slots out of an internal document update.
         with QSignalBlocker(self.custom):
             self._highlighter.set_severities(severities)
         self.custom.setToolTip("\n\n".join(dict.fromkeys(
@@ -488,8 +477,12 @@ class GameEnvironmentPanel(QWidget):
     def set_assignment(self, key: str, value: str) -> None:
         pair = f"{key}={value}"
         row = self._boxes.get(pair)
-        if row and not row[1]:
-            row[0].setChecked(True)
+        if row is not None:
+            if not row[1]:
+                row[0].setChecked(True)
+            # Inherited: the assignment is already in effect from the global
+            # settings, and a per-game copy of it is dropped by the next
+            # save and reload anyway.
             return
         current = self.custom.toPlainText().splitlines()
         replacement = pair
