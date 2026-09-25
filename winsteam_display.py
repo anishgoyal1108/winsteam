@@ -383,11 +383,50 @@ def nvidia_needs_hdr_layer():
     return v < NVIDIA_HDR_NATIVE
 
 
+# Where a Vulkan loader looks for implicit layers. The Flatpak entries matter
+# because the games run inside the Flatpak Steam: a layer installed only on the
+# host is not on the loader's path there, so "the package is installed" and
+# "the game can use it" are different questions.
+LAYER_SEARCH_ROOTS = (
+    Path("/usr/share/vulkan/implicit_layer.d"),
+    Path("/usr/local/share/vulkan/implicit_layer.d"),
+    Path("/etc/vulkan/implicit_layer.d"),
+    Path.home() / ".local/share/vulkan/implicit_layer.d",
+    Path("/var/lib/flatpak/runtime"),
+    Path.home() / ".local/share/flatpak/runtime",
+)
+
+
+def hdr_layer_installed():
+    """Whether a layer that ENABLE_HDR_WSI actually switches on is present.
+
+    Matched by what the layer manifest says rather than by package or file
+    name: the layer has shipped as vk-hdr-layer, vk-hdr-layer-kwin6 and
+    VkLayer_FROG_hdr_wsi, and every one of them declares the same enable
+    variable. Warning "install vk-hdr-layer" at someone who already has it,
+    under a different name, is worse than not warning at all.
+    """
+    for root in LAYER_SEARCH_ROOTS:
+        if not root.is_dir():
+            continue
+        # The Flatpak roots hold whole runtimes, so the manifests sit several
+        # levels down; the plain roots are flat and rglob costs nothing there.
+        for manifest in root.rglob("*.json"):
+            try:
+                text = manifest.read_text(errors="replace")
+            except OSError:
+                continue
+            if "ENABLE_HDR_WSI" in text:
+                return True
+    return False
+
+
 if __name__ == "__main__":
     print(describe())
     v = nvidia_driver_version()
     if v:
         print(f"\nnvidia driver: {'.'.join(map(str, v))}"
-              f"  needs vk-hdr-layer: {nvidia_needs_hdr_layer()}")
+              f"  needs vk-hdr-layer: {nvidia_needs_hdr_layer()}"
+              f"  hdr layer installed: {hdr_layer_installed()}")
     else:
         print("\nnvidia driver: not loaded")
