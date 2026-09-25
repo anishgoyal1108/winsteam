@@ -119,6 +119,7 @@ class RendererCompatibilityPanel(QWidget):
         self.context = RendererContext("", "", False, None, {})
         self._controls = {}
         self._preserved = {}
+        self._dropped = {}
         self._drafts = {}
         self._dirty_profiles = set()
         self._display_renderer = ""
@@ -258,6 +259,8 @@ class RendererCompatibilityPanel(QWidget):
         context = self.context
         renderer = self._display_renderer
         if not renderer:
+            # No renderer chosen means nothing has been filtered yet, so this
+            # is a pass-through rather than a decision to keep the unshowable.
             self.preserved_note.clear()
             self._preserved = dict(values)
             self._loading = False
@@ -269,7 +272,16 @@ class RendererCompatibilityPanel(QWidget):
             environment=context.environment,
         ), renderer)
         visible_keys = {option.key for option in options}
+        # Settings this panel cannot show are only carried forward when the
+        # user has asked to see the wider set. Otherwise they are dropped on
+        # the next save: a setting nobody can see is a setting nobody can
+        # check, and it was still being written into the renderer's file and
+        # coming back the moment its prerequisite was satisfied again.
         self._preserved = {
+            key: value for key, value in values.items()
+            if key not in visible_keys
+        } if context.show_other_renderers else {}
+        self._dropped = {} if context.show_other_renderers else {
             key: value for key, value in values.items()
             if key not in visible_keys
         }
@@ -299,11 +311,24 @@ class RendererCompatibilityPanel(QWidget):
         self._filter_options(self.search.text())
 
         count = len(self._preserved)
-        self.preserved_note.setText(
-            f"{count} other saved renderer setting{'s' if count != 1 else ''} "
-            "will be preserved. Check Warnings for entries WinSteam cannot verify."
-            if count else ""
-        )
+        dropped = len(self._dropped)
+        if count:
+            note = (
+                f"{count} other saved renderer setting"
+                f"{'s' if count != 1 else ''} will be preserved. Check "
+                "Warnings for entries WinSteam cannot verify."
+            )
+        elif dropped:
+            names = ", ".join(sorted(self._dropped))
+            note = (
+                f"{dropped} saved setting{'s' if dropped != 1 else ''} cannot "
+                f"be shown here and will be removed when you save: {names}. "
+                "Turn on \u201cShow advanced options for other game "
+                "renderers\u201d in Settings to see and keep them."
+            )
+        else:
+            note = ""
+        self.preserved_note.setText(note)
         self._loading = False
 
     def _filter_options(self, text: str) -> None:
@@ -317,8 +342,21 @@ class RendererCompatibilityPanel(QWidget):
         for group, row in self._search_groups.items():
             self.form.setRowVisible(row, not query or group in visible_groups)
 
+    # An option's heading follows what reads it, not the first word of its key.
+    # dxvk.hud.* share a prefix with the rest of DXVK but are a separate
+    # overlay with its own output, and under one "DXVK" heading there was no
+    # way to tell the two apart.
+    ADAPTER_GROUPS = {
+        "dxvk_hud": "DXVK HUD",
+        "vkbasalt": "vkBasalt",
+        "optiscaler": "OptiScaler",
+    }
+
     @staticmethod
     def _option_group(option: RendererOption) -> str:
+        named = RendererCompatibilityPanel.ADAPTER_GROUPS.get(option.adapter)
+        if named:
+            return named
         parts = option.key.split(".")
         if parts[0] == "dxwrapper" and len(parts) > 2:
             section = {
@@ -341,10 +379,16 @@ class RendererCompatibilityPanel(QWidget):
             "dxvk": ("d3d11", "dxgi", "dxvk"),
         }.get(renderer, ())
         rank = {prefix: index for index, prefix in enumerate(preferred)}
-        return tuple(sorted(
-            options,
-            key=lambda option: rank.get(option.key.partition(".")[0], 99),
-        ))
+
+        def order(option: RendererOption) -> tuple[int, int]:
+            # The separately grouped adapters sort after the renderer's own
+            # settings, so each heading covers one contiguous run of rows.
+            named = RendererCompatibilityPanel.ADAPTER_GROUPS
+            if option.adapter in named:
+                return (100, sorted(named).index(option.adapter))
+            return (rank.get(option.key.partition(".")[0], 99), 0)
+
+        return tuple(sorted(options, key=order))
 
     def _make_control(
         self, option: RendererOption, value: str | None
@@ -381,6 +425,7 @@ class RendererCompatibilityPanel(QWidget):
             environment=context.environment,
         )
         issues.extend(renderer_file_issues(context.appid, context.renderer))
+        issues.extend(self._dropped_issues())
         external = {}
         if context.renderer in {
             "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"
@@ -400,6 +445,27 @@ class RendererCompatibilityPanel(QWidget):
             values, context.renderer, context.environment, external
         ))
         return issues
+
+    def _dropped_issues(self) -> list[ConfigIssue]:
+        """Name what saving will remove, rather than removing it quietly.
+
+        These used to be written back into the renderer's file unseen. They
+        are dropped now, so the one thing that must not also disappear is the
+        fact that they were ever there.
+        """
+        return [
+            ConfigIssue(
+                "unknown",
+                "Removed on save",
+                key,
+                f"{key} is saved for this game but the selected renderer, "
+                "DXVK build and environment cannot use it, so it is not "
+                "shown and will not be passed to the game. Saving removes it. "
+                "Turn on \u201cShow advanced options for other game "
+                "renderers\u201d in Settings to keep it instead.",
+            )
+            for key in sorted(self._dropped)
+        ]
 
     def _profile_values(self, renderer: str) -> dict[str, str]:
         if renderer == self._display_renderer:

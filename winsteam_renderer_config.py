@@ -16,6 +16,7 @@ from winsteam_dxwrapper import (
 )
 from winsteam_renderer_options import (
     OPTION_BY_KEY,
+    RENDERER_OPTIONS,
     Renderer,
     RendererOption,
     option_supported_by_sarek,
@@ -32,6 +33,9 @@ class ConfigIssue:
 
 
 LINE_PATTERN = re.compile(r"^\s*([^#;][^=]*?)\s*=\s*(.*?)\s*$")
+# Stands in for an option the catalog does not know, so a hand-edited key can
+# be asked for its kind without a second branch at every call site.
+_NO_OPTION = RendererOption("", "", "", frozenset())
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -163,10 +167,51 @@ def read_renderer_config(
     except OSError:
         return {}
     if renderer == "dxwrapper":
-        return parse_ini(text) | parse_config(
+        values = parse_ini(text) | parse_config(
             read_config_text(dxwrapper_backend_path(appid, root))
         )
-    return parse_config(text)
+    else:
+        values = parse_config(text)
+    return _migrate_hud_string(values)
+
+
+# The HUD used to be one free-text dxvk.hud box. It is a checkbox per element
+# now, and both wrote the same config key, so the two would have produced two
+# dxvk.hud lines in one file where DXVK keeps only the last. A saved string is
+# expanded into the new keys instead of being dropped or fought over.
+HUD_SETTING_KEYS = frozenset({"scale", "opacity"})
+
+
+def _migrate_hud_string(values: dict[str, str]) -> dict[str, str]:
+    legacy = values.pop("dxvk.hud", None)
+    if legacy is None:
+        return values
+    elements = []
+    for part in legacy.split(","):
+        name, separator, setting = part.strip().partition("=")
+        name = name.strip()
+        if not name:
+            continue
+        if separator and name in HUD_SETTING_KEYS:
+            values.setdefault(f"dxvk.hud.{name}", setting.strip())
+            continue
+        if name == "1":
+            # DXVK expands the shorthand to devinfo and fps.
+            elements.extend(("devinfo", "fps"))
+        elif name == "full":
+            elements.extend(
+                option.key.removeprefix("dxvk.hud.")
+                for option in RENDERER_OPTIONS
+                if option.adapter == "dxvk_hud"
+                and option.kind == "bool"
+                and option.key != "dxvk.hud.enabled"
+            )
+        else:
+            elements.append(name)
+    for element in elements:
+        if f"dxvk.hud.{element}" in OPTION_BY_KEY:
+            values.setdefault(f"dxvk.hud.{element}", "True")
+    return values
 
 
 def _validate_value(option: RendererOption, value: str) -> str:
@@ -516,7 +561,7 @@ def _direct_environment_issues(
             "dxwrapper.d3d9.LimitPerFrameFPS",
         },
         "DXVK_HDR": {"dxgi.enableHDR"},
-        "DXVK_HUD": {"dxvk.hud", "dxwrapper.d3d9.ShowFPSCounter"},
+        "DXVK_HUD": {"dxwrapper.d3d9.ShowFPSCounter"},
     }
     for env_key, config_keys in direct_pairs.items():
         overlap = sorted(config_keys & set(values))
@@ -536,25 +581,32 @@ def _adapter_environment_issues(
     environment: Mapping[str, str],
 ) -> list[ConfigIssue]:
     issues = []
-    for key in values:
-        option = OPTION_BY_KEY.get(key)
-        if option and option.adapter == "env" and key in environment:
-            issues.append(ConfigIssue(
-                "conflict",
-                "Duplicate renderer setting",
-                key,
-                f"{key} is set in both Environment Variables and the Advanced tab. Keep one copy.",
-            ))
+    # Every option here now writes a configuration file or a config string of
+    # its own, so the overlap that matters is with the variable that carries
+    # that configuration, not with a same-named environment switch.
+    family_variables = {
+        "vkd3d_flag": "VKD3D_CONFIG",
+        "wined3d": "WINE_D3D_CONFIG",
+        "vkbasalt": "VKBASALT_CONFIG_FILE",
+        "optiscaler": "PROTON_OPTISCALER_CONFIG",
+    }
+    used = {
+        family_variables[option.adapter]
+        for key in values
+        if (option := OPTION_BY_KEY.get(key)) and option.adapter in family_variables
+    }
     family_variable = {
         "vkd3d": "VKD3D_CONFIG",
         "opengl": "WINE_D3D_CONFIG",
     }.get(renderer)
-    if family_variable in environment and values:
+    if family_variable and family_variable in environment and values:
+        used.add(family_variable)
+    for variable in sorted(used & set(environment)):
         issues.append(ConfigIssue(
             "conflict",
             "Duplicate renderer configuration",
-            family_variable,
-            f"{family_variable} and the Advanced tab both configure {renderer}. Keep these options in one place.",
+            variable,
+            f"{variable} is set in Environment Variables and the Advanced tab also writes it. The Advanced tab wins, so the value here is discarded. Keep these options in one place.",
         ))
     return issues
 
@@ -648,31 +700,31 @@ def write_renderer_config(
     return path
 
 
+def _bool_word(option: RendererOption, value: str) -> str:
+    """A checkbox writes true/false; every other kind writes what was typed."""
+    if option.kind != "bool":
+        return value
+    return "true" if _enabled(value) else "false"
+
+
 def _enabled(value: str) -> bool:
     return value.strip().lower() in TRUE_VALUES
 
 
-def activation_environment(
-    appid: str | int,
+def supported_renderer_values(
+    values: Mapping[str, str],
     renderer: Renderer | str,
-    game_root: str | Path | None = None,
-    root: str | Path | None = None,
     sarek: bool = False,
     selected_environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Materialize the selected config and return renderer environment values."""
-    values = read_renderer_config(appid, renderer, root)
-    environment = {}
-    dxvk_lines = []
-    vkd3d_flags = []
-    wined3d_values = []
+    """Only the settings this renderer, DXVK build and environment can read.
 
-    external = Path(game_root) / "dxvk.conf" if game_root else None
-    if renderer in {
-        "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"
-    } and external and external.is_file():
-        dxvk_lines.extend(read_config_text(external).splitlines())
-
+    One definition of "supported", used by the editor to decide what it is
+    willing to keep and by activation to decide what it is willing to write.
+    When those two disagree, a setting the user cannot see is still reaching
+    the game, which is the failure this exists to prevent.
+    """
+    supported = {}
     for key, value in values.items():
         option = OPTION_BY_KEY.get(key)
         if option is None or renderer not in option.renderers:
@@ -685,6 +737,55 @@ def activation_environment(
             option, selected_environment, sarek
         ):
             continue
+        supported[key] = value
+    return supported
+
+
+def _discard_stale(path: Path) -> None:
+    """Remove a materialized file nothing points at any more.
+
+    Leaving it behind is how a game ends up reading a configuration the editor
+    stopped showing: the file still says one thing while the environment no
+    longer names it.
+    """
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def activation_environment(
+    appid: str | int,
+    renderer: Renderer | str,
+    game_root: str | Path | None = None,
+    root: str | Path | None = None,
+    sarek: bool = False,
+    selected_environment: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Materialize the selected config and return renderer environment values."""
+    supported = supported_renderer_values(
+        read_renderer_config(appid, renderer, root),
+        renderer,
+        sarek,
+        selected_environment,
+    )
+    environment = {}
+    dxvk_lines = []
+    vkd3d_flags = []
+    wined3d_values = []
+    vkbasalt_lines = []
+    optiscaler_parts = []
+    hud_elements = []
+    hud_settings = []
+
+    external = Path(game_root) / "dxvk.conf" if game_root else None
+    if renderer in {
+        "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"
+    } and external and external.is_file():
+        dxvk_lines.extend(read_config_text(external).splitlines())
+
+    for key, value in supported.items():
+        option = OPTION_BY_KEY[key]
         if option.adapter == "dxvk":
             dxvk_lines.append(f"{key} = {value}")
         elif option.adapter == "vkd3d_flag" and _enabled(value):
@@ -695,16 +796,55 @@ def activation_environment(
             if option.kind == "bool" and not _enabled(value):
                 adapted = "0x0"
             wined3d_values.append(f"{name}={adapted}")
-        elif option.adapter == "env":
-            environment[key] = "1" if option.kind == "bool" and _enabled(value) else value
+        elif option.adapter == "dxvk_hud":
+            name = key.removeprefix("dxvk.hud.")
+            if option.kind != "bool":
+                hud_settings.append(f"{name}={value}")
+            elif _enabled(value):
+                hud_elements.append(name)
+        elif option.adapter == "vkbasalt":
+            name = key.removeprefix("vkbasalt.")
+            adapted = _bool_word(option, value)
+            vkbasalt_lines.append(f"{name} = {adapted}")
+        elif option.adapter == "optiscaler":
+            name = key.removeprefix("optiscaler.")
+            optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
 
+    if hud_elements or hud_settings:
+        # DXVK reads DXVK_HUD in place of any dxvk.hud line, and the two use
+        # the same syntax, so the chosen elements are written straight into the
+        # variable. WinSteam appends this after the game's own environment, so
+        # it replaces the plain DXVK_HUD=1 the switch sets. Nothing is written
+        # when nothing was chosen, which leaves that switch to mean what DXVK
+        # says it means: devinfo and fps.
+        # scale or opacity with no elements would draw an empty overlay, so
+        # DXVK's own "1" shorthand stands in for the default pair.
+        environment["DXVK_HUD"] = ",".join(
+            (hud_elements or ["1"]) + hud_settings
+        )
+
+    active_dxvk = renderer_config_path(appid, "active-dxvk", root)
     if dxvk_lines:
-        active = renderer_config_path(appid, "active-dxvk", root)
-        active.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(active, "\n".join(dxvk_lines).rstrip() + "\n")
-        environment["DXVK_CONFIG_FILE"] = str(active)
+        active_dxvk.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(active_dxvk, "\n".join(dxvk_lines).rstrip() + "\n")
+        environment["DXVK_CONFIG_FILE"] = str(active_dxvk)
+    else:
+        _discard_stale(active_dxvk)
     if vkd3d_flags:
         environment["VKD3D_CONFIG"] = ",".join(vkd3d_flags)
     if wined3d_values:
         environment["WINE_D3D_CONFIG"] = ",".join(wined3d_values)
+    active_vkbasalt = renderer_config_path(appid, "active-vkbasalt", root)
+    if vkbasalt_lines:
+        # vkBasalt only reads a file. Writing one and pointing the layer at it
+        # keeps the per-game settings out of the user's own vkBasalt.conf.
+        active_vkbasalt.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(active_vkbasalt, "\n".join(vkbasalt_lines).rstrip() + "\n")
+        environment["VKBASALT_CONFIG_FILE"] = str(active_vkbasalt)
+    else:
+        _discard_stale(active_vkbasalt)
+    if optiscaler_parts:
+        # protonfixes edits OptiScaler.ini inside the prefix from this string,
+        # and ignores any option the shipped ini does not already have.
+        environment["PROTON_OPTISCALER_CONFIG"] = ";".join(optiscaler_parts)
     return environment

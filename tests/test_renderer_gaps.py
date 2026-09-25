@@ -75,12 +75,13 @@ class ConfigParsingTests(TemporaryConfigTestCase):
 
     def test_padding_around_the_separator_is_not_part_of_the_value(self):
         values = parse_config(
-            "  dxvk.hud   =   fps,version   \n"
+            "  dxvk.deviceFilter   =   RADV   \n"
             "dxgi.syncInterval=1\n"
         )
 
         self.assertEqual(
-            values, {"dxvk.hud": "fps,version", "dxgi.syncInterval": "1"}
+            values,
+            {"dxvk.deviceFilter": "RADV", "dxgi.syncInterval": "1"},
         )
 
     def test_only_the_first_separator_splits_a_line(self):
@@ -120,19 +121,19 @@ class ConfigParsingTests(TemporaryConfigTestCase):
     def test_a_repeated_key_is_reported_with_both_lines_and_values(self):
         issues = parse_config_issues(
             "# managed by winsteam\n"
-            "dxvk.hud = fps\n"
+            "dxvk.deviceFilter = RADV\n"
             "dxgi.syncInterval = 1\n"
-            "dxvk.hud = full\n"
+            "dxvk.deviceFilter = OTHER\n"
         )
 
         self.assertEqual(len(issues), 1)
         issue = issues[0]
         self.assertEqual(issue.severity, "conflict")
         self.assertEqual(issue.category, "Repeated renderer setting")
-        self.assertEqual(issue.key, "dxvk.hud")
+        self.assertEqual(issue.key, "dxvk.deviceFilter")
         self.assertIn("lines 2 and 4", issue.reason)
-        self.assertIn("'fps'", issue.reason)
-        self.assertIn("'full'", issue.reason)
+        self.assertIn("'RADV'", issue.reason)
+        self.assertIn("'OTHER'", issue.reason)
 
     def test_a_line_that_is_not_a_setting_is_reported_by_its_number(self):
         issues = parse_config_issues("dxvk.allowFse = True\n[dxvk]\n= orphan\n")
@@ -149,7 +150,7 @@ class ConfigParsingTests(TemporaryConfigTestCase):
 
     def test_values_round_trip_through_a_saved_profile(self):
         values = {
-            "dxvk.hud": "fps=on,version",
+            "dxvk.deviceFilter": "RADV",
             "d3d9.customDeviceDesc": "Ge—Force",
             "dxgi.syncInterval": "0",
             "dxvk.allowFse": "True",
@@ -185,16 +186,16 @@ class RendererFileIssueTests(TemporaryConfigTestCase):
     def test_a_dxwrapper_profile_also_reports_its_backend_file(self):
         write_renderer_config(
             "42", "dxwrapper",
-            {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.hud": "fps"},
+            {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.deviceFilter": "RADV"},
             self.config,
         )
         backend = dxwrapper_backend_path("42", self.config)
-        backend.write_text(backend.read_text() + "dxvk.hud = full\n")
+        backend.write_text(backend.read_text() + "dxvk.deviceFilter = OTHER\n")
 
         issues = renderer_file_issues("42", "dxwrapper", self.config)
 
         self.assertEqual(keys_for(issues, "Repeated renderer setting"),
-                         ["dxvk.hud"])
+                         ["dxvk.deviceFilter"])
 
     def test_dxwrapper_ini_problems_keep_their_own_severity(self):
         path = renderer_config_path("42", "dxwrapper", self.config)
@@ -234,7 +235,7 @@ class ValueValidationTests(TemporaryConfigTestCase):
         self.assertEqual(
             keys_for(
                 validate_renderer_config(
-                    {"VKD3D_SWAPCHAIN_PRESENT_MODE": "mailbox"}, "vkd3d"
+                    {"vkbasalt.smaaEdgeDetection": "LUMA"}, "vulkan"
                 ),
                 "Invalid renderer value",
             ),
@@ -242,13 +243,13 @@ class ValueValidationTests(TemporaryConfigTestCase):
         )
 
         issues = validate_renderer_config(
-            {"VKD3D_SWAPCHAIN_PRESENT_MODE": "TURBO"}, "vkd3d"
+            {"vkbasalt.smaaEdgeDetection": "depth"}, "vulkan"
         )
 
         self.assertEqual(keys_for(issues, "Invalid renderer value"),
-                         ["VKD3D_SWAPCHAIN_PRESENT_MODE"])
+                         ["vkbasalt.smaaEdgeDetection"])
         self.assertIn(
-            "MAILBOX", categories(issues, "Invalid renderer value")[0].reason
+            "luma", categories(issues, "Invalid renderer value")[0].reason
         )
 
     def test_a_whole_number_is_required_and_bounded(self):
@@ -331,7 +332,7 @@ class ValueValidationTests(TemporaryConfigTestCase):
         self.assertEqual(
             categories(
                 validate_renderer_config(
-                    {"dxvk.hud": "fps,version,gpuload"}, "dxvk"
+                    {"dxvk.deviceFilter": "RADV"}, "dxvk"
                 ),
                 "Invalid renderer value",
             ),
@@ -650,12 +651,14 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
 
     def test_a_setting_present_in_the_games_own_file_is_reported_once(self):
         issues = validate_renderer_environment(
-            {"dxvk.hud": "fps", "dxvk.allowFse": "True"}, "dxvk", {},
-            external_values={"dxvk.hud": "full", "dxgi.syncInterval": "1"},
+            {"dxvk.deviceFilter": "RADV", "dxvk.allowFse": "True"}, "dxvk", {},
+            external_values={
+                "dxvk.deviceFilter": "OTHER", "dxgi.syncInterval": "1",
+            },
         )
 
         self.assertEqual(keys_for(issues, "Duplicate renderer setting"),
-                         ["dxvk.hud"])
+                         ["dxvk.deviceFilter"])
         self.assertIn("WinSteam value currently wins", issues[0].reason)
 
     def test_an_environment_switch_that_covers_the_same_ground_is_reported(
@@ -664,7 +667,6 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
         for variable, key in (
             ("DXVK_FRAME_RATE", "dxvk.maxFrameRate"),
             ("DXVK_HDR", "dxgi.enableHDR"),
-            ("DXVK_HUD", "dxvk.hud"),
         ):
             with self.subTest(variable=variable):
                 issues = validate_renderer_environment(
@@ -674,6 +676,19 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
                 self.assertEqual([issue.key for issue in found], [variable])
                 self.assertIn(key, found[0].reason)
 
+    def test_the_hud_switch_and_the_hud_tab_are_not_a_duplicate(self):
+        """They are one setting: the tab writes the variable the switch sets.
+
+        Turning the switch on is what reveals the elements, and choosing one
+        overrides the switch's value at launch. Reporting that as a clash
+        would flag the intended way to use it.
+        """
+        issues = validate_renderer_environment(
+            {"dxvk.hud.fps": "True"}, "dxvk", {"DXVK_HUD": "1"},
+        )
+
+        self.assertEqual(categories(issues, "Duplicate renderer setting"), [])
+
     def test_an_unrelated_environment_switch_is_not_a_duplicate(self):
         issues = validate_renderer_environment(
             {"dxvk.allowFse": "True"}, "dxvk", {"DXVK_HUD": "fps"}
@@ -681,14 +696,30 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
 
         self.assertEqual(categories(issues, "Duplicate renderer setting"), [])
 
-    def test_an_option_stored_as_an_environment_variable_is_reported_once(self):
-        issues = validate_renderer_environment(
-            {"VKD3D_SWAPCHAIN_PRESENT_MODE": "MAILBOX"}, "vkd3d",
-            {"VKD3D_SWAPCHAIN_PRESENT_MODE": "FIFO"},
-        )
+    def test_a_config_variable_the_tab_writes_is_reported_once(self):
+        """The tab composes these variables, so a hand-set copy is discarded.
 
-        self.assertEqual(keys_for(issues, "Duplicate renderer setting"),
-                         ["VKD3D_SWAPCHAIN_PRESENT_MODE"])
+        vkBasalt reads a file named by VKBASALT_CONFIG_FILE and OptiScaler is
+        configured through PROTON_OPTISCALER_CONFIG; in both cases the tab
+        writes the variable itself when any of its options are set.
+        """
+        for renderer, key, variable in (
+            ("vulkan", "vkbasalt.casSharpness", "VKBASALT_CONFIG_FILE"),
+            (
+                "dxvk",
+                "optiscaler.Sharpness.Sharpness",
+                "PROTON_OPTISCALER_CONFIG",
+            ),
+        ):
+            with self.subTest(renderer=renderer):
+                issues = validate_renderer_environment(
+                    {key: "0.4"}, renderer, {variable: "/tmp/mine"},
+                )
+
+                self.assertEqual(
+                    keys_for(issues, "Duplicate renderer configuration"),
+                    [variable],
+                )
 
     def test_a_renderer_family_variable_competes_with_the_whole_tab(self):
         for renderer, variable, key in (
@@ -760,7 +791,7 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
 class ActivationTests(TemporaryConfigTestCase):
     def test_dxvk_options_become_a_config_file_the_renderer_can_read(self):
         write_renderer_config(
-            "7", "dxvk", {"dxvk.hud": "fps", "dxgi.syncInterval": "1"},
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV", "dxgi.syncInterval": "1"},
             self.config,
         )
 
@@ -769,14 +800,14 @@ class ActivationTests(TemporaryConfigTestCase):
         active = Path(environment["DXVK_CONFIG_FILE"])
         self.assertEqual(
             parse_config(active.read_text()),
-            {"dxvk.hud": "fps", "dxgi.syncInterval": "1"},
+            {"dxvk.deviceFilter": "RADV", "dxgi.syncInterval": "1"},
         )
 
     def test_the_games_own_dxvk_conf_is_kept_underneath_our_overrides(self):
         game = self.root / "Game"
         game.mkdir()
         (game / "dxvk.conf").write_text("dxvk.enableAsync = True\n")
-        write_renderer_config("7", "d3d9", {"dxvk.hud": "fps"}, self.config)
+        write_renderer_config("7", "d3d9", {"dxvk.deviceFilter": "RADV"}, self.config)
 
         environment = activation_environment(
             "7", "d3d9", game_root=game, root=self.config
@@ -784,7 +815,7 @@ class ActivationTests(TemporaryConfigTestCase):
 
         lines = Path(environment["DXVK_CONFIG_FILE"]).read_text().splitlines()
         self.assertEqual(lines[0], "dxvk.enableAsync = True")
-        self.assertEqual(lines[-1], "dxvk.hud = fps")
+        self.assertEqual(lines[-1], "dxvk.deviceFilter = RADV")
 
     def test_a_renderer_without_a_dxvk_backend_ignores_the_games_dxvk_conf(
         self,
@@ -832,17 +863,46 @@ class ActivationTests(TemporaryConfigTestCase):
             ["SampleCount=4", "csmt=0x1", "strict_shader_math=0x0"],
         )
 
-    def test_environment_backed_options_are_exported_directly(self):
+    def test_vkbasalt_settings_become_a_config_file_the_layer_can_read(self):
         write_renderer_config(
             "7", "vulkan",
-            {"ENABLE_VKBASALT": "True", "ENABLE_HDR_WSI": "False"},
+            {
+                "vkbasalt.effects": "cas",
+                "vkbasalt.casSharpness": "0.4",
+                "vkbasalt.enableOnLaunch": "True",
+            },
             self.config,
         )
 
-        environment = activation_environment("7", "vulkan", root=self.config)
+        environment = activation_environment(
+            "7", "vulkan", root=self.config,
+            selected_environment={"ENABLE_VKBASALT": "1"},
+        )
+
+        written = Path(environment["VKBASALT_CONFIG_FILE"]).read_text()
+        self.assertEqual(set(environment), {"VKBASALT_CONFIG_FILE"})
+        self.assertIn("effects = cas", written)
+        self.assertIn("casSharpness = 0.4", written)
+        self.assertIn("enableOnLaunch = true", written)
+
+    def test_optiscaler_settings_become_the_config_string_protonfixes_reads(self):
+        write_renderer_config(
+            "8", "dxvk",
+            {
+                "optiscaler.Upscalers.Dx11Upscaler": "fsr31",
+                "optiscaler.Sharpness.OverrideSharpness": "True",
+            },
+            self.config,
+        )
+
+        environment = activation_environment(
+            "8", "dxvk", root=self.config,
+            selected_environment={"PROTON_USE_OPTISCALER": "1"},
+        )
 
         self.assertEqual(
-            environment, {"ENABLE_VKBASALT": "1", "ENABLE_HDR_WSI": "False"}
+            environment["PROTON_OPTISCALER_CONFIG"].split(";"),
+            ["Upscalers.Dx11Upscaler=fsr31", "Sharpness.OverrideSharpness=true"],
         )
 
     def test_settings_saved_for_another_renderer_are_left_alone(self):
@@ -915,7 +975,7 @@ class ActivationTests(TemporaryConfigTestCase):
 class WriteConfigTests(TemporaryConfigTestCase):
     def test_a_saved_profile_records_the_renderer_it_belongs_to(self):
         path = write_renderer_config(
-            "7", "dxvk", {"dxvk.hud": "fps"}, self.config
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV"}, self.config
         )
 
         text = path.read_text()
@@ -927,7 +987,7 @@ class WriteConfigTests(TemporaryConfigTestCase):
         path.parent.mkdir(parents=True)
         path.write_text(
             "# an old comment\n"
-            "dxvk.hud = fps\n"
+            "dxvk.deviceFilter = RADV\n"
             "somethingUnparseable\n"
         )
 
@@ -942,20 +1002,20 @@ class WriteConfigTests(TemporaryConfigTestCase):
     def test_dxwrapper_keeps_its_ini_and_its_backend_file_apart(self):
         path = write_renderer_config(
             "7", "dxwrapper",
-            {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.hud": "fps"},
+            {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.deviceFilter": "RADV"},
             self.config,
         )
         backend = dxwrapper_backend_path("7", self.config)
 
         self.assertEqual(path.suffix, ".ini")
         self.assertIn("EnableVSync", path.read_text())
-        self.assertNotIn("dxvk.hud", path.read_text())
-        self.assertIn("dxvk.hud = fps", backend.read_text())
+        self.assertNotIn("dxvk.deviceFilter", path.read_text())
+        self.assertIn("dxvk.deviceFilter = RADV", backend.read_text())
         # dxwrapper reads numeric booleans, so True is stored as 1 and the
         # meaning, not the spelling, is what has to survive the trip.
         restored = read_renderer_config("7", "dxwrapper", self.config)
         self.assertEqual(
-            restored, {"dxwrapper.d3d9.EnableVSync": "1", "dxvk.hud": "fps"}
+            restored, {"dxwrapper.d3d9.EnableVSync": "1", "dxvk.deviceFilter": "RADV"}
         )
 
         write_renderer_config("7", "dxwrapper", restored, self.config)
@@ -966,7 +1026,7 @@ class WriteConfigTests(TemporaryConfigTestCase):
     def test_saving_leaves_no_temporary_files_behind(self):
         write_renderer_config("7", "dxwrapper",
                               {"dxwrapper.d3d9.EnableVSync": "True",
-                               "dxvk.hud": "fps"}, self.config)
+                               "dxvk.deviceFilter": "RADV"}, self.config)
         activation_environment("7", "dxwrapper", root=self.config)
 
         names = sorted(path.name for path in (self.config / "7").iterdir())
@@ -1015,28 +1075,28 @@ class OverrideControlTests(TemporaryConfigTestCase):
 
     def test_a_saved_value_outside_the_known_choices_is_still_offered(self):
         control = OverrideControl(
-            OPTION_BY_KEY["VKD3D_SWAPCHAIN_PRESENT_MODE"], "TURBO"
+            OPTION_BY_KEY["vkbasalt.smaaEdgeDetection"], "depth"
         )
 
-        self.assertEqual(control.value(), "TURBO")
-        self.assertEqual(control.editor.count(), 6)
+        self.assertEqual(control.value(), "depth")
+        self.assertEqual(control.editor.count(), 3)
 
     def test_a_choice_is_matched_regardless_of_the_case_that_was_saved(self):
         control = OverrideControl(
-            OPTION_BY_KEY["VKD3D_SWAPCHAIN_PRESENT_MODE"], "mailbox"
+            OPTION_BY_KEY["vkbasalt.smaaEdgeDetection"], "LUMA"
         )
 
-        self.assertEqual(control.value(), "MAILBOX")
-        self.assertEqual(control.editor.count(), 5)
+        self.assertEqual(control.value(), "luma")
+        self.assertEqual(control.editor.count(), 2)
 
     def test_a_free_text_option_uses_a_text_box_and_is_trimmed(self):
-        control = OverrideControl(OPTION_BY_KEY["dxvk.hud"], "  fps  ")
+        control = OverrideControl(OPTION_BY_KEY["dxvk.deviceFilter"], "  RADV  ")
 
         self.assertIsInstance(control.editor, QLineEdit)
-        self.assertEqual(control.value(), "fps")
+        self.assertEqual(control.value(), "RADV")
 
     def test_editing_announces_a_change_exactly_once(self):
-        control = OverrideControl(OPTION_BY_KEY["dxvk.hud"], "fps")
+        control = OverrideControl(OPTION_BY_KEY["dxvk.deviceFilter"], "RADV")
         seen = []
         control.changed.connect(lambda: seen.append(True))
 
@@ -1077,15 +1137,45 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
 
     def test_settings_the_current_renderer_cannot_show_are_preserved(self):
         write_renderer_config(
-            "7", "dxvk", {"dxvk.hud": "fps", "leftover.option": "1"},
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV", "leftover.option": "1"},
+            self.config,
+        )
+
+        panel = self.panel(show_other_renderers=True)
+
+        self.assertEqual(panel._preserved, {"leftover.option": "1"})
+        self.assertIn("1 other saved renderer setting ", panel.preserved_note.text())
+        self.assertIn("leftover.option", panel.values())
+
+    def test_settings_that_cannot_be_shown_are_dropped_by_default(self):
+        """A setting nobody can see is a setting nobody can un-tick.
+
+        It was written back into the renderer's file on every save and came
+        back as soon as its prerequisite was satisfied again, so the game
+        could be launched with a setting the panel never displayed.
+        """
+        write_renderer_config(
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV", "leftover.option": "1"},
             self.config,
         )
 
         panel = self.panel()
 
-        self.assertEqual(panel._preserved, {"leftover.option": "1"})
-        self.assertIn("1 other saved renderer setting ", panel.preserved_note.text())
-        self.assertIn("leftover.option", panel.values())
+        self.assertEqual(panel._preserved, {})
+        self.assertNotIn("leftover.option", panel.values())
+        self.assertIn("leftover.option", panel.preserved_note.text())
+        self.assertIn("will be removed when you save",
+                      panel.preserved_note.text())
+
+    def test_what_saving_removes_is_named_in_the_warnings(self):
+        write_renderer_config(
+            "7", "dxvk", {"leftover.option": "1"}, self.config,
+        )
+
+        panel = self.panel()
+
+        self.assertEqual(keys_for(panel.issues(), "Removed on save"),
+                         ["leftover.option"])
 
     def test_the_preserved_note_is_worded_for_more_than_one_setting(self):
         write_renderer_config(
@@ -1093,30 +1183,30 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        panel = self.panel()
+        panel = self.panel(show_other_renderers=True)
 
         self.assertIn("2 other saved renderer settings",
                       panel.preserved_note.text())
 
     def test_unsaved_edits_survive_switching_between_games(self):
         panel = self.panel()
-        panel._controls["dxvk.hud"][1].enabled.setChecked(True)
-        panel._controls["dxvk.hud"][1].editor.setText("full")
+        panel._controls["dxvk.deviceFilter"][1].enabled.setChecked(True)
+        panel._controls["dxvk.deviceFilter"][1].editor.setText("full")
 
         panel.load(RendererContext("8", "dxvk", False, None, {}))
-        self.assertIsNone(panel._controls["dxvk.hud"][1].value())
+        self.assertIsNone(panel._controls["dxvk.deviceFilter"][1].value())
 
         panel.load(RendererContext("7", "dxvk", False, None, {}))
-        self.assertEqual(panel._controls["dxvk.hud"][1].value(), "full")
+        self.assertEqual(panel._controls["dxvk.deviceFilter"][1].value(), "full")
 
     def test_a_reset_throws_the_unsaved_edits_away(self):
         panel = self.panel()
-        panel._controls["dxvk.hud"][1].enabled.setChecked(True)
-        panel._controls["dxvk.hud"][1].editor.setText("full")
+        panel._controls["dxvk.deviceFilter"][1].enabled.setChecked(True)
+        panel._controls["dxvk.deviceFilter"][1].editor.setText("full")
 
         panel.load(RendererContext("7", "dxvk", False, None, {}), reset=True)
 
-        self.assertIsNone(panel._controls["dxvk.hud"][1].value())
+        self.assertIsNone(panel._controls["dxvk.deviceFilter"][1].value())
 
     def test_an_environment_change_that_adds_options_rebuilds_the_form(self):
         panel = self.panel()
@@ -1176,11 +1266,13 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
         path = renderer_config_path("7", "dxvk", self.config)
         path.parent.mkdir(parents=True)
         path.write_text(
-            "dxvk.hud = fps\n"
-            "dxvk.hud = full\n"
+            "dxgi.enableHDR = True\n"
+            "dxgi.enableHDR = False\n"
             "leftover.option = 1\n"
         )
-        panel = self.panel(environment={"DXVK_HUD": "fps"})
+        panel = self.panel(
+            environment={"DXVK_HDR": "1"}, show_other_renderers=True
+        )
 
         found = panel.issues()
 
@@ -1189,23 +1281,23 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
         self.assertIn("Unknown renderer option",
                       {issue.category for issue in found})
         self.assertEqual(keys_for(found, "Duplicate renderer setting"),
-                         ["DXVK_HUD"])
+                         ["DXVK_HDR"])
 
     def test_issues_include_the_games_own_dxvk_conf(self):
         game = self.root / "Game"
         game.mkdir()
         (game / "dxvk.conf").write_text(
-            "dxvk.hud = fps\n"
+            "dxvk.deviceFilter = RADV\n"
             "dxvk.notAThing = 1\n"
             "stray line\n"
         )
-        write_renderer_config("7", "dxvk", {"dxvk.hud": "full"}, self.config)
+        write_renderer_config("7", "dxvk", {"dxvk.deviceFilter": "RADV"}, self.config)
         panel = self.panel(game_root=game)
 
         found = panel.issues()
 
         self.assertEqual(keys_for(found, "Duplicate renderer setting"),
-                         ["dxvk.hud"])
+                         ["dxvk.deviceFilter"])
         self.assertIn("Unrecognized renderer line",
                       {issue.category for issue in found})
         self.assertIn("dxvk.notAThing",
@@ -1313,3 +1405,50 @@ class WarningsPanelTests(TemporaryConfigTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdapterGroupingTests(TemporaryConfigTestCase):
+    """A heading per thing that reads the settings, not per key prefix.
+
+    dxvk.hud.* shares its first word with the rest of DXVK but is a separate
+    overlay with its own output, and under one "DXVK" heading there was no way
+    to tell which rows belonged to which.
+    """
+
+    def _groups(self, renderer, environment=None):
+        panel = RendererCompatibilityPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load(RendererContext(
+            "7", renderer, False, None, environment or {}, False,
+        ))
+        seen = []
+        for _row, _searchable, group in panel._search_rows:
+            if not seen or seen[-1] != group:
+                seen.append(group)
+        return seen
+
+    def test_the_hud_gets_a_heading_of_its_own(self):
+        groups = self._groups("dxvk", {"DXVK_HUD": "1"})
+
+        self.assertIn("DXVK HUD", groups)
+        self.assertIn("DXVK", groups)
+        self.assertNotEqual(groups.index("DXVK"), groups.index("DXVK HUD"))
+
+    def test_each_heading_covers_one_contiguous_run_of_rows(self):
+        for renderer, environment in (
+            ("dxvk", {"DXVK_HUD": "1"}),
+            ("vulkan", {"ENABLE_VKBASALT": "1"}),
+            ("d3d9", {"DXVK_HUD": "1"}),
+        ):
+            with self.subTest(renderer=renderer):
+                groups = self._groups(renderer, environment)
+
+                self.assertEqual(len(groups), len(set(groups)), groups)
+
+    def test_the_layer_adapters_are_named_after_the_layer(self):
+        self.assertIn("vkBasalt", self._groups(
+            "vulkan", {"ENABLE_VKBASALT": "1"}
+        ))
+        self.assertIn("OptiScaler", self._groups(
+            "dxvk", {"PROTON_USE_OPTISCALER": "1"}
+        ))

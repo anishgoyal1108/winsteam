@@ -10,6 +10,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 from winsteam_renderer_config import (
+    renderer_config_path,
+    supported_renderer_values,
     activation_environment,
     read_renderer_config,
     validate_renderer_config,
@@ -18,6 +20,7 @@ from winsteam_renderer_config import (
 )
 from winsteam_renderer_options import (
     OPTION_BY_KEY,
+    RENDERER_OPTIONS,
     SOURCE_BOOL_KEYS,
     SOURCE_FLOAT_KEYS,
     SOURCE_INT_KEYS,
@@ -56,10 +59,16 @@ class RendererConfigTests(unittest.TestCase):
 
     def test_each_renderer_has_compatibility_options(self):
         for renderer in (
-            "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
-            "vkd3d", "vulkan",
+            "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
         ):
             self.assertTrue(options_for_renderer(renderer), renderer)
+        # Native Vulkan has no renderer configuration of its own. Everything
+        # the tab can offer belongs to a layer, and a layer's settings only
+        # mean anything once its environment switch turns the layer on.
+        self.assertEqual(options_for_renderer("vulkan"), ())
+        self.assertTrue(options_for_renderer(
+            "vulkan", environment={"ENABLE_VKBASALT": "1"}
+        ))
 
     def test_detected_game_executable_exposes_pe_bitness(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -248,19 +257,20 @@ class RendererConfigTests(unittest.TestCase):
             {
                 "dxgi.maxFrameRate": "60",
                 "dxgi.enableHDR": "True",
-                "dxvk.hud": "fps",
             },
             "dxvk",
             {
                 "DXVK_FRAME_RATE": "60",
                 "DXVK_HDR": "1",
-                "DXVK_HUD": "fps",
             },
         )
 
+        # DXVK_HUD is deliberately absent: the Advanced tab writes that
+        # variable itself, so the switch and the tab are one setting rather
+        # than two copies of one.
         self.assertEqual(
             {issue.key for issue in issues},
-            {"DXVK_FRAME_RATE", "DXVK_HDR", "DXVK_HUD"},
+            {"DXVK_FRAME_RATE", "DXVK_HDR"},
         )
 
     def test_sarek_rejects_missing_d7vk_features(self):
@@ -309,7 +319,6 @@ class RendererConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             write_renderer_config("1", "vkd3d", {
                 "vkd3d.single_queue": "True",
-                "VKD3D_SWAPCHAIN_PRESENT_MODE": "MAILBOX",
             }, directory)
             write_renderer_config("2", "opengl", {
                 "wined3d.csmt": "True",
@@ -317,10 +326,7 @@ class RendererConfigTests(unittest.TestCase):
 
             self.assertEqual(
                 activation_environment("1", "vkd3d", root=directory),
-                {
-                    "VKD3D_CONFIG": "single_queue",
-                    "VKD3D_SWAPCHAIN_PRESENT_MODE": "MAILBOX",
-                },
+                {"VKD3D_CONFIG": "single_queue"},
             )
             self.assertEqual(
                 activation_environment("2", "opengl", root=directory),
@@ -434,7 +440,15 @@ class RendererConfigTests(unittest.TestCase):
 
         self.assertIn("d3d8.batching", keys)
         self.assertIn("d3d9.maxFrameRate", keys)
-        self.assertIn("dxvk.hud", keys)
+        self.assertNotIn("dxvk.hud.fps", keys)
+        self.assertIn(
+            "dxvk.hud.fps",
+            {
+                option.key for option in options_for_renderer(
+                    "d3d8", environment={"DXVK_HUD": "1"}
+                )
+            },
+        )
         self.assertNotIn("d3d9.shaderModel", keys)
         self.assertNotIn("dxgi.enableHDR", keys)
 
@@ -484,24 +498,28 @@ class RendererConfigTests(unittest.TestCase):
         self.assertIn("dxvk.lowLatencyOffset", keys)
         self.assertNotIn("dxvk.lowLatencyAllowCpuFramesOverlap", keys)
 
-    def test_other_low_latency_builds_expose_their_tuning_controls(self):
-        vkd3d = {
-            option.key for option in options_for_renderer(
-                "vkd3d",
-                environment={"PROTON_VKD3D_LOWLATENCY": "1"},
-            )
-        }
-        vulkan = {
-            option.key for option in options_for_renderer(
-                "vulkan", environment={"LOW_LATENCY_LAYER": "1"}
-            )
-        }
+    def test_the_low_latency_tuning_controls_are_environment_variables(self):
+        """They moved out of the Advanced tab, which is for config files.
 
-        self.assertIn("VKD3D_LOW_LATENCY_OFFSET", vkd3d)
-        self.assertIn("VKD3D_SWAPCHAIN_LATENCY_FRAMES", vkd3d)
-        self.assertIn("LOW_LATENCY_LAYER_REFLEX", vulkan)
-        self.assertIn("LOW_LATENCY_LAYER_FORCE_DECOUPLED", vulkan)
-        self.assertIn("LOW_LATENCY_LAYER_SPOOF_NVIDIA", vulkan)
+        VKD3D_LOW_LATENCY_OFFSET and the LOW_LATENCY_LAYER_ switches are read
+        straight from the environment by the fork and the layer; neither has a
+        configuration file for the tab to write. They are offered in the
+        Environment section instead, with the same prerequisites.
+        """
+        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+
+        for key in (
+            "VKD3D_LOW_LATENCY_OFFSET",
+            "VKD3D_SWAPCHAIN_LATENCY_FRAMES",
+            "VKD3D_SWAPCHAIN_PRESENT_MODE",
+            "VKD3D_SWAPCHAIN_IMAGES",
+            "LOW_LATENCY_LAYER_REFLEX",
+            "LOW_LATENCY_LAYER_FORCE_DECOUPLED",
+            "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
+        ):
+            with self.subTest(key=key):
+                self.assertIn(key, ENV_OPTION_BY_KEY)
+                self.assertNotIn(key, OPTION_BY_KEY)
 
     def test_saved_build_specific_option_warns_when_build_is_disabled(self):
         issues = validate_renderer_config(
@@ -553,20 +571,20 @@ class RendererConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             write_renderer_config("1", "dxwrapper", {
                 "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
-                "dxvk.hud": "fps",
+                "dxvk.deviceFilter": "RADV",
             }, directory)
             path = Path(directory) / "1" / "dxwrapper.ini"
 
             self.assertIn("[Dd7to9]", path.read_text())
             self.assertEqual(read_renderer_config("1", "dxwrapper", directory), {
                 "dxwrapper.Dd7to9.DdrawCustomWidth": "2880",
-                "dxvk.hud": "fps",
+                "dxvk.deviceFilter": "RADV",
             })
             environment = activation_environment(
                 "1", "dxwrapper", root=directory
             )
             active = Path(environment["DXVK_CONFIG_FILE"])
-            self.assertIn("dxvk.hud = fps", active.read_text())
+            self.assertIn("dxvk.deviceFilter = RADV", active.read_text())
             self.assertNotIn("DdrawCustomWidth", active.read_text())
 
     def test_dxwrapper_resolution_dependencies_are_validated(self):
@@ -592,3 +610,386 @@ class RendererConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeConfigAdapterTests(unittest.TestCase):
+    """The Advanced tab writes configuration; the Environment section sets variables.
+
+    Every option here now lands in a file or a config string the renderer or
+    layer reads for itself. An option that was only ever an environment
+    variable had no business being in a tab that calls itself configuration.
+    """
+
+    def test_no_renderer_option_is_a_bare_environment_variable(self):
+        for option in RENDERER_OPTIONS:
+            with self.subTest(key=option.key):
+                self.assertNotEqual(option.adapter, "env")
+                self.assertIn(".", option.key)
+
+    def test_every_adapter_names_the_variable_that_carries_its_config(self):
+        carriers = {
+            "dxvk": "DXVK_CONFIG_FILE",
+            "dxvk_hud": "DXVK_CONFIG_FILE",
+            "dxwrapper": None,
+            "vkd3d_flag": "VKD3D_CONFIG",
+            "wined3d": "WINE_D3D_CONFIG",
+            "vkbasalt": "VKBASALT_CONFIG_FILE",
+            "optiscaler": "PROTON_OPTISCALER_CONFIG",
+        }
+        for option in RENDERER_OPTIONS:
+            with self.subTest(key=option.key):
+                self.assertIn(option.adapter, carriers)
+
+    def test_vkbasalt_settings_need_the_layer_to_be_switched_on(self):
+        """The layer is enabled by a variable, and that lives in Environment.
+
+        Writing a vkBasalt.conf for a layer nobody loaded is the same defect
+        in the other direction, so the options are gated rather than the
+        switch being written from two places.
+        """
+        for option in RENDERER_OPTIONS:
+            if option.adapter != "vkbasalt":
+                continue
+            with self.subTest(key=option.key):
+                self.assertEqual(
+                    option.requires_any_environment,
+                    frozenset({"ENABLE_VKBASALT"}),
+                )
+
+    def test_optiscaler_settings_need_optiscaler_to_be_injected(self):
+        for option in RENDERER_OPTIONS:
+            if option.adapter != "optiscaler":
+                continue
+            with self.subTest(key=option.key):
+                self.assertEqual(
+                    option.requires_any_environment,
+                    frozenset({"PROTON_USE_OPTISCALER"}),
+                )
+
+    def test_an_optiscaler_key_names_a_section_and_an_option(self):
+        for option in RENDERER_OPTIONS:
+            if option.adapter != "optiscaler":
+                continue
+            with self.subTest(key=option.key):
+                section, _, name = option.key.removeprefix(
+                    "optiscaler."
+                ).partition(".")
+                self.assertTrue(section)
+                self.assertTrue(name)
+                self.assertNotIn(".", name)
+
+    def test_the_low_latency_layer_has_no_configuration_file_to_write(self):
+        """Checked against the shipped layer, not assumed.
+
+        libVkLayer_KORTHOS_LowLatency.so reads exactly three variables through
+        getenv and opens no config file, so there is nothing for the Advanced
+        tab to offer and all three belong in the Environment section.
+        """
+        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+
+        low_latency = {
+            key for key in ENV_OPTION_BY_KEY
+            if key.startswith("LOW_LATENCY_LAYER")
+        }
+        self.assertEqual(
+            low_latency,
+            {
+                "LOW_LATENCY_LAYER",
+                "LOW_LATENCY_LAYER_REFLEX",
+                "LOW_LATENCY_LAYER_FORCE_DECOUPLED",
+                "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
+            },
+        )
+        self.assertFalse(
+            [o for o in RENDERER_OPTIONS if o.key.startswith("LOW_LATENCY")]
+        )
+
+
+class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
+    """What the editor will not show, the launcher must not pass.
+
+    Both halves matter. Filtering at activation alone leaves a stale file on
+    disk that still says the old thing; dropping in the editor alone leaves a
+    file written by an earlier version still being handed to the game.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.config = Path(self.directory.name)
+
+    def test_a_sarek_only_setting_is_not_written_without_sarek(self):
+        write_renderer_config(
+            "9", "dxvk",
+            {"dxvk.deviceFilter": "RADV", "dxvk.framePace": "low-latency"},
+            self.config,
+        )
+
+        without = activation_environment("9", "dxvk", root=self.config)
+        text = Path(without["DXVK_CONFIG_FILE"]).read_text()
+
+        self.assertIn("dxvk.deviceFilter = RADV", text)
+        self.assertNotIn("framePace", text)
+
+    def test_a_setting_whose_prerequisite_is_absent_is_not_written(self):
+        write_renderer_config(
+            "9", "vulkan", {"vkbasalt.casSharpness": "0.4"}, self.config,
+        )
+
+        without = activation_environment("9", "vulkan", root=self.config)
+
+        self.assertEqual(without, {})
+
+        with_layer = activation_environment(
+            "9", "vulkan", root=self.config,
+            selected_environment={"ENABLE_VKBASALT": "1"},
+        )
+
+        self.assertIn("VKBASALT_CONFIG_FILE", with_layer)
+
+    def test_an_active_file_is_removed_once_nothing_supports_it(self):
+        """The file is the thing the game reads, so it cannot outlive the setting.
+
+        Leaving it behind meant a directory that still described a
+        configuration the editor had stopped showing, and one hand-set
+        DXVK_CONFIG_FILE away from being read again.
+        """
+        write_renderer_config(
+            "9", "vulkan", {"vkbasalt.effects": "cas"}, self.config,
+        )
+        first = activation_environment(
+            "9", "vulkan", root=self.config,
+            selected_environment={"ENABLE_VKBASALT": "1"},
+        )
+        active = Path(first["VKBASALT_CONFIG_FILE"])
+        self.assertTrue(active.is_file())
+
+        again = activation_environment("9", "vulkan", root=self.config)
+
+        self.assertEqual(again, {})
+        self.assertFalse(active.exists())
+
+    def test_the_editor_and_the_launcher_agree_on_what_is_supported(self):
+        """One definition, used by both, so neither can drift from the other."""
+        saved = {
+            "dxvk.deviceFilter": "RADV",
+            "dxvk.framePace": "low-latency",
+            "wined3d.csmt": "True",
+            "leftover.option": "1",
+        }
+
+        self.assertEqual(
+            supported_renderer_values(saved, "dxvk"), {"dxvk.deviceFilter": "RADV"},
+        )
+        self.assertEqual(
+            supported_renderer_values(saved, "dxvk", sarek=True),
+            {"dxvk.deviceFilter": "RADV", "dxvk.framePace": "low-latency"},
+        )
+
+    def test_an_unknown_key_never_becomes_part_of_a_written_file(self):
+        write_renderer_config(
+            "9", "dxvk",
+            {"dxvk.deviceFilter": "RADV", "leftover.option": "1"},
+            self.config,
+        )
+
+        environment = activation_environment("9", "dxvk", root=self.config)
+        text = Path(environment["DXVK_CONFIG_FILE"]).read_text()
+
+        self.assertNotIn("leftover", text)
+
+
+class DxvkHudTests(unittest.TestCase):
+    """One output, so there is no precedence left to lose.
+
+    DXVK reads DXVK_HUD in place of any dxvk.hud line in a configuration file,
+    and both accept the same syntax. So the Advanced tab writes the variable
+    rather than the file: WinSteam appends its value after the game's own
+    environment, overriding the plain DXVK_HUD=1 the switch sets, and only
+    when the user actually chose something.
+    """
+
+    ON = {"DXVK_HUD": "1"}
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.config = Path(self.directory.name)
+
+    def _activate(self, appid, values, environment=ON):
+        write_renderer_config(appid, "dxvk", values, self.config)
+        return activation_environment(
+            appid, "dxvk", root=self.config, selected_environment=environment,
+        )
+
+    def test_the_switch_is_offered_in_the_environment_section(self):
+        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+
+        option = ENV_OPTION_BY_KEY["DXVK_HUD"]
+        self.assertEqual(option.value, "1")
+        self.assertIn("comma-separated values", option.detail)
+
+    def test_an_untouched_tab_leaves_the_switch_to_mean_what_dxvk_says(self):
+        """DXVK_HUD=1 is devinfo and fps, so there is nothing to override."""
+        self.assertEqual(self._activate("1", {}), {})
+
+    def test_chosen_elements_become_the_value_of_the_variable(self):
+        self.assertEqual(
+            self._activate("2", {
+                "dxvk.hud.devinfo": "True", "dxvk.hud.gpuload": "True",
+            }),
+            {"DXVK_HUD": "devinfo,gpuload"},
+        )
+
+    def test_scale_and_opacity_ride_along_as_key_value_members(self):
+        self.assertEqual(
+            self._activate("3", {
+                "dxvk.hud.fps": "True",
+                "dxvk.hud.scale": "1.5",
+                "dxvk.hud.opacity": "0.8",
+            }),
+            {"DXVK_HUD": "fps,scale=1.5,opacity=0.8"},
+        )
+
+    def test_a_setting_with_no_elements_keeps_the_default_pair(self):
+        """Opacity alone would otherwise draw an overlay with nothing on it."""
+        self.assertEqual(
+            self._activate("4", {"dxvk.hud.opacity": "0.8"}),
+            {"DXVK_HUD": "1,opacity=0.8"},
+        )
+
+    def test_nothing_is_written_while_the_switch_is_off(self):
+        """The elements are gated on the switch, so they cannot apply alone."""
+        self.assertEqual(
+            self._activate("5", {"dxvk.hud.fps": "True"}, environment={}), {},
+        )
+
+    def test_the_elements_only_appear_once_the_switch_is_on(self):
+        hidden = {
+            option.key for option in options_for_renderer("dxvk")
+            if option.key.startswith("dxvk.hud.")
+        }
+        shown = {
+            option.key for option in options_for_renderer(
+                "dxvk", environment=self.ON
+            )
+            if option.key.startswith("dxvk.hud.")
+        }
+
+        self.assertEqual(hidden, set())
+        self.assertTrue(shown)
+
+    def test_no_hud_line_is_ever_written_into_the_config_file(self):
+        environment = self._activate("6", {
+            "dxvk.hud.fps": "True", "dxgi.syncInterval": "1",
+        })
+        written = Path(environment["DXVK_CONFIG_FILE"]).read_text()
+
+        self.assertNotIn("dxvk.hud", written)
+        self.assertEqual(environment["DXVK_HUD"], "fps")
+
+    def test_the_element_names_are_the_ones_dxvk_documents(self):
+        """Read off the upstream README for the installed version, not guessed."""
+        documented = {
+            "devinfo", "fps", "frametimes", "submissions", "drawcalls",
+            "pipelines", "descriptors", "memory", "allocations", "gpuload",
+            "version", "api", "cs", "compiler", "samplers", "swvp",
+            "scale", "opacity",
+        }
+        offered = {
+            option.key.removeprefix("dxvk.hud.")
+            for option in RENDERER_OPTIONS
+            if option.adapter == "dxvk_hud"
+        }
+
+        self.assertEqual(offered, documented)
+
+    def test_the_two_direct3d_9_only_elements_are_scoped_to_it(self):
+        for key in ("dxvk.hud.samplers", "dxvk.hud.swvp"):
+            with self.subTest(key=key):
+                self.assertNotIn("dxvk", OPTION_BY_KEY[key].renderers)
+                self.assertIn("d3d9", OPTION_BY_KEY[key].renderers)
+
+
+class LegacyHudStringTests(unittest.TestCase):
+    """The old free-text dxvk.hud box and the new checkboxes were one setting.
+
+    Both wrote the key dxvk.hud, and DXVK's parser uses insert_or_assign, so a
+    file holding both kept only the last line. Whichever control the user
+    reached for second silently erased the other. The text box is gone and
+    what it saved is migrated into the checkboxes on read.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.config = Path(self.directory.name)
+
+    def _saved(self, appid, line):
+        path = renderer_config_path(appid, "dxvk", self.config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"dxvk.hud = {line}\n")
+        return read_renderer_config(appid, "dxvk", self.config)
+
+    def test_the_free_text_option_is_no_longer_offered(self):
+        self.assertNotIn("dxvk.hud", OPTION_BY_KEY)
+        self.assertIn("dxvk.hud.fps", OPTION_BY_KEY)
+
+    def test_only_one_control_writes_the_hud_key(self):
+        writers = {
+            option.key for option in RENDERER_OPTIONS
+            if option.key == "dxvk.hud" or option.adapter == "dxvk_hud"
+        }
+        self.assertNotIn("dxvk.hud", writers)
+
+    def test_a_saved_element_list_becomes_the_matching_checkboxes(self):
+        values = self._saved("1", "devinfo,memory,scale=1.5")
+
+        self.assertEqual(values, {
+            "dxvk.hud.devinfo": "True",
+            "dxvk.hud.memory": "True",
+            "dxvk.hud.scale": "1.5",
+        })
+
+    def test_the_shorthand_expands_the_way_dxvk_expands_it(self):
+        """DXVK_HUD=1 inserts devinfo and fps, so the migration does too."""
+        self.assertEqual(self._saved("2", "1"), {
+            "dxvk.hud.devinfo": "True",
+            "dxvk.hud.fps": "True",
+        })
+
+    def test_full_turns_on_every_element(self):
+        values = self._saved("3", "full")
+        elements = {
+            option.key for option in RENDERER_OPTIONS
+            if option.adapter == "dxvk_hud" and option.kind == "bool"
+        }
+
+        self.assertEqual(set(values), elements)
+
+    def test_an_unrecognised_element_is_dropped_rather_than_invented(self):
+        self.assertEqual(
+            self._saved("4", "fps,notathing"), {"dxvk.hud.fps": "True"},
+        )
+
+    def test_a_migrated_file_becomes_the_variable_the_new_design_writes(self):
+        self._saved("5", "devinfo,fps")
+
+        environment = activation_environment(
+            "5", "dxvk", root=self.config,
+            selected_environment={"DXVK_HUD": "1"},
+        )
+
+        # The order the user saved is kept, because it is the order DXVK
+        # draws the elements in.
+        self.assertEqual(environment["DXVK_HUD"], "devinfo,fps")
+
+    def test_a_file_without_a_hud_line_is_untouched(self):
+        path = renderer_config_path("6", "dxvk", self.config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("dxgi.syncInterval = 1\n")
+
+        self.assertEqual(
+            read_renderer_config("6", "dxvk", self.config),
+            {"dxgi.syncInterval": "1"},
+        )

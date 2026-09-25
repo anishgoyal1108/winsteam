@@ -16,7 +16,10 @@ Renderer = Literal[
     "vulkan",
 ]
 OptionKind = Literal["bool", "choice", "int", "float", "text"]
-Adapter = Literal["dxvk", "dxwrapper", "vkd3d_flag", "wined3d", "env"]
+Adapter = Literal[
+    "dxvk", "dxvk_hud", "dxwrapper", "vkd3d_flag", "wined3d", "vkbasalt",
+    "optiscaler",
+]
 MAX_RATE = 1000
 
 RENDERER_LABELS = {
@@ -117,10 +120,6 @@ RENDERER_OPTIONS = (
     _option("vkd3d.no_invariant_position", "Disable invariant-position workaround", "Turns off VKD3D's default invariant-position workaround.", "vkd3d", adapter="vkd3d_flag"),
     _option("vkd3d.nodxr", "Disable ray tracing", "Hides DirectX Raytracing from games that crash when it is available.", "vkd3d", adapter="vkd3d_flag"),
     _option("vkd3d.force_static_cbv", "Use static constant buffers", "Enables an unsafe NVIDIA optimization that helps a small number of games.", "vkd3d", adapter="vkd3d_flag"),
-    _option("VKD3D_SWAPCHAIN_PRESENT_MODE", "Swapchain presentation mode", "Forces a supported Vulkan presentation mode.", "vkd3d", kind="choice", adapter="env", choices=("IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED", "FIFO_LATEST_READY")),
-    _option("VKD3D_SWAPCHAIN_IMAGES", "Swapchain image count", "Overrides the number of swapchain images.", "vkd3d", kind="int", adapter="env", minimum=2, maximum=8),
-    _option("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "Queued swapchain frames", "Tunes the low-latency fork's internal swapchain queue from one through three frames.", "vkd3d", kind="int", adapter="env", minimum=1, maximum=3, requires_any_environment=frozenset({"PROTON_VKD3D_LOWLATENCY"})),
-    _option("VKD3D_LOW_LATENCY_OFFSET", "Low latency offset", "Shifts predicted frame delivery by zero through 500 microseconds.", "vkd3d", kind="int", adapter="env", minimum=0, maximum=500, requires_any_environment=frozenset({"PROTON_VKD3D_LOWLATENCY"})),
 
     # WineD3D OpenGL settings read through WINE_D3D_CONFIG.
     _option("wined3d.csmt", "Multithread WineD3D", "Runs WineD3D's command stream on a worker thread.", "opengl", adapter="wined3d"),
@@ -140,13 +139,74 @@ RENDERER_OPTIONS = (
     _option("wined3d.MaxShaderModelPS", "Maximum pixel shader model", "Limits the pixel shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
     _option("wined3d.MaxShaderModelCS", "Maximum compute shader model", "Limits the compute shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
 
-    # Native Vulkan has no universal conf format, so these are adapted to env.
-    _option("ENABLE_VKBASALT", "vkBasalt effects", "Enables the vkBasalt post-processing layer.", "vulkan", adapter="env"),
-    _option("ENABLE_HDR_WSI", "HDR WSI layer", "Enables the HDR WSI compatibility layer when the driver needs it.", "vulkan", adapter="env"),
-    _option("LOW_LATENCY_LAYER", "Low latency Vulkan layer", "Enables the installed Vulkan low-latency layer.", "vulkan", adapter="env"),
-    _option("LOW_LATENCY_LAYER_REFLEX", "Expose Reflex", "Exposes NVIDIA Reflex instead of AMD Anti-Lag 2 through the low latency layer.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
-    _option("LOW_LATENCY_LAYER_FORCE_DECOUPLED", "Force decoupled queue mitigation", "Debugs engines with separate simulation and rendering queues. This usually increases latency.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
-    _option("LOW_LATENCY_LAYER_SPOOF_NVIDIA", "Report an NVIDIA GPU", "Makes the low latency layer report NVIDIA hardware. This can break the FSR4 upgrade path.", "vulkan", adapter="env", requires_any_environment=frozenset({"LOW_LATENCY_LAYER"})),
+    # DXVK's HUD. DXVK reads DXVK_HUD in place of any dxvk.hud line in a
+    # configuration file, so these compose into that variable rather than into
+    # dxvk.conf: WinSteam overrides the plain DXVK_HUD=1 with the elements
+    # chosen here, and only when some were chosen. One output, no precedence
+    # to lose. They appear once the DXVK_HUD switch is on, which is what makes
+    # the override something the user asked for.
+    _option("dxvk.hud.fps", "Frame rate", "Shows the current frame rate.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.frametimes", "Frame time graph", "Shows a frame time graph.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.gpuload", "GPU load", "Shows estimated GPU load. May be inaccurate.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.devinfo", "Device and driver", "Shows the name of the GPU and the driver version.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.version", "DXVK version", "Shows the DXVK version.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.api", "Feature level", "Shows the Direct3D feature level the game is using.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.compiler", "Shader compiler activity", "Shows shader compiler activity, which is what stutter during loading looks like.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.memory", "Video memory", "Shows the amount of device memory allocated and used.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.allocations", "Memory suballocation", "Shows detailed memory chunk suballocation info.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", sarek_supported=False, requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.drawcalls", "Draw calls", "Shows the number of draw calls and render passes per frame.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.submissions", "Command buffer submissions", "Shows the number of command buffers submitted per frame.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.pipelines", "Pipeline count", "Shows the total number of graphics and compute pipelines.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.descriptors", "Descriptor pools", "Shows the number of descriptor pools and descriptor sets.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", sarek_supported=False, requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.cs", "Worker thread statistics", "Shows DXVK's command stream worker thread statistics.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.samplers", "Sampler pairs", "Shows the current number of sampler pairs in use. DirectX 9 only.", "d7vk dxwrapper d3d8 d3d9", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.swvp", "Software vertex processing", "Shows the vertex processing mode and the number of software vertex processing shaders. DirectX 9 only.", "d7vk dxwrapper d3d8 d3d9", adapter="dxvk_hud", sarek_supported=False, requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.scale", "HUD scale", "Scales the overlay by this factor.", "d7vk dxwrapper d3d8 d3d9 dxvk", kind="float", adapter="dxvk_hud", minimum=0.25, maximum=4.0, requires_any_environment=frozenset({"DXVK_HUD"})),
+    _option("dxvk.hud.opacity", "HUD opacity", "Overlay opacity, with 1.0 fully opaque.", "d7vk dxwrapper d3d8 d3d9 dxvk", kind="float", adapter="dxvk_hud", minimum=0.1, maximum=1.0, requires_any_environment=frozenset({"DXVK_HUD"})),
+
+    # vkBasalt reads its own vkBasalt.conf, so these are real configuration
+    # rather than environment variables. Keys and accepted values were read
+    # out of the shipped libvkbasalt.so.
+    _option("vkbasalt.effects", "Effect chain", "Colon-separated effects to run, in order: cas, fxaa, smaa, dls, deband, lut.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.enableOnLaunch", "Start with effects on", "Applies the effect chain from the first frame instead of waiting for the toggle key.", "vulkan", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.toggleKey", "Toggle key", "Key that turns the effect chain on and off in game. vkBasalt uses Home when this is unset.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.casSharpness", "CAS sharpness", "Contrast Adaptive Sharpening strength, from 0 for none to 1 for maximum.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.dlsSharpness", "Denoised luma sharpness", "Sharpening strength of the denoised luma sharpener.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.dlsDenoise", "Denoised luma denoising", "Denoising strength paired with the luma sharpener.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.fxaaQualitySubpix", "FXAA subpixel quality", "How much subpixel aliasing FXAA removes. Higher values soften the image.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.fxaaQualityEdgeThreshold", "FXAA edge threshold", "Minimum local contrast before FXAA treats a pixel as an edge.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaEdgeDetection", "SMAA edge detection", "Whether SMAA finds edges by luminance or by colour.", "vulkan", kind="choice", adapter="vkbasalt", choices=("luma", "color"), requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaThreshold", "SMAA threshold", "Contrast an edge needs before SMAA smooths it.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaMaxSearchSteps", "SMAA search steps", "How far SMAA follows an edge when building its blend weights.", "vulkan", kind="int", adapter="vkbasalt", minimum=0, maximum=112, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaCornerRounding", "SMAA corner rounding", "How strongly SMAA rounds sharp corners.", "vulkan", kind="int", adapter="vkbasalt", minimum=0, maximum=100, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandIterations", "Deband iterations", "Number of debanding passes over each frame.", "vulkan", kind="int", adapter="vkbasalt", minimum=1, maximum=16, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandAvgdiff", "Deband average difference", "Average difference threshold that counts as banding.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandMaxdiff", "Deband maximum difference", "Largest difference the debander will smooth.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandMiddiff", "Deband middle difference", "Midpoint difference threshold used by the debander.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.lutFile", "Colour lookup table", "Path inside the prefix to a .png or .CUBE lookup table for the lut effect.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.lutSize", "Lookup table size", "Edge length of a cubic lookup table, when it cannot be derived from the file.", "vulkan", kind="int", adapter="vkbasalt", minimum=2, maximum=256, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.depthCapture", "Capture depth buffer", "Exposes the depth buffer to ReShade effects that need it.", "vulkan", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.reshadeTexturePath", "ReShade texture path", "Directory vkBasalt searches for ReShade textures.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.reshadeIncludePath", "ReShade include path", "Directory vkBasalt searches for ReShade includes.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+
+    # OptiScaler keeps its settings in OptiScaler.ini inside the prefix.
+    # protonfixes rewrites that file from PROTON_OPTISCALER_CONFIG and ignores
+    # any option the shipped ini does not already contain, so these are the
+    # curated few rather than the whole file.
+    _option("optiscaler.Upscalers.Dx11Upscaler", "DirectX 11 upscaler", "Upscaler OptiScaler substitutes for a DirectX 11 game.", "dxvk", kind="choice", adapter="optiscaler", choices=("auto", "fsr22", "fsr31", "xess", "dlss", "fsr21_12", "fsr22_12", "fsr31_12", "xess_12"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Upscalers.Dx12Upscaler", "DirectX 12 upscaler", "Upscaler OptiScaler substitutes for a DirectX 12 game.", "vkd3d", kind="choice", adapter="optiscaler", choices=("auto", "xess", "fsr21", "fsr22", "fsr31", "dlss"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Upscalers.VulkanUpscaler", "Vulkan upscaler", "Upscaler OptiScaler substitutes for a native Vulkan game.", "vulkan", kind="choice", adapter="optiscaler", choices=("auto", "fsr21", "fsr22", "fsr31", "xess", "dlss"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.FrameGen.Enabled", "Frame generation", "Turns OptiScaler's frame generation on.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.FrameGen.FGInput", "Frame generation input", "Which frame generation interface the game is allowed to call.", "dxvk vkd3d", kind="choice", adapter="optiscaler", choices=("auto", "nofg", "dlssg", "nukems", "fsrfg", "upscaler", "fsrfg30"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.FrameGen.FGOutput", "Frame generation output", "Which frame generator actually produces the extra frames.", "dxvk vkd3d", kind="choice", adapter="optiscaler", choices=("auto", "nofg", "fsrfg", "xefg", "nukems"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Sharpness.OverrideSharpness", "Override sharpness", "Ignores the game's sharpness setting and uses the value below.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Sharpness.Sharpness", "Sharpness", "Sharpening applied after upscaling.", "dxvk vkd3d", kind="float", adapter="optiscaler", minimum=0, maximum=1.3, requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.OutputScaling.Enabled", "Output scaling", "Renders above the game's output resolution and scales back down.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.OutputScaling.Multiplier", "Output scaling factor", "How far above the output resolution OptiScaler renders.", "dxvk vkd3d", kind="float", adapter="optiscaler", minimum=0.5, maximum=3.0, requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Menu.OverlayMenu", "In-game menu", "Draws OptiScaler's own settings overlay.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Menu.ShortcutKey", "Menu shortcut key", "Virtual key code that opens the overlay, such as 0x2D for Insert.", "dxvk vkd3d", kind="text", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+    _option("optiscaler.Menu.ShowFps", "Show frame rate", "Draws OptiScaler's frame rate counter.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
+
 )
 
 
@@ -692,8 +752,11 @@ SOURCE_TEXT_KEYS = _names("""
 d3d11.cachedDynamicResources d3d11.maxFeatureLevel d3d8.forceVsDecl d3d9.customDeviceDesc d3d9.customDeviceId
 d3d9.customVendorId d3d9.floatEmulation d3d9.forceAspectRatio ddraw.emulateFSAA ddraw.legacyPresentGuard
 dxgi.customDeviceDesc dxgi.customDeviceId dxgi.customVendorId dxvk.deviceFilter dxvk.framePace
-dxvk.hud
 """)
+# dxvk.hud is deliberately absent. It writes the same config key as the
+# dxvk.hud.* checkboxes above, and DXVK keeps only the last dxvk.hud line in a
+# file, so offering both meant the free-text box and the checkboxes silently
+# overwrote each other. Saved values are migrated in read_renderer_config.
 SAREK_MISSING_KEYS = _names("""
 d3d11.clampNegativeLodBias d3d11.disableDirectImageMapping d3d11.forceComputeUavBarriers d3d11.forceSampleRateShading
 d3d11.reproducibleCommandStream d3d11.samplerLodBias d3d9.clampNegativeLodBias d3d9.countLosableResources
