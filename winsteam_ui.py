@@ -101,11 +101,18 @@ class EnvironmentWarningsPanel(QWidget):
         )
         self.list.setVisible(True)
         for group in self.groups:
-            issue_color = color("warning" if group.severity == CONFLICT else "unknown")
+            conflict = group.severity == CONFLICT
+            issue_color = color("warning" if conflict else "unknown")
+            # Severity is spelled out and drawn differently, not only tinted.
+            # Two colours that read as one -- and they are the same colour in
+            # some palettes -- left the two kinds of finding identical to
+            # anyone who cannot tell them apart by hue.
+            label = "Conflict" if conflict else "Unrecognised"
             explanation = "\n\n".join(group.reasons)
             item = QListWidgetItem(
-                svg_icon("warning", 15, issue_color),
-                f"{group.category}\n{_environment_entry_label(group)}",
+                svg_icon("warning" if conflict else "help", 15, issue_color),
+                f"{label}: {group.category}\n"
+                f"{_environment_entry_label(group)}",
             )
             item.setForeground(QColor(issue_color))
             item.setToolTip(explanation)

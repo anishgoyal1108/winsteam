@@ -226,11 +226,22 @@ class SettingsDialog(SettingsActionsBase):
             box.property("pair") for box in self.env_boxes if box.isChecked()
         ]
         if self.allow_custom_env.isChecked():
-            pairs.extend(
-                line.strip()
-                for line in self.env_extra.toPlainText().splitlines()
-                if "=" in line
-            )
+            lines = [line.strip()
+                     for line in self.env_extra.toPlainText().splitlines()
+                     if line.strip()]
+            # Only assignments can be stored, and a line that is not one is
+            # said out loud rather than disappearing between the editor and
+            # the file.
+            unusable = [line for line in lines if "=" not in line]
+            if unusable:
+                QMessageBox.warning(
+                    self,
+                    "Some entries are not assignments",
+                    "These lines are not KEY=VALUE assignments, so they "
+                    "cannot be saved and will be dropped:\n\n"
+                    + "\n".join(unusable[:8]),
+                )
+            pairs.extend(line for line in lines if "=" in line)
 
         acceleration = self.gpu_section.acceleration.isChecked()
         cef_gpu = self.gpu_section.stored_selector()

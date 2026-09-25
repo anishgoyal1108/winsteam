@@ -592,6 +592,26 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
             QColor(self.theme["unknown"]),
         )
 
+    def test_each_severity_says_which_one_it_is(self):
+        panel = EnvironmentWarningsPanel()
+        panel.set_issues([*self.CONFLICT_ISSUES, self.UNKNOWN_ISSUE])
+
+        self.assertTrue(panel.list.item(0).text().startswith("Conflict:"))
+        self.assertTrue(
+            panel.list.item(1).text().startswith("Unrecognised:"))
+
+    def test_the_two_severities_differ_without_any_colour_between_them(self):
+        # warning and unknown are the same hue in some palettes, and every row
+        # otherwise carried the same icon, prefix and shape.
+        panel = EnvironmentWarningsPanel()
+        with patch.object(ui, "color", return_value="#808080"):
+            panel.set_issues([*self.CONFLICT_ISSUES, self.UNKNOWN_ISSUE])
+
+        conflict = panel.list.item(0).icon().pixmap(15, 15).toImage()
+        unknown = panel.list.item(1).icon().pixmap(15, 15).toImage()
+
+        self.assertNotEqual(conflict, unknown)
+
     def test_the_first_category_is_selected_and_explained_immediately(self):
         panel = EnvironmentWarningsPanel()
         panel.set_issues([*self.CONFLICT_ISSUES, self.UNKNOWN_ISSUE])

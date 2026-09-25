@@ -347,6 +347,45 @@ class EnvironmentSectionTests(QtSectionTestCase):
         section.allow_custom.setChecked(False)
         self.assertFalse(section.extra.isVisibleTo(section))
 
+    def test_turning_free_text_off_asks_before_discarding_the_entries(self):
+        section = EnvironmentSection(self.CHOICES, ["MY_VAR=7"],
+                                     allow_custom=True)
+        with mock.patch.object(
+            QMessageBox, "question",
+            return_value=QMessageBox.StandardButton.Cancel,
+        ) as asked:
+            section.allow_custom.setChecked(False)
+
+        self.assertTrue(asked.called)
+        self.assertIn("MY_VAR=7", asked.call_args.args[2])
+        self.assertTrue(section.allow_custom.isChecked())
+        self.assertEqual(section.extra.toPlainText(), "MY_VAR=7")
+        self.assertTrue(section.extra.isVisibleTo(section))
+
+    def test_agreeing_to_discard_them_actually_discards_them(self):
+        section = EnvironmentSection(self.CHOICES, ["MY_VAR=7"],
+                                     allow_custom=True)
+        with mock.patch.object(
+            QMessageBox, "question",
+            return_value=QMessageBox.StandardButton.Discard,
+        ):
+            section.allow_custom.setChecked(False)
+
+        self.assertFalse(section.allow_custom.isChecked())
+        self.assertEqual(section.extra.toPlainText(), "")
+
+    def test_turning_it_off_with_nothing_typed_asks_nothing(self):
+        section = EnvironmentSection(self.CHOICES, [], allow_custom=False)
+        section.allow_custom.setChecked(True)
+
+        with mock.patch.object(
+            QMessageBox, "question",
+            side_effect=AssertionError("asked anyway"),
+        ):
+            section.allow_custom.setChecked(False)
+
+        self.assertFalse(section.allow_custom.isChecked())
+
     def test_unsupported_toggle_reflects_what_was_stored(self):
         shown = EnvironmentSection(self.CHOICES, [], show_unsupported=True)
         hidden = EnvironmentSection(self.CHOICES, [], show_unsupported=False)

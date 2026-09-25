@@ -432,6 +432,27 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
             ["MANGOHUD=1", "MY_VAR=7"],
         )
 
+    def test_a_line_that_cannot_be_saved_is_reported_before_it_is_dropped(self):
+        dialog = self.build()
+        dialog.allow_custom_env.setChecked(True)
+        dialog.env_extra.setPlainText("MY_VAR=7\njust a note")
+
+        dialog.save()
+
+        self.assertTrue(self.warned.called)
+        self.assertIn("just a note", self.warned.call_args.args[2])
+        self.assertEqual(
+            self.stored_config()["WINSTEAM_GLOBAL_ENV"].split(), ["MY_VAR=7"])
+
+    def test_nothing_is_said_when_every_line_is_an_assignment(self):
+        dialog = self.build()
+        dialog.allow_custom_env.setChecked(True)
+        dialog.env_extra.setPlainText("MY_VAR=7\nOTHER=x")
+
+        dialog.save()
+
+        self.assertFalse(self.warned.called)
+
     def test_free_text_that_is_not_an_assignment_is_not_written(self):
         dialog = self.build()
         dialog.allow_custom_env.setChecked(True)

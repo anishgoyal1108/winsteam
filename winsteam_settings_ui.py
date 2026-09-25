@@ -241,8 +241,29 @@ class EnvironmentSection(SettingsSection):
             QMessageBox.warning(self, "DXVK Sarek", SAREK_WARNING)
 
     def _sync_custom(self, enabled):
+        if not enabled and self.extra.toPlainText().strip():
+            # Asked while the entries are still on screen. Hiding the editor
+            # first and dropping its contents on save meant the user could
+            # not see what the tick box was about to throw away.
+            if not self._confirm_dropping_custom():
+                self.allow_custom.setChecked(True)
+                return
+            self.extra.clear()
         self.extra_label.setVisible(enabled)
         self.extra.setVisible(enabled)
+
+    def _confirm_dropping_custom(self):
+        entries = self.extra.toPlainText().strip()
+        answer = QMessageBox.question(
+            self,
+            "Discard the additional variables?",
+            "Turning this off discards these entries:\n\n"
+            f"{entries}\n\nDiscard them?",
+            QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Discard
 
 
 class DisplaySection(SettingsSection):
