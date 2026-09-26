@@ -11,16 +11,25 @@ import math
 import re
 from typing import Literal, Sequence
 
+from winsteam_env_options import ALL_RENDERERS, OPTION_BY_KEY
 from winsteam_env_catalog import (
     AMD_ONLY,
+    APP_MANAGED_NAMES,
     D7VK_ONLY,
+    D7VK_UNSUPPORTED,
+    DEFAULT_VALUES,
     DXVK_ONLY,
     KNOWN_NAMES,
     MANAGED_GPU_NAMES,
     NVIDIA_ONLY,
+    RDNA4_ONLY,
+    RENDERER_MANAGED_NAMES,
     RETIRED,
     SAREK_ONLY,
+    SAREK_UNSUPPORTED,
+    SHADER_CACHE_NAMES,
     SHARED_DXGI,
+    VERSIONED_UPGRADES,
     VKD3D_ONLY,
     WINED3D_ONLY,
 )
@@ -29,7 +38,7 @@ from winsteam_env_catalog import (
 CONFLICT: Literal["conflict"] = "conflict"
 UNKNOWN: Literal["unknown"] = "unknown"
 Severity = Literal["conflict", "unknown"]
-EnvSource = Literal["global", "game"]
+EnvSource = Literal["global", "game", "sandbox"]
 Renderer = Literal[
     "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
     "vkd3d", "vulkan",
@@ -38,7 +47,7 @@ VALID_RENDERERS = frozenset({
     "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
     "vkd3d", "vulkan",
 })
-VALID_SOURCES = frozenset({"global", "game"})
+VALID_SOURCES = frozenset({"global", "game", "sandbox"})
 VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
 SMOOTH_MOTION_KEYS = frozenset({
     "NVPRESENT_ENABLE_SMOOTH_MOTION", "NVPRESENT_QUEUE_FAMILY",
@@ -124,6 +133,8 @@ def _is_enabled(value: str) -> bool:
 
 
 def _source_name(entry: EnvEntry) -> str:
+    if entry.source == "sandbox":
+        return "the Flatpak sandbox"
     if entry.source == "global":
         return "global settings"
     if entry.row is not None:
@@ -207,6 +218,27 @@ def _validate_policy_rules(entry: EnvEntry, collector: _IssueCollector) -> None:
             "Controller input conflict",
             "A value of 1 enables raw HID for every device. Choose the controller in global Settings so WinSteam writes a scoped vendor and product ID instead.",
         )
+    if entry.key in APP_MANAGED_NAMES:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Duplicate setting",
+            APP_MANAGED_NAMES[entry.key],
+        )
+    if entry.key == "NODEVICE_SELECT" and _is_enabled(entry.value):
+        collector.add(
+            entry,
+            CONFLICT,
+            "GPU selection conflict",
+            "This turns off the Mesa device selection layer, which is how the GPU profile above picks the game GPU. Remove it and use the GPU profile selector.",
+        )
+    if entry.key in {"VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH"}:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Vulkan layer conflict",
+            "Proton appends its own bundled layer directories to this variable. Replacing it here can hide the Reflex, low latency and vkBasalt layers that the switches above turn on.",
+        )
 
 
 def _validate_renderer_family(
@@ -251,6 +283,22 @@ def _validate_renderer_special(
     key = entry.key
     if key == "PROTON_DXVK_D3D8" and renderer != "d3d8":
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_DXVK_D3D8 selects DXVK's Direct3D 8 frontend, but this game is set to {target}.")
+    managed = RENDERER_MANAGED_NAMES.get(key)
+    if managed and renderer == managed[0]:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Duplicate setting",
+            f"The renderer selector already sets {key} for a {managed[1]} game, and WinSteam appends its copy after this one when the game starts, so the value here is discarded. Remove it and use the renderer above.",
+        )
+    managed = RENDERER_MANAGED_NAMES.get(key)
+    if managed and renderer == managed[0]:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Duplicate setting",
+            f"The renderer selector already sets {key} for a {managed[1]} game, and WinSteam appends its copy after this one when the game starts, so the value here is discarded. Remove it and use the renderer above.",
+        )
     if key.startswith("LOW_LATENCY_LAYER"):
         if renderer != "vulkan" and _is_enabled(entry.value):
             collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
@@ -270,6 +318,16 @@ def _validate_renderer_special(
         collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
     if key in SAREK_ONLY and renderer not in {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}:
         collector.add(entry, CONFLICT, "Sarek renderer mismatch", f"{key} is implemented only by DXVK Sarek, but this game is set to {target}.")
+    # The D7VK ddraw build is a narrower fork than DXVK and carries its own
+    # logging names. SHARED_DXGI members are left out because the DXGI rule
+    # above already says the same thing about them.
+    if renderer == "d7vk" and key in D7VK_UNSUPPORTED and key not in SHARED_DXGI:
+        collector.add(
+            entry,
+            CONFLICT,
+            "Renderer mismatch",
+            f"The D7VK build used for DirectX 3 through 7 has no reader for {key}. Use D7VK_LOG_LEVEL and D7VK_LOG_PATH for its logging, and set frame caps through DXVK_CONFIG.",
+        )
     _validate_dxvk_config_renderer(entry, renderer, target, collector)
 
 
@@ -299,6 +357,54 @@ def _validate_dxvk_config_renderer(
             )
 
 
+def _join_renderers(names) -> str:
+    labels = [_renderer_name(name) for name in sorted(names)]
+    if len(labels) == 1:
+        return labels[0]
+    return ", ".join(labels[:-1]) + " and " + labels[-1]
+
+
+def _validate_offered_renderer(
+    entry: EnvEntry,
+    renderer: Renderer,
+    collector: _IssueCollector,
+) -> None:
+    """Warn using the very set that decides whether the switch is offered.
+
+    The curated options already carry the renderers each variable reaches, and
+    the editor greys a switch out and promises a launch warning when the
+    selected renderer is not among them. Deriving the warning from that same
+    set is what makes the promise true. Read off a second hand-written list, it
+    drifted: ENABLE_VKBASALT and ENABLE_HDR_WSI were greyed out and then
+    reported nothing at all.
+    """
+    option = OPTION_BY_KEY.get(entry.key)
+    if option is None or option.renderers >= ALL_RENDERERS:
+        return
+    if renderer in option.renderers:
+        return
+    # Turning a switch off on a renderer that never read it changes nothing
+    # and asks for nothing, so it is not worth a warning. A switch whose whole
+    # purpose is the off state, such as disabling a cache that is on by
+    # default, is a real request and still is.
+    if _is_enabled(option.value) and not _is_enabled(entry.value):
+        return
+    excluded = ALL_RENDERERS - option.renderers
+    # Name whichever side is shorter. Spelling out seven allowed renderers to
+    # say one is missing buries the answer in the list.
+    if len(option.renderers) <= len(excluded):
+        scope = "is only read by " + _join_renderers(option.renderers)
+    else:
+        scope = "is read by every renderer except " + _join_renderers(excluded)
+    collector.add(
+        entry,
+        CONFLICT,
+        "Renderer mismatch",
+        f"{entry.key} {scope}. This game is set to "
+        f"{_renderer_name(renderer)}, so it will have no effect.",
+    )
+
+
 def _validate_renderer_rule(
     entry: EnvEntry,
     renderer: Renderer,
@@ -306,8 +412,14 @@ def _validate_renderer_rule(
 ) -> None:
     if not renderer:
         return
+    before = len(collector.issues)
     _validate_renderer_family(entry, renderer, collector)
     _validate_renderer_special(entry, renderer, collector)
+    if len(collector.issues) == before:
+        # Only when nothing more specific was said. The family and build rules
+        # name the reason; this one is the catch-all that guarantees no
+        # restricted switch can be silent.
+        _validate_offered_renderer(entry, renderer, collector)
 
 
 def _validate_vendor_rule(
@@ -322,7 +434,12 @@ def _validate_vendor_rule(
     if (entry.key in NVIDIA_ONLY or dynamic_dlss) and vendor != "nvidia":
         collector.add(entry, CONFLICT, "GPU requirement", f"{entry.key} requires an NVIDIA game GPU, but the selected game GPU is {vendor.upper()}.")
     if entry.key in AMD_ONLY and vendor != "amd":
-        collector.add(entry, CONFLICT, "GPU requirement", f"{entry.key} requires the AMD RDNA4 path, but the selected game GPU is {vendor.upper()}.")
+        detail = (
+            "requires the AMD RDNA4 path"
+            if entry.key in RDNA4_ONLY
+            else "is read by the AMD Mesa driver stack"
+        )
+        collector.add(entry, CONFLICT, "GPU requirement", f"{entry.key} {detail}, but the selected game GPU is {vendor.upper()}.")
 
 
 def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
@@ -333,6 +450,95 @@ def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
     _validate_fsr_value(entry, value, collector)
     _validate_renderer_config_value(entry, collector)
     _validate_pacing_value(entry, collector)
+    _validate_upgrade_value(entry, value, collector)
+    _validate_audio_value(entry, value, collector)
+    _validate_driver_value(entry, value, collector)
+
+
+VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+AUDIO_DRIVERS = frozenset({"pipewire", "pulse", "alsa"})
+VIDEO_ORIENTATIONS = frozenset({
+    "none", "clockwise", "rotate-180", "counterclockwise",
+    "horizontal-flip", "vertical-flip", "upper-left-diagonal",
+    "upper-right-diagonal", "automatic",
+})
+PRESENT_MODES = frozenset({"immediate", "mailbox", "fifo", "relaxed"})
+VKD3D_PRESENT_MODES = frozenset({
+    "IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED", "FIFO_LATEST_READY",
+})
+OPTISCALER_DLLS = frozenset({"dxgi.dll", "d3d12.dll", "dbghelp.dll"})
+
+
+def _validate_upgrade_value(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    """The upgrade switches double as a request for one library version.
+
+    protonfixes reads them with get_version(), which treats anything other than
+    0 or 1 as the version to download, so an accidental word here does not
+    fail: it quietly fetches whatever the manifest lists last.
+    """
+    if entry.key not in VERSIONED_UPGRADES:
+        return
+    if value in {"0", "1", "default"} or VERSION_PATTERN.fullmatch(value):
+        return
+    collector.add(
+        entry,
+        CONFLICT,
+        "Invalid value",
+        f"{entry.key} takes 0, 1, or the version to download, such as 4.0.1. "
+        "Proton matches the version as a prefix and silently falls back to the "
+        "newest build when nothing matches, so a value like this downloads "
+        "something you did not ask for.",
+    )
+
+
+def _validate_audio_value(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    if entry.key == "WINEALSA_CHANNELS" and value not in {"2", "4", "6", "8"}:
+        collector.add(entry, CONFLICT, "Invalid value", "WINEALSA_CHANNELS needs the number of speakers: 2 to disable spatial audio, 4 for two front and two rear, 6 for 5.1, or 8 for 7.1.")
+    if entry.key == "WINEALSA_SPATIAL" and value not in {"0", "1"}:
+        collector.add(entry, CONFLICT, "Invalid value", "WINEALSA_SPATIAL needs 0 or 1.")
+    if entry.key == "WINE_AUDIO_DRIVER":
+        named = [name for name in value.lower().split(",") if name]
+        unknown = [name for name in named if name not in AUDIO_DRIVERS]
+        if not named or unknown:
+            listed = ", ".join(sorted(AUDIO_DRIVERS))
+            collector.add(entry, CONFLICT, "Invalid value", f"WINE_AUDIO_DRIVER is a comma-separated list of the drivers this build ships: {listed}. The default order is pipewire,pulse,alsa.")
+    if entry.key == "PROTON_GST_VIDEO_ORIENTATION" and value.lower() not in VIDEO_ORIENTATIONS:
+        listed = ", ".join(sorted(VIDEO_ORIENTATIONS))
+        collector.add(entry, CONFLICT, "Invalid value", f"PROTON_GST_VIDEO_ORIENTATION takes a gstreamer videoflip method: {listed}.")
+    if entry.key == "WINE_BLOCK_HOSTS":
+        hosts = [host for host in re.split(r"[;,]", value) if host]
+        if len(hosts) > 16:
+            collector.add(entry, CONFLICT, "Invalid value", "WINE_BLOCK_HOSTS holds at most 16 hosts. Wine ignores the rest.")
+        if any(len(host) > 256 for host in hosts):
+            collector.add(entry, CONFLICT, "Invalid value", "Each host in WINE_BLOCK_HOSTS may be at most 256 characters.")
+
+
+def _validate_driver_value(
+    entry: EnvEntry,
+    value: str,
+    collector: _IssueCollector,
+) -> None:
+    if entry.key == "MESA_VK_WSI_PRESENT_MODE" and value.lower() not in PRESENT_MODES:
+        listed = ", ".join(sorted(PRESENT_MODES))
+        collector.add(entry, CONFLICT, "Invalid value", f"MESA_VK_WSI_PRESENT_MODE needs one of {listed}.")
+    if entry.key == "RADV_TEX_ANISO" and value not in {"1", "2", "4", "8", "16"}:
+        collector.add(entry, CONFLICT, "Invalid value", "RADV_TEX_ANISO needs 1, 2, 4, 8, or 16.")
+    if entry.key == "PROTON_OPTISCALER_NAME" and value.lower() not in OPTISCALER_DLLS:
+        listed = ", ".join(sorted(OPTISCALER_DLLS))
+        collector.add(entry, CONFLICT, "Invalid value", f"OptiScaler can only be injected under one of {listed}. It defaults to dxgi.dll.")
+    if entry.key == "PROTON_OPTISCALER_CONFIG":
+        for option in (part for part in value.split(";") if part):
+            name, separator, setting = option.partition("=")
+            if not separator or not setting or "." not in name:
+                collector.add(entry, CONFLICT, "Invalid value", f"PROTON_OPTISCALER_CONFIG option {option!r} needs the form Section.Option=value, with several separated by semicolons.")
 
 
 def _validate_renderer_config_value(
@@ -383,6 +589,16 @@ def _validate_pacing_value(
             collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.")
     if entry.key.startswith("LOW_LATENCY_LAYER_") and entry.value.strip() not in {"0", "1"}:
         collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
+    if entry.key == "VKD3D_SWAPCHAIN_PRESENT_MODE" and entry.value.strip().upper() not in VKD3D_PRESENT_MODES:
+        listed = ", ".join(sorted(VKD3D_PRESENT_MODES))
+        collector.add(entry, CONFLICT, "Invalid value", f"VKD3D_SWAPCHAIN_PRESENT_MODE needs one of {listed}.")
+    if entry.key == "VKD3D_SWAPCHAIN_IMAGES":
+        try:
+            valid_images = 2 <= int(entry.value) <= 8
+        except ValueError:
+            valid_images = False
+        if not valid_images:
+            collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_IMAGES must be a whole number from 2 through 8.")
     if entry.key in SMOOTH_MOTION_KEYS and entry.value.strip() not in {"0", "1"}:
         collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
     if entry.key in SAREK_ONLY and entry.value.strip() not in {"0", "1"}:
@@ -711,6 +927,7 @@ def _needs_nvapi(key: str) -> bool:
 
 def _validate_sarek_conflicts(
     active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
     sarek = active.get("PROTON_DXVK_SAREK")
@@ -735,11 +952,28 @@ def _validate_sarek_conflicts(
         for entry in nvapi_entries:
             collector.add(entry, CONFLICT, "Sarek NVAPI conflict", reason)
 
-    legacy_async = active.get("DXVK_ASYNC")
-    if legacy_async:
-        reason = "DXVK_ASYNC does not control Sarek's dyasync compiler. Sarek enables dyasync by default and DXVK_DISABLE_DYASYNC=1 is its supported off switch. Remove DXVK_ASYNC."
-        collector.add(sarek, CONFLICT, "Sarek compilation conflict", reason)
-        collector.add(legacy_async, CONFLICT, "Sarek compilation conflict", reason)
+    anticheat = [
+        active[key] for key in ("PROTON_EAC_RUNTIME", "PROTON_BATTLEYE_RUNTIME")
+        if key in active
+    ]
+    if anticheat:
+        reason = "PROTON_DXVK_SAREK is built from the DXVK async branch, which should not be used with anti-cheat or multiplayer games. This environment also asks for an anti-cheat runtime. Turn Sarek off for this game."
+        collector.add(sarek, CONFLICT, "Sarek anti-cheat warning", reason)
+        for entry in anticheat:
+            collector.add(entry, CONFLICT, "Sarek anti-cheat warning", reason)
+
+    # Every assignment, not only the enabled ones: a build with no reader for
+    # the name ignores "0" as thoroughly as it ignores "1".
+    unsupported = sorted(
+        (entry for key, entry in effective.items() if key in SAREK_UNSUPPORTED),
+        key=lambda entry: entry.key,
+    )
+    if unsupported:
+        names = ", ".join(entry.key for entry in unsupported)
+        reason = f"The Sarek DXVK build has no reader for {names}. Sarek forked from an older DXVK and keeps its own names, such as DXVK_STATE_CACHE in place of DXVK_SHADER_CACHE, and it has no HDR path at all. Turn Sarek off or remove the setting."
+        collector.add(sarek, CONFLICT, "Sarek build limitation", reason)
+        for entry in unsupported:
+            collector.add(entry, CONFLICT, "Sarek build limitation", reason)
 
     frame_pace = active.get("DXVK_FRAME_PACE")
     if frame_pace and frame_pace.value.startswith("low-latency-vrr-"):
@@ -788,6 +1022,7 @@ def _validate_prerequisites(
 ) -> None:
     prerequisites = (
         ("VKD3D_LOW_LATENCY_OFFSET", "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the offset."),
+        ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "PROTON_VKD3D_LOWLATENCY", "The internal swapchain queue exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the frame count."),
         ("LOW_LATENCY_LAYER_REFLEX", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_REFLEX only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the Reflex option."),
         ("LOW_LATENCY_LAYER_FORCE_DECOUPLED", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_FORCE_DECOUPLED only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the debugging option."),
         ("LOW_LATENCY_LAYER_SPOOF_NVIDIA", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_SPOOF_NVIDIA only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the GPU spoofing option."),
@@ -876,8 +1111,176 @@ def _validate_sync_conflicts(
         collector.add(enable, CONFLICT, "Sync primitive conflict", reason)
 
 
+def _validate_feature_conflicts(
+    active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    """Relations the upstream documentation states but the names do not show.
+
+    Each of these is a pair that reads as fine on its own and quietly does
+    nothing, or does something else, once the other half is present.
+    """
+    wow64 = active.get("PROTON_USE_WOW64")
+    nvidia_libs = sorted(
+        (
+            entry for key, entry in active.items()
+            if key in {
+                "PROTON_NVIDIA_LIBS", "PROTON_NVIDIA_LIBS_NO_32BIT",
+                "PROTON_NVIDIA_NVCUDA", "PROTON_NVIDIA_NVENC",
+                "PROTON_NVIDIA_NVML", "PROTON_NVIDIA_NVOPTIX",
+            }
+        ),
+        key=lambda entry: entry.key,
+    )
+    if wow64 and nvidia_libs:
+        names = ", ".join(entry.key for entry in nvidia_libs)
+        reason = f"The alternative NVIDIA libraries are incompatible with the WoW64 path. Proton disables {names} without a word when PROTON_USE_WOW64 is set. Keep one of the two."
+        collector.add(wow64, CONFLICT, "NVIDIA library conflict", reason)
+        for entry in nvidia_libs:
+            collector.add(entry, CONFLICT, "NVIDIA library conflict", reason)
+
+    mlfg = active.get("PROTON_MLFG_UPGRADE")
+    fsr4 = active.get("PROTON_FSR4_UPGRADE")
+    if mlfg and fsr4 and _version_below(fsr4.value, (4, 0, 3)):
+        reason = f"Machine-learning frame generation needs FSR 4.0.3 or newer, but PROTON_FSR4_UPGRADE pins {fsr4.value!r}. Raise the pinned version or remove it so the newest build is fetched."
+        collector.add(mlfg, CONFLICT, "Frame generation version", reason)
+        collector.add(fsr4, CONFLICT, "Frame generation version", reason)
+
+    indicator = active.get("PROTON_FSR4_INDICATOR")
+    watermarks = [
+        active[key] for key in ("FSR_WATERMARK", "FSR_FG_WATERMARK")
+        if key in active
+    ]
+    if indicator and watermarks:
+        names = " and ".join(entry.key for entry in watermarks)
+        reason = f"PROTON_FSR4_INDICATOR already sets FSR_WATERMARK=1 and FSR_FG_WATERMARK=1. Setting {names} as well says the same thing twice. Keep the indicator switch alone."
+        collector.add(indicator, CONFLICT, "Duplicate watermark setting", reason)
+        for entry in watermarks:
+            collector.add(entry, CONFLICT, "Duplicate watermark setting", reason)
+
+    _validate_audio_driver_conflicts(effective, collector)
+
+    _validate_default_values(effective, collector)
+
+    log = active.get("PROTON_LOG")
+    debug = effective.get("WINEDEBUG")
+    if log and debug and debug.value.strip() == "-all":
+        reason = "PROTON_LOG asks Proton for a debug log, but WINEDEBUG=-all turns off every Wine channel and is set explicitly here, so it wins over the channels PROTON_LOG would have selected. The log will contain no Wine output. Remove WINEDEBUG."
+        collector.add(log, CONFLICT, "Logging conflict", reason)
+        collector.add(debug, CONFLICT, "Logging conflict", reason)
+
+    shader_cache = active.get("PROTON_LOCAL_SHADER_CACHE")
+    overridden = sorted(
+        (entry for key, entry in effective.items() if key in SHADER_CACHE_NAMES),
+        key=lambda entry: entry.key,
+    )
+    if shader_cache and overridden:
+        names = ", ".join(entry.key for entry in overridden)
+        reason = f"PROTON_LOCAL_SHADER_CACHE writes {names} itself, pointing at this game's Steam shader cache directory. It only fills in names that are not already set, so the value here wins and the local cache is split between two places."
+        collector.add(shader_cache, CONFLICT, "Shader cache override", reason)
+        for entry in overridden:
+            collector.add(entry, CONFLICT, "Shader cache override", reason)
+
+    dlss = active.get("PROTON_DLSS_UPGRADE")
+    presets = active.get("DXVK_NVAPI_DRS_SETTINGS")
+    if dlss and presets:
+        reason = "PROTON_DLSS_UPGRADE normally selects the latest DLSS presets through DXVK_NVAPI_DRS_SETTINGS, but only when that variable is unset. The value here replaces those presets entirely, so the upgraded libraries run on whatever this string asks for."
+        collector.add(dlss, CONFLICT, "DLSS preset override", reason)
+        collector.add(presets, CONFLICT, "DLSS preset override", reason)
+
+
+def _validate_default_values(
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    """Assignments that restate what the installed stack already does.
+
+    Worth saying out loud rather than leaving alone: a switch that repeats the
+    default reads as "this is on because I turned it on", which is exactly the
+    misreading that leads someone to set the wrong half of a pair.
+    """
+    for key, entry in effective.items():
+        default = DEFAULT_VALUES.get(key)
+        if default is None or default.lower() != entry.value.strip().lower():
+            continue
+        if key in APP_MANAGED_NAMES:
+            # Already reported against the control that owns the setting, and
+            # that message asks for the same edit.
+            continue
+        if key == "WINEDEBUG" and "PROTON_LOG" in effective:
+            # Not inert in this combination: Proton picks its logging channels
+            # with setdefault, so an explicit -all beats them. The logging
+            # conflict rule says that, and says it more usefully.
+            continue
+        collector.add(
+            entry,
+            CONFLICT,
+            "Already the default",
+            f"{key} is already {default} in the installed stack, so this assignment changes nothing. Remove it, or set the opposite value if that is what you meant.",
+        )
+
+
+def _validate_audio_driver_conflicts(
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    driver = effective.get("WINE_AUDIO_DRIVER")
+    named = (
+        [name for name in driver.value.lower().split(",") if name]
+        if driver else ["pipewire", "pulse", "alsa"]
+    )
+    pipewire = effective.get("PROTON_USE_PIPEWIRE")
+    if driver and pipewire:
+        wanted = _is_enabled(pipewire.value)
+        listed = "pipewire" in named
+        if wanted != listed:
+            reason = (
+                "PROTON_USE_PIPEWIRE asks for the PipeWire driver while "
+                if wanted else
+                "PROTON_USE_PIPEWIRE turns the PipeWire driver off while "
+            ) + f"WINE_AUDIO_DRIVER is {driver.value!r}. Wine follows the driver list, so these two disagree about which driver the game gets."
+            collector.add(pipewire, CONFLICT, "Audio driver conflict", reason)
+            collector.add(driver, CONFLICT, "Audio driver conflict", reason)
+    # mmdevapi walks the list and keeps the first driver that starts. pipewire
+    # and pulse both start on a normal desktop, so alsa is only reached when it
+    # is named first.
+    alsa_first = named[0] == "alsa" if named else False
+    for key in ("WINEALSA_CHANNELS", "WINEALSA_SPATIAL"):
+        entry = effective.get(key)
+        if not entry or alsa_first:
+            continue
+        current = (
+            f"WINE_AUDIO_DRIVER is {driver.value!r}" if driver
+            else "the driver list defaults to pipewire,pulse,alsa"
+        )
+        collector.add(
+            entry,
+            CONFLICT,
+            "Audio driver conflict",
+            f"{key} is only read by winealsa.drv, but {current}, so Wine starts a different driver and never reaches ALSA. Set WINE_AUDIO_DRIVER=alsa or remove this setting.",
+        )
+
+
+def _version_below(value: str, floor: tuple[int, ...]) -> bool:
+    """Whether a pinned upgrade version is older than a required one.
+
+    A blank pin, a plain switch, or anything that is not a dotted number means
+    Proton fetches the newest build, which is never too old. A short pin is a
+    prefix rather than a version: Proton walks the manifest newest first, so
+    "4" and "4.0" resolve to the newest build that starts that way and only a
+    pin that is short *and* lower is worth a word.
+    """
+    value = value.strip()
+    if value in {"0", "1"} or not VERSION_PATTERN.fullmatch(value):
+        return False
+    parts = tuple(int(part) for part in value.split("."))
+    return parts < floor[:len(parts)]
+
+
 def _validate_active_conflicts(
     active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
     collector: _IssueCollector,
     game_bitness: int | None,
 ) -> None:
@@ -897,26 +1300,25 @@ def _validate_active_conflicts(
         collector.conflict_group(active, keys, category, reason)
     _validate_sync_conflicts(active, collector)
     _validate_nvapi_conflicts(active, collector, game_bitness)
-    _validate_sarek_conflicts(active, collector)
+    _validate_sarek_conflicts(active, effective, collector)
     _validate_prerequisites(active, collector)
     _validate_frame_limiter_conflict(active, collector)
     _validate_fullscreen_hack_conflicts(active, collector)
+    _validate_feature_conflicts(active, effective, collector)
 
     low_latency = active.get("PROTON_DXVK_LOWLATENCY")
-    async_entry = active.get("DXVK_ASYNC")
     config_entry = active.get("DXVK_CONFIG")
     config_enables_async = config_entry and re.search(
         r"(?:^|[;,])\s*dxvk\.enableAsync\s*=\s*(?:true|1)(?:[;,]|$)",
         config_entry.value,
         re.IGNORECASE,
     )
-    if low_latency and (async_entry or config_enables_async):
-        reason = "PROTON_DXVK_LOWLATENCY forces DXVK async compilation off. Remove DXVK_ASYNC=1 and any dxvk.enableAsync=True setting so the environment does not request both behaviors."
+    # DXVK_ASYNC is not mentioned here any more: no installed DXVK build reads
+    # it, so it is reported once as a retired name instead of twice.
+    if low_latency and config_enables_async:
+        reason = "PROTON_DXVK_LOWLATENCY forces DXVK async compilation off. Remove the dxvk.enableAsync=True setting so the environment does not request both behaviors."
         collector.add(low_latency, CONFLICT, "DXVK compilation conflict", reason)
-        if async_entry:
-            collector.add(async_entry, CONFLICT, "DXVK compilation conflict", reason)
-        if config_enables_async:
-            collector.add(config_entry, CONFLICT, "DXVK compilation conflict", reason)
+        collector.add(config_entry, CONFLICT, "DXVK compilation conflict", reason)
 
 
 def _validate_fullscreen_hack_conflicts(
@@ -982,11 +1384,166 @@ def _validate_nvapi_gpu(
             )
 
 
+def _how_to_undo(names: Sequence[str], sandbox) -> str:
+    """Where to remove these, which is a file rather than a command.
+
+    flatpak override has no inverse for an [Environment] entry: --unset-env
+    adds the name to unset-environment, which erases the variable rather than
+    releasing it. So the advice is the file, not a command line.
+    """
+    files = sorted({
+        sandbox.origin_path.get(name, "") for name in names
+    } - {""})
+    if not files:
+        return (
+            "These come from the Steam Flatpak's own manifest, so they cannot "
+            "be edited; override them per game only if the sandbox lets that "
+            "value through."
+        )
+    where = files[0] if len(files) == 1 else " and ".join(files)
+    return (
+        f"Delete them from the [Environment] and unset-environment lines of "
+        f"{where}, or use Flatseal."
+    )
+
+
+def _origin_phrase(names: Sequence[str], sandbox) -> str:
+    """Name the file when they all came from one, and generalise when not."""
+    sources = {sandbox.origin.get(name, "") for name in names}
+    sources.discard("")
+    if len(sources) == 1:
+        return sources.pop()
+    return "your Flatpak overrides"
+
+
+def _validate_sandbox(
+    effective: dict[str, EnvEntry],
+    sandbox,
+    collector: _IssueCollector,
+) -> None:
+    """What the Flatpak sandbox does to these variables on the way in.
+
+    WinSteam exports them on the host and lets flatpak run carry them across,
+    so anything the sandbox assigns or unsets replaces the value chosen here
+    without appearing anywhere in this window.
+
+    One reason per group, not per variable. The panel shows every reason a
+    group carries, and a paragraph per variable pushed the later ones off the
+    bottom of the box: seven findings, three of them readable.
+    """
+    if not sandbox:
+        return
+    removed = sorted(key for key in effective if key in sandbox.cleared)
+    overridden = sorted(
+        key for key, entry in effective.items()
+        if key in sandbox.assigned and sandbox.assigned[key] != entry.value
+    )
+    forced = sorted(
+        key for key in sandbox.assigned
+        if key not in effective
+        and key not in MANAGED_GPU_NAMES
+        and _is_known(key)
+    )
+
+    if removed:
+        reason = (
+            f"The Steam Flatpak removes {_join_names(removed)} on the way in, "
+            f"because of {_origin_phrase(removed, sandbox)}. The game starts "
+            f"without {'them' if len(removed) > 1 else 'it'} however "
+            f"{'they are' if len(removed) > 1 else 'it is'} set here. "
+            + _how_to_undo(removed, sandbox)
+        )
+        for key in removed:
+            collector.add(
+                effective[key], CONFLICT,
+                "Removed by the Flatpak sandbox", reason,
+            )
+
+    if overridden:
+        forced_values = ", ".join(
+            f"{key}={sandbox.assigned[key]}" for key in overridden
+        )
+        reason = (
+            f"The Steam Flatpak sets {forced_values} on the way in, because of "
+            f"{_origin_phrase(overridden, sandbox)}, replacing what is chosen "
+            "here. The sandbox wins. "
+            + _how_to_undo(overridden, sandbox)
+        )
+        for key in overridden:
+            collector.add(
+                effective[key], CONFLICT,
+                "Overridden by the Flatpak sandbox", reason,
+            )
+
+    # The variables WinSteam sets for itself rather than through this editor.
+    # They never appear in `effective`, so the checks above cannot see them,
+    # and erasing MESA_VK_DEVICE_SELECT or VK_DRIVER_FILES in the sandbox
+    # silently stops the chosen game GPU from reaching the game.
+    managed_cleared = sorted(
+        key for key in sandbox.cleared
+        if key not in effective and key in MANAGED_GPU_NAMES
+    )
+    if managed_cleared:
+        reason = (
+            f"The Steam Flatpak removes {_join_names(managed_cleared)} on the "
+            f"way in, because of {_origin_phrase(managed_cleared, sandbox)}. "
+            "WinSteam sets these from the GPU profile rather than from this "
+            f"list, so {'they never reach' if len(managed_cleared) > 1 else 'it never reaches'} "
+            "the game and the chosen game GPU is not applied. "
+            + _how_to_undo(managed_cleared, sandbox)
+        )
+        for key in managed_cleared:
+            collector.add(
+                EnvEntry(key, "", "sandbox"), CONFLICT,
+                "Removed by the Flatpak sandbox", reason,
+            )
+
+    managed_forced = sorted(
+        key for key in sandbox.assigned
+        if key not in effective and key in MANAGED_GPU_NAMES
+    )
+    if managed_forced:
+        values = ", ".join(f"{key}={sandbox.assigned[key]}" for key in managed_forced)
+        reason = (
+            f"The Steam Flatpak sets {values} on the way in, because of "
+            f"{_origin_phrase(managed_forced, sandbox)}. WinSteam sets these "
+            "from the GPU profile, so the sandbox picks the game GPU instead "
+            "and the profile above has no effect. "
+            + _how_to_undo(managed_forced, sandbox)
+        )
+        for key in managed_forced:
+            collector.add(
+                EnvEntry(key, sandbox.assigned[key], "sandbox"), CONFLICT,
+                "Overridden by the Flatpak sandbox", reason,
+            )
+
+    if forced:
+        reason = (
+            f"{'These are' if len(forced) > 1 else 'This is'} applied to every "
+            f"game by {_origin_phrase(forced, sandbox)}, not by WinSteam, and "
+            f"{'are' if len(forced) > 1 else 'is'} in effect even though "
+            f"nothing here selects {'them' if len(forced) > 1 else 'it'}. "
+            + _how_to_undo(forced, sandbox)
+        )
+        for key in forced:
+            collector.add(
+                EnvEntry(key, sandbox.assigned[key], "sandbox"),
+                CONFLICT, "Forced by the Flatpak sandbox", reason,
+            )
+
+
+def _join_names(names: Sequence[str]) -> str:
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def validate_environment(
     entries: Sequence[EnvEntry],
     renderer: Renderer,
     gpu_vendor: str = "",
     game_bitness: int | None = None,
+    sandbox=None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment."""
     if renderer not in VALID_RENDERERS:
@@ -997,11 +1554,12 @@ def validate_environment(
         by_key[entry.key].append(entry)
         _validate_entry(entry, renderer, gpu_vendor, collector)
     _validate_duplicates(by_key, collector)
+    effective = {key: matching[-1] for key, matching in by_key.items()}
     active = {
-        key: matching[-1]
-        for key, matching in by_key.items()
-        if _is_enabled(matching[-1].value)
+        key: entry for key, entry in effective.items()
+        if _is_enabled(entry.value)
     }
     _validate_nvapi_gpu(active, collector, gpu_vendor)
-    _validate_active_conflicts(active, collector, game_bitness)
+    _validate_active_conflicts(active, effective, collector, game_bitness)
+    _validate_sandbox(effective, sandbox, collector)
     return collector.issues

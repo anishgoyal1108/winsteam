@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 
 import winsteam_settings_ui as ui
 from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
+from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_settings_ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
@@ -433,7 +434,7 @@ class EnvironmentSectionTests(QtSectionTestCase):
         with mock.patch.object(QMessageBox, "warning") as warned:
             box.setChecked(True)
             self.assertEqual(warned.call_count, 1)
-            self.assertIn("legacy GPUs", warned.call_args.args[-1])
+            self.assertIn("anti-cheat", warned.call_args.args[-1])
             box.setChecked(False)
             self.assertEqual(warned.call_count, 1)
 
@@ -695,3 +696,58 @@ class SectionSurfaceTests(QtSectionTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GlobalValuedOptionTests(QtSectionTestCase):
+    """A version pin in the global environment has to survive a round trip.
+
+    The dialog saves whatever each checkbox carries as its "pair" property, so
+    the field has to write into that property rather than sit beside it.
+    """
+
+    PAIR = "PROTON_DLSS_UPGRADE=1"
+
+    def _section(self, current):
+        return EnvironmentSection(GLOBAL_ENV_CHOICES, current)
+
+    def _checked(self, section):
+        return [box.property("pair") for box in section.boxes if box.isChecked()]
+
+    def test_a_stored_pin_is_saved_back_unchanged_without_being_touched(self):
+        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+
+        self.assertEqual(self._checked(section), ["PROTON_DLSS_UPGRADE=310.2"])
+        self.assertEqual(section.value_fields[self.PAIR].text(), "310.2")
+        self.assertEqual(section.extra.toPlainText(), "")
+
+    def test_editing_the_field_rewrites_what_the_dialog_will_save(self):
+        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+
+        section.value_fields[self.PAIR].setText("310.5")
+
+        self.assertEqual(self._checked(section), ["PROTON_DLSS_UPGRADE=310.5"])
+
+    def test_an_emptied_field_falls_back_to_the_plain_switch(self):
+        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+
+        section.value_fields[self.PAIR].setText("  ")
+
+        self.assertEqual(self._checked(section), [self.PAIR])
+
+    def test_an_unset_option_keeps_its_default_and_stays_unchecked(self):
+        section = self._section([])
+
+        box = next(
+            box for box in section.boxes if box.property("pair") == self.PAIR
+        )
+        self.assertFalse(box.isChecked())
+        self.assertEqual(section.value_fields[self.PAIR].text(), "1")
+
+    def test_the_long_form_warning_reaches_the_checkbox_as_a_tooltip(self):
+        section = self._section([])
+
+        box = next(
+            box for box in section.boxes
+            if box.property("pair") == "PROTON_USE_PIPEWIRE=0"
+        )
+        self.assertIn("enabled by default", box.toolTip())

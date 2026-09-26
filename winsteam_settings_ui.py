@@ -8,11 +8,13 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton,
+    QListWidgetItem, QMessageBox, QPushButton, QWidget,
 )
 
 from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
-from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
+from winsteam_env_options import (
+    ENV_CATEGORY_ORDER, OPTION_BY_PAIR, VALUED_KEYS,
+)
 from winsteam_game_env_ui import EnvironmentTextEdit
 from winsteam_icons import set_themed_icon
 from winsteam_ui import (
@@ -23,8 +25,13 @@ from winsteam_theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
 
 
 SAREK_WARNING = (
-    "DXVK Sarek is for legacy GPUs and not compatible with all rendering "
-    "engines or games. Only turn this on if you know what you're doing"
+    "DXVK Sarek replaces DXVK for GPUs that only support Vulkan 1.1 or 1.2. "
+    "It is built from the DXVK async branch, so it SHOULD NOT be used with "
+    "games that run anti-cheat, or with multiplayer games in general. You "
+    "have been warned.\n\n"
+    "It also disables DXVK-NVAPI, which turns off DLSS and Reflex, and it "
+    "reads a different set of DXVK variables from the shipped DXVK. Only "
+    "turn this on for a game that needs it."
 )
 
 
@@ -199,8 +206,14 @@ class EnvironmentSection(SettingsSection):
         self.show_unsupported.setChecked(show_unsupported)
         self.body.addWidget(self.show_unsupported)
         self.boxes = []
+        self.value_fields = {}
         self.category_labels = {}
         categorized = {category: [] for category in ENV_CATEGORY_ORDER}
+        chosen_values = {}
+        for assignment in current:
+            key, _, value = assignment.partition("=")
+            if key in VALUED_KEYS:
+                chosen_values[key] = value
         for pair, blurb in choices:
             option = OPTION_BY_PAIR.get(pair)
             category = option.category if option else "Compatibility"
@@ -213,19 +226,33 @@ class EnvironmentSection(SettingsSection):
             self.category_labels[category] = heading
             self.body.addWidget(heading)
             for pair, blurb in category_choices:
-                box = WrappingCheckBox(f"{pair}: {blurb}")
-                box.setChecked(pair in current)
+                option = OPTION_BY_PAIR.get(pair)
+                valued = bool(option and option.value_label)
+                key = pair.partition("=")[0]
+                label = f"{key}=" if valued else pair
+                box = WrappingCheckBox(f"{label}: {blurb}")
+                box.setChecked(
+                    key in chosen_values if valued else pair in current
+                )
                 box.setProperty("pair", pair)
+                if option and option.detail:
+                    box.setToolTip(option.detail)
                 if pair == "PROTON_DXVK_SAREK=1":
                     box.toggled.connect(self._warn_about_sarek)
                 self.boxes.append(box)
-                self.body.addWidget(box)
+                if not valued:
+                    self.body.addWidget(box)
+                    continue
+                self.body.addWidget(self._valued_row(box, option, chosen_values))
         self.extra_label = WrappingLabel(
             "Additional KEY=VALUE entries, one per line:"
         )
         self.body.addWidget(self.extra_label)
         known = {pair for pair, _blurb in choices}
-        extras = [pair for pair in current if pair not in known]
+        extras = [
+            pair for pair in current
+            if pair not in known and pair.partition("=")[0] not in chosen_values
+        ]
         if extras:
             self.allow_custom.setChecked(True)
         self.extra = EnvironmentTextEdit(KNOWN_NAMES | MANAGED_GPU_NAMES)
@@ -235,6 +262,35 @@ class EnvironmentSection(SettingsSection):
         self.body.addWidget(self.extra)
         self.allow_custom.toggled.connect(self._sync_custom)
         self._sync_custom(self.allow_custom.isChecked())
+
+    def _valued_row(self, box, option, chosen_values):
+        """A checkbox plus the field that carries the option's own value.
+
+        The dialog reads each box's "pair" property when it saves, so editing
+        the field rewrites that property rather than adding a second source of
+        truth the save path would have to know about.
+        """
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(box, 1)
+        field = QLineEdit(chosen_values.get(option.key, option.value))
+        # The stored value is put on the box straight away. Waiting for
+        # textChanged meant a pin that was only ever loaded, never edited, was
+        # saved back as the plain switch.
+        box.setProperty("pair", f"{option.key}={field.text().strip() or option.value}")
+        field.setPlaceholderText(option.value_label)
+        field.setToolTip(option.detail)
+        field.setMaximumWidth(140)
+        field.setAccessibleName(f"{option.key} {option.value_label}")
+        field.textChanged.connect(
+            lambda text, box=box, option=option: box.setProperty(
+                "pair", f"{option.key}={text.strip() or option.value}"
+            )
+        )
+        layout.addWidget(field)
+        self.value_fields[option.pair] = field
+        return row
 
     def _warn_about_sarek(self, enabled):
         if enabled:

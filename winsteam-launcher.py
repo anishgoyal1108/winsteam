@@ -36,6 +36,8 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_env import env
+from winsteam_files import open_directory
+import winsteam_flatpak
 from winsteam_icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,
@@ -984,7 +986,14 @@ class Launcher(QMainWindow):
         b_rev.clicked.connect(self.load_current)
         b_save = QPushButton("  Save"); b_save.setIcon(svg_icon("save", 14))
         b_save.clicked.connect(self.save)
+        self.folder_btn = QPushButton("  Open Game Folder")
+        self.folder_btn.setIcon(svg_icon("folder", 14))
+        self.folder_btn.setToolTip(
+            "Open the game's installed files in your file manager."
+        )
+        self.folder_btn.clicked.connect(self.open_game_folder)
         row.addWidget(b_rev); row.addWidget(b_save)
+        row.addWidget(self.folder_btn)
         row.addStretch(1)
         self.launch_btn = QPushButton("  Save && Launch Game")
         set_themed_icon(self.launch_btn, "play", 16, "accent_text")
@@ -1060,6 +1069,9 @@ class Launcher(QMainWindow):
         self.reload_game_data()
         _RENDERER_CACHE.clear()
         _GAME_BITNESS_CACHE.clear()
+        # Overrides change outside this window too, and Flatseal is exactly
+        # the kind of thing someone reaches for while the launcher is open.
+        self._sandbox = None
         self.refill()
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
@@ -1655,9 +1667,35 @@ class Launcher(QMainWindow):
         )
         self.validate_environment_rows()
 
+    def open_game_folder(self):
+        """Show the installed tree, so files can be edited by hand.
+
+        The same tree WinSteam writes per-game files into, rather than the
+        first library that happens to hold a folder of that name: a game
+        present in two libraries would otherwise open the copy the launcher
+        does not use.
+        """
+        if getattr(self, "_not_installed", False):
+            QMessageBox.warning(
+                self, "Game not installed",
+                "This game is not installed, so it has no folder here "
+                "yet.\n\nInstall it in Windows Steam, then press Refresh.")
+            return
+        installdir = self.games.get(self.current, ("", ""))[1]
+        opened, message = open_directory(game_install_root(installdir))
+        if not opened:
+            QMessageBox.warning(self, "Cannot open the game folder", message)
+
     def check_warnings(self, appid, installdir, hdr_output):
         msgs = []
-        self._needs_update = install_state(installdir) == "needs-update"
+        # One walk of the install tree, three questions asked of the answer.
+        state = install_state(installdir)
+        self._needs_update = state == "needs-update"
+        self._not_installed = state == "missing"
+        if self._not_installed:
+            msgs.append("This game is not installed. Install it in Windows "
+                        "Steam and press Refresh. Its settings are kept here "
+                        "and will apply once it is.")
         if self._needs_update:
             msgs.append("This game still has its Linux files, so it cannot "
                         "start here yet. Open Windows Steam and let it update "
@@ -1695,8 +1733,13 @@ class Launcher(QMainWindow):
             set_tone(self.warn_box, "warning")
             self.warn_box.setContentsMargins(0, 2, 0, 2)
             set_themed_pixmap(self.warn_icon, "warning", 15, "warning")
-        # Nothing in this window can make the game start, so do not offer a
-        # button that cannot work.
+        # Two different reasons, two different treatments. An update is
+        # something the user can go and finish, so the button stays where it
+        # is and says what to do; a game that is not installed has no launch
+        # and no folder to speak of, so the buttons go rather than sit there
+        # greyed out next to a game that was never here.
+        self.launch_btn.setVisible(not self._not_installed)
+        self.folder_btn.setVisible(not self._not_installed)
         self.launch_btn.setEnabled(not self._needs_update)
         self.launch_btn.setToolTip(
             "This game has to finish updating in Windows Steam first."
@@ -1739,9 +1782,30 @@ class Launcher(QMainWindow):
             if smooth_motion and self.current else None
         )
         issues = validate_environment(
-            entries, renderer, self._game_gpu_vendor(), game_bitness
+            entries, renderer, self._game_gpu_vendor(), game_bitness,
+            sandbox=self._sandbox_environment(),
         )
         return self._game_environment_syntax_issues() + issues
+
+    def _sandbox_environment(self):
+        """What the Steam Flatpak does to the environment, read once.
+
+        Reading the override files costs a few stats and running flatpak info
+        costs a process, and this is called on every keystroke in the editor.
+        A native install has no sandbox and caches an empty answer just the
+        same, so the question is asked once either way.
+        """
+        cached = getattr(self, "_sandbox", None)
+        if cached is None:
+            if env.flatpak:
+                app = env.flatpak_app
+                cached = winsteam_flatpak.sandbox_environment(
+                    app, metadata=winsteam_flatpak.read_metadata(app)
+                )
+            else:
+                cached = winsteam_flatpak.SandboxEnvironment()
+            self._sandbox = cached
+        return cached
 
     def _update_environment_warnings(self, issues):
         groups = self.environment_warnings.set_issues(issues)
@@ -1997,14 +2061,27 @@ class Launcher(QMainWindow):
         if hdr_on and display.nvidia_needs_hdr_layer():
             v = display.nvidia_driver_version()
             ver = ".".join(str(x) for x in v) if v else "unknown"
-            if envs.get("ENABLE_HDR_WSI") != "1":
+            native = ".".join(str(x) for x in display.NVIDIA_HDR_NATIVE)
+            preamble = (
+                f"Your NVIDIA driver is {ver}, which is older than {native} "
+                "and does not support HDR presentation on its own."
+            )
+            if not display.hdr_layer_installed():
+                # Offering to set the variable here would hand the user a
+                # setting that switches on a layer the loader cannot find.
+                QMessageBox.warning(
+                    self, "The HDR layer is not installed",
+                    f"{preamble}\n\n"
+                    "The layer ENABLE_HDR_WSI switches on is not installed "
+                    "anywhere the Vulkan loader looks. Install vk-hdr-layer "
+                    "(vk-hdr-layer-kwin6 on KDE), or turn HDR off for this "
+                    "game, otherwise HDR will not reach it.")
+            elif envs.get("ENABLE_HDR_WSI") != "1":
                 r = QMessageBox.question(
                     self, "NVIDIA driver needs the HDR layer",
-                    f"Your NVIDIA driver is {ver}, which is older than "
-                    f"{'.'.join(str(x) for x in display.NVIDIA_HDR_NATIVE)} and "
-                    "does not support HDR presentation on its own.\n\n"
-                    "Install vk-hdr-layer-kwin6 and set ENABLE_HDR_WSI=1, "
-                    "otherwise HDR will not reach the game.\n\n"
+                    f"{preamble}\n\n"
+                    "The HDR layer is installed, but this game does not ask "
+                    "for it, so HDR will not reach the game.\n\n"
                     "Add ENABLE_HDR_WSI=1 now?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                     | QMessageBox.StandardButton.Cancel)
@@ -2096,6 +2173,13 @@ class Launcher(QMainWindow):
 
     def launch(self):
         if not self.current:
+            return
+        if getattr(self, "_not_installed", False):
+            QMessageBox.warning(
+                self, "Game not installed",
+                "This game is not installed, so there is nothing to "
+                "start.\n\nInstall it in Windows Steam, then press Refresh "
+                "here.")
             return
         if getattr(self, "_needs_update", False):
             QMessageBox.warning(

@@ -13,7 +13,17 @@ import winsteam_env
 from winsteam_env import assign_drive_letters, windows_path_for
 from winsteam_env_catalog import (
     AMD_ONLY,
+    APP_MANAGED_NAMES,
+    DEFAULT_VALUES,
+    RENDERER_MANAGED_NAMES,
     COMMON_NAMES,
+    D7VK_UNSUPPORTED,
+    LAYER_NAMES,
+    MESA_NAMES,
+    RDNA4_ONLY,
+    SAREK_UNSUPPORTED,
+    SHADER_CACHE_NAMES,
+    VERSIONED_UPGRADES,
     D7VK_NAMES,
     D7VK_ONLY,
     DXVK_NAMES,
@@ -38,11 +48,19 @@ from winsteam_env_options import (
     ENV_OPTIONS,
     OPTION_BY_KEY,
     OPTION_BY_PAIR,
+    VALUED_KEYS,
+    is_curated,
     option_supported,
     options_for_renderer,
 )
 from winsteam_env_issues import group_environment_issues
-from winsteam_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
+from winsteam_env_validation import (
+    CONFLICT,
+    UNKNOWN,
+    EnvEntry,
+    EnvIssue,
+    validate_environment,
+)
 
 
 FLATPAK_ROOT = ".var/app/com.valvesoftware.Steam/.local/share/Steam"
@@ -499,24 +517,31 @@ class DriveLetterTests(unittest.TestCase):
         self.assertEqual(assigned[0][1], "k")
         self.assertNotEqual(assigned[1][1], "k")
 
-    def test_c_and_z_are_never_handed_out(self):
-        parents = [self.root / f"disk{index}" for index in range(22)]
+    def test_the_letters_another_owner_holds_are_never_handed_out(self):
+        """c: and z: are Wine's. s: and t: are Proton's.
+
+        setup_dir_drive() recreates s: for PROTON_SET_GAME_DRIVE and t: for
+        PROTON_SET_STEAM_DRIVE on every launch, and deletes whichever one the
+        compat config does not ask for, so a library mounted on either letter
+        is repointed or unmounted between one launch and the next.
+        """
+        parents = [self.root / f"disk{index}" for index in range(20)]
 
         assigned = self.assign([parent / "Steam" for parent in parents])
         letters = [letter for _, letter in assigned]
 
-        self.assertNotIn("c", letters)
-        self.assertNotIn("z", letters)
+        for reserved in ("c", "z", "s", "t"):
+            self.assertNotIn(reserved, letters)
         self.assertEqual(len(set(letters)), len(letters))
 
     def test_letters_run_out_before_the_libraries_do(self):
-        parents = [self.root / f"disk{index}" for index in range(23)]
+        parents = [self.root / f"disk{index}" for index in range(21)]
 
         assigned = self.assign([parent / "Steam" for parent in parents])
 
         self.assertEqual(assigned[-1][1], "?")
         self.assertEqual(
-            [letter for _, letter in assigned[:22]].count("?"), 0
+            [letter for _, letter in assigned[:20]].count("?"), 0
         )
 
     def test_a_mounted_letter_is_not_reused_for_a_different_disk(self):
@@ -664,6 +689,9 @@ class EnvironmentCatalogTests(unittest.TestCase):
         "NVAPI_NAMES": NVAPI_NAMES,
         "WINE_NAMES": WINE_NAMES,
         "COMMON_NAMES": COMMON_NAMES,
+        "LAYER_NAMES": LAYER_NAMES,
+        "MESA_NAMES": MESA_NAMES,
+        "SHADER_CACHE_NAMES": SHADER_CACHE_NAMES,
     }
 
     def test_every_catalog_entry_is_a_usable_variable_name(self):
@@ -788,3 +816,217 @@ class EnvironmentIssueGroupingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvironmentStackAgreementTests(unittest.TestCase):
+    """The five places a variable has to land have to agree with each other.
+
+    Every defect this suite is guarding against was a name that reached one
+    place and not the rest: offered but unknown, constrained but never offered,
+    given a grammar its own default value fails.
+    """
+
+    def test_no_offered_switch_is_a_retired_name(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertNotIn(option.key, RETIRED)
+                self.assertIn(option.key, KNOWN_NAMES)
+
+    def test_every_offered_default_passes_its_own_value_grammar(self):
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                entry = EnvEntry(option.key, option.value, "game")
+                invalid = [
+                    issue for issue in validate_environment([entry], "")
+                    if issue.category == "Invalid value"
+                ]
+                self.assertEqual(invalid, [])
+
+    def test_only_options_with_an_editable_value_are_matched_by_key(self):
+        self.assertEqual(
+            VALUED_KEYS,
+            frozenset(
+                option.key for option in ENV_OPTIONS if option.value_label
+            ),
+        )
+        for option in ENV_OPTIONS:
+            pair = option.pair
+            with self.subTest(pair=pair):
+                self.assertTrue(is_curated(option.key, pair))
+        self.assertFalse(is_curated("MANGOHUD", "MANGOHUD=0"))
+        self.assertTrue(is_curated("PROTON_DLSS_UPGRADE", "PROTON_DLSS_UPGRADE=310.2"))
+
+    def test_a_version_pin_reaches_the_editor_as_a_switch_and_a_value(self):
+        for key in VALUED_KEYS:
+            with self.subTest(key=key):
+                self.assertIn(key, OPTION_BY_KEY)
+                self.assertTrue(OPTION_BY_KEY[key].value_label)
+
+    def test_the_build_support_sets_name_variables_the_catalog_knows(self):
+        for name in SAREK_UNSUPPORTED | D7VK_UNSUPPORTED | VERSIONED_UPGRADES:
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+        # A name Sarek does not read is still a DXVK name, or the renderer
+        # rule would already have caught it for a different reason.
+        self.assertTrue(SAREK_UNSUPPORTED <= DXVK_NAMES)
+
+    def test_rdna4_names_are_a_subset_of_the_amd_names(self):
+        self.assertTrue(RDNA4_ONLY <= AMD_ONLY)
+
+    def test_no_offered_switch_sets_a_value_the_stack_already_has(self):
+        """A switch that restates the default is a decoration, not a setting.
+
+        PROTON_FORCE_LARGE_ADDRESS_AWARE=1 shipped as a checkbox whose own
+        tooltip admitted it changed nothing. When the stack already enables
+        something, the switch worth offering is the one that turns it off.
+        """
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                default = DEFAULT_VALUES.get(option.key)
+                if default is None:
+                    continue
+                self.assertNotEqual(option.value.lower(), default.lower())
+
+    def test_no_offered_switch_duplicates_a_control_elsewhere_in_the_app(self):
+        """One setting, one owner.
+
+        The Display backend switch and the renderer selector both write
+        environment variables of their own, and WinSteam appends their copies
+        after the game's ENV, so a second checkbox here can only disagree.
+        """
+        owned = set(APP_MANAGED_NAMES) | set(RENDERER_MANAGED_NAMES)
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertNotIn(option.key, owned)
+
+    def test_no_offered_switch_duplicates_a_renderer_advanced_option(self):
+        """The Advanced tab is the home for renderer-scoped variables.
+
+        It carries the prerequisites and ranges these names need, so offering
+        the same variable as a plain checkbox here gives the user two controls
+        for one value and an immediate "set in both places" warning.
+        """
+        from winsteam_renderer_options import RENDERER_OPTIONS
+
+        adapted = {
+            option.key for option in RENDERER_OPTIONS
+            if option.adapter == "env"
+        }
+        for option in ENV_OPTIONS:
+            with self.subTest(pair=option.pair):
+                self.assertNotIn(option.key, adapted)
+
+    def test_every_stack_default_is_a_name_the_catalog_knows(self):
+        for name in DEFAULT_VALUES:
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+        for name in APP_MANAGED_NAMES:
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+        for name, (renderer, _label) in RENDERER_MANAGED_NAMES.items():
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+                self.assertIn(renderer, ALL_RENDERERS)
+
+    def test_a_detail_never_repeats_the_one_line_description(self):
+        for option in ENV_OPTIONS:
+            if not option.detail:
+                continue
+            with self.subTest(pair=option.pair):
+                self.assertNotEqual(option.detail, option.description)
+                self.assertTrue(option.detail.endswith((".", "!")))
+
+
+class OfferedRestrictionsAreEnforcedTests(unittest.TestCase):
+    """Whatever the editor greys out, the validator has to object to.
+
+    The checkbox for an unsupported switch says "Selecting it will add a
+    launch warning". That promise was kept by a second, hand-written list of
+    renderer families, and the two drifted: ENABLE_VKBASALT and ENABLE_HDR_WSI
+    were greyed out and then reported nothing at all. The warning is derived
+    from EnvOption.renderers now, so the two cannot disagree.
+    """
+
+    def _wrong_vendor(self, option):
+        if not option.vendors:
+            return "nvidia"
+        return "amd" if "nvidia" in option.vendors else "nvidia"
+
+    def _right_vendor(self, option):
+        return next(iter(option.vendors)) if option.vendors else "nvidia"
+
+    def test_every_renderer_a_switch_excludes_produces_a_finding(self):
+        for option in ENV_OPTIONS:
+            excluded = ALL_RENDERERS - option.renderers
+            for renderer in sorted(excluded):
+                with self.subTest(pair=option.pair, renderer=renderer):
+                    issues = validate_environment(
+                        [EnvEntry(option.key, option.value, "game")],
+                        renderer,
+                        self._right_vendor(option),
+                    )
+                    self.assertTrue(issues, "silently accepted")
+
+    def test_every_vendor_a_switch_excludes_produces_a_finding(self):
+        for option in ENV_OPTIONS:
+            if not option.vendors:
+                continue
+            with self.subTest(pair=option.pair):
+                issues = validate_environment(
+                    [EnvEntry(option.key, option.value, "game")],
+                    sorted(option.renderers)[0],
+                    self._wrong_vendor(option),
+                )
+                self.assertIn(
+                    "GPU requirement", {issue.category for issue in issues}
+                )
+
+    def test_a_switch_is_accepted_on_every_renderer_it_is_offered_for(self):
+        """The other direction: no restriction may invent a warning either."""
+        for option in ENV_OPTIONS:
+            for renderer in sorted(option.renderers):
+                with self.subTest(pair=option.pair, renderer=renderer):
+                    issues = validate_environment(
+                        [EnvEntry(option.key, option.value, "game")],
+                        renderer,
+                        self._right_vendor(option),
+                    )
+                    self.assertEqual(
+                        [
+                            issue for issue in issues
+                            if issue.category in {
+                                "Renderer mismatch", "GPU requirement",
+                                "Sarek renderer mismatch",
+                                "Smooth Motion renderer requirement",
+                            }
+                        ],
+                        [],
+                    )
+
+    def test_the_offered_set_is_what_the_editor_filters_on(self):
+        """Same predicate on both sides, or the promise is only half true.
+
+        Renderer scope is reported under several category names because the
+        specific rules explain themselves better than the derived one, so the
+        comparison is against all of them rather than one string.
+        """
+        scoped = {
+            "Renderer mismatch",
+            "Sarek renderer mismatch",
+            "Smooth Motion renderer requirement",
+        }
+        for option in ENV_OPTIONS:
+            for renderer in sorted(ALL_RENDERERS):
+                with self.subTest(pair=option.pair, renderer=renderer):
+                    shown = option_supported(
+                        option, renderer, self._right_vendor(option)
+                    )
+                    complained = bool(scoped & {
+                        issue.category
+                        for issue in validate_environment(
+                            [EnvEntry(option.key, option.value, "game")],
+                            renderer,
+                            self._right_vendor(option),
+                        )
+                    })
+                    self.assertNotEqual(shown, complained)

@@ -214,18 +214,51 @@ class GameEnvironmentPanelTests(unittest.TestCase):
             panel.load(*args, **kwargs)
         return panel
 
-    def test_refresh_keeps_every_assignment_across_renderer_changes(self):
+    def test_showing_unsupported_keeps_every_assignment_across_renderers(self):
         panel = self._panel(
-            "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "", allow_custom=True
+            "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "",
+            allow_custom=True, show_unsupported=True,
         )
         expected = sorted(_pairs(panel.entries()))
 
         for renderer, vendor in (
             ("vkd3d", "nvidia"), ("opengl", "amd"), ("d7vk", "amd"), ("", ""),
         ):
-            panel.refresh(renderer, vendor, "", allow_custom=True)
+            panel.refresh(
+                renderer, vendor, "",
+                allow_custom=True, show_unsupported=True,
+            )
 
             self.assertEqual(sorted(_pairs(panel.entries())), expected)
+
+    def test_hiding_unsupported_stops_passing_them_to_the_game(self):
+        """Turning the rows off has to turn the settings off with them.
+
+        DXVK_HDR has no row on an OpenGL game, so there is nothing to un-tick
+        and no way to discover it is still there. It used to be kept and
+        launched anyway.
+        """
+        panel = self._panel(
+            "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "",
+            allow_custom=True,
+        )
+        self.assertIn("DXVK_HDR=1", _pairs(panel.entries()))
+
+        panel.refresh("opengl", "amd", "", allow_custom=True)
+
+        self.assertEqual(sorted(_pairs(panel.entries())), ["UNKNOWN_LOCAL=2"])
+        # isVisibleTo, not isVisible: the panel is never shown in a headless
+        # test, so isVisible is False for every widget in it.
+        self.assertTrue(panel.dropped_note.isVisibleTo(panel))
+        self.assertIn("DXVK_HDR", panel.dropped_note.text())
+
+    def test_a_dropped_assignment_comes_back_when_it_is_shown_again(self):
+        panel = self._panel(
+            "DXVK_HDR=1", "opengl", "amd", "", show_unsupported=True
+        )
+
+        self.assertEqual(_pairs(panel.entries()), ["DXVK_HDR=1"])
+        self.assertFalse(panel.dropped_note.isVisibleTo(panel))
 
     def test_rebuilding_replaces_the_option_rows_instead_of_stacking_them(self):
         panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
@@ -512,3 +545,80 @@ class InheritedAssignmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValuedOptionRowTests(unittest.TestCase):
+    """Some switches carry a value of their own, such as a library version.
+
+    PROTON_DLSS_UPGRADE=310.2 is the same switch as PROTON_DLSS_UPGRADE=1 with
+    a version attached, so it has to stay a checkbox rather than fall through
+    into the free-form box, which is where a pair-keyed lookup would put it.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self, *args, **kwargs):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        if args or kwargs:
+            panel.load(*args, **kwargs)
+        return panel
+
+    def test_a_pinned_version_is_kept_on_the_switch_and_not_in_the_custom_box(self):
+        panel = self._panel(
+            "PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "", allow_custom=True
+        )
+
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.2"])
+        self.assertEqual(panel.custom.toPlainText(), "")
+
+    def test_editing_the_field_changes_the_saved_value(self):
+        panel = self._panel("PROTON_DLSS_UPGRADE=1", "dxvk", "nvidia", "")
+        field = panel._value_fields["PROTON_DLSS_UPGRADE=1"]
+
+        field.setText("310.5")
+
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.5"])
+
+    def test_clearing_the_field_falls_back_to_the_plain_switch(self):
+        panel = self._panel("PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "")
+
+        panel._value_fields["PROTON_DLSS_UPGRADE=1"].setText("")
+
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=1"])
+
+    def test_a_pinned_version_survives_a_renderer_change(self):
+        panel = self._panel("PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "")
+
+        panel.refresh("vkd3d", "nvidia", "")
+
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.2"])
+
+    def test_setting_an_assignment_fills_the_field_rather_than_the_custom_box(self):
+        panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+
+        panel.set_assignment("PROTON_FSR4_UPGRADE", "4.0.1")
+
+        self.assertIn("PROTON_FSR4_UPGRADE=4.0.1", _pairs(panel.entries()))
+        self.assertEqual(panel.custom.toPlainText(), "")
+
+    def test_the_long_form_warning_reaches_the_checkbox_as_a_tooltip(self):
+        panel = self._panel("", "dxvk", "nvidia", "")
+        box = panel._boxes["PROTON_DXVK_SAREK=1"][0]
+
+        self.assertIn("async branch", box.toolTip())
+        self.assertIn("anti-cheat", box.toolTip())
+
+    def test_an_inherited_value_is_shown_and_left_alone(self):
+        panel = self._panel(
+            "", "dxvk", "nvidia", "PROTON_DLSS_UPGRADE=310.2"
+        )
+        field = panel._value_fields["PROTON_DLSS_UPGRADE=1"]
+        box = panel._boxes["PROTON_DLSS_UPGRADE=1"][0]
+
+        self.assertEqual(field.text(), "310.2")
+        self.assertTrue(box.isChecked())
+        self.assertFalse(box.isEnabled())
+        self.assertEqual(_pairs(panel.entries()), [])

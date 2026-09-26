@@ -540,14 +540,14 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
     def test_a_fresh_panel_shows_nothing_to_review(self):
         panel = EnvironmentWarningsPanel()
         self.assertEqual(panel.groups, [])
-        self.assertTrue(panel.details.isHidden())
+        self.assertTrue(panel.details_scroll.isHidden())
         self.assertEqual(panel.details.text(), "")
 
     def test_no_findings_hides_the_list_entirely(self):
         panel = EnvironmentWarningsPanel()
         self.assertEqual(panel.set_issues([]), [])
         self.assertTrue(panel.list.isHidden())
-        self.assertTrue(panel.details.isHidden())
+        self.assertTrue(panel.details_scroll.isHidden())
         self.assertIn("No environment warnings", panel.summary.text())
 
     def test_the_summary_counts_categories_rather_than_variables(self):
@@ -617,7 +617,7 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
         panel.set_issues([*self.CONFLICT_ISSUES, self.UNKNOWN_ISSUE])
         self.assertEqual(panel.list.currentRow(), 0)
         self.assertEqual(panel.details.text(), self.CONFLICT_ISSUES[0].reason)
-        self.assertFalse(panel.details.isHidden())
+        self.assertFalse(panel.details_scroll.isHidden())
 
     def test_selecting_another_category_swaps_the_explanation(self):
         panel = EnvironmentWarningsPanel()
@@ -630,7 +630,7 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
         panel.set_issues(list(self.CONFLICT_ISSUES))
         panel._show_group(-1)
         self.assertEqual(panel.details.text(), "")
-        self.assertTrue(panel.details.isHidden())
+        self.assertTrue(panel.details_scroll.isHidden())
         panel._show_group(99)
         self.assertEqual(panel.details.text(), "")
 
@@ -640,7 +640,7 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
         panel.set_issues([])
         self.assertEqual(panel.list.count(), 0)
         self.assertEqual(panel.groups, [])
-        self.assertTrue(panel.details.isHidden())
+        self.assertTrue(panel.details_scroll.isHidden())
 
     def test_reloading_replaces_rather_than_appends(self):
         panel = EnvironmentWarningsPanel()
@@ -816,3 +816,74 @@ class EmptyIssueDialogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvironmentWarningScrollingTests(WidgetTestCase):
+    """Both boxes have to scroll, because both routinely overflow.
+
+    A reason is a paragraph and the panel shares a tab with the editor, so the
+    details were cut off at the bottom edge with no way to reach the rest.
+    That looked like the later findings were never reported, which is how a
+    real bug went unnoticed for a whole round of fixes.
+    """
+
+    def _panel(self, count=1, words=1):
+        panel = EnvironmentWarningsPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.resize(600, 260)
+        panel.set_issues([
+            EnvIssue(
+                "conflict", f"Category {index}",
+                EnvEntry(f"VAR_{index}", "1", "game"),
+                ("reason " * words).strip(),
+            )
+            for index in range(count)
+        ])
+        panel.show()
+        QApplication.processEvents()
+        return panel
+
+    def test_a_long_reason_can_be_scrolled_rather_than_cut_off(self):
+        panel = self._panel(words=200)
+
+        self.assertGreater(panel.details_scroll.verticalScrollBar().maximum(), 0)
+
+    def test_a_short_reason_needs_no_scrolling(self):
+        panel = self._panel(words=2)
+
+        self.assertEqual(panel.details_scroll.verticalScrollBar().maximum(), 0)
+
+    def test_more_categories_than_fit_can_be_scrolled_to(self):
+        panel = self._panel(count=25)
+
+        self.assertGreater(panel.list.verticalScrollBar().maximum(), 0)
+
+    def test_neither_box_ever_scrolls_sideways(self):
+        """The text wraps, so a horizontal bar would only hide a wrap point."""
+        panel = self._panel(count=6, words=80)
+
+        for box in (panel.list, panel.details_scroll):
+            with self.subTest(box=type(box).__name__):
+                self.assertEqual(
+                    box.horizontalScrollBarPolicy(),
+                    Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+                )
+
+    def test_choosing_another_category_starts_at_its_beginning(self):
+        panel = self._panel(count=3, words=200)
+        panel.details_scroll.verticalScrollBar().setValue(
+            panel.details_scroll.verticalScrollBar().maximum()
+        )
+
+        panel.list.setCurrentRow(1)
+        QApplication.processEvents()
+
+        self.assertEqual(panel.details_scroll.verticalScrollBar().value(), 0)
+
+    def test_the_scrolling_details_still_disappear_when_nothing_is_wrong(self):
+        panel = self._panel(words=200)
+
+        panel.set_issues([])
+
+        self.assertTrue(panel.details_scroll.isHidden())
+        self.assertTrue(panel.list.isHidden())

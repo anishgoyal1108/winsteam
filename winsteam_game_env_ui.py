@@ -20,8 +20,11 @@ from PyQt6.QtWidgets import (
 from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam_env_options import (
     ENV_CATEGORY_ORDER,
+    OPTION_BY_KEY,
     OPTION_BY_PAIR,
+    VALUED_KEYS,
     EnvOption,
+    is_curated,
     option_supported,
     options_for_renderer,
 )
@@ -215,6 +218,10 @@ class GameEnvironmentPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._boxes = {}
+        self._dropped_entries = []
+        self._value_fields = {}
+        self._global_values = {}
+        self._local_values = {}
         self._custom_entries = []
         self._hidden_entries = []
         self._global_entries = []
@@ -240,6 +247,12 @@ class GameEnvironmentPanel(QWidget):
         self.options_layout.setContentsMargins(4, 4, 4, 4)
         self.scroll.setWidget(self.options_widget)
         layout.addWidget(self.scroll, 1)
+
+        self.dropped_note = QLabel()
+        self.dropped_note.setWordWrap(True)
+        self.dropped_note.setVisible(False)
+        set_tone(self.dropped_note, "unknown")
+        layout.addWidget(self.dropped_note)
 
         self.custom_label = QLabel("Custom environment variables")
         self.custom_label.setStyleSheet("font-weight:bold;")
@@ -294,6 +307,7 @@ class GameEnvironmentPanel(QWidget):
             if item.widget():
                 item.widget().deleteLater()
         self._boxes.clear()
+        self._value_fields.clear()
         self._option_rows.clear()
         self._option_groups.clear()
 
@@ -315,10 +329,20 @@ class GameEnvironmentPanel(QWidget):
             f"{entry.key}={entry.value}" for entry in self._global_entries
         }
         local_pairs = {f"{entry.key}={entry.value}" for entry in entries}
-        curated_pairs = set(OPTION_BY_PAIR)
+        # An option with an editable value is identified by its key: its pair
+        # changes the moment the field is edited, so matching on the pair would
+        # push every edited value down into the custom box.
+        self._global_values = {
+            entry.key: entry.value for entry in self._global_entries
+            if entry.key in VALUED_KEYS
+        }
+        self._local_values = {
+            entry.key: entry.value for entry in entries
+            if entry.key in VALUED_KEYS
+        }
         self._custom_entries = [
             entry for entry in entries
-            if f"{entry.key}={entry.value}" not in curated_pairs
+            if not is_curated(entry.key, f"{entry.key}={entry.value}")
         ]
 
         self._clear_options()
@@ -326,11 +350,32 @@ class GameEnvironmentPanel(QWidget):
             self.renderer, self.vendor, show_unsupported
         )
         visible_pairs = {option.pair for option in visible_options}
-        self._hidden_entries = [
+        visible_keys = {option.key for option in visible_options}
+        # A curated assignment the current renderer and GPU do not support has
+        # no row to un-tick, so keeping it means the game is launched with a
+        # setting the editor is not showing. It is dropped instead, and the
+        # count is reported so the removal is not silent either. Turning on
+        # "show unsupported" puts every option back on screen, ticked, where
+        # it can be seen and removed deliberately.
+        self._dropped_entries = [
             entry for entry in entries
-            if f"{entry.key}={entry.value}" in curated_pairs
+            if is_curated(entry.key, f"{entry.key}={entry.value}")
             and f"{entry.key}={entry.value}" not in visible_pairs
+            and not (entry.key in VALUED_KEYS and entry.key in visible_keys)
         ]
+        self._hidden_entries = []
+        if self._dropped_entries:
+            names = ", ".join(dict.fromkeys(
+                entry.key for entry in self._dropped_entries
+            ))
+            self.dropped_note.setText(
+                f"Removed on save: {names}. These are not supported by the "
+                "selected rendering engine or GPU, so they are no longer "
+                "passed to the game. Turn on \u201cShow unsupported "
+                "environment variables\u201d in Settings to see and manage "
+                "them instead."
+            )
+        self.dropped_note.setVisible(bool(self._dropped_entries))
         categorized = {
             category: [
                 option for option in visible_options
@@ -371,28 +416,46 @@ class GameEnvironmentPanel(QWidget):
         global_pairs: set[str],
         local_pairs: set[str],
     ) -> None:
-        inherited = option.pair in global_pairs
-        local = option.pair in local_pairs
+        valued = bool(option.value_label)
+        if valued:
+            inherited = option.key in self._global_values
+            local = option.key in self._local_values
+            current = self._local_values.get(
+                option.key, self._global_values.get(option.key, option.value)
+            )
+        else:
+            inherited = option.pair in global_pairs
+            local = option.pair in local_pairs
+            current = option.value
         supported = option_supported(option, self.renderer, self.vendor)
         row = QWidget()
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
-        box = QCheckBox(f"{option.pair}  {option.description}")
+        label = f"{option.key}=" if valued else option.pair
+        box = QCheckBox(f"{label}  {option.description}")
         box.setProperty("pair", option.pair)
         box.setChecked(inherited or local)
         box.setEnabled(not inherited)
+        status = ""
         if inherited:
             set_tone(box, "inherited")
-            box.setToolTip(
-                "Inherited from global settings. Change it in Settings."
-            )
+            status = "Inherited from global settings. Change it in Settings."
         elif not supported:
             set_tone(box, "unknown")
-            box.setToolTip(
-                "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
-            )
+            status = "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
+        box.setToolTip("\n\n".join(part for part in (option.detail, status) if part))
         box.toggled.connect(self._changed)
         row_layout.addWidget(box, 1)
+        if valued:
+            field = QLineEdit(current)
+            field.setPlaceholderText(option.value_label)
+            field.setToolTip(box.toolTip())
+            field.setEnabled(not inherited)
+            field.setMaximumWidth(140)
+            field.setAccessibleName(f"{option.key} {option.value_label}")
+            field.textChanged.connect(self._changed)
+            row_layout.addWidget(field)
+            self._value_fields[option.pair] = field
         if not supported:
             warning = QLabel()
             warning.setPixmap(
@@ -419,10 +482,16 @@ class GameEnvironmentPanel(QWidget):
         self.changed.emit()
 
     def entries(self) -> list[EnvEntry]:
+        # _hidden_entries stays as the seam for assignments that are curated
+        # and still supported but simply off screen. Anything unsupported was
+        # dropped in _rebuild rather than parked here.
         entries = list(self._hidden_entries)
         for pair, (box, inherited, _supported) in self._boxes.items():
             if box.isChecked() and not inherited:
                 key, _, value = pair.partition("=")
+                field = self._value_fields.get(pair)
+                if field is not None:
+                    value = field.text().strip() or value
                 entries.append(EnvEntry(key, value, "game"))
         if self._custom_enabled:
             entries.extend(self._parse_custom().entries)
@@ -476,6 +545,18 @@ class GameEnvironmentPanel(QWidget):
 
     def set_assignment(self, key: str, value: str) -> None:
         pair = f"{key}={value}"
+        if key in VALUED_KEYS and key in OPTION_BY_KEY:
+            # The checkbox for one of these is registered under its default
+            # pair, so the incoming value has to reach the field rather than
+            # look for a checkbox that will never exist under this pair.
+            offered = OPTION_BY_KEY[key].pair
+            field = self._value_fields.get(offered)
+            row = self._boxes.get(offered)
+            if field is not None and row is not None:
+                if not row[1]:
+                    field.setText(value)
+                    row[0].setChecked(True)
+                return
         row = self._boxes.get(pair)
         if row is not None:
             if not row[1]:

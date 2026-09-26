@@ -47,7 +47,9 @@ class WrappingLabel(QLabel):
 def _environment_entry_label(group: EnvIssueGroup) -> str:
     labels = []
     for entry in group.entries:
-        location = "global" if entry.source == "global" else "game"
+        location = {
+            "global": "global", "sandbox": "Flatpak",
+        }.get(entry.source, "game")
         label = f"{entry.key}={entry.value} ({location})"
         if label not in labels:
             labels.append(label)
@@ -75,13 +77,36 @@ class EnvironmentWarningsPanel(QWidget):
         self.list = QListWidget()
         self.list.setAccessibleName("Environment warning categories")
         self.list.setWordWrap(True)
+        # A wrapped category can be three lines tall and there can be several,
+        # so the list has to be able to scroll rather than clip the last one.
+        # Never sideways: the text wraps, and a horizontal bar would only hide
+        # a line break that is already there.
+        self.list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.list.setMinimumHeight(72)
         self.list.currentRowChanged.connect(self._show_group)
         layout.addWidget(self.list, 1)
 
         self.details = WrappingLabel("", secondary=True, selectable=True)
         self.details.setAccessibleName("Selected environment warning details")
-        self.details.setVisible(False)
-        layout.addWidget(self.details)
+        # The reason is a paragraph, and the panel shares a tab with the
+        # editor, so it is routinely taller than the room it is given. Without
+        # this it was simply cut off at the bottom edge, which read as the
+        # later findings not being reported at all.
+        self.details_scroll = QScrollArea()
+        self.details_scroll.setWidget(self.details)
+        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.details_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.details_scroll.setMinimumHeight(72)
+        self.details_scroll.setVisible(False)
+        layout.addWidget(self.details_scroll, 1)
 
     def set_issues(self, issues: Sequence[EnvIssue]) -> list[EnvIssueGroup]:
         self.groups = group_environment_issues(issues)
@@ -90,7 +115,7 @@ class EnvironmentWarningsPanel(QWidget):
             self.summary.setText(NO_WARNINGS_TEXT)
             self.list.setVisible(False)
             self.details.clear()
-            self.details.setVisible(False)
+            self.details_scroll.setVisible(False)
             return self.groups
 
         count = len(self.groups)
@@ -124,10 +149,13 @@ class EnvironmentWarningsPanel(QWidget):
     def _show_group(self, row: int) -> None:
         if not 0 <= row < len(self.groups):
             self.details.clear()
-            self.details.setVisible(False)
+            self.details_scroll.setVisible(False)
             return
         self.details.setText("\n\n".join(self.groups[row].reasons))
-        self.details.setVisible(True)
+        self.details_scroll.setVisible(True)
+        # A new category starts at its own beginning, not where the last one
+        # happened to be scrolled to.
+        self.details_scroll.verticalScrollBar().setValue(0)
 
 
 class _ToggleLabel(WrappingLabel):

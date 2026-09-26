@@ -111,7 +111,12 @@ class EnvironmentRendererRuleTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_d3d8_frontend_switch_needs_the_d3d8_renderer(self):
-        self.assertEqual(_check([("PROTON_DXVK_D3D8", "1")], "d3d8"), [])
+        # On its own renderer the switch is redundant rather than wrong: the
+        # renderer selector emits it. That is covered by its own test.
+        self.assertEqual(
+            _marks(_check([("PROTON_DXVK_D3D8", "1")], "d3d8")),
+            {("Duplicate setting", "PROTON_DXVK_D3D8")},
+        )
 
         issues = _check([("PROTON_DXVK_D3D8", "1")], "d3d9")
 
@@ -264,18 +269,32 @@ class EnvironmentValueRuleTests(unittest.TestCase):
             )
 
     def test_vkd3d_swapchain_latency_frames_range_is_enforced(self):
+        fork = ("PROTON_VKD3D_LOWLATENCY", "1")
         for value in ("1", "8", "16"):
             self.assertEqual(
-                _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"), []
+                _check(
+                    [fork, ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"
+                ),
+                [],
             )
 
         for value in ("0", "17", "two"):
-            issues = _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d")
+            issues = _check(
+                [fork, ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"
+            )
 
             self.assertEqual(
                 _marks(issues),
                 {("Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES")},
             )
+
+    def test_the_swapchain_queue_only_exists_in_the_low_latency_fork(self):
+        issues = _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "2")], "vkd3d")
+
+        self.assertEqual(
+            _marks(issues),
+            {("Missing prerequisite", "VKD3D_SWAPCHAIN_LATENCY_FRAMES")},
+        )
 
     def test_low_latency_layer_switches_need_zero_or_one(self):
         layer = ("LOW_LATENCY_LAYER", "1")
@@ -304,8 +323,14 @@ class EnvironmentValueRuleTests(unittest.TestCase):
         )
 
     def test_vkd3d_debug_channels_are_checked(self):
-        for value in ("none", "err", "info", "fixme", "warn", "trace"):
+        # "none" is what Proton already sets, so it is reported as a no-op
+        # rather than as a bad value; the grammar itself accepts it.
+        for value in ("err", "info", "fixme", "warn", "trace"):
             self.assertEqual(_check([("VKD3D_DEBUG", value)], "vkd3d"), [])
+        self.assertEqual(
+            _marks(_check([("VKD3D_DEBUG", "none")], "vkd3d")),
+            {("Already the default", "VKD3D_DEBUG")},
+        )
 
         issues = _check([("VKD3D_DEBUG", "verbose")], "vkd3d")
 
@@ -473,8 +498,8 @@ class EnvironmentNameAndDuplicateTests(unittest.TestCase):
 
     def test_conflicting_values_name_the_game_settings_without_a_row(self):
         entries = [
-            EnvEntry("DXVK_HUD", "fps", "global"),
-            EnvEntry("DXVK_HUD", "devinfo", "game"),
+            EnvEntry("DXVK_LOG_PATH", "/tmp/a", "global"),
+            EnvEntry("DXVK_LOG_PATH", "/tmp/b", "game"),
         ]
 
         issues = validate_environment(entries, "dxvk", "amd")
@@ -483,25 +508,25 @@ class EnvironmentNameAndDuplicateTests(unittest.TestCase):
             {issue.category for issue in issues}, {"Conflicting values"}
         )
         reason = issues[0].reason
-        self.assertIn("global settings sets 'fps'", reason)
-        self.assertIn("game settings sets 'devinfo'", reason)
+        self.assertIn("global settings sets '/tmp/a'", reason)
+        self.assertIn("game settings sets '/tmp/b'", reason)
         self.assertIn("last assignment from game settings wins", reason)
 
     def test_every_duplicate_row_is_reported_and_the_last_one_wins(self):
         entries = [
-            EnvEntry("DXVK_HUD", "fps", "global"),
-            EnvEntry("DXVK_HUD", "devinfo", "game", 0),
-            EnvEntry("DXVK_HUD", "0", "game", 1),
+            EnvEntry("DXVK_LOG_PATH", "/tmp/a", "global"),
+            EnvEntry("DXVK_LOG_PATH", "/tmp/b", "game", 0),
+            EnvEntry("DXVK_LOG_PATH", "0", "game", 1),
         ]
 
         issues = validate_environment(entries, "dxvk", "amd")
 
         self.assertEqual({issue.entry for issue in issues}, set(entries))
         self.assertIn("game row 2", issues[0].reason)
-        self.assertEqual(effective_env_values(entries), {"DXVK_HUD": "0"})
+        self.assertEqual(effective_env_values(entries), {"DXVK_LOG_PATH": "0"})
         self.assertEqual(
             serialize_env_entries(entries),
-            "DXVK_HUD=fps DXVK_HUD=devinfo DXVK_HUD=0",
+            "DXVK_LOG_PATH=/tmp/a DXVK_LOG_PATH=/tmp/b DXVK_LOG_PATH=0",
         )
 
     def test_aliases_that_agree_are_not_reported_as_a_conflict(self):
@@ -511,7 +536,13 @@ class EnvironmentNameAndDuplicateTests(unittest.TestCase):
                 EnvEntry("PROTON_USE_WAYLAND", values[1], "game", 0),
             ]
 
-            self.assertEqual(validate_environment(entries, ""), [])
+            issues = validate_environment(entries, "")
+
+            # Both names are owned by the Display backend setting, which is a
+            # separate finding. Nothing here disagrees about the mode.
+            self.assertEqual(
+                {issue.category for issue in issues}, {"Duplicate setting"}
+            )
 
 
 class EnvironmentCombinationTests(unittest.TestCase):
@@ -552,18 +583,20 @@ class EnvironmentCombinationTests(unittest.TestCase):
         self.assertIn("reports the GPU as AMD", issues[0].reason)
 
     def test_sarek_rejects_the_legacy_async_switch(self):
+        """DXVK_ASYNC has no reader left, so it is retired rather than paired.
+
+        It used to be reported as a Sarek conflict, which implied the name
+        would have worked without Sarek. None of the four installed DXVK
+        builds contains the string at all.
+        """
         issues = _check(
             [("PROTON_DXVK_SAREK", "1"), ("DXVK_ASYNC", "1")], "dxvk"
         )
 
         self.assertEqual(
-            _marks(issues),
-            {
-                ("Sarek compilation conflict", "PROTON_DXVK_SAREK"),
-                ("Sarek compilation conflict", "DXVK_ASYNC"),
-            },
+            _marks(issues), {("Unsupported option", "DXVK_ASYNC")}
         )
-        self.assertIn("DXVK_DISABLE_DYASYNC=1", issues[0].reason)
+        self.assertIn("DXVK_DISABLE_DYASYNC", _reasons(issues, "DXVK_ASYNC")[0])
 
     def test_sarek_reports_both_missing_ddraw_features_at_once(self):
         issues = _check(
@@ -698,11 +731,20 @@ class DuplicateRendererReportTests(unittest.TestCase):
 
                 self.assertEqual(len(reasons), 1, reasons)
 
-    def test_the_right_renderer_still_draws_nothing(self):
-        self.assertEqual(
-            _reasons(_check([("PROTON_DXVK_D3D8", "1")], renderer="d3d8"),
-                     "PROTON_DXVK_D3D8"),
-            [])
+    def test_the_right_renderer_reports_the_switch_as_redundant(self):
+        """On d3d8 the switch is not wrong, it is redundant.
+
+        The renderer selector emits PROTON_DXVK_D3D8=1 for this renderer and
+        WinSteam appends it after the game's ENV, so the copy here never
+        applies. That is one finding, not the family mismatch as well.
+        """
+        reasons = _reasons(
+            _check([("PROTON_DXVK_D3D8", "1")], renderer="d3d8"),
+            "PROTON_DXVK_D3D8",
+        )
+
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertIn("renderer selector", reasons[0])
 
 
 class WineD3dNumberTests(unittest.TestCase):
@@ -764,3 +806,499 @@ class NvapiOnOtherGpusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstalledBuildRuleTests(unittest.TestCase):
+    """Rules read off the DLLs that actually ship, not off the variable name.
+
+    The tool carries four DXVK builds and PROTON_DXVK_SAREK or the D7VK
+    renderer decides which one a game loads. They do not read the same names,
+    so "this is a DXVK variable" is not enough to say it will be read.
+    """
+
+    def test_sarek_reports_the_dxvk_names_it_has_no_reader_for(self):
+        issues = _check(
+            [
+                ("PROTON_DXVK_SAREK", "1"),
+                ("DXVK_SHADER_CACHE", "0"),
+                ("DXVK_HDR", "1"),
+            ],
+            "dxvk",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Sarek build limitation", "PROTON_DXVK_SAREK"),
+                ("Sarek build limitation", "DXVK_SHADER_CACHE"),
+                ("Sarek build limitation", "DXVK_HDR"),
+            },
+        )
+        self.assertIn("DXVK_STATE_CACHE", _reasons(issues, "DXVK_HDR")[0])
+
+    def test_the_same_names_are_accepted_without_sarek(self):
+        self.assertEqual(
+            _check([("DXVK_SHADER_CACHE", "0"), ("DXVK_HDR", "1")], "dxvk"),
+            [],
+        )
+
+    def test_sarek_warns_when_an_anti_cheat_runtime_is_asked_for(self):
+        issues = _check(
+            [("PROTON_DXVK_SAREK", "1"), ("PROTON_BATTLEYE_RUNTIME", "1")],
+            "dxvk",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Sarek anti-cheat warning", "PROTON_DXVK_SAREK"),
+                ("Sarek anti-cheat warning", "PROTON_BATTLEYE_RUNTIME"),
+            },
+        )
+        self.assertIn("async branch", _reasons(issues, "PROTON_DXVK_SAREK")[0])
+
+    def test_d7vk_reports_the_dxvk_names_it_has_no_reader_for(self):
+        issues = _check([("DXVK_LOG_LEVEL", "info")], "d7vk")
+
+        self.assertEqual(_marks(issues), {("Renderer mismatch", "DXVK_LOG_LEVEL")})
+        self.assertIn("D7VK_LOG_LEVEL", _reasons(issues, "DXVK_LOG_LEVEL")[0])
+
+    def test_a_dxgi_name_on_d7vk_is_still_reported_only_once(self):
+        issues = _check([("DXVK_HDR", "1")], "d7vk")
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].category, "Renderer mismatch")
+
+
+class UpgradeVersionRuleTests(unittest.TestCase):
+    """The upgrade switches double as the version of the DLL to download."""
+
+    def test_a_dotted_version_is_accepted_in_place_of_the_switch(self):
+        for value in ("0", "1", "default", "310.2", "4.0.1", "1.0.1.41314"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _check([("PROTON_DLSS_UPGRADE", value)], "dxvk", "nvidia"),
+                    [],
+                )
+
+    def test_a_word_is_rejected_because_the_fallback_is_silent(self):
+        issues = _check([("PROTON_XESS_UPGRADE", "latest")], "dxvk")
+
+        self.assertEqual(_marks(issues), {("Invalid value", "PROTON_XESS_UPGRADE")})
+        self.assertIn("falls back", _reasons(issues, "PROTON_XESS_UPGRADE")[0])
+
+    def test_frame_generation_needs_a_new_enough_pinned_fsr4(self):
+        issues = _check(
+            [("PROTON_FSR4_UPGRADE", "4.0.2"), ("PROTON_MLFG_UPGRADE", "1")],
+            "dxvk",
+            "amd",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Frame generation version", "PROTON_FSR4_UPGRADE"),
+                ("Frame generation version", "PROTON_MLFG_UPGRADE"),
+            },
+        )
+
+    def test_a_switch_or_a_prefix_pin_is_never_called_too_old(self):
+        # "1" is the switch and "4" is a prefix Proton resolves newest-first,
+        # so neither can pin an older build than the floor.
+        for value in ("1", "4", "4.0", "4.0.3", "4.1.0"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _check(
+                        [
+                            ("PROTON_FSR4_UPGRADE", value),
+                            ("PROTON_MLFG_UPGRADE", "1"),
+                        ],
+                        "dxvk",
+                        "amd",
+                    ),
+                    [],
+                )
+
+
+class UpstreamRelationRuleTests(unittest.TestCase):
+    """Pairs the CachyOS documentation states that the names do not show."""
+
+    def test_the_wow64_path_silently_drops_the_nvidia_libraries(self):
+        issues = _check(
+            [("PROTON_USE_WOW64", "1"), ("PROTON_NVIDIA_NVCUDA", "1")],
+            "dxvk",
+            "nvidia",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("NVIDIA library conflict", "PROTON_USE_WOW64"),
+                ("NVIDIA library conflict", "PROTON_NVIDIA_NVCUDA"),
+            },
+        )
+
+    def test_the_fsr4_indicator_already_sets_both_watermarks(self):
+        issues = _check(
+            [
+                ("PROTON_FSR4_INDICATOR", "1"),
+                ("FSR_WATERMARK", "1"),
+                ("FSR_FG_WATERMARK", "1"),
+            ],
+            "dxvk",
+            "amd",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Duplicate watermark setting", "PROTON_FSR4_INDICATOR"),
+                ("Duplicate watermark setting", "FSR_WATERMARK"),
+                ("Duplicate watermark setting", "FSR_FG_WATERMARK"),
+            },
+        )
+
+    def test_the_dlss_upgrade_says_when_its_presets_are_replaced(self):
+        issues = _check(
+            [
+                ("PROTON_DLSS_UPGRADE", "1"),
+                ("DXVK_NVAPI_DRS_SETTINGS", "ngx_dlss_sr_override=on"),
+            ],
+            "dxvk",
+            "nvidia",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("DLSS preset override", "PROTON_DLSS_UPGRADE"),
+                ("DLSS preset override", "DXVK_NVAPI_DRS_SETTINGS"),
+            },
+        )
+
+    def test_the_local_shader_cache_says_which_of_its_names_were_taken(self):
+        issues = _check(
+            [
+                ("PROTON_LOCAL_SHADER_CACHE", "1"),
+                ("MESA_SHADER_CACHE_DIR", "/tmp/cache"),
+            ],
+            "dxvk",
+            "amd",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Shader cache override", "PROTON_LOCAL_SHADER_CACHE"),
+                ("Shader cache override", "MESA_SHADER_CACHE_DIR"),
+            },
+        )
+
+
+class AudioRuleTests(unittest.TestCase):
+    """PipeWire is on by default here, so 0 is the setting that means anything."""
+
+    def test_the_driver_list_and_the_pipewire_switch_must_agree(self):
+        issues = _check(
+            [("PROTON_USE_PIPEWIRE", "0"), ("WINE_AUDIO_DRIVER", "pipewire")]
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Audio driver conflict", "PROTON_USE_PIPEWIRE"),
+                ("Audio driver conflict", "WINE_AUDIO_DRIVER"),
+            },
+        )
+
+    def test_turning_pipewire_off_alongside_pulse_is_accepted(self):
+        self.assertEqual(
+            _check(
+                [("PROTON_USE_PIPEWIRE", "0"), ("WINE_AUDIO_DRIVER", "pulse")]
+            ),
+            [],
+        )
+
+    def test_alsa_channels_need_the_alsa_driver_to_be_offered(self):
+        issues = _check(
+            [("WINEALSA_CHANNELS", "6"), ("WINE_AUDIO_DRIVER", "pulse,pipewire")]
+        )
+
+        self.assertEqual(
+            _marks(issues), {("Audio driver conflict", "WINEALSA_CHANNELS")}
+        )
+
+    def test_alsa_channels_do_nothing_under_the_default_driver_list(self):
+        """mmdevapi keeps the first driver that starts, and that is pipewire.
+
+        The default list is pipewire,pulse,alsa, so winealsa.drv is never
+        reached and the speaker count is inert unless alsa is named first.
+        """
+        self.assertEqual(
+            _marks(_check([("WINEALSA_CHANNELS", "6")])),
+            {("Audio driver conflict", "WINEALSA_CHANNELS")},
+        )
+        self.assertEqual(
+            _check([
+                ("WINEALSA_CHANNELS", "6"), ("WINE_AUDIO_DRIVER", "alsa"),
+            ]),
+            [],
+        )
+
+    def test_the_speaker_count_is_one_of_the_layouts_winealsa_offers(self):
+        self.assertIn(
+            ("Invalid value", "WINEALSA_CHANNELS"),
+            _marks(_check([
+                ("WINEALSA_CHANNELS", "5"), ("WINE_AUDIO_DRIVER", "alsa"),
+            ])),
+        )
+
+    def test_an_audio_driver_the_build_does_not_ship_is_rejected(self):
+        self.assertEqual(
+            _marks(_check([("WINE_AUDIO_DRIVER", "jack")])),
+            {("Invalid value", "WINE_AUDIO_DRIVER")},
+        )
+
+
+class OptiscalerRuleTests(unittest.TestCase):
+    def test_only_the_three_supported_injection_names_are_accepted(self):
+        base = [("PROTON_USE_OPTISCALER", "1")]
+        for name in ("dxgi.dll", "d3d12.dll", "dbghelp.dll"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _check(base + [("PROTON_OPTISCALER_NAME", name)], "dxvk"),
+                    [],
+                )
+        self.assertEqual(
+            _marks(
+                _check(base + [("PROTON_OPTISCALER_NAME", "winmm.dll")], "dxvk")
+            ),
+            {("Invalid value", "PROTON_OPTISCALER_NAME")},
+        )
+
+    def test_the_config_string_needs_section_dot_option_equals_value(self):
+        base = [("PROTON_USE_OPTISCALER", "1")]
+        self.assertEqual(
+            _check(
+                base
+                + [
+                    (
+                        "PROTON_OPTISCALER_CONFIG",
+                        "Upscalers.Dx11Upscaler=fsr31;Upscalers.Dx12Upscaler=dlss",
+                    )
+                ],
+                "dxvk",
+            ),
+            [],
+        )
+        self.assertEqual(
+            _marks(
+                _check(
+                    base + [("PROTON_OPTISCALER_CONFIG", "Dx11Upscaler-fsr31")],
+                    "dxvk",
+                )
+            ),
+            {("Invalid value", "PROTON_OPTISCALER_CONFIG")},
+        )
+
+
+class DriverValueRuleTests(unittest.TestCase):
+    def test_the_mesa_present_mode_is_one_of_the_four_vulkan_modes(self):
+        for mode in ("immediate", "mailbox", "fifo", "relaxed"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    _check([("MESA_VK_WSI_PRESENT_MODE", mode)], "vulkan", "amd"),
+                    [],
+                )
+        self.assertEqual(
+            _marks(_check([("MESA_VK_WSI_PRESENT_MODE", "turbo")], "vulkan", "amd")),
+            {("Invalid value", "MESA_VK_WSI_PRESENT_MODE")},
+        )
+
+    def test_anisotropy_is_a_power_of_two_radv_implements(self):
+        self.assertEqual(_check([("RADV_TEX_ANISO", "16")], "vulkan", "amd"), [])
+        self.assertEqual(
+            _marks(_check([("RADV_TEX_ANISO", "12")], "vulkan", "amd")),
+            {("Invalid value", "RADV_TEX_ANISO")},
+        )
+
+    def test_disabling_the_device_select_layer_fights_the_gpu_profile(self):
+        issues = _check([("NODEVICE_SELECT", "1")], "vulkan", "amd")
+
+        self.assertEqual(
+            _marks(issues), {("GPU selection conflict", "NODEVICE_SELECT")}
+        )
+
+    def test_replacing_the_implicit_layer_path_hides_the_bundled_layers(self):
+        issues = _check([("VK_IMPLICIT_LAYER_PATH", "/tmp/layers")], "vulkan")
+
+        self.assertEqual(
+            _marks(issues), {("Vulkan layer conflict", "VK_IMPLICIT_LAYER_PATH")}
+        )
+
+    def test_the_amd_message_separates_rdna4_from_the_rest_of_mesa(self):
+        rdna4 = _reasons(
+            _check([("PROTON_FSR4_UPGRADE", "1")], "dxvk", "nvidia"),
+            "PROTON_FSR4_UPGRADE",
+        )
+        mesa = _reasons(
+            _check([("RADV_PERFTEST", "gpl")], "vulkan", "nvidia"),
+            "RADV_PERFTEST",
+        )
+
+        self.assertTrue(any("RDNA4" in reason for reason in rdna4))
+        self.assertTrue(any("Mesa driver stack" in reason for reason in mesa))
+
+
+class RedundantAssignmentTests(unittest.TestCase):
+    """Assignments that are inert, and the control that actually owns them.
+
+    Each of these looked like a setting and did nothing. Saying so is the
+    point: a user who ticks a box and sees no change assumes the option is
+    broken rather than already applied.
+    """
+
+    def test_restating_a_stack_default_is_reported_as_a_no_op(self):
+        for key, value in (
+            ("PROTON_FORCE_LARGE_ADDRESS_AWARE", "1"),
+            ("PROTON_SET_GAME_DRIVE", "1"),
+            ("PROTON_USE_PIPEWIRE", "1"),
+            ("DXVK_SHADER_CACHE", "1"),
+            ("PROTON_NVIDIA_NVML", "1"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    _marks(_check([(key, value)], "dxvk", "nvidia")),
+                    {("Already the default", key)},
+                )
+
+    def test_the_opposite_of_a_stack_default_is_accepted(self):
+        for key, value in (
+            ("PROTON_FORCE_LARGE_ADDRESS_AWARE", "0"),
+            ("PROTON_SET_GAME_DRIVE", "0"),
+            ("PROTON_USE_PIPEWIRE", "0"),
+            ("DXVK_SHADER_CACHE", "0"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(_check([(key, value)], "dxvk", "nvidia"), [])
+
+    def test_the_wayland_switch_points_at_the_display_backend_setting(self):
+        for key in ("PROTON_ENABLE_WAYLAND", "PROTON_USE_WAYLAND"):
+            for value in ("0", "1"):
+                with self.subTest(key=key, value=value):
+                    issues = _check([(key, value)])
+
+                    self.assertEqual(
+                        _marks(issues), {("Duplicate setting", key)}
+                    )
+                    self.assertIn("Display backend", _reasons(issues, key)[0])
+
+    def test_a_silenced_wine_log_defeats_the_proton_log_it_was_asked_for(self):
+        issues = _check([("PROTON_LOG", "1"), ("WINEDEBUG", "-all")])
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Logging conflict", "PROTON_LOG"),
+                ("Logging conflict", "WINEDEBUG"),
+            },
+        )
+
+    def test_that_pair_is_reported_once_even_though_the_value_is_the_default(self):
+        """Proton picks its log channels with setdefault, so -all wins here.
+
+        Reporting it as inert as well would contradict the conflict: in this
+        combination the assignment is the thing that takes effect.
+        """
+        reasons = _reasons(
+            _check([("PROTON_LOG", "1"), ("WINEDEBUG", "-all")]), "WINEDEBUG"
+        )
+
+        self.assertEqual(len(reasons), 1, reasons)
+
+
+class DerivedRendererScopeTests(unittest.TestCase):
+    """The reported bug: greyed out in the editor, silent in Warnings.
+
+    ENABLE_VKBASALT and ENABLE_HDR_WSI were offered for one renderer, so the
+    checkbox greyed out and promised a launch warning, but the validator knew
+    nothing about them and the Warnings tab stayed empty. The scope is read
+    from the same set the editor filters on now.
+    """
+
+    def test_the_two_layers_that_were_silent_now_report(self):
+        for key in ("ENABLE_VKBASALT", "ENABLE_HDR_WSI"):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    _marks(_check([(key, "1")], "opengl")),
+                    {("Renderer mismatch", key)},
+                )
+
+    def test_a_layer_that_survives_translation_is_not_flagged_for_it(self):
+        """Both are GLOBAL Vulkan layers, so a DXVK game loads them too.
+
+        The old renderer set said native Vulkan only, which would have turned
+        a missing warning into a wrong one the moment the check was derived
+        from it.
+        """
+        for renderer in ("dxvk", "vkd3d", "d3d9"):
+            for key in ("ENABLE_VKBASALT", "ENABLE_HDR_WSI"):
+                with self.subTest(renderer=renderer, key=key):
+                    self.assertEqual(_check([(key, "1")], renderer), [])
+
+    def test_the_message_names_the_shorter_side_of_the_split(self):
+        one_renderer = _reasons(
+            _check([("PROTON_VKD3D_LOWLATENCY", "1")], "dxvk"),
+            "PROTON_VKD3D_LOWLATENCY",
+        )[0]
+        one_exception = _reasons(
+            _check([("ENABLE_VKBASALT", "1")], "opengl"), "ENABLE_VKBASALT"
+        )[0]
+
+        self.assertIn("VKD3D", one_renderer)
+        self.assertIn("every renderer except", one_exception)
+
+    def test_turning_a_switch_off_where_it_was_never_read_is_not_a_finding(self):
+        """It asks for nothing, so there is nothing to warn about."""
+        self.assertEqual(_check([("LOW_LATENCY_LAYER", "0")], "dxvk"), [])
+        self.assertEqual(_check([("ENABLE_VKBASALT", "0")], "opengl"), [])
+
+    def test_a_switch_whose_purpose_is_the_off_state_still_reports(self):
+        """DXVK_SHADER_CACHE=0 is a request, not the absence of one."""
+        self.assertEqual(
+            _marks(_check([("DXVK_SHADER_CACHE", "0")], "vkd3d")),
+            {("Renderer mismatch", "DXVK_SHADER_CACHE")},
+        )
+
+    def test_a_specific_rule_still_wins_over_the_derived_one(self):
+        """The derived check is a floor, not a replacement.
+
+        Sarek, D7VK and Smooth Motion explain why the renderer cannot read the
+        setting; the derived message only knows which renderers can. Reporting
+        both would say one thing twice.
+        """
+        scoped = {
+            "Renderer mismatch",
+            "Sarek renderer mismatch",
+            "Smooth Motion renderer requirement",
+        }
+        smooth = _check([("NVPRESENT_ENABLE_SMOOTH_MOTION", "1")], "d3d9")
+        sarek = _check([("DXVK_HDR", "1"), ("PROTON_DXVK_SAREK", "1")], "dxvk")
+
+        # One scope finding each, from the rule that can say why. The other
+        # Smooth Motion entries are guidance about frame generation, which is
+        # a different question and belongs alongside it.
+        self.assertEqual(
+            [issue.category for issue in smooth if issue.category in scoped],
+            ["Smooth Motion renderer requirement"],
+        )
+        self.assertEqual(
+            [
+                issue.category for issue in sarek
+                if issue.category in scoped and issue.entry.key == "DXVK_HDR"
+            ],
+            [],
+        )
+        self.assertIn(
+            "Sarek build limitation", {issue.category for issue in sarek}
+        )

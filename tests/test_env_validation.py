@@ -25,7 +25,7 @@ from winsteam_env_validation import (
     validate_environment,
 )
 from winsteam_env_issues import group_environment_issues
-from winsteam_settings_ui import EnvironmentSection
+from winsteam_settings_ui import SAREK_WARNING, EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
 from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
@@ -258,13 +258,11 @@ class EnvironmentValidationTests(unittest.TestCase):
                 self.assertEqual(renderer.detect("123"), ("d3d8", executable))
 
     def test_global_sarek_choice_warns_when_enabled(self):
-        warning = (
-            "DXVK Sarek is for legacy GPUs and not compatible with all "
-            "rendering engines or games. Only turn this on if you know what "
-            "you're doing"
-        )
         self.assertIn(
-            ("PROTON_DXVK_SAREK=1", "For older GPU hardware"),
+            (
+                "PROTON_DXVK_SAREK=1",
+                "Use the Sarek DXVK fork for GPUs without Vulkan 1.3",
+            ),
             GLOBAL_ENV_CHOICES,
         )
         section = EnvironmentSection(GLOBAL_ENV_CHOICES, [])
@@ -274,7 +272,13 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
         with patch("winsteam_settings_ui.QMessageBox.warning") as show_warning:
             sarek.setChecked(True)
-        show_warning.assert_called_once_with(section, "DXVK Sarek", warning)
+        show_warning.assert_called_once_with(
+            section, "DXVK Sarek", SAREK_WARNING
+        )
+        # The async branch is the reason the warning exists at all, so the
+        # anti-cheat sentence is what the dialog has to carry.
+        self.assertIn("async branch", SAREK_WARNING)
+        self.assertIn("anti-cheat", SAREK_WARNING)
 
     def test_closed_environment_protocols_reject_invalid_values(self):
         with self.assertRaisesRegex(ValueError, "environment source"):
@@ -501,43 +505,70 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_low_latency_dxvk_rejects_async_override(self):
         low_latency = EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "game", 0)
-        async_entry = EnvEntry("DXVK_ASYNC", "1", "game", 1)
+        config = EnvEntry("DXVK_CONFIG", "dxvk.enableAsync=True", "game", 1)
 
         issues = validate_environment(
-            [low_latency, async_entry], "dxvk", "nvidia"
+            [low_latency, config], "dxvk", "nvidia"
         )
 
         self.assertEqual(
             {i.entry for i in issues if "forces DXVK async" in i.reason},
-            {low_latency, async_entry},
+            {low_latency, config},
         )
 
-    def test_dxvk_hud_is_known_in_the_installed_build(self):
-        entry = EnvEntry("DXVK_HUD", "fps", "game", 0)
+    def test_dxvk_async_is_reported_as_retired_rather_than_as_a_conflict(self):
+        """No installed DXVK build reads it, so it is one finding, not two."""
+        entry = EnvEntry("DXVK_ASYNC", "1", "game", 0)
 
-        self.assertEqual(validate_environment([entry], "dxvk", "nvidia"), [])
-        for renderer in ("d7vk", "dxwrapper", "d3d8", "d3d9"):
+        issues = validate_environment(
+            [EnvEntry("PROTON_DXVK_SAREK", "1", "game", 1), entry],
+            "dxvk",
+            "nvidia",
+        )
+
+        async_issues = [i for i in issues if i.entry.key == "DXVK_ASYNC"]
+        self.assertEqual([i.category for i in async_issues], ["Unsupported option"])
+        self.assertIn("DXVK_DISABLE_DYASYNC", async_issues[0].reason)
+
+    def test_dxvk_hud_is_known_in_the_installed_build(self):
+        entry = EnvEntry("DXVK_HUD", "1", "game", 0)
+
+        for renderer in ("dxvk", "d7vk", "dxwrapper", "d3d8", "d3d9"):
             self.assertEqual(
-                validate_environment([entry], renderer, "amd"),
-                [],
-                renderer,
+                validate_environment([entry], renderer, "amd"), [], renderer
             )
         for renderer in ("opengl", "vkd3d", "vulkan"):
-            self.assertTrue(
-                validate_environment([entry], renderer, "amd"),
+            self.assertIn(
+                "Renderer mismatch",
+                {
+                    issue.category
+                    for issue in validate_environment([entry], renderer, "amd")
+                },
                 renderer,
             )
 
     def test_d7vk_options_are_valid_only_for_d7vk(self):
         entries = [
-            EnvEntry("PROTON_D7VK_DDRAW", "1", "game", 0),
-            EnvEntry("D7VK_LOG_LEVEL", "none", "game", 1),
-            EnvEntry("DXVK_HUD", "fps", "game", 2),
+            EnvEntry("D7VK_LOG_LEVEL", "none", "game", 0),
+            EnvEntry("DXVK_FORCE_WINDOWED", "1", "game", 1),
         ]
 
         self.assertEqual(validate_environment(entries, "d7vk", "amd"), [])
         issues = validate_environment(entries, "dxvk", "amd")
         self.assertTrue(any("read by D7VK" in issue.reason for issue in issues))
+
+    def test_the_d7vk_switch_belongs_to_the_renderer_selector(self):
+        """Choosing the DirectX 3-7 renderer already emits PROTON_D7VK_DDRAW.
+
+        winsteam-game.sh appends the renderer's output after the game's own
+        ENV, so a hand-written copy is overwritten rather than honoured.
+        """
+        entry = EnvEntry("PROTON_D7VK_DDRAW", "1", "game", 0)
+
+        issues = validate_environment([entry], "d7vk", "amd")
+
+        self.assertEqual([i.category for i in issues], ["Duplicate setting"])
+        self.assertIn("renderer selector", issues[0].reason)
 
     def test_sarek_supports_d7vk_but_rejects_other_renderer_families(self):
         sarek = EnvEntry("PROTON_DXVK_SAREK", "1", "game", 0)

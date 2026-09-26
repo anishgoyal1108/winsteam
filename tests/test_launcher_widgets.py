@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 
 import winsteam_gpu
 from winsteam_env_validation import EnvEntry, EnvIssue
+from winsteam_flatpak import SandboxEnvironment
 from winsteam_renderer_ui import RendererWarningsPanel
 from winsteam_theme import color
 from winsteam_ui import EnvironmentWarningsPanel
@@ -607,6 +608,7 @@ class WarningBannerTests(LauncherWidgetTest):
             warn_box=QWidget(),
             warn_icon=QLabel(),
             launch_btn=QPushButton(),
+            folder_btn=QPushButton(),
         )
 
     def check(self, window, installdir, hdr, state="ready"):
@@ -891,6 +893,9 @@ class EnvironmentTests(LauncherWidgetTest):
             _game_environment_syntax_issues=lambda: list(syntax_issues),
             _environment_entries=lambda: list(entries),
             _game_gpu_vendor=lambda: "nvidia",
+            # A native install, so nothing rewrites the environment on the way
+            # in. The sandbox findings have their own tests.
+            _sandbox_environment=SandboxEnvironment,
         )
 
     def test_a_clean_environment_produces_no_issues(self):
@@ -2267,10 +2272,13 @@ class HdrAdviceTests(LauncherWidgetTest):
             _set_env=lambda key, value: panel.set_assignment(key, value),
         )
 
-    def advise(self, window, answer=None, needs_layer=False):
+    def advise(self, window, answer=None, needs_layer=False,
+               layer_installed=True):
         with (
             patch.object(launcher.display, "nvidia_needs_hdr_layer",
                          return_value=needs_layer),
+            patch.object(launcher.display, "hdr_layer_installed",
+                         return_value=layer_installed),
             patch.object(launcher.display, "nvidia_driver_version",
                          return_value=(560, 35, 3)),
             patch.object(launcher.QMessageBox, "question",
@@ -2279,6 +2287,21 @@ class HdrAdviceTests(LauncherWidgetTest):
         ):
             result = launcher.Launcher.hdr_advice(window)
         return result, question, information
+
+    def advise_warned(self, window, needs_layer=True, layer_installed=False):
+        with (
+            patch.object(launcher.display, "nvidia_needs_hdr_layer",
+                         return_value=needs_layer),
+            patch.object(launcher.display, "hdr_layer_installed",
+                         return_value=layer_installed),
+            patch.object(launcher.display, "nvidia_driver_version",
+                         return_value=(560, 35, 3)),
+            patch.object(launcher.QMessageBox, "question") as question,
+            patch.object(launcher.QMessageBox, "warning") as warning,
+            patch.object(launcher.QMessageBox, "information"),
+        ):
+            result = launcher.Launcher.hdr_advice(window)
+        return result, question, warning
 
     def test_a_game_with_no_hdr_output_and_no_hdr_variable_asks_nothing(self):
         window = self.make_window([], {})
@@ -2356,6 +2379,32 @@ class HdrAdviceTests(LauncherWidgetTest):
             window, QMessageBox.StandardButton.Cancel, needs_layer=True)
 
         self.assertFalse(result)
+
+    def test_a_missing_layer_is_named_instead_of_being_offered(self):
+        """Setting the variable would switch on a layer that is not there.
+
+        The old advice told everyone with an old driver to install
+        vk-hdr-layer and offered to set ENABLE_HDR_WSI=1 whether or not the
+        layer existed, so someone who already had it was told to install it,
+        and someone who did not got a setting that could never work.
+        """
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        result, question, warning = self.advise_warned(window)
+
+        self.assertTrue(result)
+        question.assert_not_called()
+        self.assertEqual(window.env_panel.assignments, {})
+        self.assertIn("not installed", warning.call_args.args[2])
+
+    def test_an_installed_layer_is_not_advertised_as_missing(self):
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        _result, question, warning = self.advise_warned(
+            window, layer_installed=True)
+
+        warning.assert_not_called()
+        self.assertIn("does not ask for it", question.call_args.args[2])
 
     def test_an_engine_is_resolved_from_detection_when_none_was_chosen(self):
         renderer = renderer_combo()
@@ -2766,3 +2815,133 @@ class ForceStopDialogTests(LauncherWidgetTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenGameFolderTests(LauncherWidgetTest):
+    """The button hands the installed tree to the desktop's file manager."""
+
+    def window(self, appid="7", games=None):
+        return SimpleNamespace(
+            current=appid,
+            games=games if games is not None else {"7": ("Game", "Game")},
+        )
+
+    def test_the_tree_winsteam_uses_is_the_one_that_opens(self):
+        """Not the first library holding a folder of that name.
+
+        A game present in two libraries would otherwise open the copy the
+        launcher does not write its per-game files into.
+        """
+        with (
+            patch.object(launcher, "game_install_root",
+                         return_value="/games/Game") as root,
+            patch.object(launcher, "open_directory",
+                         return_value=(True, "")) as opened,
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.open_game_folder(self.window())
+
+        root.assert_called_once_with("Game")
+        opened.assert_called_once_with("/games/Game")
+        warned.assert_not_called()
+
+    def test_a_failure_is_shown_rather_than_swallowed(self):
+        with (
+            patch.object(launcher, "game_install_root", return_value=None),
+            patch.object(launcher, "open_directory",
+                         return_value=(False, "no file manager")),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.open_game_folder(self.window())
+
+        self.assertIn("no file manager", warned.call_args.args[2])
+
+    def test_a_game_with_no_recorded_install_folder_still_answers(self):
+        with (
+            patch.object(launcher, "game_install_root",
+                         return_value=None) as root,
+            patch.object(launcher, "open_directory",
+                         return_value=(False, "unknown")),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.open_game_folder(self.window(games={}))
+
+        root.assert_called_once_with("")
+        warned.assert_called_once()
+
+
+class InstallStateButtonTests(LauncherWidgetTest):
+    """A game that is not here has nothing to launch and no folder to open.
+
+    An update is different: the user can go and finish it, so that button
+    stays where it is and says what to do rather than disappearing and taking
+    the explanation with it.
+    """
+
+    def probe(self, state):
+        window = SimpleNamespace(
+            launch_btn=QPushButton(),
+            folder_btn=QPushButton(),
+            warn=QLabel(),
+            warn_box=QWidget(),
+            warn_icon=QLabel(),
+            outputs=[],
+            hdr_backend="kde",
+        )
+        with (
+            patch.object(launcher, "install_state", return_value=state),
+            patch.object(launcher, "set_tone"),
+            patch.object(launcher, "set_themed_pixmap"),
+        ):
+            launcher.Launcher.check_warnings(window, "7", "Game", [])
+        return window
+
+    def test_an_installed_game_offers_both_buttons(self):
+        window = self.probe("ready")
+
+        self.assertFalse(window.launch_btn.isHidden())
+        self.assertTrue(window.launch_btn.isEnabled())
+        self.assertFalse(window.folder_btn.isHidden())
+        self.assertEqual(window.warn.text(), "")
+
+    def test_a_game_that_is_not_installed_offers_neither(self):
+        window = self.probe("missing")
+
+        self.assertTrue(window.launch_btn.isHidden())
+        self.assertTrue(window.folder_btn.isHidden())
+
+    def test_removing_the_buttons_does_not_remove_the_reason(self):
+        """A button that vanishes with no explanation is its own puzzle."""
+        window = self.probe("missing")
+
+        self.assertIn("not installed", window.warn.text())
+        self.assertIn("settings are kept", window.warn.text())
+
+    def test_a_game_that_needs_updating_keeps_its_folder_button(self):
+        """The tree is there, and going into it is how you check on it."""
+        window = self.probe("needs-update")
+
+        self.assertFalse(window.folder_btn.isHidden())
+        self.assertFalse(window.launch_btn.isHidden())
+        self.assertFalse(window.launch_btn.isEnabled())
+        self.assertIn("Windows Steam", window.launch_btn.toolTip())
+
+    def test_launching_an_uninstalled_game_is_refused_not_just_hidden(self):
+        window = SimpleNamespace(current="7", _not_installed=True)
+
+        with patch.object(launcher.QMessageBox, "warning") as warned:
+            launcher.Launcher.launch(window)
+
+        self.assertIn("nothing to", warned.call_args.args[2])
+
+    def test_opening_the_folder_of_an_uninstalled_game_is_refused_too(self):
+        window = SimpleNamespace(current="7", _not_installed=True, games={})
+
+        with (
+            patch.object(launcher, "open_directory") as opened,
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.open_game_folder(window)
+
+        opened.assert_not_called()
+        self.assertIn("no folder here", warned.call_args.args[2])
