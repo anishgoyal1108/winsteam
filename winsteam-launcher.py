@@ -1784,6 +1784,9 @@ class Launcher(QMainWindow):
         issues = validate_environment(
             entries, renderer, self._game_gpu_vendor(), game_bitness,
             sandbox=self._sandbox_environment(),
+            # Proton turns Steam Input off under winewayland, so the Display
+            # backend decides whether the Steam Input settings mean anything.
+            wayland=read_config().get("WINSTEAM_WAYLAND", "1") == "1",
         )
         return self._game_environment_syntax_issues() + issues
 

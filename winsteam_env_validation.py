@@ -1016,6 +1016,180 @@ def _sarek_d7vk_limitations(config: str) -> list[str]:
     return limitations
 
 
+# The Steam Input machinery, all of it read by winebus. Proton deletes these
+# whenever it turns Steam Input off, so they are the things that quietly stop
+# meaning anything.
+STEAM_INPUT_NAMES = frozenset({
+    "PROTON_EMULATE_STEAMINPUT", "PROTON_SPOOF_STEAMINPUT_VIDPID",
+    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+    "SteamVirtualGamepadInfo",
+})
+SDL_INPUT_NAMES = frozenset({"PROTON_PREFER_SDL", "PROTON_USE_SDL"})
+
+# The three names Proton deletes when it turns Steam Input off, taken from the
+# two `del` blocks in the installed script and confirmed by reading them back
+# out of a running prefix. PROTON_SPOOF_STEAMINPUT_VIDPID is deliberately not
+# here: winebus reads it, but Proton never deletes it.
+STEAM_INPUT_DELETED = frozenset({
+    "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+    "SteamVirtualGamepadInfo",
+})
+
+
+def _validate_controller_conflicts(
+    active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+    wayland: bool | None,
+) -> None:
+    """Which controller path actually runs, and what it silently switches off.
+
+    Two mechanisms that look alike and are not. Selecting SDL input assigns over
+    the other controller settings, so nothing set here survives it:
+
+        if "sdlinput" in self.compat_config:
+            self.env["PROTON_DISABLE_HIDRAW"] = "1"
+            self.env["PROTON_NO_STEAMINPUT"] = "1"
+            del SDL_GAMECONTROLLER_IGNORE_DEVICES
+            if not PROTON_EMULATE_STEAMINPUT:
+                del SteamVirtualGamepadInfo
+                del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
+
+    The Wayland path only defaults, so it can be answered. That difference is
+    the whole reason the two are checked separately below, and it is measured
+    from a running prefix rather than taken from Proton's comment, which says
+    Steam Input does not work under Wayland when what the code does is turn it
+    off unless asked otherwise.
+    """
+    sdl = next(
+        (active[key] for key in sorted(SDL_INPUT_NAMES) if key in active), None
+    )
+    if sdl:
+        # PROTON_ENABLE_HIDRAW is deliberately not reported against this path.
+        # Proton does set PROTON_DISABLE_HIDRAW=1 here, but running a real
+        # controller through the prefix with +hid tracing showed every one of
+        # its interfaces still created as is_hidraw 1, with and without the SDL
+        # path. There is no measured breakage to warn about, so there is no
+        # warning.
+        raw = effective.get("PROTON_DISABLE_HIDRAW")
+        if raw and not _is_enabled(raw.value):
+            reason = (
+                f"PROTON_DISABLE_HIDRAW={raw.value} asks to keep raw HID on, "
+                f"but {sdl.key} makes Proton assign PROTON_DISABLE_HIDRAW=1 "
+                "over it rather than defaulting it, so the value set here is "
+                "discarded. Keep one of the two."
+            )
+            collector.add(sdl, CONFLICT, "Controller passthrough conflict", reason)
+            collector.add(raw, CONFLICT, "Controller passthrough conflict", reason)
+
+        steam_input = effective.get("PROTON_NO_STEAMINPUT")
+        if steam_input and not _is_enabled(steam_input.value):
+            reason = (
+                f"PROTON_NO_STEAMINPUT={steam_input.value} asks for Steam Input, "
+                f"but {sdl.key} makes Proton set PROTON_NO_STEAMINPUT=1 itself. "
+                "SDL input and Steam Input are two paths for the same "
+                "controller and only one of them runs."
+            )
+            collector.add(sdl, CONFLICT, "Steam Input conflict", reason)
+            collector.add(steam_input, CONFLICT, "Steam Input conflict", reason)
+
+        emulate = active.get("PROTON_EMULATE_STEAMINPUT")
+        virtual = sorted(
+            key for key in (
+                "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+                "SteamVirtualGamepadInfo",
+            ) if key in effective
+        )
+        if virtual and not emulate:
+            reason = (
+                f"{sdl.key} makes Proton delete {_join_names(virtual)} unless "
+                "PROTON_EMULATE_STEAMINPUT is also on, so the Steam virtual "
+                "gamepad disappears and a game that only accepts it sees no "
+                "controller. Add PROTON_EMULATE_STEAMINPUT=1 to keep it."
+            )
+            for key in virtual:
+                collector.add(
+                    effective[key], CONFLICT,
+                    "Steam virtual gamepad conflict", reason,
+                )
+            collector.add(sdl, CONFLICT, "Steam virtual gamepad conflict", reason)
+
+        ignore = effective.get("SDL_GAMECONTROLLER_IGNORE_DEVICES")
+        if ignore:
+            reason = (
+                f"{sdl.key} makes Proton delete SDL_GAMECONTROLLER_IGNORE_DEVICES, "
+                "so this list is dropped and the controllers it names come back."
+            )
+            collector.add(sdl, CONFLICT, "Controller filter conflict", reason)
+            collector.add(ignore, CONFLICT, "Controller filter conflict", reason)
+
+    no_steam_input = effective.get("PROTON_NO_STEAMINPUT")
+    disabled_here = bool(no_steam_input and _is_enabled(no_steam_input.value))
+    dependants = sorted(
+        key for key in effective
+        if key in STEAM_INPUT_NAMES and key != "PROTON_EMULATE_STEAMINPUT"
+        and _is_enabled(effective[key].value)
+    )
+    if disabled_here and dependants:
+        reason = (
+            f"PROTON_NO_STEAMINPUT turns Steam Input off, and "
+            f"{_join_names(dependants)} only {'configure' if len(dependants) > 1 else 'configures'} "
+            "it. Remove one side."
+        )
+        for key in dependants:
+            collector.add(
+                effective[key], CONFLICT, "Steam Input conflict", reason
+            )
+        collector.add(
+            no_steam_input, CONFLICT, "Steam Input conflict", reason
+        )
+
+    # The comment above this code in Proton reads "Steam input does not work on
+    # wayland", and that is not what the code does:
+    #
+    #     self.env.setdefault("PROTON_NO_STEAMINPUT", "1")
+    #     if nonzero(self.env["PROTON_NO_STEAMINPUT"]):
+    #         del SDL_GAMECONTROLLER_IGNORE_DEVICES
+    #         del SteamVirtualGamepadInfo
+    #         del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
+    #
+    # setdefault, so an explicit 0 survives it and none of the deletions run.
+    # Measured by reading the environment back out of the running prefix under
+    # Wayland: with nothing set all three names are gone, and with
+    # PROTON_NO_STEAMINPUT=0 all three arrive intact. Wayland turns Steam Input
+    # off by default, it does not make it unavailable, so this fires only when
+    # nothing here has answered the default -- never when it is set to 0.
+    if wayland and no_steam_input is None:
+        on_wayland = sorted(
+            key for key in effective
+            if key in STEAM_INPUT_DELETED and _is_enabled(effective[key].value)
+        )
+        if on_wayland:
+            reason = (
+                "The native Wayland driver is selected in Settings, and Proton "
+                "defaults PROTON_NO_STEAMINPUT to 1 under it and then deletes "
+                f"{_join_names(on_wayland)}, so nothing set here reaches the "
+                "game. Add PROTON_NO_STEAMINPUT=0 to keep Steam Input on: it is "
+                "a default rather than a restriction, and setting it explicitly "
+                "leaves all of these in place."
+            )
+            # The deletion happens before Proton consults
+            # PROTON_EMULATE_STEAMINPUT, so it does not rescue them here the way
+            # it does on the SDL path. Measured, and surprising enough to say.
+            emulating = active.get("PROTON_EMULATE_STEAMINPUT")
+            if emulating and _is_enabled(emulating.value):
+                reason += (
+                    " PROTON_EMULATE_STEAMINPUT does not cover this: Proton "
+                    "runs the Wayland deletions before it looks at that option."
+                )
+            for key in on_wayland:
+                collector.add(
+                    effective[key], CONFLICT,
+                    "Steam Input off by default on Wayland", reason,
+                )
+
+
 def _validate_prerequisites(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
@@ -1283,6 +1457,7 @@ def _validate_active_conflicts(
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
     game_bitness: int | None,
+    wayland: bool | None = None,
 ) -> None:
     groups = (
         (("DXVK_HDR", "DXVK_NO_HDR"), "HDR conflict", "DXVK_HDR enables HDR while DXVK_NO_HDR disables it. Keep only the setting that matches the result you want."),
@@ -1305,6 +1480,7 @@ def _validate_active_conflicts(
     _validate_frame_limiter_conflict(active, collector)
     _validate_fullscreen_hack_conflicts(active, collector)
     _validate_feature_conflicts(active, effective, collector)
+    _validate_controller_conflicts(active, effective, collector, wayland)
 
     low_latency = active.get("PROTON_DXVK_LOWLATENCY")
     config_entry = active.get("DXVK_CONFIG")
@@ -1544,6 +1720,7 @@ def validate_environment(
     gpu_vendor: str = "",
     game_bitness: int | None = None,
     sandbox=None,
+    wayland: bool | None = None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment."""
     if renderer not in VALID_RENDERERS:
@@ -1560,6 +1737,8 @@ def validate_environment(
         if _is_enabled(entry.value)
     }
     _validate_nvapi_gpu(active, collector, gpu_vendor)
-    _validate_active_conflicts(active, effective, collector, game_bitness)
+    _validate_active_conflicts(
+        active, effective, collector, game_bitness, wayland
+    )
     _validate_sandbox(effective, sandbox, collector)
     return collector.issues
