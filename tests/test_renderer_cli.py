@@ -575,7 +575,6 @@ class DetectedExecutableTests(RendererTestCase):
 
         with patch.object(renderer, "detect", return_value=("dxvk", exe)):
             self.assertEqual(renderer.detected_game_executable("1"), exe)
-            self.assertEqual(renderer.legacy_vulkan_exe("1"), exe)
 
     def test_a_detected_directory_falls_back_to_the_best_candidate(self):
         game = self.root / "Game"
@@ -1223,7 +1222,7 @@ class PrepareEngineTests(RendererTestCase):
                 patch.object(renderer, "dxwrapper_runtime_ready",
                              return_value=False), \
                 patch.object(renderer, "prepare_dxwrapper") as staged, \
-                patch.object(renderer, "legacy_vulkan_exe",
+                patch.object(renderer, "detected_game_executable",
                              return_value=None), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             environment = renderer.prepare("1", "dxwrapper", apply=False)
@@ -1269,7 +1268,7 @@ class PrepareEngineTests(RendererTestCase):
     def test_a_missing_d7vk_installation_is_reported(self):
         with patch.object(renderer, "d7vk_components_present",
                           return_value=False), \
-                patch.object(renderer, "legacy_vulkan_exe",
+                patch.object(renderer, "detected_game_executable",
                              return_value=None), \
                 patch.object(renderer, "install_dir", return_value=None), \
                 patch.object(renderer, "prepare_renderer_config",
@@ -1283,7 +1282,7 @@ class PrepareEngineTests(RendererTestCase):
     def test_the_bundled_d7vk_path_is_used_when_sarek_is_not_selected(self):
         with patch.object(renderer, "d7vk_components_present",
                           return_value=True), \
-                patch.object(renderer, "legacy_vulkan_exe",
+                patch.object(renderer, "detected_game_executable",
                              return_value=None), \
                 patch.object(renderer, "install_dir", return_value=None), \
                 patch.object(renderer, "prepare_renderer_config",
@@ -1339,7 +1338,7 @@ class PrepareEngineTests(RendererTestCase):
                              return_value=target), \
                 patch.object(renderer, "prepare_dxwrapper",
                              return_value="ddraw=n,b;d3d9=n,b") as staged, \
-                patch.object(renderer, "legacy_vulkan_exe",
+                patch.object(renderer, "detected_game_executable",
                              return_value=None), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             environment = renderer.prepare("1", "dxwrapper")
@@ -1355,7 +1354,7 @@ class PrepareEngineTests(RendererTestCase):
 
         with patch.object(renderer, "d7vk_components_present",
                           return_value=True), \
-                patch.object(renderer, "legacy_vulkan_exe",
+                patch.object(renderer, "detected_game_executable",
                              return_value=None), \
                 patch.object(renderer, "install_dir", return_value=None), \
                 patch.object(renderer, "prepare_renderer_config",

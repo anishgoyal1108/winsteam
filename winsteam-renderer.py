@@ -590,11 +590,6 @@ def detected_game_executable(appid):
     return executables[0] if executables else None
 
 
-def legacy_vulkan_exe(appid):
-    """Return the process image for a Vulkan-backed legacy renderer."""
-    return detected_game_executable(appid)
-
-
 def _khronos_loader(bits, apply):
     steam_loader = STEAM_KHRONOS_LOADER.get(bits)
     if steam_loader is not None and steam_loader.is_file():
@@ -724,7 +719,7 @@ def prepare_d7vk(appid, config_environment, apply):
     else:
         log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
     remove_managed_vulkan_loader(
-        legacy_vulkan_exe(appid), apply, "d7vk overlay"
+        detected_game_executable(appid), apply, "d7vk overlay"
     )
     return config_environment | {"PROTON_D7VK_DDRAW": "1"}
 
@@ -752,7 +747,7 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply):
                 + ", ".join(path.name for path in conflicts)
             )
         remove_managed_vulkan_loader(
-            legacy_vulkan_exe(appid), False, "dxwrapper overlay"
+            detected_game_executable(appid), False, "dxwrapper overlay"
         )
         return config_environment | {
             "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
@@ -775,7 +770,7 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply):
         return config_environment
     log(f"  renderer: dxwrapper {mode} conversion with the DXVK D3D9 backend")
     remove_managed_vulkan_loader(
-        legacy_vulkan_exe(appid), apply, "dxwrapper overlay"
+        detected_game_executable(appid), apply, "dxwrapper overlay"
     )
     return config_environment | {
         "WINEDLLOVERRIDES": merge_dlloverrides(overrides)

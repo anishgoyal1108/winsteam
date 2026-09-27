@@ -2066,10 +2066,6 @@ class Launcher(QMainWindow):
                      log_path=env.log_dir / "winsteam-safe.log").exec()
 
     # ---- HDR advice --------------------------------------------------------
-    def _env_pairs(self):
-        """{VAR: value} currently in the per-game environment table."""
-        return effective_env_values(self._game_environment_entries())
-
     def _effective_env_pairs(self):
         """Global environment with explicit per-game values taking priority."""
         return effective_env_values(self._environment_entries())

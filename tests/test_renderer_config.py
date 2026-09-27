@@ -344,7 +344,7 @@ class RendererConfigTests(unittest.TestCase):
                 return_value=Path(directory),
             ), patch.object(
                 renderer_helper,
-                "legacy_vulkan_exe",
+                "detected_game_executable",
                 return_value=None,
             ):
                 environment = renderer_helper.prepare("6310", "d7vk")
@@ -362,7 +362,7 @@ class RendererConfigTests(unittest.TestCase):
             with (
                 patch.object(
                     renderer_helper,
-                    "legacy_vulkan_exe",
+                    "detected_game_executable",
                     return_value=executable,
                 ),
                 patch.object(
@@ -398,7 +398,7 @@ class RendererConfigTests(unittest.TestCase):
                 ),
                 patch.object(
                     renderer_helper,
-                    "legacy_vulkan_exe",
+                    "detected_game_executable",
                     return_value=executable,
                 ),
                 patch.object(
