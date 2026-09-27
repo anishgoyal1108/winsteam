@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
+import winsteam_renderer_config as c
 from winsteam_renderer_config import (
     renderer_config_path,
     supported_renderer_values,
@@ -993,3 +994,51 @@ class LegacyHudStringTests(unittest.TestCase):
             read_renderer_config("6", "dxvk", self.config),
             {"dxgi.syncInterval": "1"},
         )
+
+
+class ActiveConfigReachabilityTests(unittest.TestCase):
+    """The game has to be able to open what the launcher wrote.
+
+    The launcher runs on the host and the game runs inside the Steam Flatpak.
+    Reading a written file back from inside the sandbox showed that ~/.config
+    is not on its filesystem list, so a DXVK_CONFIG_FILE or VKBASALT_CONFIG_FILE
+    pointing at the saved-settings directory named a path the game could not
+    open, and both renderers fell back to their defaults in silence. The prefix
+    root is granted to the sandbox, so the active files belong under it.
+    """
+
+    def test_the_active_file_does_not_live_beside_the_saved_settings(self):
+        self.assertNotEqual(
+            c.active_config_root().resolve(), c.config_root().resolve()
+        )
+
+    def test_the_active_file_lives_under_the_prefix_root(self):
+        from winsteam_env import env
+
+        self.assertEqual(
+            c.active_config_root(), Path(env.prefix_root) / "renderers"
+        )
+
+    def test_an_explicit_root_still_keeps_everything_together(self):
+        """A caller asking for a self-contained tree gets one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            c.write_renderer_config("7", "dxvk", {"dxgi.syncInterval": "1"}, tmp)
+            env = c.activation_environment("7", "dxvk", None, tmp)
+
+            self.assertTrue(
+                env["DXVK_CONFIG_FILE"].startswith(tmp), env["DXVK_CONFIG_FILE"]
+            )
+
+    def test_a_stale_file_at_the_old_location_is_removed(self):
+        with tempfile.TemporaryDirectory() as saved, \
+                tempfile.TemporaryDirectory() as active:
+            stale = c.renderer_config_path("7", "active-dxvk", saved)
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_text("dxgi.syncInterval = 9\n")
+            c.write_renderer_config("7", "dxvk", {"dxgi.syncInterval": "1"}, saved)
+
+            c.activation_environment(
+                "7", "dxvk", None, saved, active_root=active
+            )
+
+            self.assertFalse(stale.exists())

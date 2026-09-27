@@ -60,6 +60,37 @@ def config_root() -> Path:
     return base / "winsteam" / "renderers"
 
 
+def active_config_root() -> Path:
+    """Where the files a *running game* has to open are written.
+
+    Deliberately not beside the saved settings. The launcher runs on the host,
+    the game runs inside the Steam Flatpak, and the sandbox cannot read
+    ~/.config: measured by opening a written file from inside the sandbox, a
+    DXVK_CONFIG_FILE or VKBASALT_CONFIG_FILE pointing there is a path the game
+    fails to open, and both renderers fall back to their own defaults without
+    saying anything. winsteam-setup.sh grants the prefix root to the sandbox,
+    so a file written under it is one the game can actually read.
+    """
+    try:
+        from winsteam_env import env
+
+        return Path(env.prefix_root) / "renderers"
+    except Exception:
+        # Without the environment module there is nothing better to offer than
+        # the saved location, which at least keeps the caller working on a
+        # non-Flatpak install.
+        return config_root()
+
+
+def active_config_path(
+    appid: str | int,
+    name: str,
+    root: str | Path | None = None,
+) -> Path:
+    base = Path(root) if root is not None else active_config_root()
+    return base / str(appid) / f"{name}.conf"
+
+
 def renderer_config_path(
     appid: str | int,
     renderer: str,
@@ -761,8 +792,14 @@ def activation_environment(
     root: str | Path | None = None,
     sarek: bool = False,
     selected_environment: Mapping[str, str] | None = None,
+    active_root: str | Path | None = None,
 ) -> dict[str, str]:
     """Materialize the selected config and return renderer environment values."""
+    if active_root is None:
+        # An explicit root means "keep everything under here", which is what a
+        # caller wanting a self-contained tree asks for. Only the default case
+        # goes looking for somewhere the sandbox can read.
+        active_root = root if root is not None else active_config_root()
     supported = supported_renderer_values(
         read_renderer_config(appid, renderer, root),
         renderer,
@@ -823,7 +860,14 @@ def activation_environment(
             (hud_elements or ["1"]) + hud_settings
         )
 
-    active_dxvk = renderer_config_path(appid, "active-dxvk", root)
+    # Earlier versions wrote these beside the saved settings, where the game
+    # could not read them. Those files are stale by definition, so they go.
+    for name in ("active-dxvk", "active-vkbasalt"):
+        legacy = renderer_config_path(appid, name, root)
+        if legacy != active_config_path(appid, name, active_root):
+            _discard_stale(legacy)
+
+    active_dxvk = active_config_path(appid, "active-dxvk", active_root)
     if dxvk_lines:
         active_dxvk.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(active_dxvk, "\n".join(dxvk_lines).rstrip() + "\n")
@@ -834,7 +878,7 @@ def activation_environment(
         environment["VKD3D_CONFIG"] = ",".join(vkd3d_flags)
     if wined3d_values:
         environment["WINE_D3D_CONFIG"] = ",".join(wined3d_values)
-    active_vkbasalt = renderer_config_path(appid, "active-vkbasalt", root)
+    active_vkbasalt = active_config_path(appid, "active-vkbasalt", active_root)
     if vkbasalt_lines:
         # vkBasalt only reads a file. Writing one and pointing the layer at it
         # keeps the per-game settings out of the user's own vkBasalt.conf.
