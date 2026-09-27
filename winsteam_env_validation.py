@@ -1540,13 +1540,24 @@ def _validate_nvapi_gpu(
     DXVK_NVAPI_ALLOW_OTHER_DRIVERS, and that variable is what tells a
     deliberate choice apart from a setting copied off an NVIDIA machine. So
     the warning is raised only when nothing here asks for that.
+
+    PROTON_FORCE_NVAPI is deliberately not checked. It is the switch whose
+    whole purpose is answering for a non-NVIDIA GPU, and Proton implements it
+    by setting exactly the escape hatch this rule looks for:
+
+        if "forcenvapi" in self.compat_config:
+            self.env["DXVK_NVAPI_ALLOW_OTHER_DRIVERS"] = "1"
+            self.env["DXVK_NVAPI_DRIVER_VERSION"] = "99999"
+            self.env["WINE_HIDE_AMD_GPU"] = "1"
+
+    Warning about it told the user to add a variable the option already adds.
     """
     vendor = gpu_vendor.lower()
     if vendor in ("", "nvidia"):
         return
-    if active.get("DXVK_NVAPI_ALLOW_OTHER_DRIVERS"):
+    if active.get("DXVK_NVAPI_ALLOW_OTHER_DRIVERS") or active.get("PROTON_FORCE_NVAPI"):
         return
-    for key in ("DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"):
+    for key in ("DXVK_ENABLE_NVAPI",):
         entry = active.get(key)
         if entry:
             collector.add(

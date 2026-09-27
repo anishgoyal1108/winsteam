@@ -776,11 +776,34 @@ class WineD3dNumberTests(unittest.TestCase):
 
 class NvapiOnOtherGpusTests(unittest.TestCase):
     def test_turning_nvapi_on_for_an_amd_gpu_is_worth_saying(self):
-        for key in ("DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"):
-            with self.subTest(key=key):
-                issues = _check([(key, "1")], renderer="dxvk", vendor="amd")
+        issues = _check([("DXVK_ENABLE_NVAPI", "1")], renderer="dxvk",
+                        vendor="amd")
 
-                self.assertIn(("GPU requirement", key), _marks(issues))
+        self.assertIn(("GPU requirement", "DXVK_ENABLE_NVAPI"), _marks(issues))
+
+    def test_forcing_nvapi_on_an_amd_gpu_is_the_point_of_the_switch(self):
+        """Proton implements it by setting the escape hatch this rule wants.
+
+            if "forcenvapi" in self.compat_config:
+                self.env["DXVK_NVAPI_ALLOW_OTHER_DRIVERS"] = "1"
+                self.env["DXVK_NVAPI_DRIVER_VERSION"] = "99999"
+                self.env["WINE_HIDE_AMD_GPU"] = "1"
+
+        Warning here told the user to add a variable the option already adds.
+        """
+        issues = _check([("PROTON_FORCE_NVAPI", "1")], renderer="dxvk",
+                        vendor="amd")
+
+        self.assertNotIn(("GPU requirement", "PROTON_FORCE_NVAPI"),
+                         _marks(issues))
+
+    def test_forcing_nvapi_also_settles_it_for_the_plain_switch(self):
+        issues = _check([("DXVK_ENABLE_NVAPI", "1"),
+                         ("PROTON_FORCE_NVAPI", "1")],
+                        renderer="dxvk", vendor="amd")
+
+        self.assertNotIn(("GPU requirement", "DXVK_ENABLE_NVAPI"),
+                         _marks(issues))
 
     def test_asking_for_other_drivers_explicitly_settles_it(self):
         issues = _check([("DXVK_ENABLE_NVAPI", "1"),
