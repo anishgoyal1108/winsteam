@@ -982,7 +982,7 @@ class InstallTests(WizardCase):
         super().setUp()
         self.process = self.enterContext(patch.object(wizard, "QProcess"))
         self.write_config = self.enterContext(
-            patch("winsteam_settings.write_config"))
+            patch("winsteam_wizard.write_config"))
 
     def started(self):
         return self.process.return_value.start.call_args
@@ -1131,7 +1131,7 @@ class ClosingDuringInstallTests(WizardCase):
     def setUp(self):
         super().setUp()
         self.process = self.enterContext(patch.object(wizard, "QProcess"))
-        self.enterContext(patch("winsteam_settings.write_config"))
+        self.enterContext(patch("winsteam_wizard.write_config"))
         self.dialog = wizard.SetupWizard()
         self.addCleanup(self.dialog.deleteLater)
 
@@ -1181,7 +1181,7 @@ class InstallNavigationTests(WizardCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(wizard, "QProcess"))
-        self.enterContext(patch("winsteam_settings.write_config"))
+        self.enterContext(patch("winsteam_wizard.write_config"))
 
     def test_back_is_out_of_the_way_while_the_install_runs(self):
         # Greyed out but still on screen reads as "this might come back";

@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
 from winsteam_env import assign_drive_letters, env, windows_path_for
 from winsteam_icons import set_themed_svg, svg_icon
 from winsteam_logs import LogViewer, OutputDialog, Runner, failure_message
+from winsteam_settings_services import write_config
 import winsteam_perms as perms
 import winsteam_wizard_ui as ui
 
@@ -803,7 +804,6 @@ class SetupWizard(QDialog):
         Done before the install so that a run which fails halfway still leaves
         the choices visible rather than silently discarding them.
         """
-        from winsteam_settings import write_config
         updates = {}
         chosen = self.prefix_edit.text().strip()
         if chosen:

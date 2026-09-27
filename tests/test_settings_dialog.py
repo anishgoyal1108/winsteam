@@ -1010,7 +1010,7 @@ class PublicApiTests(unittest.TestCase):
 
     def test_the_facade_reuses_the_service_implementations(self):
         for name in (
-            "CONFIG", "GLOBAL_ENV_CHOICES", "SetupWizard", "hid_devices",
+            "CONFIG", "GLOBAL_ENV_CHOICES", "hid_devices",
             "normalize_prefix_root", "prefix_registered",
             "read_config", "register_prefix", "write_config",
         ):
@@ -1018,6 +1018,11 @@ class PublicApiTests(unittest.TestCase):
                 self.assertIs(
                     getattr(winsteam_settings, name), getattr(services, name)
                 )
+
+    def test_the_facade_exports_the_wizard_directly(self):
+        import winsteam_wizard
+
+        self.assertIs(winsteam_settings.SetupWizard, winsteam_wizard.SetupWizard)
 
 
 if __name__ == "__main__":

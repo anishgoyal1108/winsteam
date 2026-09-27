@@ -1,15 +1,8 @@
 """Configuration and operational services for the WinSteam settings UI.
 
-Kept out of winsteam-launcher.py so the launcher stays a per-game editor. Two
-dialogs live here:
-
-  SettingsActions application-wide configuration and maintenance operations
-                  shared by the composed settings dialog.
-
-  SetupWizard     first-time deployment. Every stage is a checkbox the user can
-                  decline, because several of them touch things outside this
-                  tool -- replacing desktop entries, changing the default
-                  steam:// handler, writing into game directories.
+Kept out of winsteam-launcher.py so the launcher stays a per-game editor.
+SettingsActions holds the application-wide configuration and maintenance
+operations shared by the composed settings dialog.
 """
 
 import json
@@ -29,12 +22,6 @@ from PyQt6.QtWidgets import (
 from winsteam_env import assign_drive_letters, env, windows_path_for
 from winsteam_env_options import ENV_OPTIONS
 from winsteam_theme import set_tone
-
-# There is one setup wizard and it lives in its own module: it is a guided
-# installer, not a settings dialog, and keeping both in one file made each
-# harder to follow. Re-exported here so `from winsteam_settings import
-# SetupWizard` keeps working for every existing caller.
-from winsteam_wizard import SetupWizard  # noqa: F401
 
 CONFIG = Path(
     os.environ.get("WINSTEAM_CONFIG")
