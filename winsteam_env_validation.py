@@ -1190,6 +1190,45 @@ def _validate_controller_conflicts(
                 )
 
 
+# Variables whose only job is to switch on an implicit Vulkan layer. Each is
+# useless on its own: if nothing on the machine declares the layer, setting the
+# variable changes nothing at all and the setting looks applied.
+LAYER_SWITCHES = {
+    "ENABLE_VKBASALT": "vkBasalt",
+    "ENABLE_VKSUMI": "vkSumi",
+    "ENABLE_HDR_WSI": "the HDR WSI layer",
+    "LOW_LATENCY_LAYER": "the low latency layer",
+    "PYROVEIL": "Pyroveil",
+    "ENABLE_GAMESCOPE_WSI": "the gamescope WSI layer",
+}
+
+
+def _validate_missing_layers(
+    active: dict[str, EnvEntry],
+    collector: _IssueCollector,
+    installed_layers,
+) -> None:
+    """A layer switched on where no layer is installed.
+
+    The caller decides what is installed, because that is a filesystem
+    question and this module answers configuration questions. None means it
+    could not be determined, which stays silent rather than guessing.
+    """
+    if installed_layers is None:
+        return
+    for key, label in sorted(LAYER_SWITCHES.items()):
+        entry = active.get(key)
+        if not entry or key in installed_layers:
+            continue
+        collector.add(
+            entry, CONFLICT, "Layer not installed",
+            f"{key} switches on {label}, and no layer that reads it was found "
+            "in the Vulkan loader's search path or in the selected Proton "
+            "build. The variable reaches the game and nothing acts on it, so "
+            "this setting has no effect until the layer is installed.",
+        )
+
+
 def _validate_prerequisites(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
@@ -1732,6 +1771,7 @@ def validate_environment(
     game_bitness: int | None = None,
     sandbox=None,
     wayland: bool | None = None,
+    installed_layers=None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment."""
     if renderer not in VALID_RENDERERS:
@@ -1751,5 +1791,6 @@ def validate_environment(
     _validate_active_conflicts(
         active, effective, collector, game_bitness, wayland
     )
+    _validate_missing_layers(active, collector, installed_layers)
     _validate_sandbox(effective, sandbox, collector)
     return collector.issues

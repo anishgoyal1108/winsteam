@@ -896,6 +896,9 @@ class EnvironmentTests(LauncherWidgetTest):
             # A native install, so nothing rewrites the environment on the way
             # in. The sandbox findings have their own tests.
             _sandbox_environment=SandboxEnvironment,
+            # Which layers are installed is a filesystem fact with its own
+            # tests; None means "not determined" and keeps this quiet.
+            _installed_layers=lambda: None,
         )
 
     def test_a_clean_environment_produces_no_issues(self):

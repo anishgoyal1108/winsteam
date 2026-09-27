@@ -1072,6 +1072,8 @@ class Launcher(QMainWindow):
         # Overrides change outside this window too, and Flatseal is exactly
         # the kind of thing someone reaches for while the launcher is open.
         self._sandbox = None
+        # A layer can be installed while the launcher is open too.
+        self._layers = None
         self.refill()
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
@@ -1787,8 +1789,28 @@ class Launcher(QMainWindow):
             # Proton turns Steam Input off under winewayland, so the Display
             # backend decides whether the Steam Input settings mean anything.
             wayland=read_config().get("WINSTEAM_WAYLAND", "1") == "1",
+            installed_layers=self._installed_layers(),
         )
         return self._game_environment_syntax_issues() + issues
+
+    def _installed_layers(self):
+        """Which layer switches have a layer behind them, probed once.
+
+        Cached with the sandbox environment because it is the same kind of
+        answer: a filesystem fact that only changes when something is
+        installed, and re-walking the layer directories on every keystroke in
+        the environment editor would be wasteful.
+        """
+        cached = getattr(self, "_layers", None)
+        if cached is None:
+            from winsteam_display import layer_installed
+            from winsteam_env_validation import LAYER_SWITCHES
+
+            cached = frozenset(
+                key for key in LAYER_SWITCHES if layer_installed(key)
+            )
+            self._layers = cached
+        return cached
 
     def _sandbox_environment(self):
         """What the Steam Flatpak does to the environment, read once.

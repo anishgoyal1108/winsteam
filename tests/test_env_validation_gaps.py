@@ -1325,3 +1325,55 @@ class DerivedRendererScopeTests(unittest.TestCase):
         self.assertIn(
             "Sarek build limitation", {issue.category for issue in sarek}
         )
+
+
+class MissingLayerTests(unittest.TestCase):
+    """A layer switch with no layer behind it changes nothing at all.
+
+    ENABLE_VKBASALT and friends only add a directory to the Vulkan loader's
+    implicit layer path. If nothing on the machine declares a layer that reads
+    the variable, it reaches the game and no code acts on it, which looks
+    exactly like a setting that was applied.
+    """
+
+    CATEGORY = "Layer not installed"
+
+    def _check(self, text, installed):
+        from winsteam_env_validation import parse_environment, validate_environment
+
+        return validate_environment(
+            parse_environment(text, "game").entries, "vulkan", "nvidia",
+            installed_layers=installed,
+        )
+
+    def test_a_switch_without_its_layer_is_reported(self):
+        issues = self._check("ENABLE_VKSUMI=1", frozenset())
+
+        self.assertIn((self.CATEGORY, "ENABLE_VKSUMI"),
+                      {(i.category, i.entry.key) for i in issues})
+
+    def test_a_switch_with_its_layer_is_not(self):
+        issues = self._check("ENABLE_VKSUMI=1", frozenset({"ENABLE_VKSUMI"}))
+
+        self.assertNotIn(self.CATEGORY, {i.category for i in issues})
+
+    def test_an_undetermined_answer_stays_quiet(self):
+        """None means the caller could not tell, which is not evidence."""
+        self.assertNotIn(
+            self.CATEGORY,
+            {i.category for i in self._check("ENABLE_VKSUMI=1", None)},
+        )
+
+    def test_a_switch_turned_off_is_not_reported(self):
+        self.assertNotIn(
+            self.CATEGORY,
+            {i.category for i in self._check("ENABLE_VKSUMI=0", frozenset())},
+        )
+
+    def test_every_layer_switch_is_one_the_catalogue_knows(self):
+        from winsteam_env_catalog import KNOWN_NAMES
+        from winsteam_env_validation import LAYER_SWITCHES
+
+        for key in LAYER_SWITCHES:
+            with self.subTest(key=key):
+                self.assertIn(key, KNOWN_NAMES)
