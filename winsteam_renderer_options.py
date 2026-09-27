@@ -22,6 +22,12 @@ Adapter = Literal[
 ]
 MAX_RATE = 1000
 
+# A Vulkan layer runs under anything that ends up producing Vulkan frames, so
+# its settings have to be reachable from every renderer whose enable switch is
+# offered. Scoping them to native Vulkan alone let a DirectX game switch the
+# layer on and then gave it nowhere to configure the effect chain.
+VULKAN_LAYER_RENDERERS = "d7vk dxwrapper d3d8 d3d9 dxvk vkd3d vulkan"
+
 RENDERER_LABELS = {
     "d7vk": "DirectX 3-7",
     "dxwrapper": "DirectX 1-7 through dxwrapper",
@@ -167,27 +173,29 @@ RENDERER_OPTIONS = (
     # vkBasalt reads its own vkBasalt.conf, so these are real configuration
     # rather than environment variables. Keys and accepted values were read
     # out of the shipped libvkbasalt.so.
-    _option("vkbasalt.effects", "Effect chain", "Colon-separated effects to run, in order: cas, fxaa, smaa, dls, deband, lut.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.enableOnLaunch", "Start with effects on", "Applies the effect chain from the first frame instead of waiting for the toggle key.", "vulkan", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.toggleKey", "Toggle key", "Key that turns the effect chain on and off in game. vkBasalt uses Home when this is unset.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.casSharpness", "CAS sharpness", "Contrast Adaptive Sharpening strength, from 0 for none to 1 for maximum.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.dlsSharpness", "Denoised luma sharpness", "Sharpening strength of the denoised luma sharpener.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.dlsDenoise", "Denoised luma denoising", "Denoising strength paired with the luma sharpener.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.fxaaQualitySubpix", "FXAA subpixel quality", "How much subpixel aliasing FXAA removes. Higher values soften the image.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.fxaaQualityEdgeThreshold", "FXAA edge threshold", "Minimum local contrast before FXAA treats a pixel as an edge.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.smaaEdgeDetection", "SMAA edge detection", "Whether SMAA finds edges by luminance or by colour.", "vulkan", kind="choice", adapter="vkbasalt", choices=("luma", "color"), requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.smaaThreshold", "SMAA threshold", "Contrast an edge needs before SMAA smooths it.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.smaaMaxSearchSteps", "SMAA search steps", "How far SMAA follows an edge when building its blend weights.", "vulkan", kind="int", adapter="vkbasalt", minimum=0, maximum=112, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.smaaCornerRounding", "SMAA corner rounding", "How strongly SMAA rounds sharp corners.", "vulkan", kind="int", adapter="vkbasalt", minimum=0, maximum=100, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.debandIterations", "Deband iterations", "Number of debanding passes over each frame.", "vulkan", kind="int", adapter="vkbasalt", minimum=1, maximum=16, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.debandAvgdiff", "Deband average difference", "Average difference threshold that counts as banding.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.debandMaxdiff", "Deband maximum difference", "Largest difference the debander will smooth.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.debandMiddiff", "Deband middle difference", "Midpoint difference threshold used by the debander.", "vulkan", kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.lutFile", "Colour lookup table", "Path inside the prefix to a .png or .CUBE lookup table for the lut effect.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.lutSize", "Lookup table size", "Edge length of a cubic lookup table, when it cannot be derived from the file.", "vulkan", kind="int", adapter="vkbasalt", minimum=2, maximum=256, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.depthCapture", "Capture depth buffer", "Exposes the depth buffer to ReShade effects that need it.", "vulkan", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.reshadeTexturePath", "ReShade texture path", "Directory vkBasalt searches for ReShade textures.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
-    _option("vkbasalt.reshadeIncludePath", "ReShade include path", "Directory vkBasalt searches for ReShade includes.", "vulkan", kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.effects", "Effect chain", "Colon-separated effects to run, in order: cas, fxaa, smaa, dls, deband, lut.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.enableOnLaunch", "Start with effects on", "Applies the effect chain from the first frame instead of waiting for the toggle key.", VULKAN_LAYER_RENDERERS, adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.toggleKey", "Toggle key", "Key that turns the effect chain on and off in game. vkBasalt uses Home when this is unset.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.casSharpness", "CAS sharpness", "Contrast Adaptive Sharpening strength, from 0 for none to 1 for maximum.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.dlsSharpness", "Denoised luma sharpness", "Sharpening strength of the denoised luma sharpener.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.dlsDenoise", "Denoised luma denoising", "Denoising strength paired with the luma sharpener.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.fxaaQualitySubpix", "FXAA subpixel quality", "How much subpixel aliasing FXAA removes. Higher values soften the image.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.fxaaQualityEdgeThreshold", "FXAA edge threshold", "Minimum local contrast before FXAA treats a pixel as an edge.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaEdgeDetection", "SMAA edge detection", "Whether SMAA finds edges by luminance or by colour.", VULKAN_LAYER_RENDERERS, kind="choice", adapter="vkbasalt", choices=("luma", "color"), requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaThreshold", "SMAA threshold", "Contrast an edge needs before SMAA smooths it.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.fxaaQualityEdgeThresholdMin", "FXAA dark-region floor", "Luminance below which FXAA ignores an edge entirely, which keeps it off very dark areas.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, maximum=1, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaMaxSearchSteps", "SMAA search steps", "How far SMAA follows an edge when building its blend weights.", VULKAN_LAYER_RENDERERS, kind="int", adapter="vkbasalt", minimum=0, maximum=112, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaMaxSearchStepsDiag", "SMAA diagonal search steps", "How far SMAA follows a diagonal edge. Separate from the straight-edge search and usually set lower.", VULKAN_LAYER_RENDERERS, kind="int", adapter="vkbasalt", minimum=0, maximum=20, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.smaaCornerRounding", "SMAA corner rounding", "How strongly SMAA rounds sharp corners.", VULKAN_LAYER_RENDERERS, kind="int", adapter="vkbasalt", minimum=0, maximum=100, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandIterations", "Deband iterations", "Number of debanding passes over each frame.", VULKAN_LAYER_RENDERERS, kind="int", adapter="vkbasalt", minimum=1, maximum=16, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandAvgdiff", "Deband average difference", "Average difference threshold that counts as banding.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandMaxdiff", "Deband maximum difference", "Largest difference the debander will smooth.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.debandMiddiff", "Deband middle difference", "Midpoint difference threshold used by the debander.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vkbasalt", minimum=0, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.lutFile", "Colour lookup table", "Path inside the prefix to a .png or .CUBE lookup table for the lut effect.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.lutSize", "Lookup table size", "Edge length of a cubic lookup table, when it cannot be derived from the file.", VULKAN_LAYER_RENDERERS, kind="int", adapter="vkbasalt", minimum=2, maximum=256, requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.depthCapture", "Capture depth buffer", "Exposes the depth buffer to ReShade effects that need it.", VULKAN_LAYER_RENDERERS, adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.reshadeTexturePath", "ReShade texture path", "Directory vkBasalt searches for ReShade textures.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
+    _option("vkbasalt.reshadeIncludePath", "ReShade include path", "Directory vkBasalt searches for ReShade includes.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
 
     # OptiScaler keeps its settings in OptiScaler.ini inside the prefix.
     # protonfixes rewrites that file from PROTON_OPTISCALER_CONFIG and ignores
