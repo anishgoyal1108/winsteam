@@ -22,6 +22,8 @@ RENDERER_SPEC = importlib.util.spec_from_file_location(
 renderer = importlib.util.module_from_spec(RENDERER_SPEC)
 RENDERER_SPEC.loader.exec_module(renderer)
 
+import winsteam_renderer_detect as detection
+
 
 PE64 = 0x8664
 PE32 = 0x14C
@@ -83,7 +85,7 @@ class RendererTestCase(unittest.TestCase):
         self.addCleanup(environment.stop)
 
         offline = patch.object(
-            renderer.urllib.request, "urlopen", side_effect=OSError("offline")
+            detection.urllib.request, "urlopen", side_effect=OSError("offline")
         )
         offline.start()
         self.addCleanup(offline.stop)
@@ -111,15 +113,15 @@ class RendererTestCase(unittest.TestCase):
 
 class PeBitnessTests(RendererTestCase):
     def test_the_coff_machine_field_decides_the_bitness(self):
-        self.assertEqual(renderer.pe_bitness(
+        self.assertEqual(detection.pe_bitness(
             write_pe(self.root / "x64.exe", PE64)), 64)
-        self.assertEqual(renderer.pe_bitness(
+        self.assertEqual(detection.pe_bitness(
             write_pe(self.root / "x86.exe", PE32)), 32)
 
     def test_an_unsupported_machine_is_not_guessed(self):
         arm = write_pe(self.root / "arm.exe", 0xAA64)
 
-        self.assertIsNone(renderer.pe_bitness(arm))
+        self.assertIsNone(detection.pe_bitness(arm))
 
     def test_files_that_are_not_portable_executables_are_rejected(self):
         script = self.root / "run.sh"
@@ -130,20 +132,20 @@ class PeBitnessTests(RendererTestCase):
         headerless.write_bytes(b"MZ" + b"\0" * 58 + (64).to_bytes(4, "little")
                                + b"NOPE")
 
-        self.assertIsNone(renderer.pe_bitness(script))
-        self.assertIsNone(renderer.pe_bitness(truncated))
-        self.assertIsNone(renderer.pe_bitness(headerless))
+        self.assertIsNone(detection.pe_bitness(script))
+        self.assertIsNone(detection.pe_bitness(truncated))
+        self.assertIsNone(detection.pe_bitness(headerless))
 
     def test_an_unreadable_path_is_reported_as_unknown(self):
-        self.assertIsNone(renderer.pe_bitness(self.root / "missing.exe"))
-        self.assertIsNone(renderer.pe_bitness(self.root))
+        self.assertIsNone(detection.pe_bitness(self.root / "missing.exe"))
+        self.assertIsNone(detection.pe_bitness(self.root))
 
 
 class ExeImportsTests(RendererTestCase):
     def test_only_the_names_actually_present_come_back(self):
         binary = write_pe(self.root / "game.exe", imports=("d3d11.dll",))
 
-        found = renderer.exe_imports(binary, ("d3d11.dll", "vulkan-1.dll"))
+        found = detection.exe_imports(binary, ("d3d11.dll", "vulkan-1.dll"))
 
         self.assertEqual(found, {"d3d11.dll"})
 
@@ -151,12 +153,12 @@ class ExeImportsTests(RendererTestCase):
         binary = write_pe(self.root / "game.exe", imports=("VULKAN-1.DLL",))
 
         self.assertEqual(
-            renderer.exe_imports(binary, ("vulkan-1.dll",)), {"vulkan-1.dll"}
+            detection.exe_imports(binary, ("vulkan-1.dll",)), {"vulkan-1.dll"}
         )
 
     def test_a_file_that_cannot_be_read_imports_nothing(self):
         self.assertEqual(
-            renderer.exe_imports(self.root / "missing.exe", ("d3d9.dll",)),
+            detection.exe_imports(self.root / "missing.exe", ("d3d9.dll",)),
             set(),
         )
 
@@ -167,7 +169,7 @@ class CandidateExeTests(RendererTestCase):
         write_pe(game / "game" / "bin" / "deadlock.exe", padding=1024)
         write_pe(game / "bin" / "huge_engine_tool.exe", padding=200_000)
 
-        ordered = renderer.candidate_exes(game)
+        ordered = detection.candidate_exes(game)
 
         self.assertEqual(ordered[0].name, "deadlock.exe")
 
@@ -183,7 +185,7 @@ class CandidateExeTests(RendererTestCase):
             write_pe(game / name, padding=500_000)
 
         self.assertEqual(
-            [path.name for path in renderer.candidate_exes(game)], ["game.exe"]
+            [path.name for path in detection.candidate_exes(game)], ["game.exe"]
         )
 
     def test_unrelated_binaries_are_ranked_biggest_first(self):
@@ -193,7 +195,7 @@ class CandidateExeTests(RendererTestCase):
         write_pe(game / "large.exe", padding=50_000)
 
         self.assertEqual(
-            [path.name for path in renderer.candidate_exes(game)],
+            [path.name for path in detection.candidate_exes(game)],
             ["large.exe", "medium.exe", "small.exe"],
         )
 
@@ -202,7 +204,7 @@ class CandidateExeTests(RendererTestCase):
         for index in range(20):
             write_pe(game / f"tool{index:02d}.exe", padding=index * 100)
 
-        self.assertEqual(len(renderer.candidate_exes(game)), 12)
+        self.assertEqual(len(detection.candidate_exes(game)), 12)
 
 
 class RuntimeDllTests(RendererTestCase):
@@ -211,7 +213,7 @@ class RuntimeDllTests(RendererTestCase):
         engine = write_large_dll(game / "UnityPlayer.dll")
         write_large_dll(game / "tiny.dll", size=1 << 20)
 
-        self.assertEqual(renderer._runtime_dlls(game), [engine])
+        self.assertEqual(detection._runtime_dlls(game), [engine])
 
     def test_translation_layers_and_browser_runtimes_are_skipped(self):
         game = self.root / "Game"
@@ -222,7 +224,7 @@ class RuntimeDllTests(RendererTestCase):
         ):
             write_large_dll(game / name)
 
-        self.assertEqual(renderer._runtime_dlls(game), [engine])
+        self.assertEqual(detection._runtime_dlls(game), [engine])
 
     def test_the_largest_runtimes_come_first_and_the_list_is_capped(self):
         game = self.root / "Game"
@@ -230,7 +232,7 @@ class RuntimeDllTests(RendererTestCase):
             write_large_dll(game / f"engine{index}.dll",
                             size=(3 << 20) + index)
 
-        found = renderer._runtime_dlls(game)
+        found = detection._runtime_dlls(game)
 
         self.assertEqual(len(found), 6)
         self.assertEqual(found[0].name, "engine7.dll")
@@ -253,36 +255,36 @@ class EngineFromApisTests(unittest.TestCase):
         ):
             with self.subTest(versions=versions):
                 self.assertEqual(
-                    renderer.engine_from_apis({"d3d": versions}), expected
+                    detection.engine_from_apis({"d3d": versions}), expected
                 )
 
     def test_a_listed_direct3d_version_wins_over_opengl_and_vulkan(self):
         apis = {"d3d": "9.0c", "gl": "2.1", "vk": "1.1"}
 
-        self.assertEqual(renderer.engine_from_apis(apis), "d3d9")
+        self.assertEqual(detection.engine_from_apis(apis), "d3d9")
 
     def test_several_listed_versions_resolve_to_the_newest(self):
         self.assertEqual(
-            renderer.engine_from_apis({"d3d": "9, 10, 11"}), "dxvk"
+            detection.engine_from_apis({"d3d": "9, 10, 11"}), "dxvk"
         )
         self.assertEqual(
-            renderer.engine_from_apis({"d3d": "11, 12"}), "vkd3d"
+            detection.engine_from_apis({"d3d": "11, 12"}), "vkd3d"
         )
 
     def test_opengl_and_vulkan_are_used_only_without_direct3d(self):
         self.assertEqual(
-            renderer.engine_from_apis({"d3d": "", "gl": "4.6"}), "opengl"
+            detection.engine_from_apis({"d3d": "", "gl": "4.6"}), "opengl"
         )
         self.assertEqual(
-            renderer.engine_from_apis({"gl": "3.3", "vk": "1.2"}), "opengl"
+            detection.engine_from_apis({"gl": "3.3", "vk": "1.2"}), "opengl"
         )
-        self.assertEqual(renderer.engine_from_apis({"vk": "1.2"}), "vulkan")
+        self.assertEqual(detection.engine_from_apis({"vk": "1.2"}), "vulkan")
 
     def test_an_empty_or_missing_answer_decides_nothing(self):
-        self.assertIsNone(renderer.engine_from_apis(None))
-        self.assertIsNone(renderer.engine_from_apis({}))
+        self.assertIsNone(detection.engine_from_apis(None))
+        self.assertIsNone(detection.engine_from_apis({}))
         self.assertIsNone(
-            renderer.engine_from_apis({"d3d": "", "gl": "", "vk": ""})
+            detection.engine_from_apis({"d3d": "", "gl": "", "vk": ""})
         )
 
 
@@ -297,10 +299,10 @@ class PcgwLookupTests(RendererTestCase):
 
     def test_the_query_is_keyed_by_steam_appid(self):
         with patch.object(
-            renderer.urllib.request, "urlopen",
+            detection.urllib.request, "urlopen",
             return_value=self.wiki_response(d3d="11", gl="", vk=""),
         ) as opened:
-            apis = renderer.pcgw_apis("620")
+            apis = detection.pcgw_apis("620")
 
         self.assertEqual(apis["d3d"], "11")
         url = opened.call_args.args[0].full_url
@@ -310,12 +312,12 @@ class PcgwLookupTests(RendererTestCase):
 
     def test_a_successful_lookup_is_cached_and_not_repeated(self):
         with patch.object(
-            renderer.urllib.request, "urlopen",
+            detection.urllib.request, "urlopen",
             return_value=self.wiki_response(d3d="12", gl="", vk=""),
         ) as opened:
-            first = renderer.pcgw_apis("1")
-        with patch.object(renderer.urllib.request, "urlopen") as never:
-            second = renderer.pcgw_apis("1")
+            first = detection.pcgw_apis("1")
+        with patch.object(detection.urllib.request, "urlopen") as never:
+            second = detection.pcgw_apis("1")
 
         self.assertEqual(opened.call_count, 1)
         never.assert_not_called()
@@ -323,7 +325,7 @@ class PcgwLookupTests(RendererTestCase):
         self.assertEqual(second["d3d"], "12")
 
     def test_a_failed_lookup_answers_nothing_and_caches_nothing(self):
-        self.assertIsNone(renderer.pcgw_apis("404"))
+        self.assertIsNone(detection.pcgw_apis("404"))
         self.assertFalse((self.cache / "renderer" / "404.json").exists())
 
     def test_a_corrupt_cache_entry_is_ignored(self):
@@ -332,23 +334,23 @@ class PcgwLookupTests(RendererTestCase):
         cached.write_text("{not json")
 
         with patch.object(
-            renderer.urllib.request, "urlopen",
+            detection.urllib.request, "urlopen",
             return_value=self.wiki_response(d3d="9.0c", gl="", vk=""),
         ):
-            apis = renderer.pcgw_apis("5")
+            apis = detection.pcgw_apis("5")
 
         self.assertEqual(apis["d3d"], "9.0c")
         self.assertEqual(json.loads(cached.read_text())["d3d"], "9.0c")
 
     def test_missing_api_columns_become_empty_strings(self):
         with patch.object(
-            renderer.urllib.request, "urlopen",
+            detection.urllib.request, "urlopen",
             return_value=self.wiki_response(d3d=None),
         ):
-            apis = renderer.pcgw_apis("7")
+            apis = detection.pcgw_apis("7")
 
         self.assertEqual(apis, {"page": "Game", "d3d": "", "gl": "", "vk": ""})
-        self.assertIsNone(renderer.engine_from_apis(apis))
+        self.assertIsNone(detection.engine_from_apis(apis))
 
 
 def urllib_unquote(url):
@@ -361,8 +363,8 @@ class InstallDirTests(RendererTestCase):
     def test_the_manifest_names_the_folder_inside_common(self):
         game = install_library(self.root, "440", "Team Fortress 2")
 
-        with patch.object(renderer, "LIBRARIES", [self.root / "steamapps"]):
-            self.assertEqual(renderer.install_dir("440"), game)
+        with patch.object(detection, "LIBRARIES", [self.root / "steamapps"]):
+            self.assertEqual(detection.install_dir("440"), game)
 
     def test_a_manifest_pointing_at_a_missing_folder_is_skipped(self):
         first = self.root / "one"
@@ -372,29 +374,29 @@ class InstallDirTests(RendererTestCase):
         game = install_library(second, "440", "Present")
 
         with patch.object(
-            renderer, "LIBRARIES",
+            detection, "LIBRARIES",
             [first / "steamapps", second / "steamapps"],
         ):
-            self.assertEqual(renderer.install_dir("440"), game)
+            self.assertEqual(detection.install_dir("440"), game)
 
     def test_a_manifest_without_an_installdir_is_skipped(self):
         library = self.root / "steamapps"
         library.mkdir()
         (library / "appmanifest_440.acf").write_text('"AppState"\n{\n}\n')
 
-        with patch.object(renderer, "LIBRARIES", [library]):
-            self.assertIsNone(renderer.install_dir("440"))
+        with patch.object(detection, "LIBRARIES", [library]):
+            self.assertIsNone(detection.install_dir("440"))
 
     def test_an_uninstalled_game_has_no_directory(self):
-        with patch.object(renderer, "LIBRARIES", [self.root / "steamapps"]):
-            self.assertIsNone(renderer.install_dir("999999"))
+        with patch.object(detection, "LIBRARIES", [self.root / "steamapps"]):
+            self.assertIsNone(detection.install_dir("999999"))
 
 
 class DetectTests(RendererTestCase):
     def detect(self, root, wiki=None):
-        with patch.object(renderer, "install_dir", return_value=root), \
-                patch.object(renderer, "pcgw_apis", return_value=wiki):
-            return renderer.detect("1")
+        with patch.object(detection, "install_dir", return_value=root), \
+                patch.object(detection, "pcgw_apis", return_value=wiki):
+            return detection.detect("1")
 
     def test_an_uninstalled_game_is_answered_by_the_wiki(self):
         self.assertEqual(self.detect(None, {"d3d": "11"}), ("dxvk", None))
@@ -406,7 +408,7 @@ class DetectTests(RendererTestCase):
         (game / "game_x64").write_bytes(b"\x7fELF")
 
         self.assertEqual(
-            self.detect(game, None), (renderer.NO_WINDOWS_BUILD, game)
+            self.detect(game, None), (detection.NO_WINDOWS_BUILD, game)
         )
 
     def test_the_wiki_answers_for_the_windows_depot_that_is_not_installed_yet(
@@ -522,16 +524,16 @@ class VulkanExecutableTests(RendererTestCase):
         exe = write_pe(game / "game" / "bin" / "deadlock.exe")
         (game / "game" / "bin" / "rendersystemvulkan.dll").write_bytes(b"\0")
 
-        with patch.object(renderer, "detect", return_value=("vulkan", game)), \
-                patch.object(renderer, "install_dir", return_value=game):
-            self.assertEqual(renderer.vulkan_exe("1"), exe)
+        with patch.object(detection, "detect", return_value=("vulkan", game)), \
+                patch.object(detection, "install_dir", return_value=game):
+            self.assertEqual(detection.vulkan_exe("1"), exe)
 
     def test_a_detected_vulkan_executable_is_used_directly(self):
         game = self.root / "NMS"
         exe = write_pe(game / "NMS.exe", imports=("vulkan-1.dll",))
 
-        with patch.object(renderer, "detect", return_value=("vulkan", exe)):
-            self.assertEqual(renderer.vulkan_exe("1"), exe)
+        with patch.object(detection, "detect", return_value=("vulkan", exe)):
+            self.assertEqual(detection.vulkan_exe("1"), exe)
 
     def test_an_executable_naming_vulkan_is_preferred_over_the_engine_module(
         self,
@@ -539,9 +541,9 @@ class VulkanExecutableTests(RendererTestCase):
         game = self.root / "Game"
         exe = write_pe(game / "game.exe", imports=("vulkan-1.dll",))
 
-        with patch.object(renderer, "detect", return_value=("dxvk", None)), \
-                patch.object(renderer, "install_dir", return_value=game):
-            self.assertEqual(renderer.vulkan_exe("1"), exe)
+        with patch.object(detection, "detect", return_value=("dxvk", None)), \
+                patch.object(detection, "install_dir", return_value=game):
+            self.assertEqual(detection.vulkan_exe("1"), exe)
 
     def test_a_renderer_module_places_the_loader_beside_its_own_executable(
         self,
@@ -551,7 +553,7 @@ class VulkanExecutableTests(RendererTestCase):
         expected = write_pe(game / "bin" / "game.exe")
         (game / "bin" / "shaderapivk.dll").write_bytes(b"\0")
 
-        self.assertEqual(renderer.dynamic_vulkan_exe(game), expected)
+        self.assertEqual(detection.dynamic_vulkan_exe(game), expected)
 
     def test_a_renderer_module_without_a_neighbouring_executable_is_useless(
         self,
@@ -561,34 +563,34 @@ class VulkanExecutableTests(RendererTestCase):
         (game / "renderer" / "shaderapivk.dll").parent.mkdir(parents=True)
         (game / "renderer" / "shaderapivk.dll").write_bytes(b"\0")
 
-        self.assertIsNone(renderer.dynamic_vulkan_exe(game))
+        self.assertIsNone(detection.dynamic_vulkan_exe(game))
 
     def test_an_uninstalled_game_has_no_vulkan_executable(self):
-        with patch.object(renderer, "detect", return_value=(None, None)), \
-                patch.object(renderer, "install_dir", return_value=None):
-            self.assertIsNone(renderer.vulkan_exe("1"))
+        with patch.object(detection, "detect", return_value=(None, None)), \
+                patch.object(detection, "install_dir", return_value=None):
+            self.assertIsNone(detection.vulkan_exe("1"))
 
 
 class DetectedExecutableTests(RendererTestCase):
     def test_a_detected_executable_is_used_as_the_process_image(self):
         exe = write_pe(self.root / "game.exe")
 
-        with patch.object(renderer, "detect", return_value=("dxvk", exe)):
-            self.assertEqual(renderer.detected_game_executable("1"), exe)
+        with patch.object(detection, "detect", return_value=("dxvk", exe)):
+            self.assertEqual(detection.detected_game_executable("1"), exe)
 
     def test_a_detected_directory_falls_back_to_the_best_candidate(self):
         game = self.root / "Game"
         exe = write_pe(game / "game.exe", padding=1000)
         write_pe(game / "other.exe", padding=10)
 
-        with patch.object(renderer, "detect", return_value=("vulkan", game)), \
-                patch.object(renderer, "install_dir", return_value=game):
-            self.assertEqual(renderer.detected_game_executable("1"), exe)
+        with patch.object(detection, "detect", return_value=("vulkan", game)), \
+                patch.object(detection, "install_dir", return_value=game):
+            self.assertEqual(detection.detected_game_executable("1"), exe)
 
     def test_an_uninstalled_game_has_no_process_image(self):
-        with patch.object(renderer, "detect", return_value=(None, None)), \
-                patch.object(renderer, "install_dir", return_value=None):
-            self.assertIsNone(renderer.detected_game_executable("1"))
+        with patch.object(detection, "detect", return_value=(None, None)), \
+                patch.object(detection, "install_dir", return_value=None):
+            self.assertIsNone(detection.detected_game_executable("1"))
 
     def test_dxwrapper_targets_the_folder_holding_the_executable(self):
         game = self.root / "Game"
@@ -1573,16 +1575,16 @@ class DirectDrawEraTests(unittest.TestCase):
         for versions in ("2.0", "1", "2", "0.9"):
             with self.subTest(versions=versions):
                 self.assertEqual(
-                    renderer.engine_from_apis({"d3d": versions}), "d7vk")
+                    detection.engine_from_apis({"d3d": versions}), "d7vk")
 
     def test_opengl_listed_alongside_it_does_not_win(self):
         self.assertEqual(
-            renderer.engine_from_apis({"d3d": "2.0", "gl": "1.1"}), "d7vk")
+            detection.engine_from_apis({"d3d": "2.0", "gl": "1.1"}), "d7vk")
 
     def test_a_direct3d_column_with_no_version_in_it_decides_nothing(self):
         self.assertEqual(
-            renderer.engine_from_apis({"d3d": "yes", "gl": "1.1"}), "opengl")
-        self.assertIsNone(renderer.engine_from_apis({"d3d": "unknown"}))
+            detection.engine_from_apis({"d3d": "yes", "gl": "1.1"}), "opengl")
+        self.assertIsNone(detection.engine_from_apis({"d3d": "unknown"}))
 
 
 class ImportNameCaseTests(RendererTestCase):
@@ -1590,7 +1592,7 @@ class ImportNameCaseTests(RendererTestCase):
         binary = write_pe(self.root / "game.exe", imports=("vulkan-1.dll",))
 
         self.assertEqual(
-            renderer.exe_imports(binary, ("Vulkan-1.dll",)), {"Vulkan-1.dll"})
+            detection.exe_imports(binary, ("Vulkan-1.dll",)), {"Vulkan-1.dll"})
 
 
 class InstallerSkipTests(RendererTestCase):
@@ -1601,7 +1603,7 @@ class InstallerSkipTests(RendererTestCase):
                  padding=1 << 20)
         wanted = write_pe(root / "Some Game.exe", imports=("d3d9.dll",))
 
-        found = renderer.candidate_exes(root)
+        found = detection.candidate_exes(root)
 
         self.assertIn(wanted, found)
         self.assertNotIn(root / "unins000.exe", found)

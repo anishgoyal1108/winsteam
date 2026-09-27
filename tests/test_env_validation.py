@@ -78,16 +78,18 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_launcher_detects_and_caches_game_bitness(self):
         launcher._GAME_BITNESS_CACHE.clear()
-        completed = SimpleNamespace(stdout="32\n")
+        exe = Path("game.exe")
 
-        with patch.object(
-            launcher.subprocess, "run", return_value=completed
-        ) as run:
+        with (
+            patch.object(launcher.renderer_detect, "detected_game_executable",
+                         return_value=exe) as detected,
+            patch.object(launcher.renderer_detect, "pe_bitness",
+                         return_value=32),
+        ):
             self.assertEqual(launcher.detect_game_bitness("6310"), 32)
             self.assertEqual(launcher.detect_game_bitness("6310"), 32)
 
-        run.assert_called_once()
-        self.assertIn("bitness", run.call_args.args[0])
+        detected.assert_called_once_with("6310")
 
     def test_steam_style_parser_accepts_command_and_reports_bad_tokens(self):
         result = parse_environment(
@@ -212,50 +214,35 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
 
     def test_ddraw_import_and_legacy_api_metadata_select_d7vk(self):
-        spec = importlib.util.spec_from_file_location(
-            "winsteam_renderer_detection_test",
-            Path(__file__).parents[1] / "winsteam-renderer.py",
-        )
-        renderer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(renderer)
+        import winsteam_renderer_detect as detection
 
-        self.assertEqual(renderer.engine_from_apis({"d3d": "7"}), "d7vk")
-        self.assertEqual(renderer.engine_from_apis({"d3d": "8"}), "d3d8")
+        self.assertEqual(detection.engine_from_apis({"d3d": "7"}), "d7vk")
+        self.assertEqual(detection.engine_from_apis({"d3d": "8"}), "d3d8")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "legacy.exe").write_bytes(b"MZ\0ddraw.dll\0d3d9.dll\0")
-            with patch.object(renderer, "install_dir", return_value=root):
-                self.assertEqual(renderer.detect("123")[0], "d7vk")
+            with patch.object(detection, "install_dir", return_value=root):
+                self.assertEqual(detection.detect("123")[0], "d7vk")
 
     def test_local_ddraw_dll_is_legacy_renderer_evidence(self):
-        spec = importlib.util.spec_from_file_location(
-            "winsteam_renderer_local_ddraw_test",
-            Path(__file__).parents[1] / "winsteam-renderer.py",
-        )
-        renderer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(renderer)
+        import winsteam_renderer_detect as detection
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "game.exe").write_bytes(b"MZ\0kernel32.dll\0")
             (root / "ddraw.dll").write_bytes(b"legacy renderer")
-            with patch.object(renderer, "install_dir", return_value=root):
-                self.assertEqual(renderer.detect("123")[0], "d7vk")
+            with patch.object(detection, "install_dir", return_value=root):
+                self.assertEqual(detection.detect("123")[0], "d7vk")
 
     def test_d3d8_import_has_its_own_renderer_profile(self):
-        spec = importlib.util.spec_from_file_location(
-            "winsteam_renderer_d3d8_test",
-            Path(__file__).parents[1] / "winsteam-renderer.py",
-        )
-        renderer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(renderer)
+        import winsteam_renderer_detect as detection
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             executable = root / "game.exe"
             executable.write_bytes(b"MZ\0d3d8.dll\0d3d9.dll\0")
-            with patch.object(renderer, "install_dir", return_value=root):
-                self.assertEqual(renderer.detect("123"), ("d3d8", executable))
+            with patch.object(detection, "install_dir", return_value=root):
+                self.assertEqual(detection.detect("123"), ("d3d8", executable))
 
     def test_global_sarek_choice_warns_when_enabled(self):
         self.assertIn(

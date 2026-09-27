@@ -1,0 +1,414 @@
+"""Work out what a game renders with and which executable is its process image.
+
+Shared by the winsteam-renderer.py CLI and imported directly by the launcher,
+which previously reached this logic through a subprocess.
+"""
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from winsteam_env import env
+
+LIBRARIES = env.libraries
+
+
+# ---------------------------------------------------------------------------
+# locating the game
+# ---------------------------------------------------------------------------
+def install_dir(appid):
+    for lib in LIBRARIES:
+        acf = lib / f"appmanifest_{appid}.acf"
+        if not acf.exists():
+            continue
+        m = re.search(r'"installdir"\s+"(.*)"', acf.read_text(errors="replace"))
+        if not m:
+            continue
+        d = lib / "common" / m.group(1)
+        if d.is_dir():
+            return d
+    return None
+
+
+def pe_bitness(path):
+    """32 or 64 from the COFF machine field, or None if not a PE."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(2) != b"MZ":
+                return None
+            f.seek(0x3C)
+            off = int.from_bytes(f.read(4), "little")
+            f.seek(off)
+            if f.read(4) != b"PE\0\0":
+                return None
+            machine = int.from_bytes(f.read(2), "little")
+        return {0x8664: 64, 0x14C: 32}.get(machine)
+    except OSError:
+        return None
+
+
+def exe_imports(path, names):
+    """Cheap check: is any of `names` present as a literal in the file?
+
+    Full import-table parsing would be tidier, but games load these by name
+    through LoadLibrary as often as they link them, and the literal is present
+    either way.
+    """
+    try:
+        with open(path, "rb") as file:
+            blob = file.read()
+    except OSError:
+        return set()
+    low = blob.lower()
+    # The needle is lowered too. Only the haystack was, so a caller passing
+    # "Vulkan-1.dll" got a silent no rather than the match it asked for.
+    return {n for n in names if n.lower().encode() in low}
+
+
+def candidate_exes(root):
+    """The game's own executables, most likely first.
+
+    Size alone is not enough: Deadlock ships Valve's vconsole2.exe, which
+    references vulkan-1.dll and outweighs the launcher, so a purely
+    biggest-first order classified the whole game as native Vulkan. Rank by
+    name-similarity to the install directory first, then size, and drop the
+    engine tools outright.
+    """
+    skip = re.compile(r"(crashhandler|crashpad|unitycrash|redist|vcredist|dxsetup|"
+                      r"uninstall|unins\d*|launcher_|eac|battleye|touchup|dotnet|"
+                      # Source/Source2 SDK tools that ship inside the game
+                      r"vconsole|hammer|resourcecompiler|vpk|glview|shadercompile|"
+                      r"steamerrorreporter|installscript|setup)", re.I)
+    key = re.sub(r"[^a-z0-9]", "", root.name.lower())
+    out = []
+    for p in root.rglob("*.exe"):
+        if skip.search(p.name):
+            continue
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        stem = re.sub(r"[^a-z0-9]", "", p.stem.lower())
+        # 0 = name matches the install dir, 1 = otherwise; then bigger first
+        rank = 0 if stem and (stem in key or key in stem) else 1
+        out.append((rank, -sz, p))
+    out.sort()
+    return [p for _, _, p in out[:12]]
+
+
+
+# ---------------------------------------------------------------------------
+# online fallback: PCGamingWiki
+# ---------------------------------------------------------------------------
+# Local detection needs Windows binaries on disk. That fails for two whole
+# classes of game: anything installed as a native Linux build (no PE files at
+# all) and launcher-stub executables that load their renderer dynamically
+# (Brawlhalla imports only kernel32/shell32/user32).
+#
+# ProtonDB cannot answer this -- its API returns tier/confidence/score from
+# user reports and carries no rendering information. Steam's own appdetails
+# gives free-text system requirements that frequently omit the API entirely.
+# PCGamingWiki maintains an explicit API table (Direct3D / OpenGL / Vulkan
+# versions per title) and exposes it through a cargo query keyed by Steam
+# AppID, which is what this uses.
+PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
+
+
+def _cache_file(appid):
+    d = Path(os.environ.get("WINSTEAM_CACHE") or
+             (Path.home() / ".cache" / "winsteam")) / "renderer"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{appid}.json"
+
+
+def pcgw_apis(appid, timeout=25):
+    """{'d3d': str, 'gl': str, 'vk': str} for an appid, or None.
+
+    Cached on disk: this is stable metadata, and re-querying once per game per
+    launch would be rude to a volunteer-run wiki.
+    """
+    cf = _cache_file(appid)
+    try:
+        return json.loads(cf.read_text())
+    except Exception:
+        pass
+    params = {
+        "action": "cargoquery", "format": "json",
+        "tables": "Infobox_game,API",
+        "join_on": "Infobox_game._pageID=API._pageID",
+        "fields": ("Infobox_game._pageName=page,API.Direct3D_versions=d3d,"
+                   "API.OpenGL_versions=gl,API.Vulkan_versions=vk"),
+        "where": f"Infobox_game.Steam_AppID HOLDS '{appid}'",
+    }
+    url = PCGW_API + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "winsteam-detect/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            rows = json.loads(r.read().decode("utf-8", "replace")).get("cargoquery", [])
+    except Exception:
+        return None
+    out = {} if not rows else {
+        "page": rows[0]["title"].get("page", ""),
+        "d3d": rows[0]["title"].get("d3d") or "",
+        "gl": rows[0]["title"].get("gl") or "",
+        "vk": rows[0]["title"].get("vk") or "",
+    }
+    try:
+        cf.write_text(json.dumps(out))
+    except OSError:
+        pass
+    return out
+
+
+def engine_from_apis(apis):
+    """Map the wiki's API versions onto an engine.
+
+    Direct3D wins whenever it is listed, because that is what a Windows build
+    runs by default -- several titles here (Team Fortress 2, Left 4 Dead 2)
+    list Vulkan and OpenGL as well, but only reach them with an explicit
+    switch. The highest Direct3D version present decides which of our three
+    D3D paths applies.
+    """
+    if not apis:
+        return None
+    d3d, gl, vk = apis.get("d3d", ""), apis.get("gl", ""), apis.get("vk", "")
+    if d3d:
+        vers = [float(m) for m in re.findall(r"(\d+(?:\.\d+)?)", d3d)]
+        top = max(vers) if vers else 0
+        if top >= 12:
+            return "vkd3d"
+        if top >= 10:
+            return "dxvk"
+        if top >= 9:
+            return "d3d9"
+        if top >= 8:
+            return "d3d8"
+        if vers:
+            # Everything below Direct3D 8, DirectDraw included. These are the
+            # titles that need d7vk or dxwrapper; falling through to OpenGL
+            # here picked the one renderer that cannot run them.
+            return "d7vk"
+    if gl:
+        return "opengl"
+    if vk:
+        return "vulkan"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# detection
+# ---------------------------------------------------------------------------
+NO_WINDOWS_BUILD = "no-windows-build"
+
+
+def detect(appid):
+    root = install_dir(appid)
+    if root is None:
+        # Not installed, so there is nothing local to inspect -- but the engine
+        # is a property of the game, not of whether it happens to be on this
+        # disk. The wiki can answer it either way.
+        eng = engine_from_apis(pcgw_apis(appid))
+        return (eng, None) if eng else (None, None)
+
+    # A game installed as a native Linux build has no Windows binaries to
+    # inspect. That is not an inconclusive detection, it is a different
+    # situation entirely: the Windows client cannot run these files at all and
+    # has to fetch the Windows depot first. Saying "unknown" would suggest the
+    # detector failed, when there is simply nothing of ours on disk yet.
+    if not any(root.rglob("*.exe")):
+        # No Windows binaries to inspect, but the wiki knows what the Windows
+        # build uses -- and that is exactly what the client will download.
+        eng = engine_from_apis(pcgw_apis(appid))
+        if eng:
+            return eng, None
+        return NO_WINDOWS_BUILD, root
+
+    # Source 2 picks its backend from separate rendersystem modules, and its
+    # game exe is a thin launcher that names no renderer at all. Ship both and
+    # Windows takes DX11 unless the game is started with -vulkan (put that in
+    # ARGS= and declare RENDERER=vulkan yourself).
+    rs = {p.name.lower() for p in root.rglob("rendersystem*.dll")}
+    if rs:
+        if "rendersystemvulkan.dll" in rs and "rendersystemdx11.dll" not in rs:
+            return "vulkan", root
+        if "rendersystemdx11.dll" in rs:
+            return "dxvk", root
+
+    # Source 1 names its backend the same way Source 2 does, one module per
+    # renderer under bin/. The game exe is a thin launcher that imports no
+    # graphics library at all, so without this the generic scan below falls
+    # through to whatever large DLL happens to mention a GL symbol.
+    sh = {q.name.lower() for q in root.rglob("shaderapi*.dll")}
+    if sh:
+        # Windows Source 1 takes D3D9 unless started with -vulkan, so the
+        # presence of shaderapivk.dll does not make Vulkan the default. Put
+        # -vulkan in ARGS= and declare RENDERER=vulkan to use it.
+        if "shaderapidx10.dll" in sh:
+            return "dxvk", root
+        if "shaderapidx9.dll" in sh:
+            return "d3d9", root
+        if "shaderapivk.dll" in sh:
+            return "vulkan", root
+
+    # FNA/XNA titles keep the renderer in FNA3D, and their game assembly is
+    # managed .NET that imports no graphics library, so the scans below find
+    # nothing. FNA3D picks D3D11 on Windows by default. This is local, hard
+    # evidence, so it outranks the wiki -- which still lists Terraria as 9.0c
+    # from its XNA days.
+    if any(root.rglob("FNA3D.dll")) or any(root.rglob("FNA.dll")):
+        return "dxvk", root
+
+    names = (
+        "vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "ddraw.dll",
+        "d3d8.dll", "d3d9.dll", "opengl32.dll",
+    )
+    for exe in candidate_exes(root):
+        found = exe_imports(exe, names)
+        if not found:
+            continue
+        # A game exe that references vulkan-1.dll itself is a native Vulkan
+        # renderer. DXVK/vkd3d titles never do -- the translation layer links
+        # Vulkan, the game does not. NMS also pulls in dxgi for output
+        # enumeration, so vulkan-1 has to win over dxgi here.
+        if "vulkan-1.dll" in found:
+            return "vulkan", exe
+        if "d3d12.dll" in found:
+            return "vkd3d", exe
+        if "dxgi.dll" in found or "d3d11.dll" in found:
+            return "dxvk", exe
+        if "d3d8.dll" in found:
+            return "d3d8", exe
+        if "ddraw.dll" in found:
+            return "d7vk", exe
+        if "d3d9.dll" in found:
+            return "d3d9", exe
+        # OpenGL last among the exe imports. Source 1 and other titles of that
+        # era ship a GL path but default to D3D9 on Windows and import both, so
+        # ranking opengl32 above d3d9 would mislabel every one of them. A game
+        # that imports opengl32 and no Direct3D really is a GL title.
+        if "opengl32.dll" in found:
+            return "opengl", exe
+
+    # Some legacy launchers load DirectDraw dynamically and therefore do not
+    # name it in the executable. A bundled ddraw.dll beside game files is still
+    # direct local evidence of that rendering path.
+    local_ddraw = next(root.rglob("ddraw.dll"), None)
+    if local_ddraw is not None:
+        return "d7vk", local_ddraw
+
+    # Fallback: engines like Unity keep the renderer in a runtime DLL
+    # (UnityPlayer.dll), not in the .exe. Priority is inverted here on purpose:
+    # such a DLL lists *every* backend it can compile against, including
+    # vulkan-1.dll, so its mention of Vulkan proves nothing about what the game
+    # actually runs. Only a game *executable* naming vulkan-1.dll is strong
+    # evidence. Declare RENDERER= explicitly to override.
+    # D3D11 before D3D12 here: an engine runtime mentions both, and D3D11 is the
+    # default backend for the Unity/UE builds that land in this branch. The
+    # distinction is cosmetic anyway -- dxvk and vkd3d both go through the same
+    # dxgi.dll hookfix, so prepare() treats them identically and a mislabel
+    # costs nothing. Declare RENDERER= if the label matters to you.
+    for dll in _runtime_dlls(root):
+        found = exe_imports(dll, names)
+        if "dxgi.dll" in found or "d3d11.dll" in found:
+            return "dxvk", dll
+        if "d3d12.dll" in found:
+            return "vkd3d", dll
+        if "d3d8.dll" in found:
+            return "d3d8", dll
+        if "ddraw.dll" in found:
+            return "d7vk", dll
+        if "d3d9.dll" in found:
+            return "d3d9", dll
+        if "opengl32.dll" in found:
+            return "opengl", dll
+
+    # Nothing conclusive on disk: ask the wiki before giving up.
+    eng = engine_from_apis(pcgw_apis(appid))
+    if eng:
+        return eng, None
+    return None, None
+
+
+def _runtime_dlls(root):
+    """Big engine DLLs, biggest first. Skips DXVK/vkd3d themselves, which some
+    games ship locally and which would otherwise answer for the game."""
+    # Plus DLLs that are large and import a graphics API for their own UI, not
+    # for the game. libcef is the worst offender: Chromium imports opengl32 for
+    # its compositor, which made Left 4 Dead 2 -- whose game exe imports no
+    # graphics library at all -- come back as an OpenGL title.
+    skip = re.compile(r"^(dxgi|d3d9|d3d10|d3d11|d3d12|d3d12core|vulkan-1|"
+                      r"nvngx|amd_fidelityfx|libcef|cef|chrome_elf|"
+                      r"qt[0-9]?|steamwebhelper|openvr_api|libglesv2|"
+                      r"libegl|swiftshader)", re.I)
+    out = []
+    for p in root.rglob("*.dll"):
+        if skip.match(p.name):
+            continue
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        if sz > 2 << 20:              # engine runtimes are large
+            out.append((sz, p))
+    out.sort(reverse=True)
+    return [p for _, p in out[:6]]
+
+
+def dynamic_vulkan_exe(root):
+    """The process image for a game whose renderer MODULE loads vulkan-1.dll.
+
+    Source 2 and Source 1 keep the Vulkan backend in a separate module --
+    rendersystemvulkan.dll, shaderapivk.dll -- which calls
+    LoadLibrary("vulkan-1.dll") at runtime. The name is a plain string in that
+    DLL, not an import-table entry, so exe_imports() cannot see it, and the game
+    executable itself references nothing at all. Deadlock is the case in point:
+    deadlock.exe names no graphics library, and the only binary in the tree that
+    *does* import vulkan-1.dll is vconsole2.exe, which candidate_exes()
+    deliberately skips as an SDK tool.
+
+    Without this, vulkan_exe() returned None for every Source game, prepare_vulkan()
+    gave up before placing the loader, and -- because it returns {} on that path --
+    it also never exported ENABLE_VK_LAYER_VALVE_steam_overlay_1. So the overlay
+    was missing under Vulkan with nothing to show for it but one log line.
+
+    A bare LoadLibrary resolves from the directory of the EXECUTABLE image first,
+    not the directory of the DLL that calls it -- and for these engines they are
+    the same directory anyway -- so the loader belongs beside the game exe that
+    sits next to the renderer module. candidate_exes() is reused for the choice
+    so the SDK tools stay excluded and the name-matching rank still applies.
+    """
+    for pat in ("rendersystemvulkan.dll", "shaderapivk.dll"):
+        for dll in root.rglob(pat):
+            for e in candidate_exes(root):
+                if e.parent == dll.parent:
+                    return e
+    return None
+
+
+def vulkan_exe(appid):
+    """The executable next to which the loader must sit."""
+    engine, exe = detect(appid)
+    # is_file: the Source/Source 2 branches of detect() return the install ROOT
+    # as their second value, not an executable. Taking that at face value made
+    # prepare_vulkan() write the loader to root.parent -- outside the game.
+    if exe is not None and exe.is_file() and engine == "vulkan":
+        return exe
+    root = install_dir(appid)
+    if root is None:
+        return None
+    for e in candidate_exes(root):
+        if exe_imports(e, ("vulkan-1.dll",)):
+            return e
+    return dynamic_vulkan_exe(root)
+
+
+def detected_game_executable(appid):
+    """Return the best detected process image for a game."""
+    _engine, detected_path = detect(appid)
+    if detected_path is not None and detected_path.suffix.lower() == ".exe":
+        return detected_path
+    root = install_dir(appid)
+    executables = candidate_exes(root) if root is not None else ()
+    return executables[0] if executables else None

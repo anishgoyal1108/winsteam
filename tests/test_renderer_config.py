@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import winsteam_renderer_detect as detection
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
@@ -76,9 +78,9 @@ class RendererConfigTests(unittest.TestCase):
             root = Path(directory)
             executable, _loader = legacy_overlay_fixture(root)
             with patch.object(
-                renderer_helper, "detect", return_value=("d7vk", executable)
+                detection, "detect", return_value=("d7vk", executable)
             ):
-                detected = renderer_helper.detected_game_executable("6310")
+                detected = detection.detected_game_executable("6310")
 
             self.assertEqual(detected, executable)
             self.assertEqual(renderer_helper.pe_bitness(detected), 32)

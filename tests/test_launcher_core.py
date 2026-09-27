@@ -689,92 +689,69 @@ class RendererDetectionTests(unittest.TestCase):
         self.addCleanup(launcher._RENDERER_CACHE.clear)
         self.addCleanup(launcher._GAME_BITNESS_CACHE.clear)
 
-    def completed(self, stdout):
-        return SimpleNamespace(stdout=stdout, stderr="", returncode=0)
-
-    def test_the_first_reported_engine_is_used(self):
-        with patch.object(
-            launcher.subprocess, "run",
-            return_value=self.completed("dxvk\nextra noise\n"),
-        ):
+    def test_the_detected_engine_is_used(self):
+        with patch.object(launcher.renderer_detect, "detect",
+                          return_value=("dxvk", None)):
             self.assertEqual(launcher.detect_renderer("220"), "dxvk")
 
     def test_an_undetected_engine_reads_as_empty(self):
-        for stdout in ("unknown\n", "", "\n"):
-            with self.subTest(stdout=stdout):
-                launcher._RENDERER_CACHE.clear()
-                with patch.object(launcher.subprocess, "run",
-                                  return_value=self.completed(stdout)):
-                    self.assertEqual(launcher.detect_renderer("220"), "")
-
-    def test_a_detector_that_blows_up_does_not_take_the_launcher_with_it(self):
-        with patch.object(launcher.subprocess, "run",
-                          side_effect=OSError("no python3")):
+        with patch.object(launcher.renderer_detect, "detect",
+                          return_value=(None, None)):
             self.assertEqual(launcher.detect_renderer("220"), "")
 
-    def test_a_detector_timeout_is_survivable(self):
+    def test_a_missing_windows_build_is_passed_through(self):
         with patch.object(
-            launcher.subprocess, "run",
-            side_effect=subprocess.TimeoutExpired("winsteam-renderer.py", 30),
+            launcher.renderer_detect, "detect",
+            return_value=(launcher.renderer_detect.NO_WINDOWS_BUILD, None),
         ):
+            self.assertEqual(launcher.detect_renderer("220"),
+                             launcher.renderer_detect.NO_WINDOWS_BUILD)
+
+    def test_a_detector_that_blows_up_does_not_take_the_launcher_with_it(self):
+        with patch.object(launcher.renderer_detect, "detect",
+                          side_effect=OSError("unreadable tree")):
             self.assertEqual(launcher.detect_renderer("220"), "")
 
     def test_the_detector_runs_once_per_game(self):
-        with patch.object(launcher.subprocess, "run",
-                          return_value=self.completed("dxvk\n")) as run:
+        with patch.object(launcher.renderer_detect, "detect",
+                          return_value=("dxvk", None)) as run:
             launcher.detect_renderer("220")
             launcher.detect_renderer("220")
 
         run.assert_called_once()
 
-    def test_bitness_is_read_only_when_it_is_one_of_the_two_real_answers(self):
-        cases = {"32\n": 32, "64\n": 64, "48\n": None, "": None,
-                 "unknown\n": None}
-        for stdout, expected in cases.items():
-            with self.subTest(stdout=stdout):
-                launcher._GAME_BITNESS_CACHE.clear()
-                with patch.object(launcher.subprocess, "run",
-                                  return_value=self.completed(stdout)):
-                    self.assertEqual(launcher.detect_game_bitness("220"),
-                                     expected)
+    def test_bitness_comes_from_the_detected_executable(self):
+        exe = Path("game.exe")
+        with (
+            patch.object(launcher.renderer_detect, "detected_game_executable",
+                         return_value=exe),
+            patch.object(launcher.renderer_detect, "pe_bitness",
+                         return_value=64) as bitness,
+        ):
+            self.assertEqual(launcher.detect_game_bitness("220"), 64)
+
+        bitness.assert_called_once_with(exe)
+
+    def test_a_game_without_an_executable_has_no_bitness(self):
+        with patch.object(launcher.renderer_detect, "detected_game_executable",
+                          return_value=None):
+            self.assertIsNone(launcher.detect_game_bitness("220"))
 
     def test_a_bitness_probe_that_fails_reports_nothing_rather_than_raising(self):
-        with patch.object(launcher.subprocess, "run",
-                          side_effect=OSError("no python3")):
+        with patch.object(launcher.renderer_detect, "detected_game_executable",
+                          side_effect=OSError("unreadable tree")):
             self.assertIsNone(launcher.detect_game_bitness("220"))
 
     def test_bitness_is_detected_once_per_game(self):
-        with patch.object(launcher.subprocess, "run",
-                          return_value=self.completed("64\n")) as run:
+        with (
+            patch.object(launcher.renderer_detect, "detected_game_executable",
+                         return_value=None) as detected,
+            patch.object(launcher.renderer_detect, "pe_bitness"),
+        ):
             launcher.detect_game_bitness("220")
             launcher.detect_game_bitness("220")
 
-        run.assert_called_once()
-
-    def test_a_selection_matching_detection_is_not_an_override(self):
-        self.assertFalse(launcher.renderer_overrides_detection("dxvk", "dxvk"))
-
-    def test_nothing_detected_or_nothing_selected_is_not_an_override(self):
-        self.assertFalse(launcher.renderer_overrides_detection("", "dxvk"))
-        self.assertFalse(launcher.renderer_overrides_detection("dxvk", ""))
-
-    def test_swapping_the_two_legacy_direct3d_paths_is_not_an_override(self):
-        self.assertFalse(
-            launcher.renderer_overrides_detection("d7vk", "dxwrapper"))
-        self.assertFalse(
-            launcher.renderer_overrides_detection("dxwrapper", "d7vk"))
-
-    def test_choosing_a_different_engine_is_an_override(self):
-        self.assertTrue(launcher.renderer_overrides_detection("dxvk", "vkd3d"))
-        self.assertTrue(launcher.renderer_overrides_detection("d7vk", "dxvk"))
-
-    def test_every_offered_renderer_has_a_label_and_a_note(self):
-        for key, label, note in launcher.RENDERERS:
-            with self.subTest(key=key):
-                self.assertTrue(label.strip())
-                self.assertTrue(note.strip())
-                self.assertEqual(launcher.RENDERER_LABEL[key], label)
-
+        detected.assert_called_once()
 
 class SessionProbeTests(unittest.TestCase):
     def setUp(self):

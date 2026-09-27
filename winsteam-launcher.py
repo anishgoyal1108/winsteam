@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 from winsteam_env import env
 from winsteam_files import open_directory
 import winsteam_flatpak
+import winsteam_renderer_detect as renderer_detect
 from winsteam_icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,
@@ -515,7 +516,7 @@ _GAME_BITNESS_CACHE = {}
 
 
 def detect_renderer(appid):
-    """What winsteam-renderer.py thinks this game renders with, or "".
+    """The detected engine for a game, or "".
 
     Same detector the launch path uses (PE import tables, Source 2 rendersystem
     modules), so what the UI shows is what would actually be chosen -- a second
@@ -523,17 +524,11 @@ def detect_renderer(appid):
     """
     if appid in _RENDERER_CACHE:
         return _RENDERER_CACHE[appid]
-    eng = ""
     try:
-        r = subprocess.run(
-            ["python3", str(env.home / "winsteam-renderer.py"), "detect", appid],
-            capture_output=True, text=True, timeout=30)
-        first = (r.stdout or "").strip().splitlines()
-        if first and first[0].strip() not in ("unknown", ""):
-            eng = first[0].strip()
-    except Exception:
-        pass
-    _RENDERER_CACHE[appid] = eng
+        eng, _source = renderer_detect.detect(appid)
+    except OSError:
+        eng = None
+    eng = _RENDERER_CACHE[appid] = eng or ""
     return eng
 
 
@@ -541,17 +536,11 @@ def detect_game_bitness(appid):
     """Return the detected game executable's PE bitness, or None."""
     if appid in _GAME_BITNESS_CACHE:
         return _GAME_BITNESS_CACHE[appid]
-    bits = None
     try:
-        result = subprocess.run(
-            ["python3", str(env.home / "winsteam-renderer.py"), "bitness", appid],
-            capture_output=True, text=True, timeout=30,
-        )
-        value = (result.stdout or "").strip().splitlines()
-        if value and value[0] in {"32", "64"}:
-            bits = int(value[0])
-    except Exception:
-        pass
+        exe = renderer_detect.detected_game_executable(appid)
+        bits = renderer_detect.pe_bitness(exe) if exe is not None else None
+    except OSError:
+        bits = None
     _GAME_BITNESS_CACHE[appid] = bits
     return bits
 
