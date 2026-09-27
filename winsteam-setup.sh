@@ -437,7 +437,7 @@ run_setup() {
     # Without this the prefix renders through wined3d: no DXVK_HDR, no
     # VKD3D_FRAME_RATE, and poor DX11/12 performance.
     if [ "$DO_GRAPHICS" = 1 ]; then
-    step "Installing DirectX renderer components"
+    step "Installing renderer and layer components"
     if [ -x "$WINSTEAM_HOME/install-prefix-graphics.sh" ]; then
         "$WINSTEAM_HOME/install-prefix-graphics.sh" >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: graphics install reported an error (see $SETUP_LOG)"
@@ -457,6 +457,16 @@ run_setup() {
             || say "WARNING: Vulkan overlay runtime install failed. See $SETUP_LOG"
     else
         say "WARNING: Vulkan overlay runtime helper is missing"
+    fi
+    # vkSumi is the one layer Proton does not carry itself, so unlike vkBasalt
+    # and the low latency layer it has to be installed for its enable switch to
+    # mean anything. Never fatal: a machine without it simply has one fewer
+    # option, and WinSteam says so in the warnings rather than here.
+    if [ -f "$WINSTEAM_HOME/winsteam_vksumi.py" ]; then
+        _vksumi=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" install 2>>"$SETUP_LOG")
+        say "  vkSumi colour grading layer: ${_vksumi:-install failed, see $SETUP_LOG}"
+    else
+        say "WARNING: winsteam_vksumi.py is missing. vkSumi is unavailable"
     fi
     fi
     pct 88
@@ -603,6 +613,10 @@ verify_install() {
         && _chk "compatibility patch modules" OK || _chk "compatibility patch modules" MISSING
     client_exe >/dev/null && _chk "Windows Steam client" OK || _chk "Windows Steam client" MISSING
     [ -d "$WINSTEAM_PREFIX/drive_c" ] && _chk "wine prefix" OK || _chk "wine prefix" MISSING
+    # Reported but never fatal: without it the vkSumi switch is simply one
+    # fewer option, which is not a broken install.
+    _vks=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" status 2>/dev/null)
+    printf '  %-42s %s\n' "vkSumi colour grading layer" "${_vks:-not installed}"
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
     [ "$_h" = "winsteam-url-handler.desktop" ] && _chk "steam:// handler" OK || _chk "steam:// handler" "$_h"
     return $_rc
