@@ -12,6 +12,7 @@ which is how MangoHud already gets there.
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -57,17 +58,16 @@ class RuntimeVersionTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
-    def test_a_native_steam_is_told_what_to_install_instead(self):
-        ok, message = v.install(flatpak=False)
-
-        self.assertFalse(ok)
-        self.assertIn("distribution", message)
-
-    def test_nothing_is_downloaded_for_a_native_steam(self):
-        with patch.object(v, "download_bundle") as download:
-            v.install(flatpak=False)
+    def test_a_native_steam_does_not_get_the_flatpak_bundle(self):
+        """The extension would be mounted by nothing, so it is not fetched."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(v, "download_bundle") as download, \
+                    patch.object(v, "install_native",
+                                 return_value=(True, "")) as native:
+                v.install(root=tmp, flatpak=False)
 
         download.assert_not_called()
+        native.assert_called_once()
 
     def test_an_already_installed_layer_is_left_alone(self):
         run = _runner({
@@ -154,3 +154,148 @@ class DetectionAgreementTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeInstallTests(unittest.TestCase):
+    """A machine without Flatpak still has a Vulkan loader.
+
+    There is no extension point to mount into, so the layer is unpacked into
+    $XDG_DATA_HOME/vulkan/implicit_layer.d, which the loader reads on its own.
+    Verified against the real loader: a manifest there makes vulkaninfo list
+    the layer, and it only produces output once ENABLE_VKSUMI is set.
+    """
+
+    def test_the_manifest_goes_where_the_loader_looks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = v.native_manifest_path(tmp)
+
+            self.assertEqual(path.parent.name, "implicit_layer.d")
+            self.assertEqual(path.parent.parent.name, "vulkan")
+
+    def test_the_manifest_does_not_shadow_a_distribution_file(self):
+        """A packaged vksumi.json must survive alongside this one."""
+        self.assertNotEqual(v.native_manifest_path().name, "vksumi.json")
+
+    def test_the_library_is_named_by_absolute_path(self):
+        """A bare name would be resolved through the linker search path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            import json
+
+            manifest = json.loads(v.layer_manifest(v.native_library_path(tmp)))
+
+            self.assertTrue(
+                manifest["layer"]["library_path"].startswith("/")
+            )
+
+    def test_the_manifest_carries_both_switches(self):
+        import json
+
+        layer = json.loads(v.layer_manifest(Path("/x/y.so")))["layer"]
+
+        self.assertEqual(layer["enable_environment"], {"ENABLE_VKSUMI": "1"})
+        self.assertEqual(layer["disable_environment"], {"DISABLE_VKSUMI": "1"})
+
+    def test_a_native_install_writes_both_files(self):
+        payload = b"not really a shared object"
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(v, "_fetch", return_value=b"deb"), \
+                    patch.object(v, "extract_layer", return_value=payload):
+                ok, _ = v.install_native(tmp)
+
+            self.assertTrue(ok)
+            self.assertEqual(v.native_library_path(tmp).read_bytes(), payload)
+            self.assertTrue(v.native_manifest_path(tmp).is_file())
+
+    def test_a_second_install_does_not_download_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(v, "_fetch", return_value=b"deb"), \
+                    patch.object(v, "extract_layer", return_value=b"x"):
+                v.install_native(tmp)
+            with patch.object(v, "_fetch") as fetch:
+                ok, message = v.install_native(tmp)
+
+            self.assertTrue(ok)
+            self.assertIn("already installed", message)
+            fetch.assert_not_called()
+
+    def test_removing_takes_both_files_away(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(v, "_fetch", return_value=b"deb"), \
+                    patch.object(v, "extract_layer", return_value=b"x"):
+                v.install_native(tmp)
+
+            self.assertTrue(v.remove_native(tmp))
+            self.assertFalse(v.native_manifest_path(tmp).exists())
+            self.assertFalse(v.native_library_path(tmp).exists())
+
+    def test_a_native_steam_installs_rather_than_only_advising(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(v, "_fetch", return_value=b"deb"), \
+                    patch.object(v, "extract_layer", return_value=b"x"):
+                ok, _ = v.install(root=tmp, flatpak=False)
+
+            self.assertTrue(ok)
+
+
+class DebExtractionTests(unittest.TestCase):
+    """Parsed here rather than shelled out to dpkg or ar.
+
+    A machine without Flatpak is exactly the kind that may also not have
+    Debian's tooling, so depending on it would move the problem rather than
+    solve it.
+    """
+
+    def _deb(self, members):
+        out = b"!<arch>\n"
+        for name, body in members:
+            header = (
+                name.ljust(16).encode()
+                + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
+                + b"100644".ljust(8)
+                + str(len(body)).ljust(10).encode() + b"`\n"
+            )
+            out += header + body + (b"\n" if len(body) % 2 else b"")
+        return out
+
+    def _data_tar(self):
+        import io as _io
+        import tarfile
+        from io import BytesIO
+
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:xz") as archive:
+            info = tarfile.TarInfo(v.NATIVE_MEMBER)
+            info.size = 4
+            archive.addfile(info, _io.BytesIO(b"ELF!"))
+        return buffer.getvalue()
+
+    def test_the_layer_comes_out_of_the_data_member(self):
+        deb = self._deb([
+            ("debian-binary", b"2.0\n"),
+            ("control.tar.xz", b"ignored"),
+            ("data.tar.xz", self._data_tar()),
+        ])
+
+        self.assertEqual(v.extract_layer(deb), b"ELF!")
+
+    def test_something_that_is_not_a_package_is_refused(self):
+        with self.assertRaises(ValueError):
+            v.extract_layer(b"this is not an ar archive")
+
+    def test_a_package_without_the_layer_is_refused(self):
+        import io as _io
+        import tarfile
+        from io import BytesIO
+
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:xz") as archive:
+            info = tarfile.TarInfo("./usr/bin/vksumi-toggle")
+            info.size = 2
+            archive.addfile(info, _io.BytesIO(b"hi"))
+        deb = self._deb([("data.tar.xz", buffer.getvalue())])
+
+        with self.assertRaises(ValueError):
+            v.extract_layer(deb)
+
+    def test_the_native_package_is_pinned_with_a_checksum(self):
+        self.assertEqual(len(v.NATIVE_SHA256), 64)

@@ -14,9 +14,16 @@ The branch has to match the runtime the Steam Flatpak actually runs on. A
 the installed app rather than assumed, and each branch is pinned with its own
 checksum.
 
-On a native Steam install there is no sandbox and no extension point. Nothing
-is downloaded there: the distribution package is the right answer and saying so
-is more useful than installing a Flatpak that the games would never load.
+On a native Steam install there is no sandbox and no extension point, so the
+layer goes in by hand instead: the shared object is unpacked into WinSteam's
+own data directory and a manifest naming it by absolute path is written to
+$XDG_DATA_HOME/vulkan/implicit_layer.d, which the Vulkan loader reads without
+any launch wiring. No root, and removing the two files undoes it.
+
+That native build is 64-bit only, and so is every distribution package upstream
+publishes. The Flatpak extension is the only place a 32-bit vkSumi exists, so a
+32-bit game gets colour grading under Flatpak Steam and not under a native one.
+That is upstream's packaging, not a choice made here.
 """
 
 import hashlib
@@ -44,6 +51,15 @@ BUNDLES = {
     ),
 }
 MAX_BUNDLE_SIZE = 8 * 1024 * 1024
+
+# The native install source. The Debian build is used rather than the Arch one
+# because both need only GLIBC_2.33 while the Debian toolchain is the older of
+# the two, so it is the one that runs on the widest range of hosts. It carries
+# a single 64-bit layer; see the module docstring.
+NATIVE_PACKAGE = "vksumi_0.0.7_amd64.deb"
+NATIVE_SHA256 = "e162a37c3dabc14d811bb9e1b2a79728d6ce43262c0eb90ff9b5dcb5d0210ab1"
+NATIVE_MEMBER = "./usr/lib/x86_64-linux-gnu/libVkLayer_vksumi.so"
+LAYER_NAME = "VK_LAYER_vksumi_color_grading"
 
 
 def _run(command, run=None):
@@ -120,25 +136,156 @@ def download_bundle(version: str, root: str | Path | None = None) -> Path:
     return target
 
 
+def _data_home() -> Path:
+    import os
+
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+
+
+def native_library_path(root: str | Path | None = None) -> Path:
+    base = Path(root) if root is not None else _data_home()
+    return base / "winsteam" / "vulkan" / "libVkLayer_vksumi.so"
+
+
+def native_manifest_path(root: str | Path | None = None) -> Path:
+    """Named for WinSteam so a distribution package's own file is untouched."""
+    base = Path(root) if root is not None else _data_home()
+    return base / "vulkan" / "implicit_layer.d" / "winsteam-vksumi.json"
+
+
+def _fetch(name: str, digest: str) -> bytes:
+    url = BASE_URL + name
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname != "github.com":
+        raise ValueError("vkSumi downloads must come from GitHub over HTTPS")
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "WinSteam vkSumi installer"}
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
+        payload = response.read(MAX_BUNDLE_SIZE + 1)
+    if len(payload) > MAX_BUNDLE_SIZE:
+        raise ValueError(f"{name} exceeds the 8 MiB size limit")
+    actual = hashlib.sha256(payload).hexdigest()
+    if actual != digest:
+        raise ValueError(f"{name} checksum mismatch: {actual}")
+    return payload
+
+
+def extract_layer(package: bytes) -> bytes:
+    """Pull the shared object out of a .deb without unpacking the rest.
+
+    A .deb is an ar archive of three members. Only data.tar.* is wanted, and
+    parsing the twenty bytes of header that lead to it avoids depending on
+    dpkg, ar or a distribution's own tooling being present.
+    """
+    import tarfile
+    from io import BytesIO
+
+    if not package.startswith(b"!<arch>\n"):
+        raise ValueError("vkSumi package is not an ar archive")
+    offset = 8
+    while offset + 60 <= len(package):
+        header = package[offset:offset + 60]
+        name = header[0:16].decode("ascii", "replace").strip().rstrip("/")
+        try:
+            size = int(header[48:58].decode("ascii", "replace").strip())
+        except ValueError:
+            raise ValueError("vkSumi package has a malformed ar header") from None
+        body = package[offset + 60:offset + 60 + size]
+        if name.startswith("data.tar"):
+            with tarfile.open(fileobj=BytesIO(body)) as archive:
+                try:
+                    member = archive.extractfile(NATIVE_MEMBER)
+                except KeyError:
+                    member = None
+                if member is None:
+                    raise ValueError(
+                        f"vkSumi package does not contain {NATIVE_MEMBER}"
+                    )
+                return member.read()
+        # ar pads every member to an even offset.
+        offset += 60 + size + (size % 2)
+    raise ValueError("vkSumi package has no data member")
+
+
+def layer_manifest(library: Path) -> str:
+    """The manifest, with the library named absolutely.
+
+    The loader resolves a bare name through the linker's search path, which
+    would not find a layer that lives in WinSteam's own directory.
+    """
+    import json
+
+    return json.dumps({
+        "file_format_version": "1.0.0",
+        "layer": {
+            "name": LAYER_NAME,
+            "type": "GLOBAL",
+            "library_path": str(library),
+            "api_version": "1.4.0",
+            "implementation_version": "1",
+            "description": "vkSumi runtime color grading",
+            "functions": {
+                "vkGetInstanceProcAddr": "vksumi_GetInstanceProcAddr",
+                "vkGetDeviceProcAddr": "vksumi_GetDeviceProcAddr",
+            },
+            "enable_environment": {"ENABLE_VKSUMI": "1"},
+            "disable_environment": {"DISABLE_VKSUMI": "1"},
+        },
+    }, indent=4) + "\n"
+
+
+def install_native(root: str | Path | None = None) -> tuple[bool, str]:
+    library = native_library_path(root)
+    manifest = native_manifest_path(root)
+    if library.is_file() and manifest.is_file():
+        return True, "already installed for a native Steam"
+    payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
+    library.parent.mkdir(parents=True, exist_ok=True)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    temporary = library.with_suffix(".part")
+    temporary.write_bytes(payload)
+    temporary.replace(library)
+    manifest.write_text(layer_manifest(library))
+    return True, (
+        f"installed vkSumi {RELEASE} for a native Steam "
+        f"({manifest}); 64-bit games only, which is all upstream ships "
+        "outside the Flatpak bundle"
+    )
+
+
+def remove_native(root: str | Path | None = None) -> bool:
+    removed = False
+    for path in (native_manifest_path(root), native_library_path(root)):
+        try:
+            path.unlink()
+            removed = True
+        except OSError:
+            continue
+    return removed
+
+
 def install(
     app: str = "com.valvesoftware.Steam",
     root: str | Path | None = None,
     run=None,
     flatpak: bool = True,
 ) -> tuple[bool, str]:
-    """Put the layer where the sandboxed games load it from.
+    """Put the layer where this machine's games will load it from.
 
-    Returns (installed, message). The message is what setup prints, so it says
-    what to do next when nothing was installed rather than only that nothing
-    was.
+    Two mechanisms for the same result. Under Flatpak Steam the layer goes in
+    as a VulkanLayer extension, which the sandbox mounts by itself; on a native
+    Steam it is unpacked into a directory the loader already reads. Neither
+    needs root and neither needs anything set at launch.
+
+    root overrides wherever this writes: the download cache for the Flatpak
+    bundle, the data directory for the native install. Returns (installed,
+    message), and the message is what setup prints.
     """
     if not flatpak:
-        return False, (
-            "Steam is not a Flatpak here, so the layer extension would never "
-            "be loaded. Install vkSumi from your distribution instead: the "
-            "vksumi package on Arch, or the rpm or deb from the project's "
-            "releases."
-        )
+        # No sandbox and no extension point, so the layer is unpacked into a
+        # directory the loader already reads. Nothing here needs root.
+        return install_native(root)
     version = steam_runtime_version(app, run)
     if not version:
         return False, (
@@ -165,15 +312,22 @@ def install(
     return True, f"installed vkSumi {RELEASE} for the {version} runtime"
 
 
-def remove(app: str = "com.valvesoftware.Steam", run=None) -> tuple[bool, str]:
+def remove(
+    app: str = "com.valvesoftware.Steam",
+    run=None,
+    root: str | Path | None = None,
+) -> tuple[bool, str]:
+    """Undo either install. Both are tried, because which one ran is not
+    something the caller should have to remember."""
+    removed = remove_native(root)
     version = steam_runtime_version(app, run)
     reference = f"{EXTENSION}//{version}" if version else EXTENSION
     result = _run(
         ["flatpak", "uninstall", "--user", "--noninteractive", reference], run
     )
-    if result is None or result.returncode != 0:
-        return False, "vkSumi was not removed"
-    return True, "removed vkSumi"
+    if result is not None and result.returncode == 0:
+        removed = True
+    return (removed, "removed vkSumi" if removed else "vkSumi was not installed")
 
 
 def main(argv: list[str]) -> int:
@@ -189,9 +343,17 @@ def main(argv: list[str]) -> int:
         print(message)
         return 0 if ok else 1
     if command == "status":
-        version = steam_runtime_version(app)
-        ready = installed(version)
-        print(f"{'ready' if ready else 'not installed'} (runtime {version or '?'})")
+        if is_flatpak:
+            version = steam_runtime_version(app)
+            ready = installed(version)
+            where = f"runtime {version or '?'}"
+        else:
+            ready = (
+                native_library_path().is_file()
+                and native_manifest_path().is_file()
+            )
+            where = "native"
+        print(f"{'ready' if ready else 'not installed'} ({where})")
         return 0 if ready else 1
     if command == "remove":
         ok, message = remove(app)
