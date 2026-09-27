@@ -636,6 +636,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
             "wined3d": "WINE_D3D_CONFIG",
             "vkbasalt": "VKBASALT_CONFIG_FILE",
             "optiscaler": "PROTON_OPTISCALER_CONFIG",
+            "vksumi": "VKSUMI_CONFIG_FILE",
         }
         for option in RENDERER_OPTIONS:
             with self.subTest(key=option.key):

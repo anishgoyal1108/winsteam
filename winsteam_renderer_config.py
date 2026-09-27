@@ -811,6 +811,7 @@ def activation_environment(
     vkd3d_flags = []
     wined3d_values = []
     vkbasalt_lines = []
+    vksumi_lines = []
     optiscaler_parts = []
     hud_elements = []
     hud_settings = []
@@ -843,6 +844,9 @@ def activation_environment(
             name = key.removeprefix("vkbasalt.")
             adapted = _bool_word(option, value)
             vkbasalt_lines.append(f"{name} = {adapted}")
+        elif option.adapter == "vksumi":
+            name = key.removeprefix("vksumi.")
+            vksumi_lines.append(f"{name} = {_bool_word(option, value)}")
         elif option.adapter == "optiscaler":
             name = key.removeprefix("optiscaler.")
             optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
@@ -862,7 +866,7 @@ def activation_environment(
 
     # Earlier versions wrote these beside the saved settings, where the game
     # could not read them. Those files are stale by definition, so they go.
-    for name in ("active-dxvk", "active-vkbasalt"):
+    for name in ("active-dxvk", "active-vkbasalt", "active-vksumi"):
         legacy = renderer_config_path(appid, name, root)
         if legacy != active_config_path(appid, name, active_root):
             _discard_stale(legacy)
@@ -887,6 +891,16 @@ def activation_environment(
         environment["VKBASALT_CONFIG_FILE"] = str(active_vkbasalt)
     else:
         _discard_stale(active_vkbasalt)
+    active_vksumi = active_config_path(appid, "active-vksumi", active_root)
+    if vksumi_lines:
+        # vkSumi reads a file and nothing else. Pointing VKSUMI_CONFIG_FILE at
+        # a per-game one keeps these settings out of the user's own
+        # ~/.config/vkSumi/vkSumi.conf, which every other game would inherit.
+        active_vksumi.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(active_vksumi, "\n".join(vksumi_lines).rstrip() + "\n")
+        environment["VKSUMI_CONFIG_FILE"] = str(active_vksumi)
+    else:
+        _discard_stale(active_vksumi)
     if optiscaler_parts:
         # protonfixes edits OptiScaler.ini inside the prefix from this string,
         # and ignores any option the shipped ini does not already have.

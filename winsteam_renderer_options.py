@@ -18,7 +18,7 @@ Renderer = Literal[
 OptionKind = Literal["bool", "choice", "int", "float", "text"]
 Adapter = Literal[
     "dxvk", "dxvk_hud", "dxwrapper", "vkd3d_flag", "wined3d", "vkbasalt",
-    "optiscaler",
+    "optiscaler", "vksumi",
 ]
 MAX_RATE = 1000
 
@@ -215,6 +215,27 @@ RENDERER_OPTIONS = (
     _option("optiscaler.Menu.ShortcutKey", "Menu shortcut key", "Virtual key code that opens the overlay, such as 0x2D for Insert.", "dxvk vkd3d", kind="text", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
     _option("optiscaler.Menu.ShowFps", "Show frame rate", "Draws OptiScaler's frame rate counter.", "dxvk vkd3d", adapter="optiscaler", requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
 
+
+    # vkSumi, a Vulkan colour grading layer configured only through its own file.
+    _option("vksumi.enabled", "Apply the colour grading", "Turns the grade itself on. vkSumi stays loaded either way, so this is the in-file on switch rather than the layer switch.", VULKAN_LAYER_RENDERERS, adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.toggle_keys", "Toggle key combination", "X11 keysym names joined with +, such as Shift_R+F9, pressed while the game window has focus. X11 and XWayland only: a game on the native Wayland driver cannot receive it, so use the display backend setting or a compositor keybind instead.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.brightness", "Brightness", "Overall lightness, from -1 for darkest to 1 for brightest. 0 leaves it alone.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-1, maximum=1, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.contrast", "Contrast", "Separation between light and dark, from -1 to 1. 0 leaves it alone.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-1, maximum=1, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.exposure", "Exposure", "Stops of exposure, so the multiplier is 2 to this power. Roughly -3 to 3.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-3, maximum=3, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.gamma", "Gamma", "Midtone weighting from -1 to 1. Positive brightens the midtones without moving black or white.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-1, maximum=1, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.saturation", "Saturation", "Colour intensity from -1 to 1, where -1 is greyscale.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-1, maximum=1, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.vibrance", "Vibrance", "Saturation that leaves already-saturated colours alone, from -1 to 1. Gentler than saturation on skin tones.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-1, maximum=1, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.hue_deg", "Hue rotation", "Rotates every colour around the wheel, in degrees from -180 to 180.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", minimum=-180, maximum=180, requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.temperature", "Colour temperature", "Positive is warmer, negative is cooler.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.tint", "Tint", "Positive is magenta, negative is green. The axis at right angles to temperature.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.red_gain", "Red gain", "Gain on the red channel alone.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.green_gain", "Green gain", "Gain on the green channel alone.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.blue_gain", "Blue gain", "Gain on the blue channel alone.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.shadows", "Shadows", "Lifts or lowers the darkest third of the range.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.midtones", "Midtones", "Lifts or lowers the middle third of the range.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.highlights", "Highlights", "Lifts or lowers the brightest third of the range.", VULKAN_LAYER_RENDERERS, kind="float", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.censor0", "Privacy censor region", "Covers one rectangle of the screen, for hiding an account name or friend code in a screenshot. Written as x, y, w, h, shape, mode, strength, feather with x and y the centre and w and h half-sizes, all 0 to 1 across the screen; shape is rect or ellipse and mode is pixelate, blur or fill. It stays on even when the grade is toggled off.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
+    _option("vksumi.censor1", "Second privacy censor region", "A second region in the same format as the first.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vksumi", requires_any_environment=frozenset({"ENABLE_VKSUMI"})),
 )
 
 

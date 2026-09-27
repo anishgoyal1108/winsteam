@@ -397,6 +397,43 @@ LAYER_SEARCH_ROOTS = (
 )
 
 
+def _tool_layer_roots():
+    """Layers the selected Proton build carries itself.
+
+    These are not on the loader's path to begin with. Proton puts them there
+    when their variable asks for it, one add_vk_implicit_layer call per layer,
+    so a layer found here is available even though a plain layer listing inside
+    the sandbox does not show it.
+    """
+    try:
+        from winsteam_env import env
+
+        return (Path(env.tool_dir) / "files/share",)
+    except Exception:
+        return ()
+
+
+def layer_installed(enable_variable):
+    """Whether an implicit Vulkan layer switched on by this variable is present.
+
+    Matched by what a layer manifest declares rather than by package or file
+    name, because the same layer ships under several names. The Flatpak roots
+    are searched too: the games run inside the Steam Flatpak, so a layer
+    installed only on the host is not on the loader's path there.
+    """
+    for root in (*LAYER_SEARCH_ROOTS, *_tool_layer_roots()):
+        if not root.is_dir():
+            continue
+        for manifest in root.rglob("*.json"):
+            try:
+                text = manifest.read_text(errors="replace")
+            except OSError:
+                continue
+            if enable_variable in text:
+                return True
+    return False
+
+
 def hdr_layer_installed():
     """Whether a layer that ENABLE_HDR_WSI actually switches on is present.
 
@@ -406,19 +443,7 @@ def hdr_layer_installed():
     variable. Warning "install vk-hdr-layer" at someone who already has it,
     under a different name, is worse than not warning at all.
     """
-    for root in LAYER_SEARCH_ROOTS:
-        if not root.is_dir():
-            continue
-        # The Flatpak roots hold whole runtimes, so the manifests sit several
-        # levels down; the plain roots are flat and rglob costs nothing there.
-        for manifest in root.rglob("*.json"):
-            try:
-                text = manifest.read_text(errors="replace")
-            except OSError:
-                continue
-            if "ENABLE_HDR_WSI" in text:
-                return True
-    return False
+    return layer_installed("ENABLE_HDR_WSI")
 
 
 if __name__ == "__main__":
