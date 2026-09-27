@@ -68,6 +68,13 @@ class InstallStateTests(unittest.TestCase):
             installed_only=QCheckBox(),
             list=QListWidget(),
             count_lbl=QLabel(),
+            current=None,
+            _sort_mode="alphabetical",
+            _sort_descending=False,
+            game_metadata={},
+            last_played={},
+            _install_states={},
+            _art_icons={},
         )
         with (
             patch.object(launcher, "install_state", return_value="needs-update"),

@@ -719,6 +719,23 @@ class Launcher(QMainWindow):
         self._force_stop_process = None
         self._force_stop_output = bytearray()
         self._restart_for_gpu_alignment = False
+        # Widgets built further down. Declared here so slots that fire during
+        # construction can test `is None` instead of probing with hasattr.
+        self.env_panel = None
+        self.compatibility = None
+        self.renderer_warnings = None
+        self.toast = None
+        self._gate_sub = None
+        self.gate_path = None
+        # Per-refresh caches. For the two below, None means not computed yet.
+        self._install_states = {}
+        self._art_icons = {}
+        self._layers = None
+        self._sandbox = None
+        self._default_gpu = ""
+        self.hdr_backend = "none"
+        self._not_installed = False
+        self._needs_update = False
 
         split = QSplitter(Qt.Orientation.Horizontal)
 
@@ -891,7 +908,7 @@ class Launcher(QMainWindow):
         self._fill_gpus()
         self.gpu.currentIndexChanged.connect(
             lambda _index: self._refresh_environment_panel()
-            if hasattr(self, "env_panel") else None
+            if self.env_panel is not None else None
         )
         self.renderer = QComboBox()
         for key, label, _ in RENDERERS:
@@ -1158,7 +1175,7 @@ class Launcher(QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if getattr(self, "toast", None) is not None and self.toast.isVisible():
+        if self.toast is not None and self.toast.isVisible():
             self.toast.reposition()
 
     # ---- artwork -----------------------------------------------------------
@@ -1251,21 +1268,19 @@ class Launcher(QMainWindow):
         shown = 0
         ordered_games = sorted_game_items(
             self.games,
-            getattr(self, "_sort_mode", "alphabetical"),
-            getattr(self, "_sort_descending", False),
-            getattr(self, "game_metadata", {}),
-            getattr(self, "last_played", {}),
+            self._sort_mode,
+            self._sort_descending,
+            self.game_metadata,
+            self.last_played,
         )
-        selected_appid = getattr(self, "current", None)
+        selected_appid = self.current
         for appid, (name, _d) in ordered_games:
             if want and want not in name.lower() and want not in appid:
                 continue
             # Remembered per game until the next refresh. install_state walks
             # the install tree looking for a Windows executable, and this
             # runs for every game on every keystroke in the filter box.
-            states = getattr(self, "_install_states", None)
-            if states is None:
-                states = self._install_states = {}
+            states = self._install_states
             state = states.get(appid)
             if state is None:
                 state = states[appid] = install_state(_d)
@@ -1281,9 +1296,7 @@ class Launcher(QMainWindow):
             # there is nothing wrong with it, it is simply not here yet.
             it = QListWidgetItem("   " + name)
             it.setData(Qt.ItemDataRole.UserRole, appid)
-            art = getattr(self, "_art_icons", None)
-            if art is None:
-                art = self._art_icons = {}
+            art = self._art_icons
             art_key = (appid, gone, needs)
             if art_key not in art:
                 art[art_key] = art_icon(appid, dim=gone, warning=needs)
@@ -1350,7 +1363,7 @@ class Launcher(QMainWindow):
             if g:
                 idx = self.gpu.findData(g["card"])
         if idx < 0:
-            idx = self.gpu.findData(getattr(self, "_default_gpu", ""))
+            idx = self.gpu.findData(self._default_gpu)
         self.gpu.setCurrentIndex(max(0, idx))
 
         det = detect_renderer(appid)
@@ -1455,7 +1468,7 @@ class Launcher(QMainWindow):
 
     def _fit_gate_text(self):
         """Give each wrapped label on the gate the height its text needs."""
-        for lab in (getattr(self, "_gate_sub", None), getattr(self, "gate_path", None)):
+        for lab in (self._gate_sub, self.gate_path):
             if lab is None:
                 continue
             fm = lab.fontMetrics()
@@ -1618,7 +1631,7 @@ class Launcher(QMainWindow):
                        f"({RENDERER_LABEL.get(auto, auto)}). " + txt)
         self.rendernote.setText(txt)
         self._mark_override()
-        if hasattr(self, "env_panel") and not self._loading_game:
+        if self.env_panel is not None and not self._loading_game:
             self._refresh_environment_panel()
 
     def _sarek_enabled(self):
@@ -1645,7 +1658,7 @@ class Launcher(QMainWindow):
         self._update_environment_warnings(self.environment_issues())
 
     def _refresh_environment_panel(self):
-        if self._loading_game or not hasattr(self, "env_panel"):
+        if self._loading_game or self.env_panel is None:
             return
         app_config = read_config()
         self.env_panel.refresh(
@@ -1656,7 +1669,7 @@ class Launcher(QMainWindow):
             app_config.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
         )
         self.validate_environment_rows()
-        if hasattr(self, "compatibility") and self.current:
+        if self.compatibility is not None and self.current:
             self._load_renderer_compatibility()
 
     def _environment_changed(self):
@@ -1677,7 +1690,7 @@ class Launcher(QMainWindow):
         present in two libraries would otherwise open the copy the launcher
         does not use.
         """
-        if getattr(self, "_not_installed", False):
+        if self._not_installed:
             QMessageBox.warning(
                 self, "Game not installed",
                 "This game is not installed, so it has no folder here "
@@ -1718,7 +1731,7 @@ class Launcher(QMainWindow):
                 msgs.append(f"HDR output {name} is not currently connected. "
                             "The HDR switch will do nothing and the game will "
                             "run in SDR.")
-        if hdr_output and getattr(self, "hdr_backend", "none") in ("none", "gnome"):
+        if hdr_output and self.hdr_backend in ("none", "gnome"):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "
                         "display settings before launching.")
@@ -1801,7 +1814,7 @@ class Launcher(QMainWindow):
         installed, and re-walking the layer directories on every keystroke in
         the environment editor would be wasteful.
         """
-        cached = getattr(self, "_layers", None)
+        cached = self._layers
         if cached is None:
             from winsteam_display import layer_installed
             from winsteam_env_validation import LAYER_SWITCHES
@@ -1820,7 +1833,7 @@ class Launcher(QMainWindow):
         A native install has no sandbox and caches an empty answer just the
         same, so the question is asked once either way.
         """
-        cached = getattr(self, "_sandbox", None)
+        cached = self._sandbox
         if cached is None:
             if env.flatpak:
                 app = env.flatpak_app
@@ -1836,11 +1849,11 @@ class Launcher(QMainWindow):
         groups = self.environment_warnings.set_issues(issues)
         renderer_issues = (
             self.compatibility.issues()
-            if hasattr(self, "compatibility") else []
+            if self.compatibility is not None else []
         )
         renderer_groups = (
             self.renderer_warnings.set_issues(renderer_issues)
-            if hasattr(self, "renderer_warnings") else {}
+            if self.renderer_warnings is not None else {}
         )
         count = len(groups) + len(renderer_groups)
         index = self._warnings_tab_index
@@ -1864,7 +1877,7 @@ class Launcher(QMainWindow):
 
     def validate_environment_rows(self, _item=None):
         """Refresh categorized issues and the custom editor warning state."""
-        if not hasattr(self, "env_panel"):
+        if self.env_panel is None:
             return []
         issues = self.environment_issues()
         self._update_environment_warnings(issues)
@@ -2199,14 +2212,14 @@ class Launcher(QMainWindow):
     def launch(self):
         if not self.current:
             return
-        if getattr(self, "_not_installed", False):
+        if self._not_installed:
             QMessageBox.warning(
                 self, "Game not installed",
                 "This game is not installed, so there is nothing to "
                 "start.\n\nInstall it in Windows Steam, then press Refresh "
                 "here.")
             return
-        if getattr(self, "_needs_update", False):
+        if self._needs_update:
             QMessageBox.warning(
                 self, "Game needs updating",
                 "This game still has its Linux files, so Windows Steam cannot "

@@ -219,6 +219,12 @@ class LibraryListTests(LauncherWidgetTest):
             list=QListWidget(),
             count_lbl=QLabel(),
             current=None,
+            _sort_mode="alphabetical",
+            _sort_descending=False,
+            game_metadata={},
+            last_played={},
+            _install_states={},
+            _art_icons={},
         )
         window.installed_only.setChecked(installed_only)
         return window
@@ -703,6 +709,7 @@ class RendererHintTests(LauncherWidgetTest):
         window = SimpleNamespace(
             renderer=combo,
             rendernote=QLabel(),
+            env_panel=None,
             _auto_renderer=detected,
             _no_windows_build=no_windows_build,
             _loading_game=False,
@@ -944,7 +951,7 @@ class EnvironmentTests(LauncherWidgetTest):
         bitness.assert_not_called()
 
     def test_without_an_environment_editor_there_is_nothing_to_validate(self):
-        window = SimpleNamespace()
+        window = SimpleNamespace(env_panel=None)
 
         self.assertEqual(launcher.Launcher.validate_environment_rows(window), [])
 
@@ -1336,6 +1343,7 @@ class LaunchGuardTests(LauncherWidgetTest):
             current="220",
             renderer=renderer,
             _auto_renderer="dxvk",
+            _not_installed=False,
             _needs_update=False,
             _renderer_resolved=lambda: True,
             gpu_advice=Mock(return_value=True),
@@ -2573,7 +2581,8 @@ class GatePageTests(LauncherWidgetTest):
                            window.gate_path.minimumHeight())
 
     def test_the_gate_copes_with_labels_that_do_not_exist_yet(self):
-        launcher.Launcher._fit_gate_text(SimpleNamespace())
+        launcher.Launcher._fit_gate_text(
+            SimpleNamespace(_gate_sub=None, gate_path=None))
 
     def test_running_setup_reloads_the_environment_afterwards(self):
         window = SimpleNamespace(reload_env=Mock())
@@ -2827,6 +2836,7 @@ class OpenGameFolderTests(LauncherWidgetTest):
         return SimpleNamespace(
             current=appid,
             games=games if games is not None else {"7": ("Game", "Game")},
+            _not_installed=False,
         )
 
     def test_the_tree_winsteam_uses_is_the_one_that_opens(self):
