@@ -30,7 +30,7 @@ from winsteam_env_validation import EnvEntry, EnvIssue
 from winsteam_flatpak import SandboxEnvironment
 from winsteam_renderer_ui import RendererWarningsPanel
 from winsteam_theme import color
-from winsteam_ui import EnvironmentWarningsPanel
+from winsteam_game_env_ui import EnvironmentWarningsPanel
 
 
 SPEC = importlib.util.spec_from_file_location(

@@ -1,5 +1,6 @@
 """Renderer-aware per-game environment controls."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 import re
 
@@ -8,9 +9,13 @@ from PyQt6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QCheckBox,
     QCompleter,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QScrollArea,
     QVBoxLayout,
@@ -29,13 +34,17 @@ from winsteam_env_options import (
     options_for_renderer,
 )
 from winsteam_env_validation import (
+    CONFLICT,
+    UNKNOWN,
     EnvEntry,
     EnvIssue,
     EnvParseResult,
     parse_environment,
 )
+from winsteam_env_issues import EnvIssueGroup, group_environment_issues
 from winsteam_icons import svg_icon
 from winsteam_theme import color, set_tone
+from winsteam_ui import WrappingLabel
 
 
 class EnvironmentLineHighlighter(QSyntaxHighlighter):
@@ -579,3 +588,202 @@ class GameEnvironmentPanel(QWidget):
         self.custom_label.setVisible(True)
         self.custom.setVisible(True)
         self.custom.setPlainText("\n".join(current))
+
+def _environment_entry_label(group: EnvIssueGroup) -> str:
+    labels = []
+    for entry in group.entries:
+        location = {
+            "global": "global", "sandbox": "Flatpak",
+        }.get(entry.source, "game")
+        label = f"{entry.key}={entry.value} ({location})"
+        if label not in labels:
+            labels.append(label)
+    return ", ".join(labels)
+
+
+# One wording for one state: the panel used to say one thing when it was built
+# and another when it was emptied, for the same empty list.
+NO_WARNINGS_TEXT = "No environment warnings for this game."
+
+
+class EnvironmentWarningsPanel(QWidget):
+    """Compact category list with a readable detail area for env findings."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.groups: list[EnvIssueGroup] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
+        self.summary = WrappingLabel(NO_WARNINGS_TEXT)
+        layout.addWidget(self.summary)
+
+        self.list = QListWidget()
+        self.list.setAccessibleName("Environment warning categories")
+        self.list.setWordWrap(True)
+        # A wrapped category can be three lines tall and there can be several,
+        # so the list has to be able to scroll rather than clip the last one.
+        # Never sideways: the text wraps, and a horizontal bar would only hide
+        # a line break that is already there.
+        self.list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.list.setMinimumHeight(72)
+        self.list.currentRowChanged.connect(self._show_group)
+        layout.addWidget(self.list, 1)
+
+        self.details = WrappingLabel("", secondary=True, selectable=True)
+        self.details.setAccessibleName("Selected environment warning details")
+        # The reason is a paragraph, and the panel shares a tab with the
+        # editor, so it is routinely taller than the room it is given. Without
+        # this it was simply cut off at the bottom edge, which read as the
+        # later findings not being reported at all.
+        self.details_scroll = QScrollArea()
+        self.details_scroll.setWidget(self.details)
+        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.details_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.details_scroll.setMinimumHeight(72)
+        self.details_scroll.setVisible(False)
+        layout.addWidget(self.details_scroll, 1)
+
+    def set_issues(self, issues: Sequence[EnvIssue]) -> list[EnvIssueGroup]:
+        self.groups = group_environment_issues(issues)
+        self.list.clear()
+        if not self.groups:
+            self.summary.setText(NO_WARNINGS_TEXT)
+            self.list.setVisible(False)
+            self.details.clear()
+            self.details_scroll.setVisible(False)
+            return self.groups
+
+        count = len(self.groups)
+        category_label = "category" if count == 1 else "categories"
+        self.summary.setText(
+            f"Review {count} environment warning {category_label}. "
+            "Select one to see why it matters."
+        )
+        self.list.setVisible(True)
+        for group in self.groups:
+            conflict = group.severity == CONFLICT
+            issue_color = color("warning" if conflict else "unknown")
+            # Severity is spelled out and drawn differently, not only tinted.
+            # Two colours that read as one -- and they are the same colour in
+            # some palettes -- left the two kinds of finding identical to
+            # anyone who cannot tell them apart by hue.
+            label = "Conflict" if conflict else "Unrecognised"
+            explanation = "\n\n".join(group.reasons)
+            item = QListWidgetItem(
+                svg_icon("warning" if conflict else "help", 15, issue_color),
+                f"{label}: {group.category}\n"
+                f"{_environment_entry_label(group)}",
+            )
+            item.setForeground(QColor(issue_color))
+            item.setToolTip(explanation)
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, explanation)
+            self.list.addItem(item)
+        self.list.setCurrentRow(0)
+        return self.groups
+
+    def _show_group(self, row: int) -> None:
+        if not 0 <= row < len(self.groups):
+            self.details.clear()
+            self.details_scroll.setVisible(False)
+            return
+        self.details.setText("\n\n".join(self.groups[row].reasons))
+        self.details_scroll.setVisible(True)
+        # A new category starts at its own beginning, not where the last one
+        # happened to be scrolled to.
+        self.details_scroll.verticalScrollBar().setValue(0)
+
+
+def confirm_environment_issues(
+    parent: QWidget | None,
+    issues: Sequence[EnvIssue],
+) -> bool:
+    """Let the user review every environment issue before launching."""
+    groups = group_environment_issues(issues)
+    if not groups:
+        # Otherwise the dialog reads "WinSteam found ." over empty details.
+        return True
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Environment settings need attention")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    conflicts = sum(group.severity == CONFLICT for group in groups)
+    unknown = sum(group.severity == UNKNOWN for group in groups)
+    dialog.setText("Some environment settings may not work as intended")
+    counts = []
+    if conflicts:
+        label = "category" if conflicts == 1 else "categories"
+        counts.append(f"{conflicts} conflict {label}")
+    if unknown:
+        label = "category" if unknown == 1 else "categories"
+        counts.append(f"{unknown} unknown {label}")
+    details = []
+    for group in groups:
+        details.append(
+            f"{group.category}\n{_environment_entry_label(group)}\n"
+            + "\n\n".join(group.reasons)
+        )
+    dialog.setInformativeText(
+        f"WinSteam found {' and '.join(counts)}. "
+        "Select Show Details to review every variable and reason. You can "
+        "still launch the game."
+    )
+    dialog.setDetailedText("\n\n".join(details))
+    launch_button = dialog.addButton(
+        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+    return dialog.clickedButton() is launch_button
+
+
+def confirm_renderer_issues(parent, issues) -> bool:
+    """Let the user review renderer config issues before launching."""
+    groups = {}
+    for issue in issues:
+        groups.setdefault((issue.severity, issue.category), []).append(issue)
+    if not groups:
+        return True
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Compatibility settings need attention")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText("Some renderer compatibility settings may not work")
+    conflict_count = sum(
+        severity == CONFLICT for severity, _category in groups
+    )
+    unknown_count = len(groups) - conflict_count
+    counts = []
+    if conflict_count:
+        label = "category" if conflict_count == 1 else "categories"
+        counts.append(f"{conflict_count} conflict {label}")
+    if unknown_count:
+        label = "category" if unknown_count == 1 else "categories"
+        counts.append(f"{unknown_count} unknown {label}")
+    dialog.setInformativeText(
+        f"WinSteam found {' and '.join(counts)}. Select Show Details to review "
+        "every option and reason. You can still launch the game."
+    )
+    details = []
+    for (_severity, category), grouped in groups.items():
+        keys = ", ".join(dict.fromkeys(issue.key for issue in grouped))
+        reasons = "\n\n".join(dict.fromkeys(issue.reason for issue in grouped))
+        details.append(f"{category}\n{keys}\n{reasons}")
+    dialog.setDetailedText("\n\n".join(details))
+    launch_button = dialog.addButton(
+        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+    return dialog.clickedButton() is launch_button

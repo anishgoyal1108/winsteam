@@ -27,7 +27,9 @@ from winsteam_env_validation import (
 from winsteam_env_issues import group_environment_issues
 from winsteam_settings_ui import SAREK_WARNING, EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
-from winsteam_ui import EnvironmentWarningsPanel, confirm_environment_issues
+from winsteam_game_env_ui import (
+    EnvironmentWarningsPanel, confirm_environment_issues,
+)
 from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
 from winsteam_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 

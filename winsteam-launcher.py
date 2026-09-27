@@ -65,13 +65,15 @@ from winsteam_renderer_ui import (
     RendererWarningsPanel,
 )
 from winsteam_renderer_options import RENDERER_LABELS
-from winsteam_game_env_ui import GameEnvironmentPanel
-from winsteam_ui import (
+from winsteam_game_env_ui import (
     EnvironmentWarningsPanel,
-    confirm_close_with_running_steam,
+    GameEnvironmentPanel,
     confirm_environment_issues,
-    confirm_gpu_alignment,
     confirm_renderer_issues,
+)
+from winsteam_ui import (
+    confirm_close_with_running_steam,
+    confirm_gpu_alignment,
 )
 
 # The art module locates Steam's own image caches from these.

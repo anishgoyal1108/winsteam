@@ -364,7 +364,7 @@ class SandboxWarningTests(unittest.TestCase):
     def test_a_sandbox_entry_is_not_labelled_as_a_game_setting(self):
         """It came from neither the game nor global settings."""
         from winsteam_env_issues import group_environment_issues
-        from winsteam_ui import _environment_entry_label
+        from winsteam_game_env_ui import _environment_entry_label
 
         sandbox = SandboxEnvironment({"MANGOHUD": "1"}, frozenset(), {})
         groups = group_environment_issues(self._check("", sandbox))

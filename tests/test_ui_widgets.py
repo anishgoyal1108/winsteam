@@ -21,8 +21,12 @@ import winsteam_theme
 import winsteam_ui as ui
 from winsteam_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
 from winsteam_theme import resolve_theme
-from winsteam_ui import (
+from winsteam_game_env_ui import (
     EnvironmentWarningsPanel,
+    confirm_environment_issues,
+    confirm_renderer_issues,
+)
+from winsteam_ui import (
     SettingsScrollDialog,
     SettingsSection,
     WarningConfirmationDialog,
@@ -30,8 +34,6 @@ from winsteam_ui import (
     WrappingLabel,
     apply_screen_aware_size,
     configure_text_wrapping,
-    confirm_environment_issues,
-    confirm_renderer_issues,
     setup_settings_window,
 )
 
@@ -804,13 +806,15 @@ class EmptyIssueDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_no_environment_issues_raises_no_dialog(self):
-        with patch.object(ui.QMessageBox, "exec") as shown:
-            self.assertTrue(ui.confirm_environment_issues(None, []))
+        import winsteam_game_env_ui as env_ui
+        with patch.object(env_ui.QMessageBox, "exec") as shown:
+            self.assertTrue(confirm_environment_issues(None, []))
         shown.assert_not_called()
 
     def test_no_renderer_issues_raises_no_dialog(self):
-        with patch.object(ui.QMessageBox, "exec") as shown:
-            self.assertTrue(ui.confirm_renderer_issues(None, []))
+        import winsteam_game_env_ui as env_ui
+        with patch.object(env_ui.QMessageBox, "exec") as shown:
+            self.assertTrue(confirm_renderer_issues(None, []))
         shown.assert_not_called()
 
 
