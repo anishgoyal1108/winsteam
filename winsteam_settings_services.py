@@ -255,7 +255,16 @@ class SettingsActions(QDialog):
 
     The presentation lives in winsteam_settings_dialog.py; this class keeps
     the established prefix, library, update, review, and reset behavior.
+    The composing dialog must assign the widgets declared below before its
+    slots can fire.
     """
+
+    lib_list = None
+    lib_note = None
+    prefix_edit = None
+    prefix_note = None
+    proton_combo = None
+    _proton_start = ""
 
     # ---- maintenance ------------------------------------------------------
     def open_logs(self):
@@ -484,7 +493,7 @@ class SettingsActions(QDialog):
         dialog is still being built, and an exception escaping a Qt slot aborts
         the process rather than raising.
         """
-        if getattr(self, "lib_list", None) is None:
+        if self.lib_list is None:
             return
         try:
             self._relabel_libraries()
@@ -501,7 +510,7 @@ class SettingsActions(QDialog):
         the saved prefix; a missing dosdevices reads as "nothing mounted yet",
         which is the right prediction for a prefix that does not exist.
         """
-        edit = getattr(self, "prefix_edit", None)
+        edit = self.prefix_edit
         text = edit.text().strip() if edit is not None else ""
         if not text:
             return env.prefix_root
@@ -701,7 +710,7 @@ class SettingsActions(QDialog):
         even if the download fails.
         """
         want = self.proton_combo.currentData() or ""
-        if not want or want == getattr(self, "_proton_start", ""):
+        if not want or want == self._proton_start:
             return
         if (
             QMessageBox.question(
