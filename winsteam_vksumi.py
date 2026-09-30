@@ -114,20 +114,7 @@ def download_bundle(version: str, root: str | Path | None = None) -> Path:
         raise ValueError(
             f"no vkSumi bundle is published for the {version} runtime"
         ) from None
-    url = BASE_URL + name
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname != "github.com":
-        raise ValueError("vkSumi bundle must come from GitHub over HTTPS")
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "WinSteam vkSumi installer"}
-    )
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        payload = response.read(MAX_BUNDLE_SIZE + 1)
-    if len(payload) > MAX_BUNDLE_SIZE:
-        raise ValueError("vkSumi bundle exceeds the 8 MiB size limit")
-    actual = hashlib.sha256(payload).hexdigest()
-    if actual != digest:
-        raise ValueError(f"vkSumi bundle checksum mismatch: {actual}")
+    payload = _fetch(name, digest)
     target = cache_root(root) / name
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".part")
