@@ -13,7 +13,6 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_review
-import winsteam_settings
 import winsteam_settings_dialog as dialog_module
 import winsteam_settings_services as services
 from winsteam_env import env
@@ -997,32 +996,6 @@ class MaintenanceWiringTests(SettingsDialogTestCase):
             for button in dialog.buttons.findChildren(QPushButton)
         }
         self.assertEqual(labels, {"Save", "Cancel"})
-
-
-class PublicApiTests(unittest.TestCase):
-    def test_the_facade_exports_the_composed_dialog(self):
-        self.assertIs(winsteam_settings.SettingsDialog, SettingsDialog)
-
-    def test_every_advertised_name_is_importable(self):
-        for name in winsteam_settings.__all__:
-            with self.subTest(name=name):
-                self.assertTrue(hasattr(winsteam_settings, name))
-
-    def test_the_facade_reuses_the_service_implementations(self):
-        for name in (
-            "CONFIG", "GLOBAL_ENV_CHOICES", "hid_devices",
-            "normalize_prefix_root", "prefix_registered",
-            "read_config", "register_prefix", "write_config",
-        ):
-            with self.subTest(name=name):
-                self.assertIs(
-                    getattr(winsteam_settings, name), getattr(services, name)
-                )
-
-    def test_the_facade_exports_the_wizard_directly(self):
-        import winsteam_wizard
-
-        self.assertIs(winsteam_settings.SetupWizard, winsteam_wizard.SetupWizard)
 
 
 if __name__ == "__main__":

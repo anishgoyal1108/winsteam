@@ -55,10 +55,12 @@ from winsteam_env_validation import (
     validate_environment,
 )
 import winsteam_display as display
-from winsteam_settings import (
-    SettingsDialog, SetupWizard, normalize_prefix_root, prefix_registered,
-    read_config, register_prefix, write_config,
+from winsteam_settings_dialog import SettingsDialog
+from winsteam_settings_services import (
+    normalize_prefix_root, prefix_registered, read_config, register_prefix,
+    write_config,
 )
+from winsteam_wizard import SetupWizard
 from winsteam_renderer_ui import (
     RendererContext,
     RendererCompatibilityPanel,
