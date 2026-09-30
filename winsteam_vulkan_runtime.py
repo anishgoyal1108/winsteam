@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """Provide verified Windows Khronos loaders for Steam's Vulkan overlay."""
 
-import hashlib
-from io import BytesIO
 import os
 from pathlib import Path
 import sys
-import tempfile
-import urllib.parse
-import urllib.request
-import zipfile
+
+from winsteam_pinned_archive import atomic_write, install_pinned_archive
 
 
 VERSION = "1.3.296.0"
@@ -30,36 +26,9 @@ ARCHIVE_MEMBERS = {
 }
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
-    """Replace a file in one step, with the bytes already on the disk.
-
-    Without the flush and fsync, a power loss between the rename and the
-    writeback leaves a zero-length loader that runtime_ready() counts as
-    installed. NamedTemporaryFile also creates 0600, which would leave a
-    staged DLL readable only by the user who downloaded it.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
-        ) as output:
-            temporary = Path(output.name)
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def copy_loader(source: Path, destination: Path) -> None:
     """Copy a loader without exposing a partially written game-side DLL."""
-    _atomic_write(destination, source.read_bytes())
+    atomic_write(destination, source.read_bytes())
 
 
 def runtime_root(root: str | Path | None = None) -> Path:
@@ -87,31 +56,11 @@ def install_runtime(root: str | Path | None = None) -> Path:
     base = runtime_root(root)
     if runtime_ready(root):
         return base
-    parsed_url = urllib.parse.urlsplit(ARCHIVE_URL)
-    if parsed_url.scheme != "https" or parsed_url.hostname != "sdk.lunarg.com":
-        raise ValueError("Vulkan runtime archive must use LunarG over HTTPS")
-    request = urllib.request.Request(
-        ARCHIVE_URL,
-        headers={"User-Agent": "WinSteam Vulkan overlay installer"},
+    return install_pinned_archive(
+        ARCHIVE_URL, "sdk.lunarg.com", ARCHIVE_SHA256, MAX_ARCHIVE_SIZE,
+        ARCHIVE_MEMBERS, base, label="Vulkan runtime",
+        user_agent="WinSteam Vulkan overlay installer",
     )
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        archive = response.read(MAX_ARCHIVE_SIZE + 1)
-    if len(archive) > MAX_ARCHIVE_SIZE:
-        raise ValueError("Vulkan runtime archive exceeds the 32 MiB size limit")
-    digest = hashlib.sha256(archive).hexdigest()
-    if digest != ARCHIVE_SHA256:
-        raise ValueError(f"Vulkan runtime archive checksum mismatch: {digest}")
-    with zipfile.ZipFile(BytesIO(archive)) as bundle:
-        for member, destination in ARCHIVE_MEMBERS.items():
-            try:
-                payload = bundle.read(member)
-            except KeyError as error:
-                # Every other thing wrong with an archive is a ValueError; a
-                # valid zip that is not this one should not be the exception.
-                raise ValueError(
-                    f"Vulkan runtime archive has no {member}") from error
-            _atomic_write(base / destination, payload)
-    return base
 
 
 def ensure_loader(bits: int, root: str | Path | None = None) -> Path:

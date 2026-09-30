@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import winsteam_dxwrapper as dxwrapper
 from winsteam_dxwrapper import DxvkSelection
+import winsteam_pinned_archive as archive_transport
 
 
 class _Response:
@@ -100,7 +101,7 @@ class InstallRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             dxwrapper, "ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
         ), patch.object(
-            dxwrapper.urllib.request, "urlopen", return_value=_Response(archive)
+            archive_transport.urllib.request, "urlopen", return_value=_Response(archive)
         ):
             base = dxwrapper.install_runtime(directory)
 
@@ -122,7 +123,7 @@ class InstallRuntimeTests(unittest.TestCase):
             for name in dxwrapper.ARCHIVE_MEMBERS.values():
                 (base / name).write_bytes(b"cached")
             opener = Mock(side_effect=AssertionError("network was contacted"))
-            with patch.object(dxwrapper.urllib.request, "urlopen", opener):
+            with patch.object(archive_transport.urllib.request, "urlopen", opener):
                 self.assertEqual(dxwrapper.install_runtime(directory), base)
 
             opener.assert_not_called()
@@ -132,8 +133,8 @@ class InstallRuntimeTests(unittest.TestCase):
         opener = Mock(side_effect=AssertionError("network was contacted"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
             dxwrapper, "ARCHIVE_URL", "http://github.com/x/dxwrapper.zip"
-        ), patch.object(dxwrapper.urllib.request, "urlopen", opener):
-            with self.assertRaisesRegex(ValueError, "GitHub over HTTPS"):
+        ), patch.object(archive_transport.urllib.request, "urlopen", opener):
+            with self.assertRaisesRegex(ValueError, "github.com over HTTPS"):
                 dxwrapper.install_runtime(directory)
 
         opener.assert_not_called()
@@ -142,8 +143,8 @@ class InstallRuntimeTests(unittest.TestCase):
         opener = Mock(side_effect=AssertionError("network was contacted"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
             dxwrapper, "ARCHIVE_URL", "https://github.com.evil.example/a.zip"
-        ), patch.object(dxwrapper.urllib.request, "urlopen", opener):
-            with self.assertRaisesRegex(ValueError, "GitHub over HTTPS"):
+        ), patch.object(archive_transport.urllib.request, "urlopen", opener):
+            with self.assertRaisesRegex(ValueError, "github.com over HTTPS"):
                 dxwrapper.install_runtime(directory)
 
         opener.assert_not_called()
@@ -152,7 +153,7 @@ class InstallRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             dxwrapper, "MAX_ARCHIVE_SIZE", 8
         ), patch.object(
-            dxwrapper.urllib.request,
+            archive_transport.urllib.request,
             "urlopen",
             return_value=_Response(b"x" * 9),
         ):
@@ -164,7 +165,7 @@ class InstallRuntimeTests(unittest.TestCase):
     def test_a_tampered_archive_is_rejected_and_reports_its_digest(self):
         payload = b"not the pinned release"
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            dxwrapper.urllib.request,
+            archive_transport.urllib.request,
             "urlopen",
             return_value=_Response(payload),
         ):
@@ -807,8 +808,8 @@ class DurableWriteTests(unittest.TestCase):
                 synced.append(fileno)
                 return real_fsync(fileno)
 
-            with patch.object(dxwrapper.os, "fsync", record):
-                dxwrapper._atomic_write(target, b"payload")
+            with patch.object(archive_transport.os, "fsync", record):
+                archive_transport.atomic_write(target, b"payload")
 
             self.assertTrue(synced)
             self.assertEqual(target.read_bytes(), b"payload")
@@ -816,7 +817,7 @@ class DurableWriteTests(unittest.TestCase):
     def test_a_staged_file_is_readable_by_more_than_its_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "ddraw.dll"
-            dxwrapper._atomic_write(target, b"payload")
+            archive_transport.atomic_write(target, b"payload")
 
             self.assertEqual(target.stat().st_mode & 0o777, 0o644)
 
@@ -831,7 +832,7 @@ class ArchiveContentsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             dxwrapper, "ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
         ), patch.object(
-            dxwrapper.urllib.request, "urlopen", return_value=_Response(archive)
+            archive_transport.urllib.request, "urlopen", return_value=_Response(archive)
         ):
             with self.assertRaises(ValueError):
                 dxwrapper.install_runtime(directory)

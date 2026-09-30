@@ -36,7 +36,7 @@ class VulkanRuntimeTests(unittest.TestCase):
             "winsteam_vulkan_runtime.ARCHIVE_SHA256",
             hashlib.sha256(archive).hexdigest(),
         ), patch(
-            "winsteam_vulkan_runtime.urllib.request.urlopen",
+            "winsteam_pinned_archive.urllib.request.urlopen",
             return_value=_Response(archive),
         ):
             runtime.install_runtime(directory)
@@ -53,7 +53,7 @@ class VulkanRuntimeTests(unittest.TestCase):
 
     def test_install_rejects_an_unverified_archive(self):
         with tempfile.TemporaryDirectory() as directory, patch(
-            "winsteam_vulkan_runtime.urllib.request.urlopen",
+            "winsteam_pinned_archive.urllib.request.urlopen",
             return_value=_Response(b"not the expected archive"),
         ):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):

@@ -5,15 +5,12 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
-from io import BytesIO
 import json
 import os
 from pathlib import Path
 import sys
-import tempfile
-import urllib.parse
-import urllib.request
-import zipfile
+
+from winsteam_pinned_archive import atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
 ARCHIVE_URL = (
@@ -60,33 +57,6 @@ class DxvkSelection:
     cache_root: str | Path | None = None
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
-    """Replace a file in one step, with the bytes already on the disk.
-
-    Without the flush and fsync, a power loss between the rename and the
-    writeback leaves a zero-length DLL that runtime_ready() counts as
-    installed. NamedTemporaryFile also creates 0600, which would leave a
-    staged DLL readable only by the user who downloaded it.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
-        ) as output:
-            temporary = Path(output.name)
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def runtime_root(root: str | Path | None = None) -> Path:
     if root is not None:
         base = Path(root)
@@ -108,33 +78,11 @@ def install_runtime(root: str | Path | None = None) -> Path:
     base = runtime_root(root)
     if runtime_ready(root):
         return base
-    parsed_url = urllib.parse.urlsplit(ARCHIVE_URL)
-    if parsed_url.scheme != "https" or parsed_url.hostname != "github.com":
-        raise ValueError("dxwrapper archive must use GitHub over HTTPS")
-    request = urllib.request.Request(
-        ARCHIVE_URL,
-        headers={"User-Agent": "WinSteam dxwrapper installer"},
+    return install_pinned_archive(
+        ARCHIVE_URL, "github.com", ARCHIVE_SHA256, MAX_ARCHIVE_SIZE,
+        ARCHIVE_MEMBERS, base, label="dxwrapper",
+        user_agent="WinSteam dxwrapper installer",
     )
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        archive = response.read(MAX_ARCHIVE_SIZE + 1)
-    if len(archive) > MAX_ARCHIVE_SIZE:
-        raise ValueError("dxwrapper archive exceeds the 64 MiB size limit")
-    digest = hashlib.sha256(archive).hexdigest()
-    if digest != ARCHIVE_SHA256:
-        raise ValueError(
-            f"dxwrapper archive checksum mismatch: {digest}"
-        )
-    with zipfile.ZipFile(BytesIO(archive)) as bundle:
-        for member, destination in ARCHIVE_MEMBERS.items():
-            try:
-                payload = bundle.read(member)
-            except KeyError as error:
-                # Every other thing wrong with an archive is a ValueError; a
-                # valid zip that is not this one should not be the exception.
-                raise ValueError(
-                    f"dxwrapper archive has no {member}") from error
-            _atomic_write(base / destination, payload)
-    return base
 
 
 def _config_key(section: str, name: str) -> str:
@@ -275,7 +223,7 @@ def ensure_d3d8_backend(
                 continue
             if not source.is_file():
                 raise FileNotFoundError(source)
-            _atomic_write(destination, source.read_bytes())
+            atomic_write(destination, source.read_bytes())
             installed.append(destination)
     return tuple(installed)
 
@@ -345,13 +293,13 @@ def prepare(
     files: dict[str, str] = {}
     for name, source in sources.items():
         destination = target / name
-        _atomic_write(destination, source.read_bytes())
+        atomic_write(destination, source.read_bytes())
         files[name] = _file_digest(destination)
     ini = target / "dxwrapper.ini"
-    _atomic_write(ini, render_ini(values, mode).encode())
+    atomic_write(ini, render_ini(values, mode).encode())
     files[ini.name] = _file_digest(ini)
     marker = target / MARKER_NAME
-    _atomic_write(
+    atomic_write(
         marker,
         (json.dumps({"version": VERSION, "files": files}, indent=2) + "\n").encode(),
     )

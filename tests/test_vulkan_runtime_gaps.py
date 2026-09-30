@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import winsteam_vulkan_runtime as runtime
+import winsteam_pinned_archive as archive_transport
 
 
 class _Response:
@@ -39,7 +40,7 @@ def _served(archive):
     with patch.object(
         runtime, "ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
     ), patch.object(
-        runtime.urllib.request, "urlopen", return_value=_Response(archive)
+        archive_transport.urllib.request, "urlopen", return_value=_Response(archive)
     ):
         yield
 
@@ -161,7 +162,7 @@ class InstallRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = _populate(directory)
             opener = Mock(side_effect=AssertionError("network was contacted"))
-            with patch.object(runtime.urllib.request, "urlopen", opener):
+            with patch.object(archive_transport.urllib.request, "urlopen", opener):
                 self.assertEqual(runtime.install_runtime(directory), base)
 
             opener.assert_not_called()
@@ -174,8 +175,8 @@ class InstallRuntimeTests(unittest.TestCase):
         opener = Mock(side_effect=AssertionError("network was contacted"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
             runtime, "ARCHIVE_URL", "http://sdk.lunarg.com/a.zip"
-        ), patch.object(runtime.urllib.request, "urlopen", opener):
-            with self.assertRaisesRegex(ValueError, "LunarG over HTTPS"):
+        ), patch.object(archive_transport.urllib.request, "urlopen", opener):
+            with self.assertRaisesRegex(ValueError, "sdk.lunarg.com over HTTPS"):
                 runtime.install_runtime(directory)
 
         opener.assert_not_called()
@@ -184,8 +185,8 @@ class InstallRuntimeTests(unittest.TestCase):
         opener = Mock(side_effect=AssertionError("network was contacted"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
             runtime, "ARCHIVE_URL", "https://sdk.lunarg.com.evil.example/a.zip"
-        ), patch.object(runtime.urllib.request, "urlopen", opener):
-            with self.assertRaisesRegex(ValueError, "LunarG over HTTPS"):
+        ), patch.object(archive_transport.urllib.request, "urlopen", opener):
+            with self.assertRaisesRegex(ValueError, "sdk.lunarg.com over HTTPS"):
                 runtime.install_runtime(directory)
 
         opener.assert_not_called()
@@ -194,7 +195,7 @@ class InstallRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             runtime, "MAX_ARCHIVE_SIZE", 8
         ), patch.object(
-            runtime.urllib.request, "urlopen",
+            archive_transport.urllib.request, "urlopen",
             return_value=_Response(b"x" * 9),
         ):
             with self.assertRaisesRegex(ValueError, "size limit"):
@@ -205,7 +206,7 @@ class InstallRuntimeTests(unittest.TestCase):
     def test_a_tampered_archive_reports_the_digest_it_actually_saw(self):
         payload = b"not the pinned archive"
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            runtime.urllib.request, "urlopen", return_value=_Response(payload)
+            archive_transport.urllib.request, "urlopen", return_value=_Response(payload)
         ):
             with self.assertRaises(ValueError) as caught:
                 runtime.install_runtime(directory)
@@ -241,7 +242,7 @@ class EnsureLoaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             _populate(directory)
             opener = Mock(side_effect=AssertionError("network was contacted"))
-            with patch.object(runtime.urllib.request, "urlopen", opener):
+            with patch.object(archive_transport.urllib.request, "urlopen", opener):
                 path = runtime.ensure_loader(64, directory)
 
             opener.assert_not_called()
@@ -250,7 +251,7 @@ class EnsureLoaderTests(unittest.TestCase):
     def test_an_unsupported_bitness_never_reaches_the_network(self):
         opener = Mock(side_effect=AssertionError("network was contacted"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            runtime.urllib.request, "urlopen", opener
+            archive_transport.urllib.request, "urlopen", opener
         ):
             with self.assertRaises(ValueError):
                 runtime.ensure_loader(16, directory)
@@ -324,8 +325,8 @@ class DurableWriteTests(unittest.TestCase):
                 synced.append(fileno)
                 return real_fsync(fileno)
 
-            with patch.object(runtime.os, "fsync", record):
-                runtime._atomic_write(target, b"payload")
+            with patch.object(archive_transport.os, "fsync", record):
+                archive_transport.atomic_write(target, b"payload")
 
             self.assertTrue(synced)
             self.assertEqual(target.read_bytes(), b"payload")
@@ -333,7 +334,7 @@ class DurableWriteTests(unittest.TestCase):
     def test_a_staged_loader_is_readable_by_more_than_its_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "vulkan-1.dll"
-            runtime._atomic_write(target, b"payload")
+            archive_transport.atomic_write(target, b"payload")
 
             self.assertEqual(target.stat().st_mode & 0o777, 0o644)
 

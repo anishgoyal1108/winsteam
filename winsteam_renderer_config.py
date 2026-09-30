@@ -4,9 +4,9 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
-import tempfile
 from collections.abc import Mapping
 
+from winsteam_pinned_archive import atomic_write
 from winsteam_dxwrapper import (
     FALSE_VALUES,
     TRUE_VALUES,
@@ -37,22 +37,7 @@ LINE_PATTERN = re.compile(r"^\s*([^#;][^=]*?)\s*=\s*(.*?)\s*$")
 # be asked for its kind without a second branch at every call site.
 _NO_OPTION = RendererOption("", "", "", frozenset())
 def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
-        ) as output:
-            temporary = Path(output.name)
-            output.write(text)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_write(path, text.encode("utf-8"))
 
 
 def config_root() -> Path:
