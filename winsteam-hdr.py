@@ -34,7 +34,7 @@ def main():
         print("no outputs given")
         return 2
 
-    known = {o["name"]: o for o in D.outputs()}
+    known = {o.name: o for o in D.outputs()}
     rc = 0
     targets = []
     for n in names:
@@ -45,11 +45,11 @@ def main():
             print(f"WARNING: output '{n}' is not present, skipping")
             rc = 1
             continue
-        if not o["connected"]:
+        if not o.connected:
             print(f"WARNING: output '{n}' is not connected, skipping")
             rc = 1
             continue
-        if action == "enable" and not o["hdr_capable"]:
+        if action == "enable" and not o.hdr_capable:
             print(f"WARNING: '{n}' does not report HDR support in its EDID, "
                   "skipping")
             rc = 1

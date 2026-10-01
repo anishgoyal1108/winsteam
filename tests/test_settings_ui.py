@@ -19,6 +19,7 @@ from winsteam_settings_ui import (
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
+from winsteam_gpu import Gpu
 from winsteam_theme import (
     ACCENT_CHOICES, PALETTE_CHOICES, THEME_DEFAULTS, THEME_MODES,
     theme_preferences,
@@ -33,20 +34,20 @@ RETIRED_ACCENT = "palette"
 SAREK_PAIR = "PROTON_DXVK_SAREK=1"
 
 GPU_DEVICES = [
-    {
-        "card": "card0",
-        "vendor": "amd",
-        "pci_id": "1002:1111",
-        "pci_slot": "0000:01:00.0",
-        "boot_vga": False,
-    },
-    {
-        "card": "card1",
-        "vendor": "nvidia",
-        "pci_id": "10de:2222",
-        "pci_slot": "0000:02:00.0",
-        "boot_vga": True,
-    },
+    Gpu(
+        card= "card0",
+        vendor= "amd",
+        pci_id= "1002:1111",
+        pci_slot= "0000:01:00.0",
+        boot_vga= False,
+    ),
+    Gpu(
+        card= "card1",
+        vendor= "nvidia",
+        pci_id= "10de:2222",
+        pci_slot= "0000:02:00.0",
+        boot_vga= True,
+    ),
 ]
 
 HID_DEVICES = [
@@ -518,11 +519,12 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         self.assertEqual(section.selector(), "0000:02:00.0")
 
     def test_an_ambiguous_vendor_prefers_the_card_driving_the_display(self):
+        from dataclasses import replace
         devices = [
-            dict(GPU_DEVICES[0], card="card0", vendor="amd",
-                 pci_slot="0000:01:00.0"),
-            dict(GPU_DEVICES[0], card="card1", vendor="amd",
-                 pci_slot="0000:03:00.0"),
+            replace(GPU_DEVICES[0], card="card0", vendor="amd",
+                    pci_slot="0000:01:00.0"),
+            replace(GPU_DEVICES[0], card="card1", vendor="amd",
+                    pci_slot="0000:03:00.0"),
         ]
         section = GpuAccelerationSection(
             devices, enabled=True, selected="amd", display_card="card1",
@@ -545,7 +547,7 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
 
     def test_a_device_without_a_slot_falls_back_to_a_usable_selector(self):
         section = GpuAccelerationSection(
-            [{"card": "card0", "vendor": "amd", "pci_id": "1002:1111"}],
+            [Gpu(card= "card0", vendor= "amd", pci_id= "1002:1111")],
             enabled=True, selected="",
         )
         self.assertEqual(section.selector(), "1002:1111")

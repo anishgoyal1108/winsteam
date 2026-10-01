@@ -31,6 +31,7 @@ from winsteam_flatpak import SandboxEnvironment
 from winsteam_renderer_ui import RendererWarningsPanel
 from winsteam_theme import color
 from winsteam_game_env_ui import EnvironmentWarningsPanel
+from winsteam_gpu import Gpu
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -879,7 +880,7 @@ class EnvironmentTests(LauncherWidgetTest):
     def test_the_selected_card_decides_which_vendor_rules_apply(self):
         window = SimpleNamespace(gpu=gpu_combo())
         with patch.object(winsteam_gpu, "resolve",
-                          return_value={"card": "card0", "vendor": "amd"}):
+                          return_value=Gpu(card= "card0", vendor= "amd")):
             self.assertEqual(launcher.Launcher._game_gpu_vendor(window), "amd")
 
     def test_an_unresolvable_card_yields_no_vendor_rather_than_an_error(self):
@@ -1156,7 +1157,7 @@ class GameLoadTests(LauncherWidgetTest):
         )
 
         with patch.object(winsteam_gpu, "resolve",
-                          return_value={"card": "card1", "vendor": "nvidia"}):
+                          return_value=Gpu(card= "card1", vendor= "nvidia")):
             self.load(window)
 
         self.assertEqual(window.gpu.currentData(), "card1")
@@ -1689,8 +1690,9 @@ class OutputListTests(LauncherWidgetTest):
             launcher.Launcher.fill_outputs(window)
 
     def output(self, name, connected=True, hdr_capable=True, eotf=("PQ",)):
-        return {"name": name, "connected": connected,
-                "hdr_capable": hdr_capable, "eotf": list(eotf)}
+        return launcher.display.Output(
+            name=name, connected=connected,
+            hdr_capable=hdr_capable, eotf=tuple(eotf))
 
     def test_a_connected_hdr_display_is_offered_with_its_transfer_curves(self):
         window = self.make_window()
@@ -1775,10 +1777,10 @@ class OutputListTests(LauncherWidgetTest):
 
 class GpuListTests(LauncherWidgetTest):
     DEVICES = [
-        {"card": "card0", "vendor": "amd", "pci_id": "1002:1111",
-         "driver": "amdgpu"},
-        {"card": "card1", "vendor": "nvidia", "pci_id": "10de:2222",
-         "driver": ""},
+        Gpu(card= "card0", vendor= "amd", pci_id= "1002:1111",
+         driver= "amdgpu"),
+        Gpu(card= "card1", vendor= "nvidia", pci_id= "10de:2222",
+         driver= ""),
     ]
 
     def fill(self, rows, display_gpu=None, fail=False):

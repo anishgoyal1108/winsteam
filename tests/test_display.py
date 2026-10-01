@@ -439,11 +439,9 @@ class CompositorStateTests(unittest.TestCase):
         state = display._kde_state()
         self.assertEqual(runner.calls, [["kscreen-doctor", "-j"]])
         self.assertEqual(state["DP-2"],
-                         {"enabled": True, "hdr_enabled": True,
-                          "wcg_enabled": True})
+                         {"hdr_enabled": True, "wcg_enabled": True})
         self.assertEqual(state["HDMI-A-1"],
-                         {"enabled": False, "hdr_enabled": False,
-                          "wcg_enabled": False})
+                         {"hdr_enabled": False, "wcg_enabled": False})
 
     def test_kde_state_accepts_the_shorter_key_names(self):
         payload = json.dumps({"outputs": [
@@ -452,15 +450,13 @@ class CompositorStateTests(unittest.TestCase):
         ]})
         Runner(always(completed(payload))).install(self)
         self.assertEqual(display._kde_state()["DP-1"],
-                         {"enabled": True, "hdr_enabled": True,
-                          "wcg_enabled": False})
+                         {"hdr_enabled": True, "wcg_enabled": False})
 
     def test_kde_output_that_reports_no_hdr_field_leaves_state_unknown(self):
         payload = json.dumps({"outputs": [{"name": "DP-1", "enabled": True}]})
         Runner(always(completed(payload))).install(self)
         self.assertEqual(display._kde_state()["DP-1"],
-                         {"enabled": True, "hdr_enabled": None,
-                          "wcg_enabled": None})
+                         {"hdr_enabled": None, "wcg_enabled": None})
 
     def test_kde_outputs_without_a_name_are_dropped(self):
         payload = json.dumps({"outputs": [{"enabled": True, "hdr": True},
@@ -499,8 +495,7 @@ class CompositorStateTests(unittest.TestCase):
         runner = Runner(always(completed(payload))).install(self)
         state = display._hypr_state()
         self.assertEqual(runner.calls, [["hyprctl", "-j", "monitors"]])
-        self.assertTrue(state["DP-1"]["enabled"])
-        self.assertFalse(state["DP-2"]["enabled"])
+        self.assertEqual(sorted(state), ["DP-1", "DP-2"])
         self.assertFalse(state["DP-1"]["hdr_enabled"])
 
     def test_hyprland_reports_hdr_from_either_the_format_or_a_flag(self):
@@ -550,9 +545,8 @@ class CompositorStateTests(unittest.TestCase):
         self.assertEqual(runner.calls,
                          [["swaymsg", "-t", "get_outputs", "-r"]])
         self.assertEqual(state["DP-1"],
-                         {"enabled": True, "hdr_enabled": True,
-                          "wcg_enabled": None})
-        self.assertFalse(state["HDMI-A-1"]["enabled"])
+                         {"hdr_enabled": True, "wcg_enabled": None})
+        self.assertIn("HDMI-A-1", state)
 
     def test_sway_without_colour_management_leaves_hdr_unknown(self):
         # wlroots builds that predate colour management omit the field; that
@@ -597,21 +591,21 @@ class OutputsTests(unittest.TestCase):
                              edid([hdr_static_metadata(0x0E)]))
         with session():
             records = display.outputs()
-        self.assertEqual([r["name"] for r in records], ["DP-1"])
-        self.assertTrue(records[0]["hdr_capable"])
-        self.assertIsNone(records[0]["hdr_enabled"])
-        self.assertEqual(records[0]["source"], "drm")
+        self.assertEqual([r.name for r in records], ["DP-1"])
+        self.assertTrue(records[0].hdr_capable)
+        self.assertIsNone(records[0].hdr_enabled)
+        self.assertEqual(records[0].source, "drm")
 
     def test_compositor_state_is_merged_onto_the_edid_capability(self):
         self.sysfs.connector("card0-DP-2", "connected",
                              edid([hdr_static_metadata(0x0E)]))
         Runner(always(completed(KSCREEN_JSON))).install(self)
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
-            records = {r["name"]: r for r in display.outputs()}
-        self.assertTrue(records["DP-2"]["hdr_capable"])
-        self.assertTrue(records["DP-2"]["hdr_enabled"])
-        self.assertTrue(records["DP-2"]["wcg_enabled"])
-        self.assertEqual(records["DP-2"]["source"], "kde")
+            records = {r.name: r for r in display.outputs()}
+        self.assertTrue(records["DP-2"].hdr_capable)
+        self.assertTrue(records["DP-2"].hdr_enabled)
+        self.assertTrue(records["DP-2"].wcg_enabled)
+        self.assertEqual(records["DP-2"].source, "kde")
 
     def test_a_compositor_cannot_invent_a_capability_the_panel_lacks(self):
         # EDID is the authority on what the panel can do. A compositor that
@@ -620,9 +614,9 @@ class OutputsTests(unittest.TestCase):
                              edid([hdr_static_metadata(0x03)]))
         Runner(always(completed(KSCREEN_JSON))).install(self)
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
-            records = {r["name"]: r for r in display.outputs()}
-        self.assertFalse(records["DP-2"]["hdr_capable"])
-        self.assertEqual(records["DP-2"]["eotf"], ["SDR", "HDR"])
+            records = {r.name: r for r in display.outputs()}
+        self.assertFalse(records["DP-2"].hdr_capable)
+        self.assertEqual(records["DP-2"].eotf, ["SDR", "HDR"])
 
     def test_unknown_compositor_state_does_not_overwrite_known_values(self):
         self.sysfs.connector("card0-DP-1", "connected",
@@ -631,9 +625,9 @@ class OutputsTests(unittest.TestCase):
         Runner(always(completed(payload))).install(self)
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
             record, = display.outputs()
-        self.assertTrue(record["hdr_capable"])
-        self.assertIsNone(record["hdr_enabled"])
-        self.assertIsNone(record["wcg_enabled"])
+        self.assertTrue(record.hdr_capable)
+        self.assertIsNone(record.hdr_enabled)
+        self.assertIsNone(record.wcg_enabled)
 
     def test_disconnected_panels_survive_the_merge(self):
         self.sysfs.connector("card0-DP-1", "connected",
@@ -643,9 +637,9 @@ class OutputsTests(unittest.TestCase):
                                            "hdr": False}]})
         Runner(always(completed(payload))).install(self)
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
-            records = {r["name"]: r for r in display.outputs()}
-        self.assertFalse(records["HDMI-A-1"]["connected"])
-        self.assertFalse(records["DP-1"]["hdr_enabled"])
+            records = {r.name: r for r in display.outputs()}
+        self.assertFalse(records["HDMI-A-1"].connected)
+        self.assertFalse(records["DP-1"].hdr_enabled)
 
     def test_mixed_capability_multi_monitor_setup(self):
         self.sysfs.connector("card0-DP-1", "connected",
@@ -662,19 +656,19 @@ class OutputsTests(unittest.TestCase):
         ]})
         Runner(always(completed(payload))).install(self)
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
-            records = {r["name"]: r for r in display.outputs()}
+            records = {r.name: r for r in display.outputs()}
         self.assertEqual(sorted(records), ["DP-1", "DP-2", "HDMI-A-1", "eDP-1"])
-        self.assertTrue(records["DP-1"]["hdr_enabled"])
-        self.assertFalse(records["DP-2"]["hdr_enabled"])
-        self.assertTrue(records["DP-2"]["hdr_capable"])
-        self.assertFalse(records["HDMI-A-1"]["hdr_capable"])
+        self.assertTrue(records["DP-1"].hdr_enabled)
+        self.assertFalse(records["DP-2"].hdr_enabled)
+        self.assertTrue(records["DP-2"].hdr_capable)
+        self.assertFalse(records["HDMI-A-1"].hdr_capable)
 
     def test_results_are_sorted_by_name_and_each_name_appears_once(self):
         for name in ("card0-HDMI-A-1", "card0-DP-3", "card0-DP-1", "card0-eDP-1"):
             self.sysfs.connector(name, "disconnected")
         with session():
             records = display.outputs()
-        names = [r["name"] for r in records]
+        names = [r.name for r in records]
         self.assertEqual(names, sorted(names))
         self.assertEqual(len(names), len(set(names)))
 

@@ -1211,14 +1211,14 @@ class Launcher(QMainWindow):
             rows, disp = [], None
         self._default_gpu = ""
         for g in rows:
-            label = f"{g['vendor']}  {g['pci_id']}  ({g['card']}"
-            if g["driver"]:
-                label += ", " + g["driver"]
+            label = f"{g.vendor}  {g.pci_id}  ({g.card}"
+            if g.driver:
+                label += ", " + g.driver
             label += ")"
-            if disp and g["card"] == disp["card"]:
+            if disp and g.card == disp.card:
                 label += "   drives your display"
-                self._default_gpu = g["card"]
-            self.gpu.addItem(label, g["card"])
+                self._default_gpu = g.card
+            self.gpu.addItem(label, g.card)
         if not rows:
             self.gpu.addItem("no GPU detected", "")
             self.gpu.setEnabled(False)
@@ -1232,21 +1232,21 @@ class Launcher(QMainWindow):
         except Exception:
             rows = []
         for o in rows:
-            self.outputs.append((o["name"], o["connected"]))
-            if not o["connected"] and not o["hdr_capable"]:
+            self.outputs.append((o.name, o.connected))
+            if not o.connected and not o.hdr_capable:
                 continue
-            label = o["name"]
-            if not o["connected"]:
+            label = o.name
+            if not o.connected:
                 label += "  (not connected)"
-            elif not o["hdr_capable"]:
+            elif not o.hdr_capable:
                 label += "  (no HDR support)"
-            elif o["eotf"]:
-                label += "  (" + "/".join(o["eotf"]) + ")"
+            elif o.eotf:
+                label += "  (" + "/".join(o.eotf) + ")"
             it = QListWidgetItem(label)
-            it.setData(Qt.ItemDataRole.UserRole, o["name"])
+            it.setData(Qt.ItemDataRole.UserRole, o.name)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Unchecked)
-            if not (o["connected"] and o["hdr_capable"]):
+            if not (o.connected and o.hdr_capable):
                 it.setForeground(QBrush(QColor(color("disabled"))))
             self.hdr.addItem(it)
         self.hdr_backend = display.backend()
@@ -1354,7 +1354,7 @@ class Launcher(QMainWindow):
             import winsteam_gpu as gpumod
             g = gpumod.resolve(stored_gpu)
             if g:
-                idx = self.gpu.findData(g["card"])
+                idx = self.gpu.findData(g.card)
         if idx < 0:
             idx = self.gpu.findData(self._default_gpu)
         self.gpu.setCurrentIndex(max(0, idx))
@@ -1772,7 +1772,7 @@ class Launcher(QMainWindow):
         try:
             import winsteam_gpu as gpumod
             device = gpumod.resolve(self.gpu.currentData() or "")
-            return device.get("vendor", "") if device else ""
+            return device.vendor if device else ""
         except (ImportError, OSError):
             return ""
 
@@ -2186,7 +2186,7 @@ class Launcher(QMainWindow):
         if alignment != "use_interface_for_game":
             return False
 
-        index = self.gpu.findData(interface_gpu["card"])
+        index = self.gpu.findData(interface_gpu.card)
         if index < 0:
             QMessageBox.warning(
                 self,

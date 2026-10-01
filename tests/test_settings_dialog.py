@@ -19,25 +19,26 @@ from winsteam_env import env
 from winsteam_settings_dialog import SettingsDialog
 from winsteam_theme import THEME_DEFAULTS, theme_preferences
 from winsteam_ui import SettingsSection
+from winsteam_gpu import Gpu
 
 
 RETIRED_ACCENT = "palette"
 
 GPU_DEVICES = [
-    {
-        "card": "card0",
-        "vendor": "amd",
-        "pci_id": "1002:1111",
-        "pci_slot": "0000:01:00.0",
-        "boot_vga": False,
-    },
-    {
-        "card": "card1",
-        "vendor": "nvidia",
-        "pci_id": "10de:2222",
-        "pci_slot": "0000:02:00.0",
-        "boot_vga": True,
-    },
+    Gpu(
+        card= "card0",
+        vendor= "amd",
+        pci_id= "1002:1111",
+        pci_slot= "0000:01:00.0",
+        boot_vga= False,
+    ),
+    Gpu(
+        card= "card1",
+        vendor= "nvidia",
+        pci_id= "10de:2222",
+        pci_slot= "0000:02:00.0",
+        boot_vga= True,
+    ),
 ]
 
 HID_DEVICES = [

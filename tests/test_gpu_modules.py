@@ -96,43 +96,43 @@ class GpuEnumerationTests(unittest.TestCase):
     def test_a_single_amd_card_is_described_from_sysfs(self):
         self.drm.card("card0", AMD, "0x744c", "0000:03:00.0", "amdgpu")
         record, = gpu.gpus()
-        self.assertEqual(record["card"], "card0")
-        self.assertEqual(record["vendor"], "amd")
-        self.assertEqual(record["pci_id"], "1002:744c")
-        self.assertEqual(record["pci_slot"], "0000:03:00.0")
-        self.assertEqual(record["driver"], "amdgpu")
-        self.assertFalse(record["boot_vga"])
+        self.assertEqual(record.card, "card0")
+        self.assertEqual(record.vendor, "amd")
+        self.assertEqual(record.pci_id, "1002:744c")
+        self.assertEqual(record.pci_slot, "0000:03:00.0")
+        self.assertEqual(record.driver, "amdgpu")
+        self.assertFalse(record.boot_vga)
 
     def test_known_pci_vendor_ids_map_to_readable_names(self):
         self.drm.card("card0", AMD, slot="0000:01:00.0", driver="amdgpu")
         self.drm.card("card1", AMD_ALT, slot="0000:02:00.0", driver="amdgpu")
         self.drm.card("card2", NVIDIA, slot="0000:03:00.0", driver="nvidia")
         self.drm.card("card3", INTEL, slot="0000:00:02.0", driver="i915")
-        self.assertEqual([g["vendor"] for g in gpu.gpus()],
+        self.assertEqual([g.vendor for g in gpu.gpus()],
                          ["amd", "amd", "nvidia", "intel"])
 
     def test_an_unknown_vendor_id_falls_back_to_the_bare_number(self):
         self.drm.card("card0", "0x1af4", "0x1050", "0000:04:00.0", "virtio_gpu")
         record, = gpu.gpus()
-        self.assertEqual(record["vendor"], "1af4")
-        self.assertEqual(record["pci_id"], "1af4:1050")
+        self.assertEqual(record.vendor, "1af4")
+        self.assertEqual(record.pci_id, "1af4:1050")
 
     def test_vendor_ids_are_matched_regardless_of_case(self):
         self.drm.card("card0", "0X10DE", "0x2B85", "0000:01:00.0", "nvidia")
         record, = gpu.gpus()
-        self.assertEqual(record["vendor"], "nvidia")
+        self.assertEqual(record.vendor, "nvidia")
 
     def test_cards_are_listed_in_numeric_kernel_order(self):
         for index in (2, 10, 0, 1):
             self.drm.card("card%d" % index, AMD, slot="0000:%02d:00.0" % index)
-        self.assertEqual([g["card"] for g in gpu.gpus()],
+        self.assertEqual([g.card for g in gpu.gpus()],
                          ["card0", "card1", "card2", "card10"])
 
     def test_connectors_are_not_mistaken_for_cards(self):
         self.drm.card("card0", AMD, slot="0000:03:00.0")
         self.drm.connector("card0-DP-1")
         self.drm.connector("card0-HDMI-A-1", "disconnected")
-        self.assertEqual([g["card"] for g in gpu.gpus()], ["card0"])
+        self.assertEqual([g.card for g in gpu.gpus()], ["card0"])
 
     def test_render_and_control_nodes_are_ignored(self):
         # renderD128 and controlD64 live in the same directory but are not
@@ -141,12 +141,12 @@ class GpuEnumerationTests(unittest.TestCase):
         (self.drm.root / "renderD128").mkdir()
         (self.drm.root / "controlD64").mkdir()
         (self.drm.root / "version").write_text("drm 1.1.0\n")
-        self.assertEqual([g["card"] for g in gpu.gpus()], ["card0"])
+        self.assertEqual([g.card for g in gpu.gpus()], ["card0"])
 
     def test_a_card_with_no_device_link_is_skipped(self):
         self.drm.card("card0", attach_device=False)
         self.drm.card("card1", NVIDIA, slot="0000:01:00.0", driver="nvidia")
-        self.assertEqual([g["card"] for g in gpu.gpus()], ["card1"])
+        self.assertEqual([g.card for g in gpu.gpus()], ["card1"])
 
     def test_a_card_with_no_vendor_attribute_is_skipped(self):
         # Virtual devices such as vkms and vgem have no PCI vendor and cannot
@@ -154,7 +154,7 @@ class GpuEnumerationTests(unittest.TestCase):
         self.drm.card("card0", vendor=None, device=None, slot="virtual0",
                       driver="vkms")
         self.drm.card("card1", AMD, slot="0000:03:00.0")
-        self.assertEqual([g["card"] for g in gpu.gpus()], ["card1"])
+        self.assertEqual([g.card for g in gpu.gpus()], ["card1"])
 
     @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
     def test_a_card_whose_vendor_cannot_be_read_is_skipped(self):
@@ -163,17 +163,17 @@ class GpuEnumerationTests(unittest.TestCase):
         blocked.chmod(0o000)
         self.addCleanup(blocked.chmod, 0o644)
         self.drm.card("card1", NVIDIA, slot="0000:02:00.0", driver="nvidia")
-        self.assertEqual([g["card"] for g in gpu.gpus()], ["card1"])
+        self.assertEqual([g.card for g in gpu.gpus()], ["card1"])
 
     def test_a_card_with_no_device_id_still_reports_its_vendor(self):
         self.drm.card("card0", AMD, device=None, slot="0000:03:00.0")
         record, = gpu.gpus()
-        self.assertEqual(record["pci_id"], "1002")
-        self.assertEqual(record["vendor"], "amd")
+        self.assertEqual(record.pci_id, "1002")
+        self.assertEqual(record.vendor, "amd")
 
     def test_an_unbound_card_reports_no_driver(self):
         self.drm.card("card0", AMD, slot="0000:03:00.0", driver=None)
-        self.assertEqual(gpu.gpus()[0]["driver"], "")
+        self.assertEqual(gpu.gpus()[0].driver, "")
 
     def test_boot_vga_reflects_the_firmware_console_device(self):
         self.drm.card("card0", AMD, slot="0000:01:00.0", boot_vga="1")
@@ -181,15 +181,15 @@ class GpuEnumerationTests(unittest.TestCase):
                       boot_vga="0")
         self.drm.card("card2", INTEL, slot="0000:00:02.0", driver="i915",
                       boot_vga=None)
-        self.assertEqual([g["boot_vga"] for g in gpu.gpus()],
+        self.assertEqual([g.boot_vga for g in gpu.gpus()],
                          [True, False, False])
 
     def test_two_cards_sharing_a_vendor_keep_distinct_identities(self):
         self.drm.card("card0", AMD, "0x744c", "0000:03:00.0")
         self.drm.card("card1", AMD, "0x744c", "0000:0a:00.0")
         first, second = gpu.gpus()
-        self.assertEqual(first["pci_id"], second["pci_id"])
-        self.assertNotEqual(first["pci_slot"], second["pci_slot"])
+        self.assertEqual(first.pci_id, second.pci_id)
+        self.assertNotEqual(first.pci_slot, second.pci_slot)
         self.assertNotEqual(gpu.device_key(first), gpu.device_key(second))
 
     def test_every_record_has_the_full_shape_and_stable_types(self):
@@ -198,18 +198,14 @@ class GpuEnumerationTests(unittest.TestCase):
         self.drm.card("card2", INTEL, device=None, slot="0000:00:02.0",
                       driver=None)
         for record in gpu.gpus():
-            with self.subTest(card=record["card"]):
-                self.assertEqual(
-                    set(record),
-                    {"card", "vendor", "pci_id", "pci_slot", "boot_vga",
-                     "driver"},
-                )
-                self.assertIsInstance(record["boot_vga"], bool)
+            with self.subTest(card=record.card):
+                self.assertIsInstance(record, gpu.Gpu)
+                self.assertIsInstance(record.boot_vga, bool)
                 for key in ("card", "vendor", "pci_id", "pci_slot", "driver"):
-                    self.assertIsInstance(record[key], str)
-                self.assertTrue(record["vendor"])
-                self.assertFalse(record["pci_id"].startswith("0x"))
-                self.assertFalse(record["vendor"].startswith("0x"))
+                    self.assertIsInstance(getattr(record, key), str)
+                self.assertTrue(record.vendor)
+                self.assertFalse(record.pci_id.startswith("0x"))
+                self.assertFalse(record.vendor.startswith("0x"))
 
     def test_a_ten_gpu_machine_is_enumerated_without_collisions(self):
         for index in range(10):
@@ -217,7 +213,7 @@ class GpuEnumerationTests(unittest.TestCase):
                           "0000:%02x:00.0" % (index + 1))
         records = gpu.gpus()
         self.assertEqual(len(records), 10)
-        self.assertEqual(len({g["pci_slot"] for g in records}), 10)
+        self.assertEqual(len({g.pci_slot for g in records}), 10)
         self.assertEqual(len({gpu.device_key(g) for g in records}), 10)
 
 
@@ -233,26 +229,26 @@ class DisplayGpuTests(unittest.TestCase):
         self.drm.card("card1", AMD, slot="0000:02:00.0")
         self.drm.connector("card0-DP-1", "disconnected")
         self.drm.connector("card1-DP-1", "connected")
-        self.assertEqual(gpu.display_gpu()["card"], "card1")
+        self.assertEqual(gpu.display_gpu().card, "card1")
 
     def test_a_machine_with_nothing_plugged_in_falls_back_to_the_first_card(self):
         self.drm.card("card0", NVIDIA, slot="0000:01:00.0", driver="nvidia")
         self.drm.card("card1", AMD, slot="0000:02:00.0")
         self.drm.connector("card0-DP-1", "disconnected")
         self.drm.connector("card1-HDMI-A-1", "disconnected")
-        self.assertEqual(gpu.display_gpu()["card"], "card0")
+        self.assertEqual(gpu.display_gpu().card, "card0")
 
     def test_a_connector_reporting_unknown_is_not_treated_as_connected(self):
         self.drm.card("card0", NVIDIA, slot="0000:01:00.0", driver="nvidia")
         self.drm.card("card1", AMD, slot="0000:02:00.0")
         self.drm.connector("card1-DP-1", "unknown")
-        self.assertEqual(gpu.display_gpu()["card"], "card0")
+        self.assertEqual(gpu.display_gpu().card, "card0")
 
     def test_a_connector_with_no_status_file_is_ignored(self):
         self.drm.card("card0", AMD, slot="0000:01:00.0")
         self.drm.card("card1", NVIDIA, slot="0000:02:00.0", driver="nvidia")
         (self.drm.root / "card1-DP-1").mkdir()
-        self.assertEqual(gpu.display_gpu()["card"], "card0")
+        self.assertEqual(gpu.display_gpu().card, "card0")
 
     def test_a_connector_on_a_card_that_is_not_enumerable_is_skipped(self):
         # A connector can belong to a virtual card with no PCI identity; the
@@ -262,7 +258,7 @@ class DisplayGpuTests(unittest.TestCase):
         self.drm.card("card1", AMD, slot="0000:03:00.0")
         self.drm.connector("card0-Virtual-1", "connected")
         self.drm.connector("card1-DP-1", "connected")
-        self.assertEqual(gpu.display_gpu()["card"], "card1")
+        self.assertEqual(gpu.display_gpu().card, "card1")
 
     def test_the_result_is_always_one_of_the_enumerated_gpus(self):
         self.drm.card("card0", AMD, slot="0000:01:00.0")
@@ -299,10 +295,10 @@ class ResolveTests(unittest.TestCase):
 
     def test_a_card_name_a_pci_id_and_a_slot_all_reach_the_same_gpu(self):
         for record in gpu.gpus():
-            with self.subTest(card=record["card"]):
-                self.assertEqual(gpu.resolve(record["card"]), record)
-                self.assertEqual(gpu.resolve(record["pci_slot"]), record)
-                self.assertEqual(gpu.resolve(record["pci_id"]), record)
+            with self.subTest(card=record.card):
+                self.assertEqual(gpu.resolve(record.card), record)
+                self.assertEqual(gpu.resolve(record.pci_slot), record)
+                self.assertEqual(gpu.resolve(record.pci_id), record)
 
     def test_selectors_are_case_insensitive_and_tolerate_stray_whitespace(self):
         expected = gpu.gpus()[2]
@@ -318,14 +314,14 @@ class ResolveTests(unittest.TestCase):
                 self.assertIsNone(gpu.resolve(selector))
 
     def test_a_vendor_with_one_card_resolves_to_it(self):
-        self.assertEqual(gpu.resolve("nvidia")["card"], "card2")
+        self.assertEqual(gpu.resolve("nvidia").card, "card2")
 
     def test_a_vendor_with_several_cards_prefers_the_one_driving_a_display(self):
-        self.assertEqual(gpu.resolve("amd")["card"], "card1")
+        self.assertEqual(gpu.resolve("amd").card, "card1")
 
     def test_a_vendor_with_no_display_card_falls_back_to_the_first(self):
         (self.drm.root / "card1-DP-1" / "status").write_text("disconnected\n")
-        self.assertEqual(gpu.resolve("amd")["card"], "card0")
+        self.assertEqual(gpu.resolve("amd").card, "card0")
 
     def test_a_vendor_that_is_not_installed_matches_nothing(self):
         self.assertIsNone(gpu.resolve("intel"))
@@ -352,24 +348,26 @@ class DeviceIdentityTests(unittest.TestCase):
 
     def test_no_device_has_no_key(self):
         self.assertEqual(gpu.device_key(None), "")
-        self.assertEqual(gpu.device_key({}), "")
+        self.assertEqual(gpu.device_key(None), "")
 
     def test_the_slot_is_preferred_because_it_is_unique(self):
         self.assertEqual(
-            gpu.device_key({"pci_slot": "0000:01:00.0", "card": "card0",
-                            "pci_id": "1002:1111"}),
+            gpu.device_key(gpu.Gpu(vendor="amd", pci_slot="0000:01:00.0",
+                                   card="card0", pci_id="1002:1111")),
             "0000:01:00.0",
         )
 
     def test_the_key_falls_back_to_the_card_then_the_pci_id(self):
-        self.assertEqual(gpu.device_key({"card": "card0",
-                                         "pci_id": "1002:1111"}), "card0")
-        self.assertEqual(gpu.device_key({"pci_id": "1002:1111"}), "1002:1111")
-        self.assertEqual(gpu.device_key({"pci_slot": "", "card": ""}), "")
+        self.assertEqual(gpu.device_key(gpu.Gpu(vendor="amd", card="card0",
+                                                pci_id="1002:1111")), "card0")
+        self.assertEqual(gpu.device_key(gpu.Gpu(vendor="amd", card="",
+                                                pci_id="1002:1111")),
+                         "1002:1111")
+        self.assertEqual(gpu.device_key(gpu.Gpu(vendor="", card="")), "")
 
     def test_every_spelling_of_a_gpu_compares_equal_to_every_other(self):
         for record in gpu.gpus():
-            spellings = [record["card"], record["pci_slot"], record["pci_id"]]
+            spellings = [record.card, record.pci_slot, record.pci_id]
             for first in spellings:
                 for second in spellings:
                     with self.subTest(first=first, second=second):
@@ -398,23 +396,22 @@ class DeviceIdentityTests(unittest.TestCase):
 class DeviceLabelTests(unittest.TestCase):
     def test_a_missing_device_is_named_honestly(self):
         self.assertEqual(gpu.device_label(None), "unknown GPU")
-        self.assertEqual(gpu.device_label({}), "unknown GPU")
 
     def test_a_label_carries_the_vendor_and_enough_to_tell_cards_apart(self):
-        label = gpu.device_label({"vendor": "amd", "card": "card1",
-                                  "pci_id": "1002:2222"})
+        label = gpu.device_label(gpu.Gpu(vendor="amd", card="card1",
+                                         pci_id="1002:2222"))
         self.assertTrue(label.startswith("AMD"))
         self.assertIn("card1", label)
         self.assertIn("1002:2222", label)
 
     def test_a_record_with_only_a_vendor_still_produces_a_label(self):
-        self.assertEqual(gpu.device_label({"vendor": "intel"}), "INTEL")
+        self.assertEqual(gpu.device_label(gpu.Gpu(vendor="intel", card="")), "INTEL")
 
     def test_two_cards_from_one_vendor_get_different_labels(self):
-        first = gpu.device_label({"vendor": "amd", "card": "card0",
-                                  "pci_id": "1002:1111"})
-        second = gpu.device_label({"vendor": "amd", "card": "card1",
-                                   "pci_id": "1002:2222"})
+        first = gpu.device_label(gpu.Gpu(vendor="amd", card="card0",
+                                         pci_id="1002:1111"))
+        second = gpu.device_label(gpu.Gpu(vendor="amd", card="card1",
+                                          pci_id="1002:2222"))
         self.assertNotEqual(first, second)
 
 
@@ -512,9 +509,9 @@ class EnvForTests(unittest.TestCase):
 
     def test_selecting_a_gpu_twice_by_different_names_gives_the_same_env(self):
         for record in gpu.gpus():
-            with self.subTest(card=record["card"]):
-                self.assertEqual(gpu.env_for(record["card"]),
-                                 gpu.env_for(record["pci_slot"]))
+            with self.subTest(card=record.card):
+                self.assertEqual(gpu.env_for(record.card),
+                                 gpu.env_for(record.pci_slot))
 
 
 class ProfileScriptTests(unittest.TestCase):
@@ -584,7 +581,7 @@ class DescribeTests(unittest.TestCase):
         for index, line in enumerate(gpu.describe().splitlines()):
             with self.subTest(index=index):
                 self.assertIn("[%d]" % index, line)
-                self.assertIn(gpu.resolve(str(index))["card"], line)
+                self.assertIn(gpu.resolve(str(index)).card, line)
 
     def test_a_card_with_no_driver_bound_is_shown_with_a_placeholder(self):
         self.drm.card("card0", AMD, slot="0000:03:00.0", driver=None)

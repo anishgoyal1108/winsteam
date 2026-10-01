@@ -112,7 +112,7 @@ class SettingsDialog(SettingsActionsBase):
             # choice or writing it back.
             enabled=cef_mode in ("gpu", "unmanaged"),
             selected=cfg.get("WINSTEAM_CEF_GPU", ""),
-            display_card=display.get("card") if display else None,
+            display_card=display.card if display else None,
         )
         self.content_layout.addWidget(self.gpu_section)
 

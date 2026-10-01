@@ -8,23 +8,24 @@ from PyQt6.QtWidgets import QApplication
 
 from winsteam_settings_ui import GpuAccelerationSection
 from winsteam_ui import confirm_gpu_alignment
+from winsteam_gpu import Gpu
 
 
 DEVICES = [
-    {
-        "card": "card0",
-        "vendor": "amd",
-        "pci_id": "1002:1111",
-        "pci_slot": "0000:01:00.0",
-        "boot_vga": False,
-    },
-    {
-        "card": "card1",
-        "vendor": "nvidia",
-        "pci_id": "10de:2222",
-        "pci_slot": "0000:02:00.0",
-        "boot_vga": True,
-    },
+    Gpu(
+        card= "card0",
+        vendor= "amd",
+        pci_id= "1002:1111",
+        pci_slot= "0000:01:00.0",
+        boot_vga= False,
+    ),
+    Gpu(
+        card= "card1",
+        vendor= "nvidia",
+        pci_id= "10de:2222",
+        pci_slot= "0000:02:00.0",
+        boot_vga= True,
+    ),
 ]
 
 

@@ -35,9 +35,9 @@ def current_profile():
             continue
         val = line.split("=", 1)[1].strip()
         for g in G.gpus():
-            if val in (g["pci_id"], g["pci_slot"],
-                       "pci-" + g["pci_slot"].replace(":", "_").replace(".", "_")):
-                return g["vendor"]
+            if val in (g.pci_id, g.pci_slot,
+                       "pci-" + g.pci_slot.replace(":", "_").replace(".", "_")):
+                return g.vendor
     return "auto"
 
 

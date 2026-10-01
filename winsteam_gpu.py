@@ -28,6 +28,7 @@ variables are simply exported into the session.
 """
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 DRM = Path("/sys/class/drm")
@@ -40,6 +41,18 @@ VENDORS = {
     "0x10de": "nvidia",
     "0x8086": "intel",
 }
+
+
+@dataclass(frozen=True)
+class Gpu:
+    """One render-capable device, as read from sysfs."""
+
+    card: str
+    vendor: str
+    pci_id: str = ""
+    pci_slot: str = ""
+    boot_vga: bool = False
+    driver: str = ""
 
 
 def _read(p, default=""):
@@ -80,15 +93,15 @@ def gpus():
         # FILE existed, which is true for every PCI GPU, so the flag it produced
         # was always False and told nobody anything. There is no portable way
         # to identify an integrated part across vendors, so nothing is claimed.
-        out.append({
-            "card": card.name,
-            "vendor": vend,
-            "pci_id": f"{vendor[2:]}:{device[2:]}" if device else vendor[2:],
-            "pci_slot": pci,
-            "boot_vga": _read(dev / "boot_vga") == "1",
-            "driver": os.path.basename(
+        out.append(Gpu(
+            card=card.name,
+            vendor=vend,
+            pci_id=f"{vendor[2:]}:{device[2:]}" if device else vendor[2:],
+            pci_slot=pci,
+            boot_vga=_read(dev / "boot_vga") == "1",
+            driver=os.path.basename(
                 os.path.realpath(dev / "driver")) if (dev / "driver").exists() else "",
-        })
+        ))
     return out
 
 
@@ -102,7 +115,7 @@ def display_gpu():
                 continue
             card = conn.name.split("-", 1)[0]
             for g in gpus():
-                if g["card"] == card:
+                if g.card == card:
                     return g
     except OSError:
         pass
@@ -116,9 +129,9 @@ def describe():
         return "no GPUs found in /sys/class/drm"
     lines = []
     for i, g in enumerate(rows):
-        lines.append(f"  [{i}] {g['card']:<7} {g['vendor']:<7} {g['pci_id']:<10} "
-                     f"driver={g['driver'] or '-':<10} slot={g['pci_slot']}"
-                     f"{'  boot' if g['boot_vga'] else ''}")
+        lines.append(f"  [{i}] {g.card:<7} {g.vendor:<7} {g.pci_id:<10} "
+                     f"driver={g.driver or '-':<10} slot={g.pci_slot}"
+                     f"{'  boot' if g.boot_vga else ''}")
     return "\n".join(lines)
 
 
@@ -138,17 +151,17 @@ def resolve(selector):
     if sel.isdecimal() and int(sel) < len(rows):
         return rows[int(sel)]
     for g in rows:
-        if sel in (g["card"], g["pci_id"], g["pci_slot"]):
+        if sel in (g.card, g.pci_id, g.pci_slot):
             return g
     # A vendor with several cards: prefer the one driving the display, which
     # is a signal that can actually be checked, unlike guessing at which part
     # is integrated.
-    same = [g for g in rows if g["vendor"] == sel]
+    same = [g for g in rows if g.vendor == sel]
     if same:
         disp = display_gpu()
         if disp:
             for g in same:
-                if g["card"] == disp["card"]:
+                if g.card == disp.card:
                     return g
         return same[0]
     return None
@@ -158,7 +171,7 @@ def device_key(device):
     """Stable identity for comparisons between two accepted selectors."""
     if not device:
         return ""
-    return device.get("pci_slot") or device.get("card") or device.get("pci_id", "")
+    return device.pci_slot or device.card or device.pci_id
 
 
 def same_device(first, second):
@@ -172,9 +185,9 @@ def device_label(device):
     """Short user-facing name for a GPU record."""
     if not device:
         return "unknown GPU"
-    vendor = device.get("vendor", "GPU").upper()
-    card = device.get("card", "")
-    pci_id = device.get("pci_id", "")
+    vendor = (device.vendor or "GPU").upper()
+    card = device.card
+    pci_id = device.pci_id
     details = ", ".join(value for value in (card, pci_id) if value)
     return f"{vendor} ({details})" if details else vendor
 
@@ -199,7 +212,7 @@ def env_for(selector):
     g = resolve(selector)
     if g is None:
         return {}
-    if g["vendor"] == "nvidia":
+    if g.vendor == "nvidia":
         env = {
             "__NV_PRIME_RENDER_OFFLOAD": "1",
             "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
@@ -213,7 +226,7 @@ def env_for(selector):
         return env
     # Mesa drivers take a PCI id here; the "pci-" form is what recent Mesa
     # documents and it is unambiguous when two cards share a vendor.
-    slot = g["pci_slot"]
+    slot = g.pci_slot
     if slot:
         return {"DRI_PRIME": "pci-" + slot.replace(":", "_").replace(".", "_")}
     return {"DRI_PRIME": "1"}

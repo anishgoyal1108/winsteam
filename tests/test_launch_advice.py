@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QDialog
 
 import winsteam_gpu as gpu
 from winsteam_env_validation import EnvEntry
+from winsteam_gpu import Gpu
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -21,22 +22,22 @@ SPEC.loader.exec_module(launcher)
 
 
 DEVICES = [
-    {
-        "card": "card0",
-        "vendor": "amd",
-        "pci_id": "1002:1111",
-        "pci_slot": "0000:01:00.0",
-        "boot_vga": False,
-        "driver": "amdgpu",
-    },
-    {
-        "card": "card1",
-        "vendor": "nvidia",
-        "pci_id": "10de:2222",
-        "pci_slot": "0000:02:00.0",
-        "boot_vga": True,
-        "driver": "nvidia",
-    },
+    Gpu(
+        card= "card0",
+        vendor= "amd",
+        pci_id= "1002:1111",
+        pci_slot= "0000:01:00.0",
+        boot_vga= False,
+        driver= "amdgpu",
+    ),
+    Gpu(
+        card= "card1",
+        vendor= "nvidia",
+        pci_id= "10de:2222",
+        pci_slot= "0000:02:00.0",
+        boot_vga= True,
+        driver= "nvidia",
+    ),
 ]
 
 
@@ -50,7 +51,7 @@ class FakeGpuCombo:
 
     def findData(self, selector):
         for index, device in enumerate(DEVICES):
-            if selector == device["card"]:
+            if selector == device.card:
                 return index
         return -1
 

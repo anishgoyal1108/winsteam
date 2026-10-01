@@ -5,30 +5,30 @@ import winsteam_gpu as gpu
 
 
 DEVICES = [
-    {
-        "card": "card0",
-        "vendor": "amd",
-        "pci_id": "1002:1111",
-        "pci_slot": "0000:01:00.0",
-        "boot_vga": False,
-        "driver": "amdgpu",
-    },
-    {
-        "card": "card1",
-        "vendor": "amd",
-        "pci_id": "1002:2222",
-        "pci_slot": "0000:02:00.0",
-        "boot_vga": True,
-        "driver": "amdgpu",
-    },
-    {
-        "card": "card2",
-        "vendor": "nvidia",
-        "pci_id": "10de:3333",
-        "pci_slot": "0000:03:00.0",
-        "boot_vga": False,
-        "driver": "nvidia",
-    },
+    gpu.Gpu(
+        card= "card0",
+        vendor= "amd",
+        pci_id= "1002:1111",
+        pci_slot= "0000:01:00.0",
+        boot_vga= False,
+        driver= "amdgpu",
+    ),
+    gpu.Gpu(
+        card= "card1",
+        vendor= "amd",
+        pci_id= "1002:2222",
+        pci_slot= "0000:02:00.0",
+        boot_vga= True,
+        driver= "amdgpu",
+    ),
+    gpu.Gpu(
+        card= "card2",
+        vendor= "nvidia",
+        pci_id= "10de:3333",
+        pci_slot= "0000:03:00.0",
+        boot_vga= False,
+        driver= "nvidia",
+    ),
 ]
 
 

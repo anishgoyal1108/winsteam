@@ -366,17 +366,16 @@ class GpuAccelerationSection(SettingsSection):
         self.gpu = QComboBox()
         self.gpu.setAccessibleName("GPU used for Steam interface acceleration")
         for device in devices:
-            selector = device.get("pci_slot") or device.get("pci_id") or device["card"]
-            vendor = device.get("vendor", "GPU").upper()
+            selector = device.pci_slot or device.pci_id or device.card
+            vendor = (device.vendor or "GPU").upper()
             tags = []
-            if device.get("card") == display_card:
+            if device.card == display_card:
                 tags.append("display")
-            if device.get("boot_vga"):
+            if device.boot_vga:
                 tags.append("boot")
             suffix = f" ({', '.join(tags)})" if tags else ""
             self.gpu.addItem(
-                f"{vendor} ({device['card']}, "
-                f"{device.get('pci_id', selector)}){suffix}",
+                f"{vendor} ({device.card}, {device.pci_id or selector}){suffix}",
                 selector,
             )
         if not devices:
@@ -416,16 +415,15 @@ class GpuAccelerationSection(SettingsSection):
         matches = []
         for index, device in enumerate(devices):
             selectors = {
-                str(device.get("card", "")).lower(),
-                str(device.get("pci_id", "")).lower(),
-                str(device.get("pci_slot", "")).lower(),
+                device.card.lower(), device.pci_id.lower(),
+                device.pci_slot.lower(),
             }
             if normalized in selectors:
                 return index
-            if normalized == str(device.get("vendor", "")).lower():
+            if normalized == device.vendor.lower():
                 matches.append((index, device))
         for index, device in matches:
-            if device.get("card") == display_card:
+            if device.card == display_card:
                 return index
         return matches[0][0] if matches else -1
 

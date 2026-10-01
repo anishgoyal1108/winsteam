@@ -36,6 +36,7 @@ gives the brightness range but leaves the colour primaries at sRGB, which is
 why this sets both by default.
 """
 import json
+from dataclasses import dataclass
 import os
 import re
 import shutil
@@ -93,6 +94,19 @@ def _edid_hdr(edid: bytes):
 def _connector_name(sysfs_name: str) -> str:
     """card1-DP-2 -> DP-2, which is what every compositor calls it."""
     return sysfs_name.split("-", 1)[1] if "-" in sysfs_name else sysfs_name
+
+
+@dataclass(frozen=True)
+class Output:
+    """One connector: capability from EDID, live state from the compositor."""
+
+    name: str
+    connected: bool = False
+    hdr_capable: bool = False
+    eotf: tuple = ()
+    hdr_enabled: bool | None = None
+    wcg_enabled: bool | None = None
+    source: str = ""
 
 
 def drm_outputs():
@@ -186,7 +200,6 @@ def _kde_state():
         if wcg is None:
             wcg = o.get("wideColorGamut")
         state[name] = {
-            "enabled": bool(o.get("enabled")),
             "hdr_enabled": bool(hdr) if hdr is not None else None,
             "wcg_enabled": bool(wcg) if wcg is not None else None,
         }
@@ -212,7 +225,6 @@ def _hypr_state():
             continue
         cm = str(m.get("currentFormat", "")) + str(m.get("cm", ""))
         state[name] = {
-            "enabled": not m.get("disabled", False),
             "hdr_enabled": "hdr" in cm.lower() or bool(m.get("hdr")),
             "wcg_enabled": None,
         }
@@ -231,7 +243,6 @@ def _sway_state():
         return {}
     outs = [o for o in outs if isinstance(o, dict)]
     return {o.get("name"): {
-        "enabled": bool(o.get("active")),
         "hdr_enabled": bool(o.get("hdr")) if "hdr" in o else None,
         "wcg_enabled": None,
     } for o in outs if o.get("name")}
@@ -261,7 +272,8 @@ def outputs():
                                      "source": b})
         rec.update({k: v for k, v in st.items() if v is not None})
         rec["source"] = b
-    return sorted(base.values(), key=lambda r: r["name"])
+    return [Output(**record)
+            for record in sorted(base.values(), key=lambda r: r["name"])]
 
 
 # ---------------------------------------------------------------------------
@@ -334,14 +346,14 @@ def describe():
     lines = [f"compositor backend: {b}"]
     for o in outputs():
         state = []
-        if o["hdr_enabled"] is not None:
-            state.append("hdr " + ("on" if o["hdr_enabled"] else "off"))
-        if o["wcg_enabled"] is not None:
-            state.append("wcg " + ("on" if o["wcg_enabled"] else "off"))
+        if o.hdr_enabled is not None:
+            state.append("hdr " + ("on" if o.hdr_enabled else "off"))
+        if o.wcg_enabled is not None:
+            state.append("wcg " + ("on" if o.wcg_enabled else "off"))
         lines.append(
-            f"  {o['name']:<14} {'connected' if o['connected'] else 'disconnected':<13}"
-            f" hdr-capable={'yes' if o['hdr_capable'] else 'no':<3}"
-            f" {'/'.join(o['eotf']) or '-':<14} {' '.join(state)}")
+            f"  {o.name:<14} {'connected' if o.connected else 'disconnected':<13}"
+            f" hdr-capable={'yes' if o.hdr_capable else 'no':<3}"
+            f" {'/'.join(o.eotf) or '-':<14} {' '.join(state)}")
     return "\n".join(lines)
 
 
