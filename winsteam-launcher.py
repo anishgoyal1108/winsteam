@@ -75,8 +75,8 @@ from winsteam_game_env_ui import (
     confirm_renderer_issues,
 )
 from winsteam_ui import (
-    confirm_close_with_running_steam,
-    confirm_gpu_alignment,
+    choose_close_action,
+    choose_gpu_alignment,
 )
 
 # The art module locates Steam's own image caches from these.
@@ -2175,7 +2175,7 @@ class Launcher(QMainWindow):
 
         interface_label = gpumod.device_label(interface_gpu)
         game_label = gpumod.device_label(game_gpu)
-        alignment = confirm_gpu_alignment(self, interface_label, game_label)
+        alignment = choose_gpu_alignment(self, interface_label, game_label)
         if alignment == "use_game_for_interface":
             write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
             self._restart_for_gpu_alignment = winsteam_running()
@@ -2305,7 +2305,7 @@ class Launcher(QMainWindow):
             event.accept()
             return
 
-        action = confirm_close_with_running_steam(self)
+        action = choose_close_action(self)
         if action == "close":
             event.accept()
             return

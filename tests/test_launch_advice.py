@@ -213,7 +213,7 @@ class LaunchAdviceTests(unittest.TestCase):
             patch.object(launcher, "write_config", write_config),
             patch.object(
                 launcher,
-                "confirm_gpu_alignment",
+                "choose_gpu_alignment",
                 return_value="use_game_for_interface",
             ),
             patch.object(launcher, "winsteam_running", return_value=True),
@@ -242,7 +242,7 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(
                 launcher,
-                "confirm_gpu_alignment",
+                "choose_gpu_alignment",
                 return_value="use_interface_for_game",
             ),
             patch.object(gpu, "gpus", return_value=DEVICES),

@@ -7,7 +7,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam_settings_ui import GpuAccelerationSection
-from winsteam_ui import confirm_gpu_alignment
+from winsteam_ui import choose_gpu_alignment
 from winsteam_gpu import Gpu
 
 
@@ -70,7 +70,7 @@ class GpuUiTests(unittest.TestCase):
             button.click()
 
         QTimer.singleShot(0, click_button)
-        return confirm_gpu_alignment(None, "NVIDIA", "AMD")
+        return choose_gpu_alignment(None, "NVIDIA", "AMD")
 
     def test_gpu_warning_offers_both_alignment_directions(self):
         self.assertEqual(

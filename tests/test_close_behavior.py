@@ -13,7 +13,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam_icons import system_icon
-from winsteam_ui import confirm_close_with_running_steam
+from winsteam_ui import choose_close_action
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -57,7 +57,7 @@ class CloseBehaviorTests(unittest.TestCase):
             button.click()
 
         QTimer.singleShot(0, click_button)
-        return confirm_close_with_running_steam(None)
+        return choose_close_action(None)
 
     def test_close_dialog_offers_all_three_actions(self):
         self.assertEqual(
@@ -67,7 +67,7 @@ class CloseBehaviorTests(unittest.TestCase):
         self.assertEqual(self.choose_dialog_button("Cancel"), "cancel")
 
     @patch.object(launcher, "winsteam_session_running", return_value=True)
-    @patch.object(launcher, "confirm_close_with_running_steam", return_value="force")
+    @patch.object(launcher, "choose_close_action", return_value="force")
     def test_force_close_uses_stop_backend(self, _confirm, _running):
         event = FakeCloseEvent()
         stop_backend = Mock(return_value=(True, ""))
@@ -79,7 +79,7 @@ class CloseBehaviorTests(unittest.TestCase):
         stop_backend.assert_called_once_with()
 
     @patch.object(launcher, "winsteam_session_running", return_value=True)
-    @patch.object(launcher, "confirm_close_with_running_steam", return_value="cancel")
+    @patch.object(launcher, "choose_close_action", return_value="cancel")
     def test_cancel_keeps_launcher_open(self, _confirm, _running):
         event = FakeCloseEvent()
 

@@ -262,8 +262,11 @@ class WarningConfirmationDialog(QDialog):
         return dialog.exec() == QDialog.DialogCode.Accepted
 
 
-def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
-    """Choose which conflicting GPU selection should become authoritative."""
+def choose_gpu_alignment(parent, interface_gpu, game_gpu) -> str:
+    """Choose which conflicting GPU selection should become authoritative.
+
+    Returns "use_interface_for_game", "use_game_for_interface" or "cancel".
+    """
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("GPU settings do not match")
     dialog.setIcon(QMessageBox.Icon.Warning)
@@ -292,8 +295,11 @@ def confirm_gpu_alignment(parent, interface_gpu, game_gpu):
     return "cancel"
 
 
-def confirm_close_with_running_steam(parent):
-    """Return the requested action when the launcher closes before Steam."""
+def choose_close_action(parent) -> str:
+    """Ask what to do when the launcher closes before Steam.
+
+    Returns "close", "force" or "cancel".
+    """
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("Windows Steam is still running")
     dialog.setIcon(QMessageBox.Icon.Warning)
