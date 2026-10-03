@@ -227,6 +227,8 @@ class _PendingEnv:
         self.tool_dir = env.tool_dir
         self.prefix_root = Path(prefix_root) if prefix_root else env.prefix_root
         self.extra_libraries = [Path(x) for x in extra_libraries]
+        self.flatpak = env.flatpak
+        self.flatpak_app = env.flatpak_app
 
     @property
     def library_roots(self):

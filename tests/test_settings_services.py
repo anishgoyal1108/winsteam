@@ -90,6 +90,7 @@ class ServiceTestCase(unittest.TestCase):
             / "Steam",
             extra_libraries=[],
             flatpak=False,
+            flatpak_app="com.valvesoftware.Steam",
             installed_tag=lambda: None,
             conf=self.tmp / "config" / "winsteam" / "games.conf",
         )

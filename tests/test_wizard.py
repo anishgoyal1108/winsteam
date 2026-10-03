@@ -943,14 +943,15 @@ class PermissionPageTests(WizardCase):
         self.assertEqual(seen["prefix"], chosen)
         self.assertEqual(seen["extras"], [extra])
 
-    def test_the_sandbox_backend_is_announced_before_the_check(self):
-        with patch.object(wizard.perms, "check", return_value=[]), \
+    def test_the_check_is_asked_about_the_proposed_environment(self):
+        with patch.object(wizard.perms, "check", return_value=[]) as check, \
                 patch.object(wizard.perms, "missing_capabilities",
-                             return_value=[]):
+                             return_value=[]) as caps:
             self.wiz.refresh_perms()
-        self.assertEqual(os.environ["WINSTEAM_FLATPAK"], "1")
-        self.assertEqual(os.environ["WINSTEAM_FLATPAK_APP"],
-                         wizard.env.flatpak_app)
+        proposed = check.call_args.args[0]
+        self.assertEqual(proposed.flatpak, wizard.env.flatpak)
+        self.assertEqual(proposed.flatpak_app, wizard.env.flatpak_app)
+        self.assertIs(caps.call_args.kwargs["env"], proposed)
 
     def command_rows(self):
         return [row.command for row in

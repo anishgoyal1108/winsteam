@@ -284,7 +284,7 @@ class ChangeReview(QDialog):
         QGuiApplication.processEvents()
         try:
             reqs = perms.check(self.env_after)
-            caps = perms.missing_capabilities()
+            caps = perms.missing_capabilities(env=self.env_after)
         except Exception as e:
             self.status.setText(f"Could not check the sandbox: {e}")
             self._verified = False
@@ -328,7 +328,8 @@ class ChangeReview(QDialog):
                              f"{escape(str(r.target))}")
                 lab.setWordWrap(True)
                 self.perm_layout.addWidget(lab)
-            for cmd in perms.override_commands(failed):
+            for cmd in perms.override_commands(failed,
+                                                env=self.env_after):
                 self.perm_layout.addWidget(CommandRow(cmd))
             for label, fix in caps:
                 self.perm_layout.addWidget(

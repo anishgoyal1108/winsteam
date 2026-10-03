@@ -40,11 +40,23 @@ from pathlib import Path
 TIMEOUT = 60
 
 
-def _flatpak_app():
+def _flatpak_app(env=None):
+    app = getattr(env, "flatpak_app", None)
+    if app:
+        return app
     return os.environ.get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
 
 
-def is_flatpak_backend():
+def is_flatpak_backend(env=None):
+    """Whether checks should go through the sandbox.
+
+    Read off the env object the caller is asking about, so a checker handed a
+    Flatpak environment never degrades to a native check. The process
+    environment is only a fallback for callers with no env at hand.
+    """
+    flag = getattr(env, "flatpak", None)
+    if flag is not None:
+        return bool(flag)
     return os.environ.get("WINSTEAM_FLATPAK", "0") == "1"
 
 
@@ -333,9 +345,9 @@ def check(env, app=None):
     # Which backend is in use decides how "can Steam reach this?" is answered.
     # Keyed off the environment the caller set up rather than assuming Flatpak,
     # which is what this tool was originally written for.
-    if not is_flatpak_backend():
+    if not is_flatpak_backend(env):
         return _check_native(reqs)
-    app = app or _flatpak_app()
+    app = app or _flatpak_app(env)
 
     # The prefix may not exist during a first install. Creating it makes the
     # test exact, and the path tested is then the same one the override names.
@@ -422,16 +434,16 @@ def failures(env, app=None):
     return [r for r in check(env, app) if r.ok is False]
 
 
-def override_commands(failed, app=None):
+def override_commands(failed, app=None, env=None):
     """One command per distinct folder that needs sharing.
 
     Deduplicated on the grant path: several requirements can live under one
     directory, and asking someone to run the same override three times reads
     like three separate problems.
     """
-    app = app or _flatpak_app()
+    app = app or _flatpak_app(env)
     seen, out = set(), []
-    if not is_flatpak_backend():
+    if not is_flatpak_backend(env):
         # There are no overrides to suggest without a sandbox. A native failure
         # is an ordinary permission or missing-path problem, and printing a
         # flatpak command for it would send the user somewhere with no fix.
@@ -468,15 +480,15 @@ class ProbeUnavailable(RuntimeError):
     """
 
 
-def missing_capabilities(app=None):
+def missing_capabilities(app=None, env=None):
     """Capabilities the sandbox is missing. Empty on a native install, where
     there is no sandbox for them to describe.
 
     Raises ProbeUnavailable when the question could not be put to the sandbox.
     """
-    if not is_flatpak_backend():
+    if not is_flatpak_backend(env):
         return []
-    app = app or _flatpak_app()
+    app = app or _flatpak_app(env)
     script = "\n".join(f'if {t}; then echo Y; else echo N; fi'
                        for _l, t, _f in CAPABILITY_PROBES)
     try:
@@ -513,15 +525,13 @@ if __name__ == "__main__":
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from winsteam_env import env
-    os.environ.setdefault("WINSTEAM_FLATPAK", "1" if env.flatpak else "0")
-    os.environ.setdefault("WINSTEAM_FLATPAK_APP", env.flatpak_app)
-    if not is_flatpak_backend():
+    if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")
         raise SystemExit(0)
     text, failed = report(env)
     print(text)
     try:
-        caps = missing_capabilities()
+        caps = missing_capabilities(env=env)
     except ProbeUnavailable as e:
         print(f"\nCapabilities could not be checked: {e}")
         raise SystemExit(1)
@@ -530,7 +540,7 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if failed:
         print("\nRun:")
-        for c in override_commands(failed):
+        for c in override_commands(failed, env=env):
             print("  " + c)
     for label, fix in caps:
         print(f"\n{label} is unavailable:\n  {fix}")

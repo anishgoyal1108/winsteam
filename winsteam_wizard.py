@@ -654,8 +654,6 @@ class SetupWizard(QDialog):
                 # painted, over whatever has replaced them.
                 widget.setParent(None)
                 widget.deleteLater()
-        os.environ["WINSTEAM_FLATPAK"] = "1" if env.flatpak else "0"
-        os.environ["WINSTEAM_FLATPAK_APP"] = env.flatpak_app
         # The choices from earlier steps decide which paths matter, so they are
         # applied to the environment before asking.
         # A copy, not the live environment. Assigning prefix_root to the
@@ -674,7 +672,7 @@ class SetupWizard(QDialog):
             reqs = perms.check(proposed)
             failed = [r for r in reqs if r.ok is False]
             unknown = [r for r in reqs if r.ok is None]
-            caps = perms.missing_capabilities()
+            caps = perms.missing_capabilities(env=proposed)
             # Reported whether or not something else also failed. Held back
             # until the failures were cleared, it made the user grant the
             # named folders, press Re-check, and only then find out there
@@ -719,7 +717,7 @@ class SetupWizard(QDialog):
                     f"<b>{escape(str(r.label))}</b><br>"
                     f"cannot {escape(str(r.mode))}: {escape(str(r.target))}",
                     ui.INK))
-            for cmd in perms.override_commands(missing):
+            for cmd in perms.override_commands(missing, env=proposed):
                 self.perm_layout.addWidget(CommandRow(cmd))
             for label, fix in caps:
                 self.perm_layout.addWidget(
