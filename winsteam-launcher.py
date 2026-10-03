@@ -2142,8 +2142,13 @@ class Launcher(QMainWindow):
     def _renderer_resolved(self):
         return bool(self.renderer.currentData() or self._auto_renderer)
 
-    def gpu_advice(self):
-        """Keep the game and accelerated Steam UI on one physical GPU."""
+    def ensure_gpu_alignment(self):
+        """Keep the game and accelerated Steam UI on one physical GPU.
+
+        Returns True to continue the launch and False to abort it. Aligning
+        may write WINSTEAM_CEF_GPU to the global config and change the
+        selected game GPU, then restart Windows Steam.
+        """
         self._restart_for_gpu_alignment = False
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") not in ("gpu", "unmanaged"):
@@ -2224,7 +2229,7 @@ class Launcher(QMainWindow):
                 "set up correctly for it.")
             self.renderer.setFocus()
             return
-        if not self.gpu_advice():
+        if not self.ensure_gpu_alignment():
             return
         if not self.hdr_advice():
             return

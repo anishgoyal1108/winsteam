@@ -1344,7 +1344,7 @@ class LaunchGuardTests(LauncherWidgetTest):
             _not_installed=False,
             _needs_update=False,
             _renderer_resolved=lambda: True,
-            gpu_advice=Mock(return_value=True),
+            ensure_gpu_alignment=Mock(return_value=True),
             hdr_advice=Mock(return_value=True),
             validate_environment_rows=Mock(return_value=[]),
             compatibility=SimpleNamespace(issues=lambda: []),
@@ -1365,7 +1365,7 @@ class LaunchGuardTests(LauncherWidgetTest):
 
         self.launch(window)
 
-        window.gpu_advice.assert_called_once_with()
+        window.ensure_gpu_alignment.assert_called_once_with()
         window.hdr_advice.assert_called_once_with()
         window.save.assert_called_once_with()
         window._launch.assert_called_once_with()
@@ -1376,7 +1376,7 @@ class LaunchGuardTests(LauncherWidgetTest):
         self.launch(window)
 
         window._launch.assert_not_called()
-        window.gpu_advice.assert_not_called()
+        window.ensure_gpu_alignment.assert_not_called()
 
     def test_a_game_that_still_needs_updating_is_refused(self):
         window = self.make_window(_needs_update=True)
@@ -1397,8 +1397,8 @@ class LaunchGuardTests(LauncherWidgetTest):
         window.renderer.setFocus.assert_called_once_with()
         window._launch.assert_not_called()
 
-    def test_declining_the_gpu_advice_stops_the_launch(self):
-        window = self.make_window(gpu_advice=Mock(return_value=False))
+    def test_declining_the_ensure_gpu_alignment_stops_the_launch(self):
+        window = self.make_window(ensure_gpu_alignment=Mock(return_value=False))
 
         self.launch(window)
 

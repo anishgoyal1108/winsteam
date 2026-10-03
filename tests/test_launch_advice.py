@@ -189,7 +189,7 @@ class LaunchAdviceTests(unittest.TestCase):
             patch.object(launcher, "write_config", write_config),
             patch.object(gpu, "gpus", return_value=DEVICES),
         ):
-            self.assertTrue(launcher.Launcher.gpu_advice(window))
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
         write_config.assert_called_once_with(
             {"WINSTEAM_CEF_GPU": "0000:01:00.0"}
@@ -219,7 +219,7 @@ class LaunchAdviceTests(unittest.TestCase):
             patch.object(launcher, "winsteam_running", return_value=True),
             patch.object(gpu, "gpus", return_value=DEVICES),
         ):
-            self.assertTrue(launcher.Launcher.gpu_advice(window))
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
         write_config.assert_called_once_with(
             {"WINSTEAM_CEF_GPU": "0000:02:00.0"}
@@ -247,7 +247,7 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(gpu, "gpus", return_value=DEVICES),
         ):
-            self.assertTrue(launcher.Launcher.gpu_advice(window))
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
         self.assertEqual(window.gpu.changed_to, 0)
 
