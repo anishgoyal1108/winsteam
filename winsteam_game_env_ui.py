@@ -1,7 +1,7 @@
 """Renderer-aware per-game environment controls."""
 
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import re
 
 from PyQt6.QtCore import QSignalBlocker, Qt, QStringListModel, pyqtSignal
@@ -219,6 +219,17 @@ class EnvironmentTextEdit(QPlainTextEdit):
         popup.hide()
 
 
+@dataclass(frozen=True)
+class EnvironmentContext:
+    """What the editor renders against, independent of the entries shown."""
+
+    renderer: str = ""
+    vendor: str = ""
+    global_text: str = ""
+    allow_custom: bool = False
+    show_unsupported: bool = False
+
+
 class GameEnvironmentPanel(QWidget):
     """Curated switches with a one-assignment-per-line custom editor."""
 
@@ -276,39 +287,15 @@ class GameEnvironmentPanel(QWidget):
 
     def load(
         self,
-        text: str,
-        renderer: str,
-        vendor: str,
-        global_text: str,
-        allow_custom: bool = False,
-        show_unsupported: bool = False,
+        context: EnvironmentContext,
+        text: str | None = None,
     ) -> None:
-        entries = list(parse_environment(text, "game").entries)
-        self._rebuild(
-            entries,
-            renderer,
-            vendor,
-            global_text,
-            allow_custom,
-            show_unsupported,
+        """Rebuild the editor for a context. A None text keeps the entries."""
+        entries = (
+            self.entries() if text is None
+            else list(parse_environment(text, "game").entries)
         )
-
-    def refresh(
-        self,
-        renderer: str,
-        vendor: str,
-        global_text: str,
-        allow_custom: bool = False,
-        show_unsupported: bool = False,
-    ) -> None:
-        self._rebuild(
-            self.entries(),
-            renderer,
-            vendor,
-            global_text,
-            allow_custom,
-            show_unsupported,
-        )
+        self._rebuild(entries, context)
 
     def _clear_options(self) -> None:
         while self.options_layout.count():
@@ -323,16 +310,16 @@ class GameEnvironmentPanel(QWidget):
     def _rebuild(
         self,
         entries: list[EnvEntry],
-        renderer: str,
-        vendor: str,
-        global_text: str,
-        allow_custom: bool,
-        show_unsupported: bool,
+        context: EnvironmentContext,
     ) -> None:
+        renderer = context.renderer
+        vendor = context.vendor
+        allow_custom = context.allow_custom
+        show_unsupported = context.show_unsupported
         self.renderer = renderer or ""
         self.vendor = vendor or ""
         self._global_entries = list(
-            parse_environment(global_text, "global").entries
+            parse_environment(context.global_text, "global").entries
         )
         global_pairs = {
             f"{entry.key}={entry.value}" for entry in self._global_entries

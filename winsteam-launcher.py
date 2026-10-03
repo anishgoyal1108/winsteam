@@ -68,6 +68,7 @@ from winsteam_renderer_ui import (
 )
 from winsteam_renderer_options import RENDERER_LABELS
 from winsteam_game_env_ui import (
+    EnvironmentContext,
     EnvironmentWarningsPanel,
     GameEnvironmentPanel,
     confirm_environment_issues,
@@ -1392,16 +1393,7 @@ class Launcher(QMainWindow):
             self.hdr.item(i).setCheckState(
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
 
-        saved_environment = vals.get("ENV", "")
-        app_config = read_config()
-        self.env_panel.load(
-            saved_environment,
-            self.renderer.currentData() or self._auto_renderer,
-            self._game_gpu_vendor(),
-            app_config.get("WINSTEAM_GLOBAL_ENV", ""),
-            app_config.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
-            app_config.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
-        )
+        self.env_panel.load(self._environment_context(), vals.get("ENV", ""))
         self.validate_environment_rows()
         self._load_renderer_compatibility(reset=True)
         self.check_warnings(appid, installdir, want)
@@ -1650,17 +1642,22 @@ class Launcher(QMainWindow):
         )
         self._update_environment_warnings(self.environment_issues())
 
+    def _environment_context(self):
+        app_config = read_config()
+        return EnvironmentContext(
+            renderer=self.renderer.currentData() or self._auto_renderer,
+            vendor=self._game_gpu_vendor(),
+            global_text=app_config.get("WINSTEAM_GLOBAL_ENV", ""),
+            allow_custom=app_config.get(
+                "WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
+            show_unsupported=app_config.get(
+                "WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
+        )
+
     def _refresh_environment_panel(self):
         if self._loading_game or self.env_panel is None:
             return
-        app_config = read_config()
-        self.env_panel.refresh(
-            self.renderer.currentData() or self._auto_renderer,
-            self._game_gpu_vendor(),
-            app_config.get("WINSTEAM_GLOBAL_ENV", ""),
-            app_config.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
-            app_config.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
-        )
+        self.env_panel.load(self._environment_context())
         self.validate_environment_rows()
         if self.compatibility is not None and self.current:
             self._load_renderer_compatibility()

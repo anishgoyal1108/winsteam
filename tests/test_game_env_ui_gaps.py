@@ -16,7 +16,9 @@ from winsteam_env_validation import (
     effective_env_values,
     serialize_env_entries,
 )
-from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
+from winsteam_game_env_ui import (
+    EnvironmentContext, EnvironmentTextEdit, GameEnvironmentPanel,
+)
 
 
 KEYS = {"DXVK_HDR", "DXVK_HUD", "MANGOHUD", "PROTON_LOG"}
@@ -207,11 +209,16 @@ class GameEnvironmentPanelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _panel(self, *args, **kwargs):
+    def _panel(self, text=None, renderer="", vendor="", global_text="",
+               **context_kwargs):
         panel = GameEnvironmentPanel()
         self.addCleanup(panel.deleteLater)
-        if args or kwargs:
-            panel.load(*args, **kwargs)
+        if text is not None:
+            panel.load(
+                EnvironmentContext(renderer, vendor, global_text,
+                                   **context_kwargs),
+                text,
+            )
         return panel
 
     def test_showing_unsupported_keeps_every_assignment_across_renderers(self):
@@ -224,9 +231,9 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         for renderer, vendor in (
             ("vkd3d", "nvidia"), ("opengl", "amd"), ("d7vk", "amd"), ("", ""),
         ):
-            panel.refresh(
-                renderer, vendor, "",
-                allow_custom=True, show_unsupported=True,
+            panel.load(
+                EnvironmentContext(renderer, vendor, allow_custom=True,
+                                   show_unsupported=True),
             )
 
             self.assertEqual(sorted(_pairs(panel.entries())), expected)
@@ -244,7 +251,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         )
         self.assertIn("DXVK_HDR=1", _pairs(panel.entries()))
 
-        panel.refresh("opengl", "amd", "", allow_custom=True)
+        panel.load(EnvironmentContext("opengl", "amd", "", allow_custom=True))
 
         self.assertEqual(sorted(_pairs(panel.entries())), ["UNKNOWN_LOCAL=2"])
         # isVisibleTo, not isVisible: the panel is never shown in a headless
@@ -264,7 +271,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
         first = len(panel._boxes)
 
-        panel.refresh("dxvk", "amd", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "amd", "", allow_custom=True))
 
         self.assertGreater(first, 0)
         self.assertEqual(len(panel._boxes), first)
@@ -407,10 +414,16 @@ class SetAssignmentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _panel(self, *args, **kwargs):
+    def _panel(self, text=None, renderer="", vendor="", global_text="",
+               **context_kwargs):
         panel = GameEnvironmentPanel()
         self.addCleanup(panel.deleteLater)
-        panel.load(*args, **kwargs)
+        if text is not None:
+            panel.load(
+                EnvironmentContext(renderer, vendor, global_text,
+                                   **context_kwargs),
+                text,
+            )
         return panel
 
     def test_a_curated_switch_is_ticked_instead_of_being_typed_out(self):
@@ -487,27 +500,27 @@ class ReloadResetsHighlightingTests(unittest.TestCase):
 
     def test_the_previous_games_shading_does_not_follow_the_next_one(self):
         panel = self._panel()
-        panel.load("BROKEN_ONE=1", "dxvk", "nvidia", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "nvidia", "", allow_custom=True), "BROKEN_ONE=1")
         entry = EnvEntry("BROKEN_ONE", "1", "game", 0)
         panel.set_custom_issues([
             EnvIssue(CONFLICT, "Unknown variable", entry, "Nothing reads it."),
         ])
         self.assertTrue(panel._highlighter._severities)
 
-        panel.load("MANGOHUD=1", "dxvk", "nvidia", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "nvidia", "", allow_custom=True), "MANGOHUD=1")
 
         self.assertEqual(panel._highlighter._severities, {})
 
     def test_the_previous_games_tooltip_does_not_follow_the_next_one(self):
         panel = self._panel()
-        panel.load("BROKEN_ONE=1", "dxvk", "nvidia", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "nvidia", "", allow_custom=True), "BROKEN_ONE=1")
         entry = EnvEntry("BROKEN_ONE", "1", "game", 0)
         panel.set_custom_issues([
             EnvIssue(UNKNOWN, "Unknown variable", entry, "Nothing reads it."),
         ])
         self.assertIn("Unknown variable", panel.custom.toolTip())
 
-        panel.load("MANGOHUD=1", "dxvk", "nvidia", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "nvidia", "", allow_custom=True), "MANGOHUD=1")
 
         self.assertEqual(panel.custom.toolTip(), "")
 
@@ -517,10 +530,16 @@ class InheritedAssignmentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _panel(self, *args, **kwargs):
+    def _panel(self, text=None, renderer="", vendor="", global_text="",
+               **context_kwargs):
         panel = GameEnvironmentPanel()
         self.addCleanup(panel.deleteLater)
-        panel.load(*args, **kwargs)
+        if text is not None:
+            panel.load(
+                EnvironmentContext(renderer, vendor, global_text,
+                                   **context_kwargs),
+                text,
+            )
         return panel
 
     def test_an_inherited_switch_is_not_copied_into_the_custom_rows(self):
@@ -559,11 +578,16 @@ class ValuedOptionRowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _panel(self, *args, **kwargs):
+    def _panel(self, text=None, renderer="", vendor="", global_text="",
+               **context_kwargs):
         panel = GameEnvironmentPanel()
         self.addCleanup(panel.deleteLater)
-        if args or kwargs:
-            panel.load(*args, **kwargs)
+        if text is not None:
+            panel.load(
+                EnvironmentContext(renderer, vendor, global_text,
+                                   **context_kwargs),
+                text,
+            )
         return panel
 
     def test_a_pinned_version_is_kept_on_the_switch_and_not_in_the_custom_box(self):
@@ -592,7 +616,7 @@ class ValuedOptionRowTests(unittest.TestCase):
     def test_a_pinned_version_survives_a_renderer_change(self):
         panel = self._panel("PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "")
 
-        panel.refresh("vkd3d", "nvidia", "")
+        panel.load(EnvironmentContext("vkd3d", "nvidia", ""))
 
         self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.2"])
 

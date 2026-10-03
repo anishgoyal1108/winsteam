@@ -50,8 +50,6 @@ class FakeToast:
 
 
 class FakeEnvPanel:
-    refreshed = None
-
     def __init__(self, entries=(), syntax_issues=()):
         self._entries = list(entries)
         self._syntax_issues = list(syntax_issues)
@@ -71,11 +69,8 @@ class FakeEnvPanel:
     def set_custom_issues(self, issues):
         self.custom_issues = list(issues)
 
-    def load(self, *args):
-        self.loaded = args
-
-    def refresh(self, *args):
-        self.refreshed = args
+    def load(self, context, text=None):
+        self.loaded = (context, text)
 
 
 class FakeProcess:
@@ -1062,7 +1057,7 @@ class GameLoadTests(LauncherWidgetTest):
         )
         window.uimode.addItem("Desktop", "desktop")
         window.uimode.addItem("Big Picture", "bigpicture")
-        return window
+        return bind(window, "_environment_context")
 
     def load(self, window, detected="dxvk", config=None):
         with (
@@ -1124,7 +1119,7 @@ class GameLoadTests(LauncherWidgetTest):
         self.assertEqual(window.uimode.currentData(), "bigpicture")
         self.assertEqual(window.renderer.currentData(), "vkd3d")
         self.assertEqual(window.gpu.currentData(), "card0")
-        self.assertEqual(window.env_panel.loaded[0], "DXVK_HDR=1")
+        self.assertEqual(window.env_panel.loaded[1], "DXVK_HDR=1")
         checked = [
             window.hdr.item(i).data(Qt.ItemDataRole.UserRole)
             for i in range(window.hdr.count())
@@ -2669,7 +2664,8 @@ class CompatibilityPanelTests(LauncherWidgetTest):
             _environment_entries=lambda: list(entries),
             _game_gpu_vendor=lambda: "nvidia",
         )
-        return bind(window, "_sarek_enabled", "_effective_env_pairs")
+        return bind(window, "_sarek_enabled", "_effective_env_pairs",
+                    "_environment_context")
 
     def test_the_compatibility_panel_is_given_the_whole_launch_context(self):
         window = self.make_window(
@@ -2725,8 +2721,9 @@ class CompatibilityPanelTests(LauncherWidgetTest):
             launcher.Launcher._refresh_environment_panel(window)
 
         self.assertEqual(
-            window.env_panel.refreshed,
-            ("dxvk", "nvidia", "MANGOHUD=1", True, False),
+            window.env_panel.loaded,
+            (launcher.EnvironmentContext("dxvk", "nvidia", "MANGOHUD=1",
+                                         allow_custom=True), None),
         )
         window.validate_environment_rows.assert_called_once_with()
         window._load_renderer_compatibility.assert_called_once_with()
@@ -2737,7 +2734,7 @@ class CompatibilityPanelTests(LauncherWidgetTest):
 
         launcher.Launcher._refresh_environment_panel(window)
 
-        self.assertIsNone(window.env_panel.refreshed)
+        self.assertIsNone(window.env_panel.loaded)
 
     def test_a_variable_the_advice_adds_goes_into_the_per_game_table(self):
         panel = FakeEnvPanel()

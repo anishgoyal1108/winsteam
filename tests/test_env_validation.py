@@ -28,9 +28,9 @@ from winsteam_env_issues import group_environment_issues
 from winsteam_settings_ui import SAREK_WARNING, EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_game_env_ui import (
-    EnvironmentWarningsPanel, confirm_environment_issues,
+    EnvironmentContext, EnvironmentTextEdit, EnvironmentWarningsPanel,
+    GameEnvironmentPanel, confirm_environment_issues,
 )
-from winsteam_game_env_ui import EnvironmentTextEdit, GameEnvironmentPanel
 from winsteam_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
@@ -111,11 +111,8 @@ class EnvironmentValidationTests(unittest.TestCase):
     def test_text_editor_entries_are_saved_in_the_existing_format(self):
         panel = GameEnvironmentPanel()
         panel.load(
+            EnvironmentContext("dxvk", "amd", allow_custom=True),
             "DXVK_HDR=1\nMANGOHUD=1 %command%",
-            "dxvk",
-            "amd",
-            "",
-            allow_custom=True,
         )
 
         self.assertEqual(
@@ -133,12 +130,7 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_environment_search_filters_curated_rows_without_changing_values(self):
         panel = GameEnvironmentPanel()
-        panel.load(
-            "DXVK_HDR=1",
-            "dxvk",
-            "amd",
-            "",
-        )
+        panel.load(EnvironmentContext("dxvk", "amd"), "DXVK_HDR=1")
 
         panel.search.setText("hdr")
 
@@ -151,7 +143,7 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_per_game_environment_groups_hide_when_search_has_no_match(self):
         panel = GameEnvironmentPanel()
-        panel.load("", "dxvk", "nvidia", "")
+        panel.load(EnvironmentContext("dxvk", "nvidia", ""), "")
 
         self.assertIn("Logging", panel._option_groups)
         panel.search.setText("smooth motion")
@@ -661,7 +653,7 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_per_game_custom_editor_uses_global_opt_in_directly(self):
         panel = GameEnvironmentPanel()
-        panel.load("", "dxvk", "amd", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "amd", "", allow_custom=True), "")
 
         self.assertTrue(panel.custom.isVisibleTo(panel))
         self.assertTrue(panel.custom_label.isVisibleTo(panel))
@@ -669,7 +661,7 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_custom_editor_tracks_rows_and_commits_selected_completion(self):
         panel = GameEnvironmentPanel()
-        panel.load("", "dxvk", "amd", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "amd", "", allow_custom=True), "")
         panel.show()
         panel.custom.setFocus()
         panel.custom.setPlainText("DXVK_F")
@@ -747,7 +739,7 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_highlighter_formatting_does_not_emit_an_environment_edit(self):
         panel = GameEnvironmentPanel()
-        panel.load("UNKNOWN_TEST=1", "dxvk", "amd", "", allow_custom=True)
+        panel.load(EnvironmentContext("dxvk", "amd", "", allow_custom=True), "UNKNOWN_TEST=1")
         changes = []
         document_changes = []
         panel.changed.connect(lambda: changes.append(True))
@@ -811,11 +803,9 @@ class EnvironmentValidationTests(unittest.TestCase):
     def test_inherited_and_unsupported_switches_are_visually_distinct(self):
         panel = GameEnvironmentPanel()
         panel.load(
+            EnvironmentContext("dxvk", "amd", "DXVK_HDR=1",
+                               show_unsupported=True),
             "PROTON_VKD3D_LOWLATENCY=1",
-            "dxvk",
-            "amd",
-            "DXVK_HDR=1",
-            show_unsupported=True,
         )
 
         inherited = panel._boxes["DXVK_HDR=1"][0]
