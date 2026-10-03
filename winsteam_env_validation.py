@@ -129,6 +129,8 @@ def _is_known(key: str) -> bool:
 
 
 def _is_enabled(value: str) -> bool:
+    # FALSE_VALUES deliberately includes the "never"/"stock" upgrade sentinels
+    # that the renderer gating's _environment_enabled does not treat as off.
     return value.strip().lower() not in FALSE_VALUES
 
 

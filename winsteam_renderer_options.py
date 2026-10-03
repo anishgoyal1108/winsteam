@@ -965,7 +965,7 @@ def option_supported_by_environment(
     return not option.blocked_by_environment.intersection(active)
 
 
-def _environment_enabled(value: str) -> bool:
-    return value.strip().lower() not in {
-        "", "0", "false", "no", "off", "disable", "disabled", "none",
+def _environment_enabled(value: str | None) -> bool:
+    return bool(value) and value.strip().lower() not in {
+        "0", "false", "no", "off", "disable", "disabled", "none",
     }

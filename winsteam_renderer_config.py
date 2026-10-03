@@ -19,6 +19,7 @@ from winsteam_renderer_options import (
     RENDERER_OPTIONS,
     Renderer,
     RendererOption,
+    _environment_enabled,
     option_supported_by_sarek,
     option_supported_by_environment,
 )
@@ -659,12 +660,6 @@ def _validate_dxwrapper_environment(
             "Wine fullscreen FSR and dxwrapper output scaling can both resize the same frame. Keep scaling in one layer to avoid double scaling and incorrect mouse coordinates.",
         ))
     return issues
-
-
-def _environment_enabled(value: str | None) -> bool:
-    return bool(value) and value.strip().lower() not in {
-        "0", "false", "no", "off", "disable", "disabled", "none"
-    }
 
 
 def write_renderer_config(
