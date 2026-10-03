@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
 )
-from winsteam_env import assign_drive_letters, env, windows_path_for
+from winsteam_env import assign_drive_letters, env, load_config, windows_path_for
 from winsteam_env_options import ENV_OPTIONS
 from winsteam_theme import set_tone
 
@@ -41,19 +41,8 @@ GLOBAL_ENV_CHOICES = [
 # config file read/write, preserving comments and unknown keys
 # ---------------------------------------------------------------------------
 def read_config() -> dict:
-    out = {}
-    try:
-        # A hand-edited config can hold bytes that are not UTF-8. Reading it is
-        # the first thing the launcher does, so it degrades rather than dies.
-        text = CONFIG.read_text(errors="replace")
-    except OSError:
-        return out
-    for line in text.splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, _, v = line.partition("=")
-            out[k.strip()] = v.strip()
-    return out
+    """All settings from the config file, unprefixed hand-edited keys too."""
+    return load_config(CONFIG, only_winsteam=False)
 
 
 def write_config(updates: dict):

@@ -24,9 +24,14 @@ def _config_file() -> Path:
     return Path(base) / "winsteam" / "config"
 
 
-def _load_config() -> dict:
+def load_config(path=None, *, only_winsteam=True) -> dict:
+    """Parse the config file. The one reader every module shares.
+
+    only_winsteam=False also returns keys outside the WINSTEAM_ namespace,
+    which the settings backend keeps for hand-edited files.
+    """
     out = {}
-    f = _config_file()
+    f = Path(path) if path is not None else _config_file()
     try:
         # errors="replace" so a byte the shell half tolerates does not take the
         # python half down; the BOM would otherwise stay glued to the first key.
@@ -42,8 +47,9 @@ def _load_config() -> dict:
         # an unstripped key matches no lookup while an unstripped value
         # becomes a path that cannot exist.
         k, v = k.strip(), v.strip()
-        if k.startswith("WINSTEAM_"):
-            out[k] = v
+        if only_winsteam and not k.startswith("WINSTEAM_"):
+            continue
+        out[k] = v
     return out
 
 
@@ -83,7 +89,7 @@ class Env:
     def __init__(self):
         # Kept: the live properties below have to consult the same file the
         # frozen values came from, or the two halves disagree.
-        self.cfg = cfg = _load_config()
+        self.cfg = cfg = load_config()
 
         def get(name, default=None):
             # environment beats config beats default, matching winsteam-env.sh
