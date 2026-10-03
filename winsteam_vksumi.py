@@ -227,7 +227,10 @@ def install_native(root: str | Path | None = None) -> tuple[bool, str]:
     manifest = native_manifest_path(root)
     if library.is_file() and manifest.is_file():
         return True, "already installed for a native Steam"
-    payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
+    try:
+        payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
+    except (ValueError, OSError) as error:
+        return False, f"could not fetch vkSumi: {error}"
     library.parent.mkdir(parents=True, exist_ok=True)
     manifest.parent.mkdir(parents=True, exist_ok=True)
     temporary = library.with_suffix(".part")
@@ -287,7 +290,10 @@ def install(
             f"{RELEASE} only publishes bundles for "
             f"{', '.join(sorted(BUNDLES))}"
         )
-    bundle = download_bundle(version, root)
+    try:
+        bundle = download_bundle(version, root)
+    except (ValueError, OSError) as error:
+        return False, f"could not fetch vkSumi: {error}"
     result = _run(
         ["flatpak", "install", "--user", "--noninteractive", "--bundle",
          str(bundle)],

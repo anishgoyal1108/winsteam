@@ -117,6 +117,25 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("bad bundle", message)
 
+    def test_a_failed_download_is_reported_rather_than_raised(self):
+        run = _runner({"info com.valvesoftware.Steam": _result(0, INFO)})
+
+        with patch.object(v, "download_bundle",
+                          side_effect=ValueError("checksum mismatch")):
+            ok, message = v.install(run=run)
+
+        self.assertFalse(ok)
+        self.assertIn("checksum mismatch", message)
+
+    def test_a_failed_native_download_is_reported_rather_than_raised(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            v, "_fetch", side_effect=OSError("offline")
+        ):
+            ok, message = v.install_native(tmp)
+
+        self.assertFalse(ok)
+        self.assertIn("offline", message)
+
 
 class BundleTests(unittest.TestCase):
     def test_every_published_branch_is_pinned_with_a_checksum(self):
