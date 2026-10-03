@@ -119,6 +119,51 @@ class GpuCliTestCase(unittest.TestCase):
             return cli.current_profile()
 
 
+class ConfirmAlignmentTests(GpuCliTestCase):
+    def confirm(self, choice):
+        class _App:
+            def __init__(self, _argv):
+                pass
+
+            def setApplicationName(self, _name):
+                pass
+
+        with (
+            patch.object(cli.G, "resolve",
+                         side_effect=[gpu.Gpu(card="card0", vendor="amd"),
+                                      gpu.Gpu(card="card1", vendor="nvidia")]),
+            patch.dict(sys.modules, {
+                "PyQt6.QtWidgets": _stub_module(QApplication=_App),
+                "winsteam_theme": _stub_module(apply_app_theme=lambda app: None),
+                "winsteam_ui": _stub_module(
+                    choose_gpu_alignment=lambda *a: choice),
+            }),
+        ):
+            return cli.confirm_alignment("card0", "card1")
+
+    def test_only_forcing_the_interface_gpu_counts_as_consent(self):
+        self.assertEqual(self.confirm("use_interface_for_game"), 0)
+
+    def test_a_cancelled_dialog_does_not_read_as_consent(self):
+        self.assertEqual(self.confirm("cancel"), 1)
+
+    def test_the_unsupported_direction_does_not_read_as_consent(self):
+        self.assertEqual(self.confirm("use_game_for_interface"), 1)
+
+    def test_an_unresolvable_selector_is_a_usage_error(self):
+        with patch.object(cli.G, "resolve", return_value=None):
+            self.assertEqual(cli.confirm_alignment("missing", "card1"), 2)
+
+
+def _stub_module(**attrs):
+    import types
+
+    module = types.ModuleType("stub")
+    for name, value in attrs.items():
+        setattr(module, name, value)
+    return module
+
+
 class ListTests(GpuCliTestCase):
     def test_listing_is_the_default_command(self):
         self.three_gpu_machine()

@@ -55,12 +55,14 @@ def confirm_alignment(interface_selector, game_selector):
     app = QApplication(sys.argv[:1])
     app.setApplicationName("WinSteam")
     apply_app_theme(app)
-    accepted = choose_gpu_alignment(
+    choice = choose_gpu_alignment(
         None,
         G.device_label(interface_gpu),
         G.device_label(game_gpu),
     )
-    return 0 if accepted else 1
+    # The shell caller can only force the interface GPU onto the game, so
+    # "use_game_for_interface" and "cancel" both mean "do not proceed" here.
+    return 0 if choice == "use_interface_for_game" else 1
 
 
 def main():
