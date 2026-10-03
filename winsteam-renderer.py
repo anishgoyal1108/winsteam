@@ -317,7 +317,7 @@ def dxwrapper_target(appid):
     return executables[0].parent if executables else root
 
 
-def prepare_d7vk(appid, config_environment, apply):
+def prepare_d7vk(appid, config_environment, apply=True):
     if not d7vk_components_present():
         log(
             "  WARNING: the paired D7VK DDraw and D3D9 libraries or Steam's "
@@ -333,7 +333,7 @@ def prepare_d7vk(appid, config_environment, apply):
     return config_environment | {"PROTON_D7VK_DDRAW": "1"}
 
 
-def prepare_dxwrapper_renderer(appid, config_environment, apply):
+def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
     detected, detected_path = detect(appid)
     target = (
         detected_path.parent
@@ -494,10 +494,11 @@ def prepare_renderer_config(appid, engine, apply=True):
 
 
 def revert(appid):
+    """Remove what prepare installed. None when the game is not on disk."""
     root = install_dir(appid)
     if root is None:
         log("no install dir")
-        return 1
+        return None
     n = 0
     for marker in root.rglob(MARKER):
         dll = marker.parent / "vulkan-1.dll"
@@ -513,7 +514,7 @@ def revert(appid):
             + ", ".join(str(path) for path in preserved)
         )
     log(f"reverted {n} file(s)")
-    return 0
+    return n
 
 
 def main():
@@ -545,7 +546,7 @@ def main():
         prepare(appid, engine, apply=False)
         return 0
     if cmd == "revert":
-        return revert(appid)
+        return 0 if revert(appid) is not None else 1
     log(f"unknown command '{cmd}'")
     return 2
 

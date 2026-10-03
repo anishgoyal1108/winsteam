@@ -1422,7 +1422,7 @@ class RevertTests(RendererTestCase):
         with patch.object(renderer, "install_dir", return_value=game), \
                 patch.object(renderer, "cleanup_dxwrapper", return_value=()), \
                 self.captured() as (_out, err):
-            self.assertEqual(renderer.revert("1"), 0)
+            self.assertEqual(renderer.revert("1"), 2)
 
         self.assertFalse((game / "bin" / "vulkan-1.dll").exists())
         self.assertFalse((game / "tools" / renderer.MARKER).exists())
@@ -1458,7 +1458,7 @@ class RevertTests(RendererTestCase):
     def test_reverting_a_game_that_is_not_installed_fails(self):
         with patch.object(renderer, "install_dir", return_value=None), \
                 self.captured() as (_out, err):
-            self.assertEqual(renderer.revert("1"), 1)
+            self.assertIsNone(renderer.revert("1"))
 
         self.assertIn("no install dir", err.getvalue())
 
@@ -1560,12 +1560,17 @@ class CommandLineTests(RendererTestCase):
             [("1", None), ("1", "auto")],
         )
 
-    def test_revert_passes_its_exit_code_through(self):
-        with patch.object(renderer, "revert", return_value=1) as reverted:
+    def test_revert_speaks_in_counts_and_main_in_exit_codes(self):
+        with patch.object(renderer, "revert", return_value=None) as reverted:
             code, _out, _err = self.run_main("revert", "1")
 
         self.assertEqual(code, 1)
         reverted.assert_called_once_with("1")
+
+        with patch.object(renderer, "revert", return_value=0):
+            code, _out, _err = self.run_main("revert", "1")
+
+        self.assertEqual(code, 0)
 
 
 class DirectDrawEraTests(unittest.TestCase):
