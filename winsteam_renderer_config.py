@@ -157,12 +157,8 @@ def renderer_file_issues(
         return []
     if renderer == "dxwrapper":
         issues = [
-            ConfigIssue(
-                "unknown" if issue.category.startswith("Unrecognized") else "conflict",
-                issue.category,
-                issue.key,
-                issue.reason,
-            )
+            ConfigIssue(issue.severity, issue.category, issue.key,
+                        issue.reason)
             for issue in parse_ini_issues(text)
         ]
         issues.extend(parse_config_issues(

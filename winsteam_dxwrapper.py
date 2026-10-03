@@ -42,6 +42,7 @@ TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 @dataclass(frozen=True)
 class IniIssue:
+    severity: str
     category: str
     key: str
     reason: str
@@ -122,6 +123,7 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
         name, separator, value = line.partition("=")
         if not separator or not section:
             issues.append(IniIssue(
+                "unknown",
                 "Unrecognized dxwrapper line",
                 f"line {line_number}",
                 f"Line {line_number} is not inside an INI section with a key=value setting.",
@@ -131,6 +133,7 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
         if key in seen:
             previous_value, previous_line = seen[key]
             issues.append(IniIssue(
+                "conflict",
                 "Repeated dxwrapper setting",
                 key,
                 f"{key} is set on lines {previous_line} and {line_number} with values {previous_value!r} and {value.strip()!r}.",
