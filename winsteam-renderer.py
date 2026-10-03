@@ -387,6 +387,11 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
 
 
 def prepare(appid, engine=None, apply=True):
+    """Set an engine up and return the environment to export.
+
+    apply=False reports without writing, so the result omits the
+    renderer-config values that only exist once the active file is written.
+    """
     if not engine or engine == "auto":
         engine, _ = detect(appid)
         log(f"  renderer: detected '{engine or 'unknown'}'")
@@ -462,7 +467,11 @@ def prepare(appid, engine=None, apply=True):
 
 
 def prepare_renderer_config(appid, engine, apply=True):
-    """Activate only the selected renderer's per-game compatibility file."""
+    """Activate only the selected renderer's per-game compatibility file.
+
+    apply=False returns {} rather than the environment it would set, because
+    computing it is inseparable from writing the active file.
+    """
     if engine not in set(ENGINES):
         return {}
     try:
