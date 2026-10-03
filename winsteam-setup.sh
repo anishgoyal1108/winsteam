@@ -226,8 +226,17 @@ run_setup() {
     # every file it writes lands somewhere the sandbox cannot see.
     if [ "$DO_PREFIX" = 1 ] && [ "$WINSTEAM_FLATPAK" = 1 ]; then
         mkdir -p "$WINSTEAM_PREFIX_ROOT" 2>/dev/null
-        if ! flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" \
-               -c '[ -e "$1" ]' _ "$WINSTEAM_PREFIX_ROOT" 2>/dev/null; then
+        # An existence test inside the sandbox proves nothing: the sandbox has
+        # a private home, so the path can "exist" there without being the
+        # shared host directory. Write a token on the host and require the
+        # sandbox to read the same bytes back.
+        _probe="$WINSTEAM_PREFIX_ROOT/.winsteam-setup-probe"
+        _token="winsteam-$$-$(date +%s)"
+        printf '%s' "$_token" > "$_probe" 2>/dev/null
+        _seen=$(flatpak run --command=sh "$WINSTEAM_FLATPAK_APP" \
+                -c 'cat "$1" 2>/dev/null' _ "$_probe" 2>/dev/null)
+        rm -f "$_probe" 2>/dev/null
+        if [ "$_seen" != "$_token" ]; then
             say "granting the Steam sandbox access to $WINSTEAM_PREFIX_ROOT"
             flatpak override --user \
                 --filesystem="$WINSTEAM_PREFIX_ROOT" "$WINSTEAM_FLATPAK_APP" \
