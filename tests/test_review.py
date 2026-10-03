@@ -471,6 +471,21 @@ class ChangeReviewTests(unittest.TestCase):
         for widget in stale:
             self.assertIsNone(widget.parent())
 
+    def test_unanswered_checks_are_shown_alongside_failures(self):
+        denied = FakeRequirement(False, label="Steam library", target="/games")
+        unknown = FakeRequirement(None, label="Prefix",
+                                  detail="sandbox gave no answer")
+        with (
+            patch.object(perms, "check", return_value=[denied, unknown]),
+            patch.object(perms, "missing_capabilities", return_value=[]),
+            patch.object(perms, "override_commands", return_value=["flatpak x"]),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+
+        self.assertIn("could not be run", dialog.status.text())
+        self.assertIn("sandbox gave no answer", dialog.status.text())
+
     def test_a_native_install_has_nothing_to_verify(self):
         dialog = self.build(flatpak=False)
 

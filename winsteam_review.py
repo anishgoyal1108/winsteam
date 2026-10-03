@@ -318,9 +318,18 @@ class ChangeReview(QDialog):
             self.perm_layout.addWidget(lab)
         else:
             self._verified = False
-            self.status.setText(
-                f"{len(failed) + len(caps)} thing(s) the sandbox cannot reach. "
-                "Run the commands below in a terminal, then press Re-check.")
+            note = (
+                f"{len(failed) + len(caps)} thing(s) the sandbox cannot "
+                "reach. Run the commands below in a terminal, then press "
+                "Re-check.")
+            if unknown:
+                # Surfaced alongside the failures. Held back until they were
+                # cleared, a re-check would reveal a second class of problem
+                # after the first was fixed.
+                note += (
+                    f"\n{len(unknown)} check(s) could not be run: "
+                    + (unknown[0].detail or "no answer from the sandbox"))
+            self.status.setText(note)
             set_tone(self.status, "warning")
             for r in failed:
                 lab = QLabel(f"<b>{escape(str(r.label))}</b><br>"
