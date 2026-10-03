@@ -619,6 +619,13 @@ verify_install() {
     printf '  %-42s %s\n' "vkSumi colour grading layer" "${_vks:-not installed}"
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
     [ "$_h" = "winsteam-url-handler.desktop" ] && _chk "steam:// handler" OK || _chk "steam:// handler" "$_h"
+    # The same sandbox requirement list the wizard gates its install on. It
+    # prints the flatpak override commands for anything unreachable.
+    if python3 "$WINSTEAM_HOME/winsteam_perms.py"; then
+        _chk "sandbox requirements" OK
+    else
+        _chk "sandbox requirements" INCOMPLETE
+    fi
     return $_rc
 }
 
