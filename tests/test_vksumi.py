@@ -243,7 +243,8 @@ class NativeInstallTests(unittest.TestCase):
                     patch.object(v, "extract_layer", return_value=b"x"):
                 v.install_native(tmp)
 
-            self.assertTrue(v.remove_native(tmp))
+            removed, _ = v.remove_native(tmp)
+            self.assertTrue(removed)
             self.assertFalse(v.native_manifest_path(tmp).exists())
             self.assertFalse(v.native_library_path(tmp).exists())
 

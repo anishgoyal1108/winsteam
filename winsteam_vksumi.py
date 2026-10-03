@@ -244,7 +244,7 @@ def install_native(root: str | Path | None = None) -> tuple[bool, str]:
     )
 
 
-def remove_native(root: str | Path | None = None) -> bool:
+def remove_native(root: str | Path | None = None) -> tuple[bool, str]:
     removed = False
     for path in (native_manifest_path(root), native_library_path(root)):
         try:
@@ -252,7 +252,9 @@ def remove_native(root: str | Path | None = None) -> bool:
             removed = True
         except OSError:
             continue
-    return removed
+    if removed:
+        return True, "removed the native vkSumi layer"
+    return False, "vkSumi was not installed natively"
 
 
 def install(
@@ -307,12 +309,12 @@ def install(
 
 def remove(
     app: str = "com.valvesoftware.Steam",
-    run=None,
     root: str | Path | None = None,
+    run=None,
 ) -> tuple[bool, str]:
     """Undo either install. Both are tried, because which one ran is not
     something the caller should have to remember."""
-    removed = remove_native(root)
+    removed, _detail = remove_native(root)
     version = steam_runtime_version(app, run)
     reference = f"{EXTENSION}//{version}" if version else EXTENSION
     result = _run(
