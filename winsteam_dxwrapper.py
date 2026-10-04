@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Install and stage dxwrapper without overwriting game-owned files."""
 
 from collections import defaultdict

@@ -246,6 +246,7 @@ def profile_script():
 
 
 if __name__ == "__main__":
+    # Diagnostic dump, not a supported command.
     import sys
     print(describe())
     for sel in sys.argv[1:]:

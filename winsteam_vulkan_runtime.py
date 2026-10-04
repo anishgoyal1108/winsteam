@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Provide verified Windows Khronos loaders for Steam's Vulkan overlay."""
 
 import os

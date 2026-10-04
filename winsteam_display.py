@@ -459,6 +459,7 @@ def hdr_layer_installed():
 
 
 if __name__ == "__main__":
+    # Diagnostic dump, not a supported command.
     print(describe())
     v = nvidia_driver_version()
     if v:

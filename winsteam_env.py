@@ -234,6 +234,7 @@ class Env:
 env = Env()
 
 if __name__ == "__main__":
+    # Diagnostic dump, not a supported command.
     env.dump()
     print(f"  {'installed':<12} {env.installed_tag()}")
 
