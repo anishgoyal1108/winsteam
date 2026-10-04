@@ -204,11 +204,6 @@ class Conf:
 # --------------------------------------------------------------------------
 # environment probes
 # --------------------------------------------------------------------------
-# Both libraries the Windows client sees: the adopted D:\Steam (the Flatpak
-# tree) and the prefix's own C:\Program Files (x86)\Steam. A game can be present
-# in either or both -- Undertale, for one, is a Linux-native ELF build in the
-# adopted library and a separate Windows build inside the prefix.
-LIBRARIES = env.libraries
 
 
 # Steam's StateFlags bitfield. 4 is "fully installed"; 2 adds "update
@@ -224,7 +219,7 @@ SORT_LABELS = {
 
 def installed_games():
     games = {}
-    for lib in LIBRARIES:
+    for lib in env.libraries:
         for f in lib.glob("appmanifest_*.acf"):
             appid = f.name[len("appmanifest_"):-len(".acf")]
             try:
@@ -408,7 +403,7 @@ def install_state(installdir):
     if not installdir:
         return "missing"
     found_install = False
-    for lib in LIBRARIES:
+    for lib in env.libraries:
         d = lib / "common" / installdir
         if d.is_dir():
             found_install = True
@@ -450,7 +445,7 @@ def has_windows_exe(installdir):
     check both libraries, because a game can be native in one and Windows in the
     other.
     """
-    roots = [lib / "common" / installdir for lib in LIBRARIES]
+    roots = [lib / "common" / installdir for lib in env.libraries]
     roots = [r for r in roots if r.is_dir()]
     if not roots:
         return True  # unknown -- do not cry wolf
@@ -459,7 +454,7 @@ def has_windows_exe(installdir):
 
 def game_install_root(installdir):
     """Return the installed tree WinSteam will use for per-game files."""
-    roots = [lib / "common" / installdir for lib in LIBRARIES]
+    roots = [lib / "common" / installdir for lib in env.libraries]
     existing = [root for root in roots if root.is_dir()]
     return next(
         (root for root in existing if _tree_has_windows_exe(root)),
@@ -1493,7 +1488,7 @@ class Launcher(QMainWindow):
 
     def reload_env(self, note=""):
         keep = self.current
-        env.__init__()
+        env.reload()
         self.reload_game_data()
         self.refill()
         self._restore_current_game(keep)

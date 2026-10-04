@@ -783,7 +783,6 @@ class SetupWizard(QDialog):
         updates["WINSTEAM_LIBRARIES"] = ":".join(extra)
         if updates:
             write_config(updates)
-            env.__init__()
 
     def start_install(self):
         if self.proc is not None:

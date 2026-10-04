@@ -97,6 +97,10 @@ class Env:
         self.__dict__.clear()
         self.__dict__["_resolved"] = False
 
+    def reload(self) -> None:
+        """Forget the resolved environment; the next access re-resolves."""
+        self.__init__()
+
     def __getattr__(self, name):
         if self.__dict__.get("_resolved") or name.startswith("__"):
             raise AttributeError(name)

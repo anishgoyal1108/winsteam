@@ -152,7 +152,7 @@ class WizardCase(unittest.TestCase):
 
     def setUp(self):
         # Registered first so it runs last, once the real environment is back.
-        self.addCleanup(wizard.env.__init__)
+        self.addCleanup(wizard.env.reload)
 
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -175,7 +175,7 @@ class WizardCase(unittest.TestCase):
             "WINSTEAM_PREFIX_ROOT": str(self.prefix_root),
             "WINSTEAM_FLATPAK": "1" if self.flatpak else "0",
         }))
-        wizard.env.__init__()
+        wizard.env.reload()
 
         # Nothing in the wizard needs a real timer: the queued callbacks are
         # collected and fired by hand so the tests stay synchronous.

@@ -80,6 +80,9 @@ def write_config(updates: dict):
             out.append(f"{k}={v}")
     body = "\n".join(out).rstrip("\n") + "\n"
     atomic_write(CONFIG, body.encode("utf-8", "surrogateescape"))
+    # The refresh has one owner: whoever changed the config. Callers no longer
+    # re-construct the singleton by convention.
+    env.reload()
 
 
 def hid_devices():
@@ -730,7 +733,7 @@ class SettingsActions(QDialog):
                 "Proton build installed",
                 f"{want} is now in use.\n\nThe previous build was kept for rollback.",
             )
-            env.__init__()
+            env.reload()
         else:
             QMessageBox.warning(
                 self,

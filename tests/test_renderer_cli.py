@@ -25,6 +25,16 @@ RENDERER_SPEC.loader.exec_module(renderer)
 import winsteam_renderer_detect as detection
 
 
+def _patched_libraries(paths):
+    """Patch the live env.libraries property for the with-block."""
+    from unittest.mock import PropertyMock
+
+    from winsteam_env import Env
+
+    return patch.object(Env, "libraries", new_callable=PropertyMock,
+                        return_value=list(paths))
+
+
 PE64 = 0x8664
 PE32 = 0x14C
 
@@ -363,7 +373,7 @@ class InstallDirTests(RendererTestCase):
     def test_the_manifest_names_the_folder_inside_common(self):
         game = install_library(self.root, "440", "Team Fortress 2")
 
-        with patch.object(detection, "LIBRARIES", [self.root / "steamapps"]):
+        with _patched_libraries([self.root / "steamapps"]):
             self.assertEqual(detection.install_dir("440"), game)
 
     def test_a_manifest_pointing_at_a_missing_folder_is_skipped(self):
@@ -373,9 +383,8 @@ class InstallDirTests(RendererTestCase):
         (first / "steamapps" / "common" / "Removed").rmdir()
         game = install_library(second, "440", "Present")
 
-        with patch.object(
-            detection, "LIBRARIES",
-            [first / "steamapps", second / "steamapps"],
+        with _patched_libraries(
+            [first / "steamapps", second / "steamapps"]
         ):
             self.assertEqual(detection.install_dir("440"), game)
 
@@ -384,11 +393,11 @@ class InstallDirTests(RendererTestCase):
         library.mkdir()
         (library / "appmanifest_440.acf").write_text('"AppState"\n{\n}\n')
 
-        with patch.object(detection, "LIBRARIES", [library]):
+        with _patched_libraries([library]):
             self.assertIsNone(detection.install_dir("440"))
 
     def test_an_uninstalled_game_has_no_directory(self):
-        with patch.object(detection, "LIBRARIES", [self.root / "steamapps"]):
+        with _patched_libraries([self.root / "steamapps"]):
             self.assertIsNone(detection.install_dir("999999"))
 
 

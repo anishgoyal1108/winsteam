@@ -12,6 +12,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 
+def _patched_libraries(paths):
+    """Patch the live env.libraries property for the with-block."""
+    from unittest.mock import PropertyMock
+
+    from winsteam_env import Env
+
+    return patch.object(Env, "libraries", new_callable=PropertyMock,
+                        return_value=list(paths))
+
+
 SPEC = importlib.util.spec_from_file_location(
     "winsteam_launcher_core", Path(__file__).parents[1] / "winsteam-launcher.py"
 )
@@ -321,7 +331,7 @@ class LibraryScanTests(unittest.TestCase):
     def test_manifest_name_and_install_directory_are_read(self):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             games = launcher.installed_games()
 
         self.assertEqual(games, {"220": ("Half-Life 2", "Half-Life 2")})
@@ -332,7 +342,7 @@ class LibraryScanTests(unittest.TestCase):
             '"AppState"\n{\n\t"installdir"\t\t"Thing"\n}\n'
         )
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             games = launcher.installed_games()
 
         self.assertEqual(games, {"770": ("770", "Thing")})
@@ -344,7 +354,7 @@ class LibraryScanTests(unittest.TestCase):
                        "Steamworks Shared")
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             games = launcher.installed_games()
 
         self.assertEqual(set(games), {"220"})
@@ -352,7 +362,7 @@ class LibraryScanTests(unittest.TestCase):
     def test_unicode_and_punctuation_in_a_title_survive_the_scan(self):
         write_manifest(self.library, "391540", "UNDERTALE — あ", "Undertale")
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             games = launcher.installed_games()
 
         self.assertEqual(games["391540"][0], "UNDERTALE — あ")
@@ -362,13 +372,13 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
         write_manifest(second, "220", "Half-Life 2", "Half-Life 2")
 
-        with patch.object(launcher, "LIBRARIES", [self.library, second]):
+        with _patched_libraries([self.library, second]):
             games = launcher.installed_games()
 
         self.assertEqual(len(games), 1)
 
     def test_no_libraries_means_no_games_rather_than_an_error(self):
-        with patch.object(launcher, "LIBRARIES", []):
+        with _patched_libraries([]):
             self.assertEqual(launcher.installed_games(), {})
 
     def test_owned_games_keep_only_entries_that_carry_a_name(self):
@@ -387,7 +397,7 @@ class LibraryScanTests(unittest.TestCase):
             "440": {"name": "Team Fortress 2"},
         }
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             games = launcher.all_games(metadata)
 
         # The installed entry carries the install directory every state check
@@ -401,7 +411,7 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
         with (
-            patch.object(launcher, "LIBRARIES", [self.library]),
+            _patched_libraries([self.library]),
             patch.object(launcher, "steam_client_roots", return_value=(self.dir,)),
             patch.object(winsteam_appinfo, "load_appinfo",
                          side_effect=OSError("appinfo.vdf is unreadable")),
@@ -461,7 +471,7 @@ class InstallTreeTests(unittest.TestCase):
         self.library = self.dir / "steamapps"
 
     def test_a_game_that_was_never_installed_is_missing(self):
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state(""), "missing")
             self.assertEqual(launcher.install_state("Nowhere"), "missing")
 
@@ -471,14 +481,14 @@ class InstallTreeTests(unittest.TestCase):
         make_tree(linux_lib, "Undertale", ["UNDERTALE"])
         make_tree(windows_lib, "Undertale", ["UNDERTALE.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [linux_lib, windows_lib]):
+        with _patched_libraries([linux_lib, windows_lib]):
             self.assertEqual(launcher.install_state("Undertale"), "ready")
             self.assertTrue(launcher.has_windows_exe("Undertale"))
 
     def test_an_installed_tree_with_no_windows_executable_needs_updating(self):
         make_tree(self.library, "Undertale", ["UNDERTALE", "data.win"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Undertale"), "needs-update")
             self.assertFalse(launcher.has_windows_exe("Undertale"))
 
@@ -486,25 +496,25 @@ class InstallTreeTests(unittest.TestCase):
         make_tree(self.library, "Game", ["a/b/c/d/e/f/readme.txt",
                                          "zz/game.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Game"), "ready")
 
     def test_an_executable_in_a_subdirectory_still_counts(self):
         make_tree(self.library, "Game", ["bin/win64/game.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Game"), "ready")
 
     def test_an_uppercase_extension_is_recognised(self):
         make_tree(self.library, "Game", ["GAME.EXE"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Game"), "ready")
 
     def test_a_game_with_no_tree_anywhere_is_not_reported_as_native(self):
         # Nothing on disk to inspect, so the caller must not be told the game
         # lacks a Windows build.
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertTrue(launcher.has_windows_exe("Absent"))
 
     def test_the_install_root_prefers_the_tree_holding_the_windows_build(self):
@@ -513,24 +523,24 @@ class InstallTreeTests(unittest.TestCase):
         make_tree(linux_lib, "Undertale", ["UNDERTALE"])
         windows_tree = make_tree(windows_lib, "Undertale", ["UNDERTALE.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [linux_lib, windows_lib]):
+        with _patched_libraries([linux_lib, windows_lib]):
             self.assertEqual(launcher.game_install_root("Undertale"), windows_tree)
 
     def test_the_install_root_falls_back_to_the_only_tree_there_is(self):
         tree = make_tree(self.library, "Undertale", ["UNDERTALE"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.game_install_root("Undertale"), tree)
 
     def test_there_is_no_install_root_for_a_game_that_is_not_installed(self):
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertIsNone(launcher.game_install_root("Absent"))
 
     def test_an_unfinished_download_is_not_ready_despite_a_stray_executable(self):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2", flags=2)
         make_tree(self.library, "Half-Life 2", ["hl2.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Half-Life 2"), "needs-update")
 
     def test_a_manifest_without_state_flags_falls_back_to_the_tree(self):
@@ -540,7 +550,7 @@ class InstallTreeTests(unittest.TestCase):
         )
         make_tree(self.library, "Half-Life 2", ["hl2.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Half-Life 2"), "ready")
 
     def test_manifest_state_is_only_read_for_the_matching_install_directory(self):
@@ -548,7 +558,7 @@ class InstallTreeTests(unittest.TestCase):
         write_manifest(self.library, "440", "Team Fortress 2", "Team Fortress 2")
         make_tree(self.library, "Team Fortress 2", ["tf2.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Team Fortress 2"), "ready")
 
     def test_an_unreadable_manifest_does_not_stop_the_state_check(self):
@@ -558,7 +568,7 @@ class InstallTreeTests(unittest.TestCase):
         (self.library / "appmanifest_999.acf").mkdir()
         make_tree(self.library, "Half-Life 2", ["hl2.exe"])
 
-        with patch.object(launcher, "LIBRARIES", [self.library]):
+        with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Half-Life 2"), "ready")
 
 

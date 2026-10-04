@@ -19,6 +19,16 @@ from PyQt6.QtWidgets import (
 from winsteam_theme import color
 
 
+def _patched_libraries(paths):
+    """Patch the live env.libraries property for the with-block."""
+    from unittest.mock import PropertyMock
+
+    from winsteam_env import Env
+
+    return patch.object(Env, "libraries", new_callable=PropertyMock,
+                        return_value=list(paths))
+
+
 SPEC = importlib.util.spec_from_file_location(
     "winsteam_launcher_install_state",
     Path(__file__).parents[1] / "winsteam-launcher.py",
@@ -48,7 +58,7 @@ class InstallStateTests(unittest.TestCase):
     def test_pending_manifest_outweighs_stray_windows_executable(self):
         with tempfile.TemporaryDirectory() as directory:
             library = self.make_install(directory, 6)
-            with patch.object(launcher, "LIBRARIES", [library]):
+            with _patched_libraries([library]):
                 state = launcher.install_state("Example Game")
 
         self.assertEqual(state, "needs-update")
@@ -56,7 +66,7 @@ class InstallStateTests(unittest.TestCase):
     def test_fully_installed_windows_tree_is_ready(self):
         with tempfile.TemporaryDirectory() as directory:
             library = self.make_install(directory, 4, "game.exe")
-            with patch.object(launcher, "LIBRARIES", [library]):
+            with _patched_libraries([library]):
                 state = launcher.install_state("Example Game")
 
         self.assertEqual(state, "ready")

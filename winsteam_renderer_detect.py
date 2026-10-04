@@ -12,14 +12,12 @@ from pathlib import Path
 
 from winsteam_env import env
 
-LIBRARIES = env.libraries
-
 
 # ---------------------------------------------------------------------------
 # locating the game
 # ---------------------------------------------------------------------------
 def install_dir(appid):
-    for lib in LIBRARIES:
+    for lib in env.libraries:
         acf = lib / f"appmanifest_{appid}.acf"
         if not acf.exists():
             continue
