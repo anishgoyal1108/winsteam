@@ -417,12 +417,9 @@ def _tool_layer_roots():
     so a layer found here is available even though a plain layer listing inside
     the sandbox does not show it.
     """
-    try:
-        from winsteam_env import env
+    from winsteam_env import env
 
-        return (Path(env.tool_dir) / "files/share",)
-    except Exception:
-        return ()
+    return (Path(env.tool_dir) / "files/share",)
 
 
 def layer_installed(enable_variable):

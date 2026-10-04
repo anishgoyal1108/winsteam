@@ -72,7 +72,11 @@ def build_env(home, **variables):
     environment = {"HOME": str(home)}
     environment.update({k: v for k, v in variables.items() if v is not None})
     with patch.dict(os.environ, environment, clear=True):
-        return winsteam_env.Env()
+        resolved = winsteam_env.Env()
+        # Resolution is lazy; force it while the replacement environment is
+        # still in place.
+        resolved._resolve()
+        return resolved
 
 
 def make_steam_root(home, relative, games=0):

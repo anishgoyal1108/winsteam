@@ -57,15 +57,9 @@ def active_config_root() -> Path:
     saying anything. winsteam-setup.sh grants the prefix root to the sandbox,
     so a file written under it is one the game can actually read.
     """
-    try:
-        from winsteam_env import env
+    from winsteam_env import env
 
-        return Path(env.prefix_root) / "renderers"
-    except Exception:
-        # Without the environment module there is nothing better to offer than
-        # the saved location, which at least keeps the caller working on a
-        # non-Flatpak install.
-        return config_root()
+    return Path(env.prefix_root) / "renderers"
 
 
 def active_config_path(

@@ -320,12 +320,9 @@ def remove(
 
 def main(argv: list[str]) -> int:
     command = argv[1] if len(argv) > 1 else "status"
-    try:
-        from winsteam_env import env
+    from winsteam_env import env
 
-        app, is_flatpak = env.flatpak_app, env.flatpak
-    except Exception:
-        app, is_flatpak = "com.valvesoftware.Steam", True
+    app, is_flatpak = env.flatpak_app, env.flatpak
     if command == "install":
         ok, message = install(app, flatpak=is_flatpak)
         print(message)

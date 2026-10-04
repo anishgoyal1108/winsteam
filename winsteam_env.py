@@ -88,7 +88,23 @@ def _pick_steam_root(home: Path) -> str | None:
 
 
 class Env:
+    """The detected installation. Resolved lazily on first attribute access,
+    so importing this module costs no filesystem work. env.__init__() forgets
+    everything and the next access re-resolves, which is the reload protocol
+    the settings surfaces already use."""
+
     def __init__(self):
+        self.__dict__.clear()
+        self.__dict__["_resolved"] = False
+
+    def __getattr__(self, name):
+        if self.__dict__.get("_resolved") or name.startswith("__"):
+            raise AttributeError(name)
+        self._resolve()
+        return object.__getattribute__(self, name)
+
+    def _resolve(self):
+        self.__dict__["_resolved"] = True
         # Kept: the live properties below have to consult the same file the
         # frozen values came from, or the two halves disagree.
         self.cfg = cfg = load_config()
@@ -173,6 +189,8 @@ class Env:
         change outlives whatever made it: a cancelled dialog would leave the
         rest of the process reconfigured.
         """
+        if not self.__dict__.get("_resolved"):
+            self._resolve()
         other = copy.copy(self)
         if prefix_root is not None:
             other.prefix_root = Path(prefix_root)
