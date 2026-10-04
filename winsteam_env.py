@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 
 
-def _config_file() -> Path:
+def config_path() -> Path:
     cfg = os.environ.get("WINSTEAM_CONFIG")
     if cfg:
         return Path(cfg)
@@ -32,11 +32,12 @@ def load_config(path: str | Path | None = None, *,
     which the settings backend keeps for hand-edited files.
     """
     out = {}
-    f = Path(path) if path is not None else _config_file()
+    f = Path(path) if path is not None else config_path()
     try:
-        # errors="replace" so a byte the shell half tolerates does not take the
-        # python half down; the BOM would otherwise stay glued to the first key.
-        text = f.read_text(encoding="utf-8", errors="replace")
+        # surrogateescape so a byte the shell half tolerates does not take the
+        # python half down and write_config can round-trip it; the BOM would
+        # otherwise stay glued to the first key.
+        text = f.read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return out
     for line in text.lstrip("\ufeff").splitlines():

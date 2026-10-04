@@ -181,27 +181,13 @@ def theme_preferences(config: dict | None = None) -> dict[str, str]:
 
 
 def saved_theme_preferences() -> dict[str, str]:
-    """Read only appearance keys without importing the settings backend."""
-    path = Path(
-        os.environ.get("WINSTEAM_CONFIG")
-        or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-        / "winsteam"
-        / "config"
-    )
-    values = {}
-    try:
-        # This runs before any window exists, so a hand-edited config in an
-        # unexpected encoding must not be the reason nothing appears. The BOM
-        # is stripped explicitly, or it stays glued to the first key.
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return theme_preferences(values)
-    for raw_line in text.lstrip("\ufeff").splitlines():
-        line = raw_line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            if key.strip() in THEME_DEFAULTS:
-                values[key.strip()] = value.strip()
+    """Read only appearance keys from the config file."""
+    # Deferred import: winsteam_env surveys the filesystem when first loaded,
+    # and this runs before any window exists.
+    from winsteam_env import load_config
+
+    values = {key: value for key, value in load_config().items()
+              if key in THEME_DEFAULTS}
     return theme_preferences(values)
 
 

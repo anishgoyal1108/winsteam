@@ -19,17 +19,14 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
 )
-from winsteam_env import assign_drive_letters, env, load_config, windows_path_for
+from winsteam_env import (
+    assign_drive_letters, config_path, env, load_config, windows_path_for,
+)
 from winsteam_pinned_archive import atomic_write
 from winsteam_env_options import ENV_OPTIONS
 from winsteam_theme import set_tone
 
-CONFIG = Path(
-    os.environ.get("WINSTEAM_CONFIG")
-    or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    / "winsteam"
-    / "config"
-)
+CONFIG = config_path()
 
 # Application-wide environment offered as checkboxes. Anything not listed can
 # still be typed into the free-form box; these are just the common ones.
