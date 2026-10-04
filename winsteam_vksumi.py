@@ -27,11 +27,14 @@ That is upstream's packaging, not a choice made here.
 """
 
 import hashlib
+import os
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from winsteam_pinned_archive import atomic_write
 
 
 EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
@@ -99,8 +102,6 @@ def installed(version: str = "", run=None) -> bool:
 def cache_root(root: str | Path | None = None) -> Path:
     if root is not None:
         return Path(root)
-    import os
-
     return Path(
         os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
     ) / "winsteam"
@@ -116,16 +117,11 @@ def download_bundle(version: str, root: str | Path | None = None) -> Path:
         ) from None
     payload = _fetch(name, digest)
     target = cache_root(root) / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".part")
-    temporary.write_bytes(payload)
-    temporary.replace(target)
+    atomic_write(target, payload)
     return target
 
 
 def _data_home() -> Path:
-    import os
-
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 
 
@@ -231,11 +227,8 @@ def install_native(root: str | Path | None = None) -> tuple[bool, str]:
         payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
     except (ValueError, OSError) as error:
         return False, f"could not fetch vkSumi: {error}"
-    library.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(library, payload)
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    temporary = library.with_suffix(".part")
-    temporary.write_bytes(payload)
-    temporary.replace(library)
     manifest.write_text(layer_manifest(library))
     return True, (
         f"installed vkSumi {RELEASE} for a native Steam "
