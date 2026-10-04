@@ -974,7 +974,13 @@ class CommandRowTests(WizardCase):
     def test_the_confirmation_reverts_so_a_second_copy_still_reads(self):
         row = wizard.CommandRow("flatpak override --user")
         row.btn.click()
-        self.run_queued()
+        self.assertEqual(row.btn.text(), "Copied")
+        # The revert timer is owned by the button so a deleted row cannot
+        # leave one behind. Fire it directly instead of waiting 1.4 seconds.
+        from PyQt6.QtCore import QTimer
+        timer, = row.btn.findChildren(QTimer)
+        timer.stop()
+        timer.timeout.emit()
         self.assertEqual(row.btn.text(), "Copy")
 
 

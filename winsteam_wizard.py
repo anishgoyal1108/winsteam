@@ -44,6 +44,7 @@ from winsteam_env import assign_drive_letters, env, windows_path_for
 from winsteam_icons import set_themed_svg, svg_icon
 from winsteam_logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam_settings_services import write_config
+from winsteam_ui import CommandRow
 import winsteam_perms as perms
 import winsteam_wizard_ui as ui
 
@@ -116,34 +117,6 @@ ACK_TEXT = (
     "migrate over to non-Flatpak later on, you'll probably have to reset your "
     "WinSteam data and go through this first-time setup again (and vice-versa)."
 )
-
-
-class CommandRow(QWidget):
-    """One shell command with a button that copies it."""
-
-    def __init__(self, command, parent=None):
-        super().__init__(parent)
-        self.command = command
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(8)
-        box = QLineEdit(command)
-        box.setReadOnly(True)
-        box.setCursorPosition(0)
-        box.setStyleSheet("font-family:monospace;")
-        h.addWidget(box, 1)
-        self.btn = QPushButton("Copy")
-        self.btn.setObjectName("copy")
-        self.btn.setFixedWidth(78)
-        self.btn.clicked.connect(self.copy)
-        h.addWidget(self.btn)
-
-    def copy(self):
-        QGuiApplication.clipboard().setText(self.command)
-        self.btn.setText("Copied")
-        # Reverts on its own: a button that stays on "Copied" gives no feedback
-        # the second time it is pressed.
-        QTimer.singleShot(1400, lambda: self.btn.setText("Copy"))
 
 
 class SetupWizard(QDialog):

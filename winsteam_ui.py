@@ -6,12 +6,13 @@ screen-geometry policy of their own.
 """
 from collections.abc import Sequence
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QCheckBox, QDialog, QDialogButtonBox, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QPushButton, QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStyle, QVBoxLayout,
+    QWidget,
 )
 
 from winsteam_icons import svg_icon
@@ -36,6 +37,37 @@ class WrappingLabel(QLabel):
         if selectable:
             self.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse)
+
+
+class CommandRow(QWidget):
+    """One shell command with a button that copies it."""
+
+    def __init__(self, command, parent=None):
+        super().__init__(parent)
+        self.command = command
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        box = QLineEdit(command)
+        box.setReadOnly(True)
+        box.setCursorPosition(0)
+        box.setStyleSheet("font-family:monospace;")
+        h.addWidget(box, 1)
+        self.btn = QPushButton("Copy")
+        self.btn.setObjectName("copy")
+        self.btn.setFixedWidth(78)
+        self.btn.clicked.connect(self._copy)
+        h.addWidget(self.btn)
+
+    def _copy(self):
+        QGuiApplication.clipboard().setText(self.command)
+        self.btn.setText("Copied")
+        # Owned by the button: a re-check deletes these rows, and a timer that
+        # outlived one would call setText on a destroyed widget and abort.
+        timer = QTimer(self.btn)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self.btn.setText("Copy"))
+        timer.start(1400)
 
 
 class _ToggleLabel(WrappingLabel):

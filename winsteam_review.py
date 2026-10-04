@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
 
 import winsteam_perms as perms
 from winsteam_theme import color, set_tone
+from winsteam_ui import CommandRow
 
 
 # ---------------------------------------------------------------------------
@@ -151,34 +152,6 @@ def proton_change_note(old_tag, new_tag, releases):
 # ---------------------------------------------------------------------------
 # the dialog
 # ---------------------------------------------------------------------------
-class CommandRow(QWidget):
-    def __init__(self, command, parent=None):
-        super().__init__(parent)
-        self.command = command
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(8)
-        box = QLineEdit(command)
-        box.setReadOnly(True)
-        box.setCursorPosition(0)
-        box.setStyleSheet("font-family:monospace;")
-        h.addWidget(box, 1)
-        self.btn = QPushButton("Copy")
-        self.btn.setFixedWidth(78)
-        self.btn.clicked.connect(self._copy)
-        h.addWidget(self.btn)
-
-    def _copy(self):
-        QGuiApplication.clipboard().setText(self.command)
-        self.btn.setText("Copied")
-        # Owned by the button: a re-check deletes these rows, and a timer that
-        # outlived one would call setText on a destroyed widget and abort.
-        timer = QTimer(self.btn)
-        timer.setSingleShot(True)
-        timer.timeout.connect(lambda: self.btn.setText("Copy"))
-        timer.start(1400)
-
-
 class ChangeReview(QDialog):
     """Confirm a change to prefix, Proton build or libraries.
 
