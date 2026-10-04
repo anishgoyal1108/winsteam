@@ -39,6 +39,7 @@ from winsteam_env import env
 from winsteam_files import open_directory
 import winsteam_flatpak
 import winsteam_renderer_detect as renderer_detect
+from winsteam_pinned_archive import atomic_write
 from winsteam_icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,
@@ -192,7 +193,9 @@ class Conf:
             backup = self.path.with_suffix(self.path.suffix + ".bak")
             if self.path.exists():
                 shutil.copy2(self.path, backup)
-            self.path.write_text("\n".join(self.lines).rstrip("\n") + "\n")
+            atomic_write(
+                self.path,
+                ("\n".join(self.lines).rstrip("\n") + "\n").encode())
             return True
         except OSError:
             return False

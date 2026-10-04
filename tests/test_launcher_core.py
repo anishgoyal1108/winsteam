@@ -222,7 +222,11 @@ class ConfRoundTripTests(unittest.TestCase):
         self.assertEqual(backup.read_text(), "[123]\nNAME=Alpha\n")
 
     def test_save_reports_failure_when_the_file_cannot_be_written(self):
-        conf = launcher.Conf(self.dir / "no-such-dir" / "games.conf")
+        blocked = self.dir / "blocked"
+        blocked.mkdir()
+        blocked.chmod(0o500)
+        self.addCleanup(blocked.chmod, 0o755)
+        conf = launcher.Conf(blocked / "games.conf")
         conf.put("123", {"NAME": "Alpha"})
 
         self.assertFalse(conf.save())

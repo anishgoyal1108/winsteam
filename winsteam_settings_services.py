@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from winsteam_env import assign_drive_letters, env, load_config, windows_path_for
+from winsteam_pinned_archive import atomic_write
 from winsteam_env_options import ENV_OPTIONS
 from winsteam_theme import set_tone
 
@@ -81,11 +82,7 @@ def write_config(updates: dict):
         if k not in seen:
             out.append(f"{k}={v}")
     body = "\n".join(out).rstrip("\n") + "\n"
-    # Written beside the target and renamed, so an interrupted save leaves the
-    # previous config intact instead of a truncated one.
-    tmp = CONFIG.with_name(CONFIG.name + ".new")
-    tmp.write_text(body, errors="surrogateescape")
-    os.replace(tmp, CONFIG)
+    atomic_write(CONFIG, body.encode("utf-8", "surrogateescape"))
 
 
 def hid_devices():

@@ -1305,7 +1305,11 @@ class CollectAndSaveTests(LauncherWidgetTest):
         window.conf.put.assert_not_called()
 
     def test_a_config_that_cannot_be_written_is_reported_not_swallowed(self):
-        path = self.dir / "no-such-dir" / "games.conf"
+        blocked = self.dir / "blocked"
+        blocked.mkdir()
+        blocked.chmod(0o500)
+        self.addCleanup(blocked.chmod, 0o755)
+        path = blocked / "games.conf"
         window = self.make_window(conf=launcher.Conf(path))
 
         with (
