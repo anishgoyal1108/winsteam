@@ -129,7 +129,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
                 pass
 
         with (
-            patch.object(cli.G, "resolve",
+            patch.object(cli.gpu, "resolve",
                          side_effect=[gpu.Gpu(card="card0", vendor="amd"),
                                       gpu.Gpu(card="card1", vendor="nvidia")]),
             patch.dict(sys.modules, {
@@ -151,7 +151,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
         self.assertEqual(self.confirm("use_game_for_interface"), 1)
 
     def test_an_unresolvable_selector_is_a_usage_error(self):
-        with patch.object(cli.G, "resolve", return_value=None):
+        with patch.object(cli.gpu, "resolve", return_value=None):
             self.assertEqual(cli.confirm_alignment("missing", "card1"), 2)
 
 

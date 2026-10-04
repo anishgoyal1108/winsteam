@@ -10,10 +10,8 @@ enabling HDR alone gives the brightness range while leaving colour primaries at
 sRGB, which looks washed out and is usually reported as "HDR did nothing".
 """
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import winsteam_display as D
+import winsteam_display as display
 
 
 def main():
@@ -22,7 +20,7 @@ def main():
         return 2
     action = sys.argv[1]
     if action == "status":
-        print(D.describe())
+        print(display.describe())
         return 0
     if action not in ("enable", "disable"):
         print(__doc__)
@@ -34,7 +32,7 @@ def main():
         print("no outputs given")
         return 2
 
-    known = {o.name: o for o in D.outputs()}
+    known = {o.name: o for o in display.outputs()}
     rc = 0
     targets = []
     for n in names:
@@ -58,7 +56,7 @@ def main():
 
     if not targets:
         return rc
-    for name, ok, detail in D.set_hdr(targets, action == "enable", wcg=True):
+    for name, ok, detail in display.set_hdr(targets, action == "enable", wcg=True):
         if ok:
             print(f"HDR {action}d on {name} (with wide colour gamut)")
         else:
