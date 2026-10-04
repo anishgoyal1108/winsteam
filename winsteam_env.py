@@ -24,7 +24,8 @@ def _config_file() -> Path:
     return Path(base) / "winsteam" / "config"
 
 
-def load_config(path=None, *, only_winsteam=True) -> dict:
+def load_config(path: str | Path | None = None, *,
+                only_winsteam: bool = True) -> dict[str, str]:
     """Parse the config file. The one reader every module shares.
 
     only_winsteam=False also returns keys outside the WINSTEAM_ namespace,
@@ -63,7 +64,7 @@ STEAM_ROOT_CANDIDATES = (
 )
 
 
-def _pick_steam_root(home: Path):
+def _pick_steam_root(home: Path) -> str | None:
     """Which Steam installation to use, chosen by installed-game count.
 
     Preferring Flatpak outright was wrong for anyone whose Flatpak Steam is a
@@ -156,12 +157,13 @@ class Env:
 
         self.repo = get("WINSTEAM_REPO", "nanomatters/proton-cachyos")
 
-    def _derive_prefix(self):
+    def _derive_prefix(self) -> None:
         """Everything that follows from where the prefix root is."""
         self.prefix = self.prefix_root / "pfx"
         self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
 
-    def proposed(self, prefix_root=None, extra_libraries=None):
+    def proposed(self, prefix_root: str | Path | None = None,
+                 extra_libraries: list[str | Path] | None = None) -> "Env":
         """A copy of this environment with somewhere else chosen.
 
         For asking questions about a configuration that has not been saved
@@ -180,7 +182,7 @@ class Env:
 
     # ---- convenience ------------------------------------------------------
     @property
-    def library_roots(self):
+    def library_roots(self) -> list[Path]:
         """Host paths of every Steam library, the detected install first."""
         out = []
         if self.steam_root:
@@ -191,7 +193,7 @@ class Env:
         return out
 
     @property
-    def libraries(self):
+    def libraries(self) -> list[Path]:
         """Every steamapps directory the Windows client can see: each mounted
         library plus the prefix's own. A game may exist in more than one."""
         out = [r / "steamapps" for r in self.library_roots]
@@ -199,7 +201,7 @@ class Env:
         return out
 
     @property
-    def conf(self):
+    def conf(self) -> Path:
         """Where the per-game settings live.
 
         Not beside the code: an installed copy lives under a read-only prefix,
@@ -217,14 +219,14 @@ class Env:
             return legacy
         return xdg
 
-    def installed_tag(self):
+    def installed_tag(self) -> str | None:
         """Tag of the installed compat tool, from <dist>/version."""
         try:
             return (self.tool_dir / "version").read_text().split()[1]
         except (OSError, IndexError):
             return None
 
-    def dump(self):
+    def dump(self) -> None:
         for k in ("home", "state", "log_dir", "cache", "steam_root", "flatpak",
                   "compat_dir", "tool", "tool_dir", "appid", "prefix", "repo",
                   "extra_libraries"):
@@ -239,7 +241,10 @@ if __name__ == "__main__":
     print(f"  {'installed':<12} {env.installed_tag()}")
 
 
-def assign_drive_letters(paths, prefix_root=None):
+def assign_drive_letters(
+    paths: list[str | Path],
+    prefix_root: str | Path | None = None,
+) -> list[tuple[str, str]]:
     """[(path, letter)] for library folders, matching what setup.sh mounts.
 
     Shared deliberately. The wizard and the Settings window both show the user
@@ -289,6 +294,6 @@ def assign_drive_letters(paths, prefix_root=None):
     return out
 
 
-def windows_path_for(path, letter):
+def windows_path_for(path: str | Path, letter: str) -> str:
     """How a library folder is addressed inside the prefix."""
     return f"{letter.upper()}:\\{Path(path).name}"

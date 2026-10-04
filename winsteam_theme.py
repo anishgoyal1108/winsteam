@@ -160,7 +160,7 @@ _system_palette: QPalette | None = None
 _theme_config = dict(THEME_DEFAULTS)
 
 
-def theme_preferences(config=None):
+def theme_preferences(config: dict | None = None) -> dict[str, str]:
     """The appearance settings, with anything unrecognised replaced.
 
     Every value is checked, not just the accent. The settings combos fall back
@@ -180,7 +180,7 @@ def theme_preferences(config=None):
     return values
 
 
-def saved_theme_preferences():
+def saved_theme_preferences() -> dict[str, str]:
     """Read only appearance keys without importing the settings backend."""
     path = Path(
         os.environ.get("WINSTEAM_CONFIG")
@@ -205,16 +205,16 @@ def saved_theme_preferences():
     return theme_preferences(values)
 
 
-def _hex(value):
+def _hex(value) -> str:
     return QColor(value).name(QColor.NameFormat.HexRgb)
 
 
-def _system_is_dark(palette):
+def _system_is_dark(palette: QPalette) -> bool:
     color = palette.color(QPalette.ColorRole.Window)
     return color.lightnessF() < 0.5
 
 
-def _system_colors(palette, mode):
+def _system_colors(palette: QPalette, mode: str) -> dict[str, str]:
     role = QPalette.ColorRole
     result = {
         "background": _hex(palette.color(role.Window)),
@@ -243,7 +243,7 @@ def _system_colors(palette, mode):
     return result
 
 
-def _relative_luminance(value):
+def _relative_luminance(value) -> float:
     """WCAG relative luminance, which is what contrast is measured from."""
     channels = []
     for component in QColor(value).getRgbF()[:3]:
@@ -253,14 +253,14 @@ def _relative_luminance(value):
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
 
-def contrast_ratio(one, other):
+def contrast_ratio(one, other) -> float:
     """Contrast between two colours, from 1:1 to 21:1."""
     first, second = _relative_luminance(one), _relative_luminance(other)
     lighter, darker = max(first, second), min(first, second)
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def _contrast_text(background):
+def _contrast_text(background) -> str:
     """Black or white, whichever is genuinely easier to read on this colour.
 
     HSL lightness picks the worse of the two for saturated colours: it puts
@@ -274,7 +274,7 @@ def _contrast_text(background):
             else "#ffffff")
 
 
-def _readable(colour, background, toward, minimum):
+def _readable(colour, background, toward, minimum: float) -> str:
     """`colour` moved toward `toward` until it clears `minimum` against the
     background, or as close as `toward` itself can get."""
     if contrast_ratio(colour, background) >= minimum:
@@ -286,7 +286,7 @@ def _readable(colour, background, toward, minimum):
     return _hex(toward)
 
 
-def _mix(left, right, amount):
+def _mix(left, right, amount: float) -> str:
     a, b = QColor(left), QColor(right)
     return QColor.fromRgbF(
         a.redF() * (1 - amount) + b.redF() * amount,
@@ -295,7 +295,8 @@ def _mix(left, right, amount):
     ).name()
 
 
-def resolve_theme(config=None, system_palette=None):
+def resolve_theme(config: dict | None = None,
+                  system_palette: QPalette | None = None) -> Theme:
     preferences = theme_preferences(config)
     palette = QPalette(system_palette or _system_palette or QPalette())
     mode = preferences["WINSTEAM_THEME_MODE"]
@@ -342,14 +343,14 @@ def resolve_theme(config=None, system_palette=None):
     return Theme(family, mode, colors)
 
 
-def current_theme():
+def current_theme() -> Theme:
     global _active_theme
     if _active_theme is None:
         _active_theme = resolve_theme()
     return _active_theme
 
 
-def reset_theme():
+def reset_theme() -> None:
     """Forget the resolved theme, the captured desktop palette and the saved
     preferences, so the next caller resolves from scratch."""
     global _active_theme, _system_palette, _theme_config
@@ -358,16 +359,16 @@ def reset_theme():
     _theme_config = dict(THEME_DEFAULTS)
 
 
-def color(role):
+def color(role: str) -> str:
     """Return the active semantic colour as a stylesheet-ready string."""
     return current_theme()[role]
 
 
-def qcolor(role):
+def qcolor(role: str) -> QColor:
     return QColor(color(role))
 
 
-def set_tone(widget, tone):
+def set_tone(widget, tone: str) -> None:
     """Apply a semantic state property and refresh its stylesheet."""
     widget.setProperty("tone", tone)
     style = widget.style()
@@ -376,7 +377,7 @@ def set_tone(widget, tone):
     widget.update()
 
 
-def _qss(theme):
+def _qss(theme: Theme) -> str:
     c = theme.colors
     return f"""
 QMainWindow, QDialog, QWidget#pane, QScrollArea, QStackedWidget {{ background: {c['background']}; }}
@@ -445,7 +446,7 @@ QWidget[tone="warning-banner"] QLabel {{ color: {c['text_strong']}; background: 
 """
 
 
-def _qt_palette(theme):
+def _qt_palette(theme: Theme) -> QPalette:
     c, palette = theme.colors, QPalette()
     role = QPalette.ColorRole
     mapping = {
@@ -473,7 +474,8 @@ class _SystemThemeWatcher(QObject):
             apply_app_theme(self.app, _theme_config, capture_system=True)
 
 
-def apply_app_theme(app, config=None, *, capture_system=False):
+def apply_app_theme(app, config: dict | None = None, *,
+                    capture_system: bool = False) -> None:
     """Resolve and apply a theme to widgets, popup windows, and themed SVGs."""
     global _active_theme, _system_palette, _theme_config
     if _system_palette is None or capture_system:

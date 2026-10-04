@@ -55,14 +55,14 @@ class Gpu:
     driver: str = ""
 
 
-def _read(p, default=""):
+def _read(p: Path, default: str = "") -> str:
     try:
         return p.read_text().strip()
     except OSError:
         return default
 
 
-def gpus():
+def gpus() -> list[Gpu]:
     """Every render-capable GPU, in kernel card order.
 
     Reads sysfs rather than shelling out to lspci so it works in a minimal
@@ -105,7 +105,7 @@ def gpus():
     return out
 
 
-def display_gpu():
+def display_gpu() -> Gpu | None:
     """The GPU that owns a connected connector, i.e. the one presenting the
     desktop. Used as the default choice, because rendering on the card that is
     already scanning out avoids a cross-GPU copy of every frame."""
@@ -123,7 +123,7 @@ def display_gpu():
     return rows[0] if rows else None
 
 
-def describe():
+def describe() -> str:
     rows = gpus()
     if not rows:
         return "no GPUs found in /sys/class/drm"
@@ -135,7 +135,7 @@ def describe():
     return "\n".join(lines)
 
 
-def resolve(selector):
+def resolve(selector: str | int | None) -> Gpu | None:
     """Map a profile selector onto a GPU record, or None.
 
     Accepts what a user would actually write: a vendor name, an index, a PCI
@@ -167,21 +167,21 @@ def resolve(selector):
     return None
 
 
-def device_key(device):
+def device_key(device: Gpu | None) -> str:
     """Stable identity for comparisons between two accepted selectors."""
     if not device:
         return ""
     return device.pci_slot or device.card or device.pci_id
 
 
-def same_device(first, second):
+def same_device(first, second) -> bool:
     """Whether two selectors resolve to the same physical GPU."""
     first_key = device_key(resolve(first))
     second_key = device_key(resolve(second))
     return bool(first_key) and first_key == second_key
 
 
-def device_label(device):
+def device_label(device: Gpu | None) -> str:
     """Short user-facing name for a GPU record."""
     if not device:
         return "unknown GPU"
@@ -192,7 +192,7 @@ def device_label(device):
     return f"{vendor} ({details})" if details else vendor
 
 
-def _nvidia_icd():
+def _nvidia_icd() -> str | None:
     """Path to the NVIDIA Vulkan ICD, or None."""
     for base in VULKAN_ICD_DIRS:
         d = Path(base)
@@ -203,7 +203,7 @@ def _nvidia_icd():
     return None
 
 
-def env_for(selector):
+def env_for(selector: str | int | None) -> dict[str, str]:
     """Environment that points rendering at the selected GPU.
 
     Returns {} when nothing should change, which is the common case: most

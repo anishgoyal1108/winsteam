@@ -64,3 +64,8 @@ There is a lot of it. Per-game renderer, HDR output, GPU, GameMode, launch
 arguments, pre-launch and post-launch hooks, and arbitrary environment
 variables, all from the launcher. Global settings and every `WINSTEAM_*`
 variable are in Settings.
+
+## Development
+
+New and edited modules carry parameter and return annotations on their
+public functions.
