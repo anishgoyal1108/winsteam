@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from winsteam_env import env
+from winsteam_steamfiles import read_manifest
 
 
 # ---------------------------------------------------------------------------
@@ -18,13 +19,10 @@ from winsteam_env import env
 # ---------------------------------------------------------------------------
 def install_dir(appid):
     for lib in env.libraries:
-        acf = lib / f"appmanifest_{appid}.acf"
-        if not acf.exists():
+        fields = read_manifest(lib / f"appmanifest_{appid}.acf")
+        if not fields or not fields["installdir"]:
             continue
-        m = re.search(r'"installdir"\s+"(.*)"', acf.read_text(errors="replace"))
-        if not m:
-            continue
-        d = lib / "common" / m.group(1)
+        d = lib / "common" / fields["installdir"]
         if d.is_dir():
             return d
     return None

@@ -36,6 +36,7 @@ import subprocess
 import sys
 
 from winsteam_env import env
+from winsteam_steamfiles import find_block, vdf_escape, vdf_unescape
 
 STEAM = env.steam_dir
 
@@ -100,30 +101,6 @@ def client_running():
                           capture_output=True).returncode == 0
 
 
-def find_block(lines, start, key):
-    """Index of the line opening `"key" {` at or after `start`, else None.
-
-    Returns (key_line, open_brace_line, close_brace_line).
-    """
-    pat = re.compile(r'^\s*"' + re.escape(key) + r'"\s*$')
-    for i in range(start, len(lines)):
-        if pat.match(lines[i]):
-            j = i + 1
-            while j < len(lines) and lines[j].strip() == "":
-                j += 1
-            if j < len(lines) and lines[j].strip() == "{":
-                depth, k = 1, j + 1
-                while k < len(lines) and depth:
-                    s = lines[k].strip()
-                    if s == "{":
-                        depth += 1
-                    elif s == "}":
-                        depth -= 1
-                    k += 1
-                return i, j, k - 1
-    return None
-
-
 def apps_block(lines):
     b = find_block(lines, 0, "apps")
     if b is None:
@@ -145,27 +122,6 @@ def app_indent(lines, open_brace, close_brace):
     return "\t" * 5
 
 
-def _escape(value: str) -> str:
-    """VDF escaping for a value string: only backslash and quote matter."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _unescape(value: str) -> str:
-    """The inverse of _escape. Without it a value that survives a round trip
-    grows a backslash every time, and winsteam-game.sh writes on every launch.
-    """
-    out = []
-    i = 0
-    while i < len(value):
-        if value[i] == "\\" and i + 1 < len(value):
-            out.append(value[i + 1])
-            i += 2
-            continue
-        out.append(value[i])
-        i += 1
-    return "".join(out)
-
-
 def get(appid):
     lines = _read_lines(config_path())
     _, o, c = apps_block(lines)
@@ -175,7 +131,7 @@ def get(appid):
     for i in range(app[1], app[2]):
         m = re.match(r'^\s*"LaunchOptions"\s+"(.*)"\s*$', lines[i])
         if m:
-            return _unescape(m.group(1))
+            return vdf_unescape(m.group(1))
     return ""
 
 
@@ -189,7 +145,7 @@ def set_(appid, value):
     path = config_path()
     lines = _read_lines(path)
     _, o, c = apps_block(lines)
-    esc = _escape(value)
+    esc = vdf_escape(value)
     # Whatever the file ends its lines with, the new ones end with too.
     eol = "\r" if lines[o].endswith("\r") else ""
 
@@ -243,7 +199,7 @@ def list_all():
         # game's launch options were printed under another game's id.
         m = re.match(r'^\s*"LaunchOptions"\s+"(.*)"\s*$', lines[i])
         if m and m.group(1) and cur is not None:
-            print(f"  {cur}: {_unescape(m.group(1))}")
+            print(f"  {cur}: {vdf_unescape(m.group(1))}")
 
 
 def main():

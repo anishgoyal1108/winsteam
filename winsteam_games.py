@@ -13,6 +13,7 @@ from pathlib import Path
 
 import winsteam_renderer_detect as renderer_detect
 from winsteam_env import env
+from winsteam_steamfiles import manifest_appid, read_manifest
 from winsteam_pinned_archive import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
@@ -142,16 +143,13 @@ def installed_games():
     games = {}
     for lib in env.libraries:
         for f in lib.glob("appmanifest_*.acf"):
-            appid = f.name[len("appmanifest_"):-len(".acf")]
-            try:
-                txt = f.read_text(errors="replace")
-            except OSError:
-                # One unreadable manifest is one missing game, not an empty
-                # library.
+            appid = manifest_appid(f)
+            # One unreadable manifest is one missing game, not an empty
+            # library.
+            fields = read_manifest(f)
+            if fields is None:
                 continue
-            n = re.search(r'"name"\s+"(.*)"', txt)
-            d = re.search(r'"installdir"\s+"(.*)"', txt)
-            installdir = d.group(1) if d else ""
+            installdir = fields["installdir"]
             # Compat tools and runtimes carry appmanifests exactly like games,
             # so they showed up in the list as launchable titles -- the six
             # Proton builds even came back "detected: d3d9". Steam marks them
@@ -162,7 +160,7 @@ def installed_games():
             # with an ordinary appmanifest but are not launchable.
             if installdir == "Steamworks Shared":
                 continue
-            games[appid] = (n.group(1) if n else appid, installdir)
+            games[appid] = (fields["name"] or appid, installdir)
     return games
 
 
@@ -339,17 +337,12 @@ def install_state(installdir):
 def _manifest_install_state(library, installdir):
     """Return Steam's explicit state for one installed tree when available."""
     for manifest in library.glob("appmanifest_*.acf"):
-        try:
-            text = manifest.read_text(errors="replace")
-        except OSError:
+        fields = read_manifest(manifest)
+        if fields is None or fields["installdir"] != installdir:
             continue
-        directory = re.search(r'"installdir"\s+"(.*)"', text)
-        if not directory or directory.group(1) != installdir:
-            continue
-        state = re.search(r'"StateFlags"\s+"(\d+)"', text)
-        if not state:
+        if not fields["StateFlags"].isdigit():
             return None
-        flags = int(state.group(1))
+        flags = int(fields["StateFlags"])
         if (not flags & STATE_FULLY_INSTALLED
                 or flags & STATE_UPDATE_REQUIRED):
             return "needs-update"

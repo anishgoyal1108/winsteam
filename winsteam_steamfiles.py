@@ -1,0 +1,74 @@
+"""Reading Steam's text VDF and appmanifest files.
+
+One owner for the field regexes, escaping rules and block scanning that the
+entry-point scripts each carried a private copy of.
+"""
+
+import re
+from pathlib import Path
+
+
+def manifest_field(text: str, name: str) -> str | None:
+    """One quoted field from an appmanifest, or None."""
+    match = re.search(r'"' + re.escape(name) + r'"\s+"(.*)"', text)
+    return match.group(1) if match else None
+
+
+def read_manifest(path: Path) -> dict[str, str] | None:
+    """name, installdir and StateFlags from one appmanifest, or None."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    return {
+        name: manifest_field(text, name) or ""
+        for name in ("name", "installdir", "StateFlags")
+    }
+
+
+def manifest_appid(path: Path) -> str:
+    return path.name[len("appmanifest_"):-len(".acf")]
+
+
+def vdf_escape(value: str) -> str:
+    """VDF escaping for a value string: only backslash and quote matter."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def vdf_unescape(value: str) -> str:
+    """The inverse of vdf_escape. Without it a value that survives a round
+    trip grows a backslash every time."""
+    out = []
+    i = 0
+    while i < len(value):
+        if value[i] == "\\" and i + 1 < len(value):
+            out.append(value[i + 1])
+            i += 2
+            continue
+        out.append(value[i])
+        i += 1
+    return "".join(out)
+
+
+def find_block(lines: list[str], start: int, key: str):
+    """Locate the `"key" {` block at or after line `start`.
+
+    Returns (key_line, open_brace_line, close_brace_line), or None.
+    """
+    pat = re.compile(r'^\s*"' + re.escape(key) + r'"\s*$')
+    for i in range(start, len(lines)):
+        if pat.match(lines[i]):
+            j = i + 1
+            while j < len(lines) and lines[j].strip() == "":
+                j += 1
+            if j < len(lines) and lines[j].strip() == "{":
+                depth, k = 1, j + 1
+                while k < len(lines) and depth:
+                    s = lines[k].strip()
+                    if s == "{":
+                        depth += 1
+                    elif s == "}":
+                        depth -= 1
+                    k += 1
+                return i, j, k - 1
+    return None
