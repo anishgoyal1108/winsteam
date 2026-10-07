@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam_theme import color
+import winsteam_games as games_module
 
 
 def _patched_libraries(paths):
@@ -159,7 +160,7 @@ class InstallStateTests(unittest.TestCase):
                 '\t\t}\n\t}\n}\n'
             )
 
-            played = launcher._localconfig_last_played(localconfig)
+            played = games_module._localconfig_last_played(localconfig)
 
         self.assertEqual(played, {"6310": 1234})
 

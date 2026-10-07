@@ -1,0 +1,469 @@
+"""The Steam library and per-game configuration.
+
+Everything the launcher knows about games that does not need Qt: the games
+config file, manifests and metadata from the Steam clients, install state,
+process probes and renderer detection caching.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import winsteam_renderer_detect as renderer_detect
+from winsteam_env import env
+from winsteam_pinned_archive import atomic_write
+
+KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
+        "PRELAUNCH", "POSTLAUNCH")
+
+
+# --------------------------------------------------------------------------
+# config file: parsed line-wise so comments survive a save
+# --------------------------------------------------------------------------
+class Conf:
+    def __init__(self, path):
+        self.path = path
+        self.lines = []
+        self.unreadable = ""
+        if path.exists():
+            try:
+                # errors="replace" for the same reason save() reports rather
+                # than raises: an unreadable config must not stop the window
+                # from opening, or there is no way to fix it from the UI.
+                self.lines = path.read_text(errors="replace").splitlines()
+            except OSError as e:
+                self.unreadable = e.strerror or str(e)
+
+    def sections(self):
+        """appid -> (start_index, end_index_exclusive)
+
+        The first block wins when an appid appears twice, which is the one
+        winsteam-game.sh reads. Taking the last meant the window edited one
+        block and the launch script obeyed another.
+        """
+        out, cur, start = {}, None, None
+        for i, ln in enumerate(self.lines):
+            m = re.match(r"^\[(\d+)\]\s*$", ln)
+            if m:
+                if cur is not None:
+                    out.setdefault(cur, (start, i))
+                cur, start = m.group(1), i
+            elif re.match(r"^\[", ln) and cur is not None:
+                out.setdefault(cur, (start, i))
+                cur = None
+        if cur is not None:
+            out.setdefault(cur, (start, len(self.lines)))
+        return out
+
+    def get(self, appid):
+        sec = self.sections().get(appid)
+        if not sec:
+            return None
+        vals = {}
+        for ln in self.lines[sec[0] + 1:sec[1]]:
+            m = re.match(r"^([A-Z]+)=(.*)$", ln)
+            if m and m.group(1) in KEYS:
+                vals.setdefault(m.group(1), m.group(2))
+        return vals
+
+    def put(self, appid, vals):
+        sec = self.sections().get(appid)
+        if sec is None:
+            block = [""] + [f"[{appid}]"] + [f"{k}={vals.get(k, '')}" for k in KEYS
+                                             if vals.get(k, "") != "" or k in ("ENV", "HDR", "GAMEMODE")]
+            self.lines.extend(block)
+            return
+        start, end = sec
+        body = self.lines[start + 1:end]
+        seen = set()
+        kept = []
+        for ln in body:
+            m = re.match(r"^([A-Z]+)=(.*)$", ln)
+            if m and m.group(1) in KEYS:
+                k = m.group(1)
+                # Later copies of a key are dropped, not left behind. The
+                # reader takes the first, so an untouched second line made the
+                # file say two different things about the same setting.
+                if k in seen:
+                    continue
+                seen.add(k)
+                kept.append(f"{k}={vals.get(k, '')}")
+                continue
+            kept.append(ln)
+        body = kept
+        # append keys that had no line yet, after the last KEY= line (keeps
+        # trailing blank lines and comments where they were)
+        missing = [k for k in KEYS if k not in seen and vals.get(k, "") != ""]
+        if missing:
+            last = max((i for i, ln in enumerate(body)
+                        if re.match(r"^[A-Z]+=", ln)), default=-1)
+            for off, k in enumerate(missing):
+                body.insert(last + 1 + off, f"{k}={vals[k]}")
+        self.lines[start + 1:end] = body
+
+    def save(self):
+        """Write the file back. Returns True on success.
+
+        The return value matters: the caller reports failure when this is
+        falsey, and with no return statement it was None on every successful
+        write, so saving always claimed to have failed.
+        """
+        try:
+            backup = self.path.with_suffix(self.path.suffix + ".bak")
+            if self.path.exists():
+                shutil.copy2(self.path, backup)
+            atomic_write(
+                self.path,
+                ("\n".join(self.lines).rstrip("\n") + "\n").encode())
+            return True
+        except OSError:
+            return False
+
+
+# --------------------------------------------------------------------------
+# environment probes
+# --------------------------------------------------------------------------
+
+
+# Steam's StateFlags bitfield. 4 is "fully installed"; 2 adds "update
+# required". Anything without 4 has not finished downloading.
+STATE_FULLY_INSTALLED = 4
+STATE_UPDATE_REQUIRED = 2
+SORT_LABELS = {
+    "alphabetical": "Alphabetical",
+    "release-date": "Release date",
+    "recently-played": "Recently played",
+}
+
+
+def installed_games():
+    games = {}
+    for lib in env.libraries:
+        for f in lib.glob("appmanifest_*.acf"):
+            appid = f.name[len("appmanifest_"):-len(".acf")]
+            try:
+                txt = f.read_text(errors="replace")
+            except OSError:
+                # One unreadable manifest is one missing game, not an empty
+                # library.
+                continue
+            n = re.search(r'"name"\s+"(.*)"', txt)
+            d = re.search(r'"installdir"\s+"(.*)"', txt)
+            installdir = d.group(1) if d else ""
+            # Compat tools and runtimes carry appmanifests exactly like games,
+            # so they showed up in the list as launchable titles -- the six
+            # Proton builds even came back "detected: d3d9". Steam marks them
+            # with a toolmanifest.vdf, which is the signal it uses itself.
+            if installdir and (lib / "common" / installdir / "toolmanifest.vdf").is_file():
+                continue
+            # Shared redistributables (VC++ runtimes, DirectX) ship as an app
+            # with an ordinary appmanifest but are not launchable.
+            if installdir == "Steamworks Shared":
+                continue
+            games[appid] = (n.group(1) if n else appid, installdir)
+    return games
+
+
+def steam_client_roots():
+    """Steam installations that can contribute local library metadata."""
+    roots = [env.steam_dir]
+    if env.steam_root:
+        roots.append(env.steam_root)
+    return tuple(dict.fromkeys(roots))
+
+
+def steam_game_metadata():
+    """Cached names and release dates from every available Steam client."""
+    merged = {}
+    try:
+        from winsteam_appinfo import load_appinfo
+        for root in steam_client_roots():
+            appinfo = load_appinfo(root)
+            if not appinfo:
+                continue
+            for appid, values in appinfo.metadata().items():
+                current = merged.get(appid)
+                if current is None:
+                    merged[appid] = dict(values)
+                elif not current.get("release_date") and values.get("release_date"):
+                    current["release_date"] = values["release_date"]
+    except Exception:
+        pass
+    return merged
+
+
+def owned_games(metadata=None):
+    """{appid: name} for the whole signed-in library, installed or not.
+
+    Read from the Steam client's own appcache/appinfo.vdf, which it maintains
+    for every app the account owns. Nothing is fetched and no API key is
+    involved. Returns {} when the cache cannot be read, in which case the
+    caller still has the installed games from the manifests.
+    """
+    metadata = steam_game_metadata() if metadata is None else metadata
+    return {
+        appid: values["name"] for appid, values in metadata.items()
+        if values.get("name")
+    }
+
+
+def all_games(metadata=None):
+    """Installed games merged with the rest of the library.
+
+    Installed entries win: their manifest carries the install directory, which
+    is what every state check needs. Owned-but-not-installed entries come in
+    with an empty directory and resolve to the 'missing' state.
+    """
+    games = installed_games()
+    for appid, name in owned_games(metadata).items():
+        if appid not in games:
+            games[appid] = (name, "")
+    return games
+
+
+def _localconfig_last_played(path):
+    """Read app timestamps from Steam's text VDF without changing it."""
+    played = {}
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return played
+    depth = 0
+    in_apps = False
+    apps_depth = None
+    current_app = None
+    for line in lines:
+        text = line.strip()
+        if text == "{":
+            depth += 1
+            continue
+        if text == "}":
+            depth -= 1
+            if in_apps and apps_depth is not None and depth < apps_depth:
+                in_apps = False
+            current_app = None
+            continue
+        key = re.fullmatch(r'"([^"]+)"', text)
+        if key:
+            name = key.group(1)
+            if name.lower() == "apps":
+                in_apps = True
+                apps_depth = depth + 1
+            elif in_apps and name.isdigit():
+                current_app = name
+            continue
+        last_played = re.fullmatch(r'"LastPlayed"\s+"(\d+)"', text)
+        if last_played and current_app:
+            played[current_app] = int(last_played.group(1))
+    return played
+
+
+def steam_last_played():
+    """Newest local LastPlayed timestamp for each app across Steam clients."""
+    played = {}
+    for root in steam_client_roots():
+        for path in root.glob("userdata/*/config/localconfig.vdf"):
+            for appid, timestamp in _localconfig_last_played(path).items():
+                played[appid] = max(timestamp, played.get(appid, 0))
+    return played
+
+
+def sorted_game_items(
+    games,
+    mode="alphabetical",
+    descending=False,
+    metadata=None,
+    last_played=None,
+):
+    """Sort games while keeping entries with missing dates at the bottom."""
+    items = list(games.items())
+    if mode == "alphabetical":
+        return sorted(
+            items,
+            key=lambda item: item[1][0].casefold(),
+            reverse=descending,
+        )
+    metadata = metadata or {}
+    last_played = last_played or {}
+    if mode == "release-date":
+        def sort_value(item):
+            return metadata.get(item[0], {}).get("release_date", 0)
+    elif mode == "recently-played":
+        def sort_value(item):
+            return last_played.get(item[0], 0)
+    else:
+        raise ValueError(f"unknown game sort mode: {mode}")
+    valued_items = [(sort_value(item), item) for item in items]
+    known = [pair for pair in valued_items if pair[0]]
+    missing = [item for value, item in valued_items if not value]
+    known.sort(
+        key=lambda pair: (pair[0], pair[1][1][0].casefold()),
+        reverse=descending,
+    )
+    missing.sort(
+        key=lambda item: item[1][0].casefold(),
+        reverse=descending,
+    )
+    return [item for _value, item in known] + missing
+
+
+def install_state(installdir):
+    """'ready' | 'needs-update' | 'missing'.
+
+    The interesting case is 'needs-update'. This library was adopted from a
+    Linux Steam install, so a game installed there holds Linux binaries and no
+    Windows ones. Steam handles that by offering an update that fetches the
+    Windows build, and the game cannot start here until that finishes.
+
+    Derived entirely from what is on disk, never from a list of app ids: the
+    same game flips to 'ready' the moment its update lands, and a title that
+    was never installed on Linux is 'ready' from the start.
+    """
+    if not installdir:
+        return "missing"
+    found_install = False
+    for lib in env.libraries:
+        d = lib / "common" / installdir
+        if d.is_dir():
+            found_install = True
+            manifest_state = _manifest_install_state(lib, installdir)
+            if manifest_state == "needs-update":
+                continue
+            if _tree_has_windows_exe(d):
+                return "ready"
+    return "needs-update" if found_install else "missing"
+
+
+def _manifest_install_state(library, installdir):
+    """Return Steam's explicit state for one installed tree when available."""
+    for manifest in library.glob("appmanifest_*.acf"):
+        try:
+            text = manifest.read_text(errors="replace")
+        except OSError:
+            continue
+        directory = re.search(r'"installdir"\s+"(.*)"', text)
+        if not directory or directory.group(1) != installdir:
+            continue
+        state = re.search(r'"StateFlags"\s+"(\d+)"', text)
+        if not state:
+            return None
+        flags = int(state.group(1))
+        if (not flags & STATE_FULLY_INSTALLED
+                or flags & STATE_UPDATE_REQUIRED):
+            return "needs-update"
+        return "ready"
+    return None
+
+
+def has_windows_exe(installdir):
+    """True if ANY library holds a tree for this game containing an .exe.
+
+    Some installs are Linux-native ELF builds with no Windows executable, so
+    Windows Steam cannot run them from the adopted depot.
+    Rather than hardcoding app IDs, this checks the actual trees -- and it has to
+    check both libraries, because a game can be native in one and Windows in the
+    other.
+    """
+    roots = [lib / "common" / installdir for lib in env.libraries]
+    roots = [r for r in roots if r.is_dir()]
+    if not roots:
+        return True  # unknown -- do not cry wolf
+    return any(_tree_has_windows_exe(root) for root in roots)
+
+
+def game_install_root(installdir):
+    """Return the installed tree WinSteam will use for per-game files."""
+    roots = [lib / "common" / installdir for lib in env.libraries]
+    existing = [root for root in roots if root.is_dir()]
+    return next(
+        (root for root in existing if _tree_has_windows_exe(root)),
+        existing[0] if existing else None,
+    )
+
+
+def _tree_has_windows_exe(root):
+    base = str(root).count(os.sep)
+    for cur, dirs, files in os.walk(root):
+        if any(filename.lower().endswith(".exe") for filename in files):
+            return True
+        if cur.count(os.sep) - base > 3:
+            dirs[:] = []
+    return False
+
+
+
+def linux_steam_running():
+    return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
+
+
+def winsteam_running():
+    return subprocess.run(["pgrep", "-x", "steam.exe"], capture_output=True).returncode == 0
+
+
+def winsteam_session_running():
+    """Whether a process belongs to the configured WinSteam Wine prefix."""
+    root = str(env.prefix_root).rstrip("/")
+    prefix = str(env.prefix).rstrip("/")
+    markers = {
+        f"STEAM_COMPAT_DATA_PATH={root}".encode(),
+        f"STEAM_COMPAT_DATA_PATH={root}/".encode(),
+        f"WINEPREFIX={prefix}".encode(),
+        f"WINEPREFIX={prefix}/".encode(),
+    }
+    user_id = os.getuid()
+    with os.scandir("/proc") as processes:
+        for process in processes:
+            if not process.name.isdigit():
+                continue
+            try:
+                if process.stat(follow_symlinks=False).st_uid != user_id:
+                    continue
+                environ = Path(process.path, "environ").read_bytes()
+            except OSError:
+                continue
+            if markers.intersection(environ.split(b"\0")):
+                return True
+    return False
+
+
+def session_appid():
+    try:
+        return (env.state / "session-appid").read_text().strip()
+    except OSError:
+        return ""
+
+
+_RENDERER_CACHE = {}
+_GAME_BITNESS_CACHE = {}
+
+
+def detect_renderer(appid):
+    """The detected engine for a game, or "".
+
+    Same detector the launch path uses (PE import tables, Source 2 rendersystem
+    modules), so what the UI shows is what would actually be chosen -- a second
+    heuristic here would be a second thing to keep in sync.
+    """
+    if appid in _RENDERER_CACHE:
+        return _RENDERER_CACHE[appid]
+    try:
+        eng, _source = renderer_detect.detect(appid)
+    except OSError:
+        eng = None
+    eng = _RENDERER_CACHE[appid] = eng or ""
+    return eng
+
+
+def detect_game_bitness(appid):
+    """Return the detected game executable's PE bitness, or None."""
+    if appid in _GAME_BITNESS_CACHE:
+        return _GAME_BITNESS_CACHE[appid]
+    try:
+        exe = renderer_detect.detected_game_executable(appid)
+        bits = renderer_detect.pe_bitness(exe) if exe is not None else None
+    except OSError:
+        bits = None
+    _GAME_BITNESS_CACHE[appid] = bits
+    return bits

@@ -32,6 +32,7 @@ from winsteam_renderer_ui import RendererWarningsPanel
 from winsteam_theme import color
 from winsteam_game_env_ui import EnvironmentWarningsPanel
 from winsteam_gpu import Gpu
+import winsteam_games as games_module
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -2192,7 +2193,7 @@ class LibraryRefreshTests(LauncherWidgetTest):
         with (
             patch.object(launcher, "steam_game_metadata",
                          return_value={"220": {"name": "Half-Life 2"}}),
-            patch.object(launcher, "installed_games", return_value={}),
+            patch.object(games_module, "installed_games", return_value={}),
             patch.object(launcher, "steam_last_played",
                          return_value={"220": 99}),
         ):

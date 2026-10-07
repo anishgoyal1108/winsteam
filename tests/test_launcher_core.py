@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
+import winsteam_games as games_module
 
 
 def _patched_libraries(paths):
@@ -332,7 +333,7 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
         with _patched_libraries([self.library]):
-            games = launcher.installed_games()
+            games = games_module.installed_games()
 
         self.assertEqual(games, {"220": ("Half-Life 2", "Half-Life 2")})
 
@@ -343,7 +344,7 @@ class LibraryScanTests(unittest.TestCase):
         )
 
         with _patched_libraries([self.library]):
-            games = launcher.installed_games()
+            games = games_module.installed_games()
 
         self.assertEqual(games, {"770": ("770", "Thing")})
 
@@ -355,7 +356,7 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
         with _patched_libraries([self.library]):
-            games = launcher.installed_games()
+            games = games_module.installed_games()
 
         self.assertEqual(set(games), {"220"})
 
@@ -363,7 +364,7 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(self.library, "391540", "UNDERTALE — あ", "Undertale")
 
         with _patched_libraries([self.library]):
-            games = launcher.installed_games()
+            games = games_module.installed_games()
 
         self.assertEqual(games["391540"][0], "UNDERTALE — あ")
 
@@ -373,13 +374,13 @@ class LibraryScanTests(unittest.TestCase):
         write_manifest(second, "220", "Half-Life 2", "Half-Life 2")
 
         with _patched_libraries([self.library, second]):
-            games = launcher.installed_games()
+            games = games_module.installed_games()
 
         self.assertEqual(len(games), 1)
 
     def test_no_libraries_means_no_games_rather_than_an_error(self):
         with _patched_libraries([]):
-            self.assertEqual(launcher.installed_games(), {})
+            self.assertEqual(games_module.installed_games(), {})
 
     def test_owned_games_keep_only_entries_that_carry_a_name(self):
         metadata = {
@@ -388,7 +389,7 @@ class LibraryScanTests(unittest.TestCase):
             "480": {"name": ""},
         }
 
-        self.assertEqual(launcher.owned_games(metadata), {"220": "Half-Life 2"})
+        self.assertEqual(games_module.owned_games(metadata), {"220": "Half-Life 2"})
 
     def test_installed_entries_win_over_the_owned_library(self):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
@@ -412,7 +413,7 @@ class LibraryScanTests(unittest.TestCase):
 
         with (
             _patched_libraries([self.library]),
-            patch.object(launcher, "steam_client_roots", return_value=(self.dir,)),
+            patch.object(games_module, "steam_client_roots", return_value=(self.dir,)),
             patch.object(winsteam_appinfo, "load_appinfo",
                          side_effect=OSError("appinfo.vdf is unreadable")),
         ):
@@ -430,7 +431,7 @@ class LibraryScanTests(unittest.TestCase):
             metadata=lambda: {"220": {"name": "HL2", "release_date": 42}}
         )
         with (
-            patch.object(launcher, "steam_client_roots",
+            patch.object(games_module, "steam_client_roots",
                          return_value=(self.dir / "a", self.dir / "b")),
             patch.object(winsteam_appinfo, "load_appinfo",
                          side_effect=[first, second]),
@@ -443,7 +444,7 @@ class LibraryScanTests(unittest.TestCase):
         import winsteam_appinfo
 
         with (
-            patch.object(launcher, "steam_client_roots",
+            patch.object(games_module, "steam_client_roots",
                          return_value=(self.dir,)),
             patch.object(winsteam_appinfo, "load_appinfo", return_value=None),
         ):
@@ -452,16 +453,16 @@ class LibraryScanTests(unittest.TestCase):
     def test_client_roots_are_deduplicated_and_skip_a_missing_steam(self):
         prefix_steam = self.dir / "pfx-steam"
         with patch.object(
-            launcher, "env",
+            games_module, "env",
             SimpleNamespace(steam_dir=prefix_steam, steam_root=None),
         ):
-            self.assertEqual(launcher.steam_client_roots(), (prefix_steam,))
+            self.assertEqual(games_module.steam_client_roots(), (prefix_steam,))
 
         with patch.object(
-            launcher, "env",
+            games_module, "env",
             SimpleNamespace(steam_dir=prefix_steam, steam_root=prefix_steam),
         ):
-            self.assertEqual(launcher.steam_client_roots(), (prefix_steam,))
+            self.assertEqual(games_module.steam_client_roots(), (prefix_steam,))
 
 
 class InstallTreeTests(unittest.TestCase):
@@ -598,7 +599,7 @@ class LastPlayedTests(unittest.TestCase):
 
     def test_a_missing_localconfig_is_not_an_error(self):
         self.assertEqual(
-            launcher._localconfig_last_played(self.dir / "nope.vdf"), {}
+            games_module._localconfig_last_played(self.dir / "nope.vdf"), {}
         )
 
     def test_timestamps_outside_the_apps_block_are_ignored(self):
@@ -612,7 +613,7 @@ class LastPlayedTests(unittest.TestCase):
             "}\n"
         )
 
-        self.assertEqual(launcher._localconfig_last_played(path), {"220": 1111})
+        self.assertEqual(games_module._localconfig_last_played(path), {"220": 1111})
 
     def test_the_newest_timestamp_across_clients_wins(self):
         first = self.dir / "flatpak"
@@ -623,7 +624,7 @@ class LastPlayedTests(unittest.TestCase):
         self.write_localconfig(second, {"220": 100})
 
         with patch.object(
-            launcher, "steam_client_roots", return_value=(first, second)
+            games_module, "steam_client_roots", return_value=(first, second)
         ):
             played = launcher.steam_last_played()
 
@@ -631,7 +632,7 @@ class LastPlayedTests(unittest.TestCase):
 
     def test_a_client_root_that_does_not_exist_contributes_nothing(self):
         with patch.object(
-            launcher, "steam_client_roots", return_value=(self.dir / "gone",)
+            games_module, "steam_client_roots", return_value=(self.dir / "gone",)
         ):
             self.assertEqual(launcher.steam_last_played(), {})
 
@@ -787,14 +788,13 @@ class SessionProbeTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
 
     def test_the_session_appid_is_read_from_the_state_file(self):
-        state = self.dir / "session-appid"
-        state.write_text("220\n")
+        (self.dir / "session-appid").write_text("220\n")
 
-        with patch.object(launcher, "STATE", state):
+        with patch.object(games_module.env, "state", self.dir):
             self.assertEqual(launcher.session_appid(), "220")
 
     def test_a_missing_state_file_means_no_session(self):
-        with patch.object(launcher, "STATE", self.dir / "gone"):
+        with patch.object(games_module.env, "state", self.dir / "gone"):
             self.assertEqual(launcher.session_appid(), "")
 
     def test_an_unwritten_prefix_is_never_reported_as_running(self):
