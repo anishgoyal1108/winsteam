@@ -296,13 +296,28 @@ class SetupWizard(QDialog):
                 "be installed.")
             return
         installed = env.installed_tag()
+        supported = self._supported_tag()
+        preselect = 0
         for i, t in enumerate(tags):
-            label = t + ("   (newest, recommended)" if i == 0 else "")
+            label = t
+            if t == supported:
+                label += "   (supported by the bundled patches)"
+                preselect = i
+            elif i == 0:
+                label += "   (newest)"
             if t == installed:
                 label += "   (already installed)"
             self.tool_combo.addItem(label, t)
-        self.tool_combo.setCurrentIndex(0)
+        self.tool_combo.setCurrentIndex(preselect)
         self.tool_note.setText(f"{len(tags)} releases available.")
+
+    @staticmethod
+    def _supported_tag():
+        """The release the bundled patch payloads were built against."""
+        try:
+            return (env.home / "patches" / "supported-tag").read_text().strip()
+        except OSError:
+            return ""
 
     # ---- 4 prefix ----------------------------------------------------------
     def page_prefix(self):

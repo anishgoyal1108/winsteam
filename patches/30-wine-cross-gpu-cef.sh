@@ -7,7 +7,10 @@ MODE=${1:?usage: $0 MODE TOOL_DIR}
 TARGET=${2:?usage: $0 MODE TOOL_DIR}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 PAYLOAD="$ROOT/data/wine-cross-gpu-cef"
-SUPPORTED_TAG=cachyos-wineland-11.0-20260713.1-slr
+# The one build the prebuilt payload matches, shared with setup and the
+# wizard so all three agree on what "supported" means.
+SUPPORTED_TAG=$(cat "$ROOT/../supported-tag" 2>/dev/null || true)
+[ -n "$SUPPORTED_TAG" ] || { echo "ERROR: patches/supported-tag is missing" >&2; exit 1; }
 WINE_LIB="$TARGET/files/lib/wine/x86_64-unix"
 WIN32U="$WINE_LIB/win32u.so"
 WAYLAND="$WINE_LIB/winewayland.so"

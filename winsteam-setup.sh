@@ -40,7 +40,8 @@ MIME_SET=0
 MIGRATE_FROM=""
 # Which wineland release to install. Empty means "whatever is newest", which is
 # what the updater already does on its own.
-TOOL_TAG=""
+# Default to the release the bundled patches support; --tool-tag overrides.
+TOOL_TAG=$(cat "$WINSTEAM_HOME/patches/supported-tag" 2>/dev/null || true)
 DO_BETA=0 DO_SHORTCUTS=0
 # Distinguish "the user chose stable" from "the user said nothing". Without
 # this, a run that never mentions the branch would silently move someone who
