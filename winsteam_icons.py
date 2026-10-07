@@ -15,7 +15,7 @@ from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
 
-from winsteam_theme import color, current_theme
+from winsteam_theme import color, current_theme, on_theme_applied
 
 
 def _icons_dir():
@@ -223,3 +223,6 @@ def icon_label(name, text, colour=None):
     lab = QLabel(text)
     lay.addWidget(lab)
     return w
+
+
+on_theme_applied(refresh_themed_assets)

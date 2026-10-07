@@ -159,6 +159,15 @@ _active_theme: Theme | None = None
 _system_palette: QPalette | None = None
 _theme_config = dict(THEME_DEFAULTS)
 
+# Callbacks run after a theme is applied. Registration keeps the dependency
+# pointing downward: winsteam_icons subscribes instead of being imported here.
+_theme_listeners: list = []
+
+
+def on_theme_applied(callback) -> None:
+    """Run callback(app) after every apply_app_theme."""
+    _theme_listeners.append(callback)
+
 
 def theme_preferences(config: dict | None = None) -> dict[str, str]:
     """The appearance settings, with anything unrecognised replaced.
@@ -472,11 +481,8 @@ def apply_app_theme(app, config: dict | None = None, *,
     _active_theme = resolve_theme(_theme_config, _system_palette)
     app.setPalette(_qt_palette(_active_theme))
     app.setStyleSheet(_qss(_active_theme))
-    try:
-        from winsteam_icons import refresh_themed_assets
-        refresh_themed_assets(app)
-    except ImportError:
-        pass
+    for listener in _theme_listeners:
+        listener(app)
     if not hasattr(app, "_winsteam_theme_watcher"):
         watcher = _SystemThemeWatcher(app)
         hints = app.styleHints()
