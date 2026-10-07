@@ -64,6 +64,7 @@ import sys
 from pathlib import Path
 
 from winsteam_env import env
+from winsteam_steamfiles import vdf_unescape
 
 # Regenerable inside a game prefix; copying these wastes time and can resurrect
 # stale shader caches that the game would rebuild anyway.
@@ -105,23 +106,6 @@ def client_running():
 # ---------------------------------------------------------------------------
 # a very small VDF reader -- enough for the text configs Steam writes
 # ---------------------------------------------------------------------------
-_VDF_ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
-
-
-def _unescape(value: str) -> str:
-    """Resolve the backslash escapes Steam writes into text VDF values."""
-    out = []
-    i = 0
-    while i < len(value):
-        ch = value[i]
-        if ch == "\\" and i + 1 < len(value):
-            nxt = value[i + 1]
-            out.append(_VDF_ESCAPES.get(nxt, "\\" + nxt))
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
 
 
 def vdf_apps_launchopts(path: Path):
@@ -159,7 +143,7 @@ def vdf_apps_launchopts(path: Path):
             continue
         m = re.match(r'^"LaunchOptions"\s+"(.*)"$', s)
         if m and cur:
-            v = _unescape(m.group(1))
+            v = vdf_unescape(m.group(1))
             if v.strip():
                 out[cur] = v
     return out

@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 from winsteam_env import env
+from winsteam_steamfiles import vdf_escape, vdf_unescape
 
 VDF = env.steam_dir / "steamapps" / "libraryfolders.vdf"
 
@@ -103,7 +104,7 @@ def _recorded_contentid(host_dir: Path):
         for m in re.finditer(r'"(path|contentid)"\s+"([^"]*)"', text):
             key, val = m.group(1), m.group(2)
             if key == "path":
-                path_now = val.replace("\\\\", "\\").rstrip("\\/").lower()
+                path_now = vdf_unescape(val).rstrip("\\/").lower()
             elif path_now == want:
                 return val
     return None
@@ -185,7 +186,7 @@ def entries(text):
             continue
         m = re.match(r'^\s*"path"\s+"(.*)"\s*$', line)
         if m and idx is not None:
-            out.append((idx, m.group(1)))
+            out.append((idx, vdf_unescape(m.group(1))))
             idx = None
     return out
 
@@ -231,19 +232,12 @@ def entry_label(host_dir: Path, text):
     return f"{base} ({n})"
 
 
-def _vdf_escape(value):
-    """VDF escaping for a quoted string: backslash first, then the quote.
-
-    A folder named with a quote in it produced a record that ended its own
-    string early, which is a structurally broken file rather than a wrong one.
-    """
-    return str(value).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def entry_block(index, win_path, cid, total, label=""):
     """One libraryfolders.vdf record. VDF escapes the path separators."""
-    esc = _vdf_escape(win_path)
-    label = _vdf_escape(label)
+    esc = vdf_escape(win_path)
+    label = vdf_escape(label)
     return (f'\t"{index}"\n'
             f'\t{{\n'
             f'\t\t"path"\t\t"{esc}"\n'

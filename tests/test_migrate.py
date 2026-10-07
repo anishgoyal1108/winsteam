@@ -1597,18 +1597,18 @@ class NestedAppBlockTests(MigrateTestCase):
 
 class VdfEscapeTests(unittest.TestCase):
     def test_quotes_and_backslashes_are_resolved(self):
-        self.assertEqual(migrate._unescape(r'a \"b\" c'), 'a "b" c')
-        self.assertEqual(migrate._unescape(r"C:\\games"), r"C:\games")
+        self.assertEqual(migrate.vdf_unescape(r'a \"b\" c'), 'a "b" c')
+        self.assertEqual(migrate.vdf_unescape(r"C:\\games"), r"C:\games")
 
     def test_whitespace_escapes_are_resolved(self):
-        self.assertEqual(migrate._unescape(r"a\nb"), "a\nb")
-        self.assertEqual(migrate._unescape(r"a\tb"), "a\tb")
+        self.assertEqual(migrate.vdf_unescape(r"a\nb"), "a\nb")
+        self.assertEqual(migrate.vdf_unescape(r"a\tb"), "a\tb")
 
     def test_an_unknown_escape_is_left_alone(self):
-        self.assertEqual(migrate._unescape(r"a\qb"), r"a\qb")
+        self.assertEqual(migrate.vdf_unescape(r"a\qb"), r"a\qb")
 
     def test_a_trailing_backslash_is_kept(self):
-        self.assertEqual(migrate._unescape("a\\"), "a\\")
+        self.assertEqual(migrate.vdf_unescape("a\\"), "a\\")
 
 
 class CommandPlaceholderTests(unittest.TestCase):

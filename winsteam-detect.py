@@ -32,6 +32,8 @@ from pathlib import Path
 
 from winsteam_env import STEAM_ROOT_CANDIDATES
 
+from winsteam_steamfiles import vdf_unescape
+
 # What a Steam directory looks like. Nothing here is a hard requirement on its
 # own -- a library-only folder has steamapps and nothing else -- so the check
 # is scored rather than all-or-nothing.
@@ -96,7 +98,7 @@ def library_paths(root: Path):
     except OSError:
         return out
     for m in re.finditer(r'"path"\s+"([^"]+)"', text):
-        p = Path(m.group(1).replace("\\\\", "/").replace("\\", "/"))
+        p = Path(vdf_unescape(m.group(1)).replace("\\", "/"))
         # Compared resolved: the install is usually reached through a symlink
         # such as ~/.steam/steam, which is not equal to its own target.
         if p.is_dir() and p.resolve() != Path(root).resolve():

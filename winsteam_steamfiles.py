@@ -35,17 +35,21 @@ def vdf_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+_VDF_ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+
+
 def vdf_unescape(value: str) -> str:
-    """The inverse of vdf_escape. Without it a value that survives a round
-    trip grows a backslash every time."""
+    """Resolve the backslash escapes Steam writes into text VDF values."""
     out = []
     i = 0
     while i < len(value):
-        if value[i] == "\\" and i + 1 < len(value):
-            out.append(value[i + 1])
+        ch = value[i]
+        if ch == "\\" and i + 1 < len(value):
+            nxt = value[i + 1]
+            out.append(_VDF_ESCAPES.get(nxt, "\\" + nxt))
             i += 2
             continue
-        out.append(value[i])
+        out.append(ch)
         i += 1
     return "".join(out)
 

@@ -155,8 +155,8 @@ class EntryParsingTests(LibraryTestCase):
     def test_every_listed_folder_is_reported_with_its_index(self):
         self.assertEqual(
             library.entries(SAMPLE),
-            [("0", "C:\\\\Program Files (x86)\\\\Steam"),
-             ("1", "D:\\\\SteamLibrary")],
+            [("0", "C:\\Program Files (x86)\\Steam"),
+             ("1", "D:\\SteamLibrary")],
         )
 
     def test_a_block_without_a_path_is_not_an_entry(self):
@@ -164,7 +164,7 @@ class EntryParsingTests(LibraryTestCase):
                 '\t"0"\n\t{\n\t\t"label"\t\t"broken"\n\t}\n'
                 '\t"1"\n\t{\n\t\t"path"\t\t"D:\\\\Games"\n\t}\n'
                 '}\n')
-        self.assertEqual(library.entries(text), [("1", "D:\\\\Games")])
+        self.assertEqual(library.entries(text), [("1", "D:\\Games")])
 
     def test_a_path_outside_any_numbered_block_is_ignored(self):
         text = '"libraryfolders"\n{\n\t\t"path"\t\t"D:\\\\Games"\n}\n'
@@ -232,7 +232,7 @@ class EntryBlockTests(LibraryTestCase):
     def test_a_block_reads_back_as_an_entry(self):
         text = '"libraryfolders"\n{\n' + library.entry_block(
             7, "D:\\Games", "5", 0) + "}\n"
-        self.assertEqual(library.entries(text), [("7", "D:\\\\Games")])
+        self.assertEqual(library.entries(text), [("7", "D:\\Games")])
 
     def test_the_label_defaults_to_empty(self):
         block = library.entry_block(1, "D:\\Games", "5", 0)
@@ -351,7 +351,7 @@ class AddTests(LibraryTestCase):
 
     def test_the_result_is_still_a_readable_library_list(self):
         self.call(library.add, "D:\\SteamLibrary")
-        self.assertIn(("1", "D:\\\\SteamLibrary"),
+        self.assertIn(("1", "D:\\SteamLibrary"),
                       library.entries(self.vdf.read_text()))
 
     def test_slot_zero_is_seeded_with_the_client_s_own_install(self):
@@ -371,7 +371,7 @@ class AddTests(LibraryTestCase):
         entries = library.entries(self.vdf.read_text())
 
         self.assertEqual(code, 0)
-        self.assertEqual(entries, [("1", "D:\\\\SteamLibrary")])
+        self.assertEqual(entries, [("1", "D:\\SteamLibrary")])
 
     def test_an_already_registered_folder_is_left_alone(self):
         self.call(library.add, "D:\\SteamLibrary")
@@ -403,9 +403,9 @@ class AddTests(LibraryTestCase):
 
         self.assertEqual(
             library.entries(self.vdf.read_text()),
-            [("0", "C:\\\\Program Files (x86)\\\\Steam"),
-             ("1", "D:\\\\SteamLibrary"),
-             ("2", "D:\\\\Second")],
+            [("0", "C:\\Program Files (x86)\\Steam"),
+             ("1", "D:\\SteamLibrary"),
+             ("2", "D:\\Second")],
         )
 
     def test_entries_that_are_already_there_are_kept(self):
@@ -472,7 +472,7 @@ class AddTests(LibraryTestCase):
         self.assertEqual(code, 0)
         self.assertTrue(self.vdf.is_file())
         self.assertEqual(library.entries(self.vdf.read_text())[-1],
-                         ("1", "D:\\\\SteamLibrary"))
+                         ("1", "D:\\SteamLibrary"))
 
     def test_adopting_a_library_does_not_rename_it(self):
         self.call(library.add, "D:\\SteamLibrary")
@@ -505,8 +505,8 @@ class CommandTests(LibraryTestCase):
         code, out, _ = self.run_main("list")
 
         self.assertEqual(code, 0)
-        self.assertIn("0: C:\\\\Program Files (x86)\\\\Steam", out)
-        self.assertIn("1: D:\\\\SteamLibrary", out)
+        self.assertIn("0: C:\\Program Files (x86)\\Steam", out)
+        self.assertIn("1: D:\\SteamLibrary", out)
 
     def test_list_works_with_no_file_at_all(self):
         code, out, _ = self.run_main("list")
@@ -533,7 +533,7 @@ class CommandTests(LibraryTestCase):
             code, _, _ = self.run_main("add", "D:\\SteamLibrary")
 
         self.assertEqual(code, 0)
-        self.assertIn(("1", "D:\\\\SteamLibrary"),
+        self.assertIn(("1", "D:\\SteamLibrary"),
                       library.entries(self.vdf.read_text()))
 
     def test_the_running_check_looks_for_the_windows_client(self):
