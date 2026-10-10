@@ -1019,6 +1019,10 @@ class Launcher(QMainWindow):
         keep = self.current
         env.reload()
         self.reload_game_data()
+        # Detection is keyed by appid but answered from the libraries, which
+        # just moved with the environment.
+        _RENDERER_CACHE.clear()
+        _GAME_BITNESS_CACHE.clear()
         self.refill()
         self._restore_current_game(keep)
         if self.show_gate() and note:
