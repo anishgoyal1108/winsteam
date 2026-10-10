@@ -98,11 +98,6 @@ from winsteam_ui import (
     choose_gpu_alignment,
 )
 
-# The art module locates Steam's own image caches from these.
-os.environ.setdefault("WINSTEAM_PREFIX", str(env.prefix))
-if env.steam_root:
-    os.environ.setdefault("WINSTEAM_STEAM_ROOT", str(env.steam_root))
-
 DIR = env.home
 CONF = env.conf
 GAME_SH = DIR / "winsteam-game.sh"

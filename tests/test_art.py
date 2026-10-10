@@ -26,12 +26,17 @@ class ArtTestCase(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
 
-    def environment(self, **values):
-        """os.environ with only the WinSteam variables under our control."""
-        keys = ("WINSTEAM_PREFIX", "WINSTEAM_STEAM_ROOT")
-        cleaned = {k: v for k, v in os.environ.items() if k not in keys}
-        cleaned.update(values)
-        return patch.dict(os.environ, cleaned, clear=True)
+    def environment(self, WINSTEAM_PREFIX=None, WINSTEAM_STEAM_ROOT=None):
+        """The env object with only the locations under our control."""
+        from winsteam_env import env
+
+        env._resolve()
+        steam_dir = (
+            Path(WINSTEAM_PREFIX) / "drive_c" / "Program Files (x86)" / "Steam"
+            if WINSTEAM_PREFIX else self.tmp / "no-prefix-steam"
+        )
+        root = Path(WINSTEAM_STEAM_ROOT) if WINSTEAM_STEAM_ROOT else None
+        return patch.multiple(env, steam_dir=steam_dir, steam_root=root)
 
     def make_root(self, name):
         root = self.tmp / name

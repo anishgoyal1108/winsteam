@@ -88,13 +88,11 @@ def steam_roots():
     so it comes before the Linux install, which only holds art for what that
     client happened to display.
     """
-    roots = []
-    pfx = os.environ.get("WINSTEAM_PREFIX")
-    if pfx:
-        roots.append(Path(pfx) / "drive_c" / "Program Files (x86)" / "Steam")
-    env_root = os.environ.get("WINSTEAM_STEAM_ROOT")
-    if env_root:
-        roots.append(Path(env_root))
+    from winsteam_env import env
+
+    roots = [env.steam_dir]
+    if env.steam_root:
+        roots.append(Path(env.steam_root))
     home = Path.home()
     roots += [
         home / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
