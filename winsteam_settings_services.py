@@ -96,7 +96,7 @@ def hid_devices():
             timeout=10,
         )
         return json.loads(r.stdout) if r.returncode == 0 else []
-    except Exception:
+    except (OSError, ValueError, subprocess.SubprocessError):
         return []
 
 
@@ -205,7 +205,7 @@ def wineland_releases(timeout=25):
             # release tags: offering them as builds is worse than offering none.
             return []
         return [l.strip() for l in r.stdout.splitlines() if l.strip()]
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return []
 
 

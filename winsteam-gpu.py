@@ -26,7 +26,7 @@ def current_profile():
     try:
         r = subprocess.run(["flatpak", "override", "--user", "--show", app],
                            capture_output=True, text=True, timeout=20)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return "auto"
     for line in (r.stdout or "").splitlines():
         if not line.startswith("DRI_PRIME="):

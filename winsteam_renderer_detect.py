@@ -128,7 +128,7 @@ def pcgw_apis(appid, timeout=25):
     cf = _cache_file(appid)
     try:
         return json.loads(cf.read_text())
-    except Exception:
+    except (OSError, ValueError):
         pass
     params = {
         "action": "cargoquery", "format": "json",
@@ -143,7 +143,7 @@ def pcgw_apis(appid, timeout=25):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             rows = json.loads(r.read().decode("utf-8", "replace")).get("cargoquery", [])
-    except Exception:
+    except (OSError, ValueError):
         return None
     out = {} if not rows else {
         "page": rows[0]["title"].get("page", ""),

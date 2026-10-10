@@ -187,7 +187,7 @@ def steam_game_metadata():
                     merged[appid] = dict(values)
                 elif not current.get("release_date") and values.get("release_date"):
                     current["release_date"] = values["release_date"]
-    except Exception:
+    except (OSError, ValueError, KeyError):
         pass
     return merged
 
