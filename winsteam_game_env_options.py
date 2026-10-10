@@ -434,15 +434,9 @@ def options_for_renderer(
     vendor: str = "",
     show_unsupported: bool = False,
 ) -> tuple[EnvOption, ...]:
-    renderer = renderer or ""
-    vendor = vendor.lower()
     return tuple(
         option for option in ENV_OPTIONS
-        if show_unsupported
-        or (
-            (not renderer or renderer in option.renderers)
-            and (not option.vendors or vendor in option.vendors)
-        )
+        if show_unsupported or option_supported(option, renderer or "", vendor)
     )
 
 
