@@ -97,7 +97,7 @@ echo "launching: $GAME_NAME ($APPID)"
 # can switch together rather than one display at a time.
 hdr() {
     [ -n "$GAME_HDR" ] || return 0
-    out=$(python3 "$DIR/winsteam-hdr.py" "$1" "$GAME_HDR" 2>&1); rc=$?
+    out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$GAME_HDR" 2>&1); rc=$?
     printf '%s\n' "$out" >>"$LOG"
     printf '%s\n' "$out" | sed 's/^/  /'
     log "hdr $1 on $GAME_HDR rc=$rc"
@@ -252,7 +252,7 @@ GPU_PREV=""
 case "$WINSTEAM_CEF_MODE" in
     gpu|unmanaged)
         if [ -z "$WINSTEAM_CEF_GPU" ] ||
-           ! python3 "$DIR/winsteam-gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
+           ! python3 "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
             echo "ERROR: GPU acceleration for the Steam interface needs a valid GPU selection." >&2
             echo "Open WinSteam Settings and choose a Steam interface GPU." >&2
             exit 4
@@ -260,10 +260,10 @@ case "$WINSTEAM_CEF_MODE" in
         if [ -z "$GAME_GPU" ] || [ "$GAME_GPU" = "auto" ]; then
             GAME_GPU=$WINSTEAM_CEF_GPU
             log "gpu: game follows accelerated interface GPU $GAME_GPU"
-        elif ! python3 "$DIR/winsteam-gpu.py" same \
+        elif ! python3 "$DIR/winsteam_gpu.py" same \
                  "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
             if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ||
-               ! python3 "$DIR/winsteam-gpu.py" confirm \
+               ! python3 "$DIR/winsteam_gpu.py" confirm \
                    "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
                 echo "ERROR: the game GPU must match the accelerated Steam interface GPU." >&2
                 echo "Change either GPU in the WinSteam launcher or Settings." >&2
@@ -276,12 +276,12 @@ case "$WINSTEAM_CEF_MODE" in
 esac
 
 if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
-    GPU_ENV=$(python3 "$DIR/winsteam-gpu.py" env "$GAME_GPU" 2>>"$LOG")
+    GPU_ENV=$(python3 "$DIR/winsteam_gpu.py" env "$GAME_GPU" 2>>"$LOG")
     if [ -z "$GPU_ENV" ]; then
         echo "  WARNING: no GPU matches '$GAME_GPU' on this machine - leaving it alone" >&2
         log "gpu: no match for '$GAME_GPU'"
     elif [ "${WINSTEAM_FLATPAK:-0}" = 1 ] && [ -x "${WINSTEAM_GPU_TOOL:-/nonexistent}" ]; then
-        GPU_PREV=$(python3 "$DIR/winsteam-gpu.py" current 2>>"$LOG")
+        GPU_PREV=$(python3 "$DIR/winsteam_gpu.py" current 2>>"$LOG")
         if [ "$GPU_PREV" = "$GAME_GPU" ]; then
             echo "  gpu: already on $GAME_GPU"; log "gpu: already $GAME_GPU"
             GPU_PREV=""
@@ -318,13 +318,13 @@ trap cleanup EXIT INT TERM HUP
 #                never loaded at all.
 # RENDERER= in the conf declares it; blank means auto-detect. The helper prints
 # VAR=VALUE lines on stdout and commentary on stderr.
-if [ -x "$DIR/winsteam-renderer.py" ]; then
+if [ -x "$DIR/winsteam_renderer.py" ]; then
     _rerr="${TMPDIR:-/tmp}/.winsteam-render.$$"
     # The helper gets the game's own ENV so it can MERGE WINEDLLOVERRIDES rather
     # than replace it -- Black Ops III sets dsound=n,b, and a native-Vulkan title
     # that also needed a dsound override would otherwise silently lose one.
     RENDER_OUT=$(WINSTEAM_GAME_ENV="$GAME_ENV" \
-                 "$DIR/winsteam-renderer.py" prepare "$APPID" \
+                 "$DIR/winsteam_renderer.py" prepare "$APPID" \
                  "${GAME_RENDERER:-auto}" 2>"$_rerr")
     if [ -s "$_rerr" ]; then
         cat "$_rerr"
@@ -393,9 +393,9 @@ fi
 # localconfig.vdf, which the client appends to the game's command line.
 # The client rewrites that file when it exits, so this only works while it is
 # down -- which is exactly the case on the path that starts it below.
-if [ -n "$GAME_ARGS" ] && [ -x "$DIR/winsteam-launchopts.py" ]; then
+if [ -n "$GAME_ARGS" ] && [ -x "$DIR/winsteam_launchopts.py" ]; then
     if [ "$running" = "0" ]; then
-        if "$DIR/winsteam-launchopts.py" set "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
+        if "$DIR/winsteam_launchopts.py" set "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
             echo "  args: launch options set"
             log "args set: $GAME_ARGS"
         else

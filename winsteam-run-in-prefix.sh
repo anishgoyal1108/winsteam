@@ -30,7 +30,7 @@
 # A fourth route exists and needs no launching at all: a **proxy DLL** dropped
 # next to the game executable (dinput8.dll / dxgi.dll / winmm.dll) with a
 # WINEDLLOVERRIDES entry. That is how ReShade and most mod loaders inject, and
-# it is the same trick winsteam-renderer.py uses to place the Vulkan loader.
+# it is the same trick winsteam_renderer.py uses to place the Vulkan loader.
 #
 # Usage:
 #   ./winsteam-run-in-prefix.sh 'C:\path\to\tool.exe' [args...]

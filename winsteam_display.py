@@ -407,15 +407,3 @@ def hdr_layer_installed():
     under a different name, is worse than not warning at all.
     """
     return layer_installed("ENABLE_HDR_WSI")
-
-
-if __name__ == "__main__":
-    # Diagnostic dump, not a supported command.
-    print(describe())
-    v = nvidia_driver_version()
-    if v:
-        print(f"\nnvidia driver: {'.'.join(map(str, v))}"
-              f"  needs vk-hdr-layer: {nvidia_needs_hdr_layer()}"
-              f"  hdr layer installed: {hdr_layer_installed()}")
-    else:
-        print("\nnvidia driver: not loaded")

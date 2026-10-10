@@ -1,6 +1,6 @@
 """Configuration and operational services for the WinSteam settings UI.
 
-Kept out of winsteam-launcher.py so the launcher stays a per-game editor.
+Kept out of winsteam_launcher.py so the launcher stays a per-game editor.
 SettingsActions holds the application-wide configuration and maintenance
 operations shared by the composed settings dialog.
 """
@@ -86,11 +86,11 @@ def write_config(updates: dict):
 
 
 def hid_devices():
-    """Ask winsteam-hid.py what is plugged in. Never fatal: an empty list just
+    """Ask winsteam_hid.py what is plugged in. Never fatal: an empty list just
     means the picker falls back to free text."""
     try:
         r = subprocess.run(
-            ["python3", str(env.home / "winsteam-hid.py"), "--json"],
+            ["python3", str(env.home / "winsteam_hid.py"), "--json"],
             capture_output=True,
             text=True,
             timeout=10,

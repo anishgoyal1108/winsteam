@@ -36,7 +36,7 @@ import winsteam_games as games_module
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launcher_widgets", Path(__file__).parents[1] / "winsteam-launcher.py"
+    "winsteam_launcher_widgets", Path(__file__).parents[1] / "winsteam_launcher.py"
 )
 launcher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(launcher)

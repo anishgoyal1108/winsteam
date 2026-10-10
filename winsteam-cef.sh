@@ -41,8 +41,8 @@ winsteam_cef_resolve() {
             return 0 ;;
         gpu)
             _cef_gpu=${WINSTEAM_CEF_GPU:-}
-            if [ -n "$_cef_gpu" ] && [ -x "$WINSTEAM_HOME/winsteam-gpu.py" ]; then
-                WINSTEAM_CEF_ENV=$(python3 "$WINSTEAM_HOME/winsteam-gpu.py" \
+            if [ -n "$_cef_gpu" ] && [ -x "$WINSTEAM_HOME/winsteam_gpu.py" ]; then
+                WINSTEAM_CEF_ENV=$(python3 "$WINSTEAM_HOME/winsteam_gpu.py" \
                     env "$_cef_gpu" 2>/dev/null || true)
             fi
             if [ -n "$WINSTEAM_CEF_ENV" ]; then

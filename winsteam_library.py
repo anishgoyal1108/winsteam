@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-library.py: register a library folder with the Windows Steam client.
+winsteam_library.py: register a library folder with the Windows Steam client.
 
 WHY
 ---
@@ -30,8 +30,8 @@ only "path" therefore survives exactly until the client next exits, which
 looks like the library was never added at all.
 
 Usage:
-    winsteam-library.py list
-    winsteam-library.py add "D:\\Steam"
+    winsteam_library.py list
+    winsteam_library.py add "D:\\Steam"
 """
 import hashlib
 import re

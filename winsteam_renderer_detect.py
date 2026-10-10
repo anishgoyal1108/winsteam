@@ -1,6 +1,6 @@
 """Work out what a game renders with and which executable is its process image.
 
-Shared by the winsteam-renderer.py CLI and imported directly by the launcher,
+Shared by the winsteam_renderer.py CLI and imported directly by the launcher,
 which previously reached this logic through a subprocess.
 """
 import json

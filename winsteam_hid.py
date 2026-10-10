@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-hid.py: list the HID devices attached to this machine, so the
+winsteam_hid.py: list the HID devices attached to this machine, so the
 PROTON_ENABLE_HIDRAW list can be chosen from what is actually plugged in rather
 than typed from memory.
 
@@ -11,8 +11,8 @@ then has to walk all of them -- on this machine that meant a controller puck's
 seven interfaces plus a wireless receiver, mouse, headset and RGB node, and one
 title stalled for 26 seconds before its own watchdog fired.
 
-    winsteam-hid.py            human-readable list
-    winsteam-hid.py --json     machine-readable, for the GUI
+    winsteam_hid.py            human-readable list
+    winsteam_hid.py --json     machine-readable, for the GUI
 """
 import json
 import os

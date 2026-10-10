@@ -1424,7 +1424,7 @@ class FinishingTests(WizardCase):
         with self.shell([completed()]):
             self.wiz.run_finishing()
         self.assertIn("winsteam-stop.sh", self.commands()[0])
-        self.assertTrue(any("winsteam-migrate.py" in c
+        self.assertTrue(any("winsteam_migrate.py" in c
                             for c in self.commands()[1:]))
 
     def test_a_client_that_ignores_the_first_stop_is_forced(self):
@@ -1479,7 +1479,7 @@ class FinishingTests(WizardCase):
     def test_the_library_is_listed_once_it_has_been_re_attached(self):
         with self.shell([completed()]):
             self.assertEqual(self.wiz._rescan(), "done")
-        self.assertTrue(any("winsteam-library.py" in c for c in self.commands()))
+        self.assertTrue(any("winsteam_library.py" in c for c in self.commands()))
 
     def test_a_rescan_that_fails_says_why_and_does_not_list_anything(self):
         with self.shell([completed(returncode=2, stderr="no such library\n")]):
@@ -1537,7 +1537,7 @@ class DonePageTests(WizardCase):
         with patch.object(wizard.subprocess, "Popen", return_value=proc) as popen:
             self.wiz._launch_launcher_and_close()
         self.assertEqual(popen.call_args.args[0],
-                         ["python3", str(self.tools / "winsteam-launcher.py")])
+                         ["python3", str(self.tools / "winsteam_launcher.py")])
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
 

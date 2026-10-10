@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launchopts", Path(__file__).parents[1] / "winsteam-launchopts.py"
+    "winsteam_launchopts", Path(__file__).parents[1] / "winsteam_launchopts.py"
 )
 launchopts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(launchopts)
@@ -411,7 +411,7 @@ class ClientRunningTests(unittest.TestCase):
 class MainTests(LaunchOptsCase):
     def run_main(self, argv):
         stdout = io.StringIO()
-        with patch.object(launchopts.sys, "argv", ["winsteam-launchopts.py"] + argv):
+        with patch.object(launchopts.sys, "argv", ["winsteam_launchopts.py"] + argv):
             with patch("sys.stdout", stdout):
                 code = launchopts.main()
         return code, stdout.getvalue()
@@ -447,7 +447,7 @@ class MainTests(LaunchOptsCase):
         code, output = self.run_main([])
 
         self.assertEqual(code, 2)
-        self.assertIn("winsteam-launchopts.py", output)
+        self.assertIn("winsteam_launchopts.py", output)
 
     def test_a_command_needing_an_appid_without_one_is_refused(self):
         for argv in (["get"], ["set"]):
@@ -657,7 +657,7 @@ class ClearingTests(LaunchOptsCase):
     def run_main(self, argv):
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(launchopts.sys, "argv",
-                          ["winsteam-launchopts.py"] + argv), \
+                          ["winsteam_launchopts.py"] + argv), \
                 patch.object(launchopts.sys, "stderr", stderr), \
                 patch("sys.stdout", stdout):
             code = launchopts.main()

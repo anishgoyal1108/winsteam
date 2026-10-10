@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QImage
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_icon", Path(__file__).parents[1] / "winsteam-icon.py"
+    "winsteam_icon", Path(__file__).parents[1] / "winsteam_icon.py"
 )
 icon = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(icon)
@@ -439,7 +439,7 @@ class MainTests(unittest.TestCase):
 
     def test_a_successful_install_succeeds_quietly_on_stderr(self):
         with sandbox() as (home, _runner):
-            code, out, err = self._run(["winsteam-icon.py"])
+            code, out, err = self._run(["winsteam_icon.py"])
 
             self.assertEqual(code, 0)
             self.assertEqual(err, "")
@@ -447,7 +447,7 @@ class MainTests(unittest.TestCase):
 
     def test_the_quiet_flag_keeps_stdout_clear(self):
         with sandbox() as (home, _runner):
-            code, out, err = self._run(["winsteam-icon.py", "--quiet"])
+            code, out, err = self._run(["winsteam_icon.py", "--quiet"])
 
             self.assertEqual(code, 0)
             self.assertEqual(out, "")
@@ -456,7 +456,7 @@ class MainTests(unittest.TestCase):
         with sandbox() as (home, _runner), tempfile.TemporaryDirectory() as t:
             absent = Path(t) / "winsteam-mark.svg"
             with patch.object(icon, "source_svg", return_value=absent):
-                code, _out, err = self._run(["winsteam-icon.py", "--quiet"])
+                code, _out, err = self._run(["winsteam_icon.py", "--quiet"])
 
             self.assertEqual(code, 1)
             self.assertIn("is missing", err)
@@ -597,7 +597,7 @@ class OneApplicationTests(unittest.TestCase):
 class ExitStatusTests(unittest.TestCase):
     def run_main(self, argv=("--quiet",)):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(icon.sys, "argv", ["winsteam-icon.py", *argv]), \
+        with patch.object(icon.sys, "argv", ["winsteam_icon.py", *argv]), \
                 patch("sys.stdout", out), patch("sys.stderr", err):
             code = icon.main()
         return code, out.getvalue() + err.getvalue()

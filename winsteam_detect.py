@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-detect.py: find existing Linux Steam installations and describe what
+winsteam_detect.py: find existing Linux Steam installations and describe what
 is inside them, so setup can offer to migrate rather than starting empty.
 
 WHY
@@ -21,9 +21,9 @@ routinely renamed or bind-mounted:
     steamapps/compatdata/<appid>/pfx    per-game wine prefixes (Proton saves)
 
 Usage:
-    winsteam-detect.py                 human-readable
-    winsteam-detect.py --json          machine-readable, for the wizard
-    winsteam-detect.py --check PATH    validate a directory the user picked
+    winsteam_detect.py                 human-readable
+    winsteam_detect.py --json          machine-readable, for the wizard
+    winsteam_detect.py --check PATH    validate a directory the user picked
 """
 import json
 import re

@@ -56,7 +56,7 @@ jobs:
           bsdtar -tf "$pkg" > listing.txt
           for want in \
               usr/bin/winsteam \
-              usr/lib/winsteam/winsteam-launcher.py \
+              usr/lib/winsteam/winsteam_launcher.py \
               usr/lib/winsteam/winsteam-env.sh \
               usr/lib/winsteam/VERSION \
               usr/share/applications/winsteam-launcher.desktop \

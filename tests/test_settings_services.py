@@ -548,7 +548,7 @@ class HelperProcessTests(ServiceTestCase):
 
         argv, kwargs = calls[0]
         self.assertEqual(argv[0], "python3")
-        self.assertEqual(argv[1], str(fake.home / "winsteam-hid.py"))
+        self.assertEqual(argv[1], str(fake.home / "winsteam_hid.py"))
         self.assertIn("--json", argv)
         self.assertTrue(kwargs["capture_output"])
         self.assertTrue(kwargs["text"])

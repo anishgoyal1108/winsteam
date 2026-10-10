@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_hid", Path(__file__).parents[1] / "winsteam-hid.py"
+    "winsteam_hid", Path(__file__).parents[1] / "winsteam_hid.py"
 )
 hid = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hid)
@@ -459,7 +459,7 @@ class MainTests(unittest.TestCase):
                         "0003:0000045E:000002FD", "Xbox Wireless Controller",
                         MOUSE)
 
-            code, out, _ = self._run(["winsteam-hid.py", "--json"])
+            code, out, _ = self._run(["winsteam_hid.py", "--json"])
 
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(out), hid.devices())
@@ -468,7 +468,7 @@ class MainTests(unittest.TestCase):
         # Still valid JSON, and the same "nothing here" status the human form
         # reports, so a caller can tell an empty bus from a listing.
         with sysfs():
-            code, out, _ = self._run(["winsteam-hid.py", "--json"])
+            code, out, _ = self._run(["winsteam_hid.py", "--json"])
 
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(out), [])
@@ -478,7 +478,7 @@ class MainTests(unittest.TestCase):
             tree.device("0003:000028DE:00001142.0001",
                         "0003:000028DE:00001142", "Steam Controller", GAMEPAD)
 
-            code, out, _ = self._run(["winsteam-hid.py"])
+            code, out, _ = self._run(["winsteam_hid.py"])
 
             self.assertEqual(code, 0)
             self.assertIn("0x28DE/0x1142", out)
@@ -490,7 +490,7 @@ class MainTests(unittest.TestCase):
             tree.device("0003:0000DEAD:0000BEEF.0001",
                         "0003:0000DEAD:0000BEEF", "Mystery box", VENDOR_PAGE)
 
-            code, out, _ = self._run(["winsteam-hid.py"])
+            code, out, _ = self._run(["winsteam_hid.py"])
 
             self.assertEqual(code, 0)
             self.assertIn("0xDEAD/0xBEEF", out)
@@ -502,14 +502,14 @@ class MainTests(unittest.TestCase):
             tree.device("0003:0000DEAD:0000BEEF.0001",
                         "0003:0000DEAD:0000BEEF", name, GAMEPAD)
 
-            code, out, _ = self._run(["winsteam-hid.py"])
+            code, out, _ = self._run(["winsteam_hid.py"])
 
             self.assertEqual(code, 0)
             self.assertEqual(len(out.splitlines()[1].rstrip()), 92)
 
     def test_an_empty_bus_is_explained_rather_than_printed_as_a_table(self):
         with sysfs():
-            code, out, _ = self._run(["winsteam-hid.py"])
+            code, out, _ = self._run(["winsteam_hid.py"])
 
             self.assertEqual(code, 1)
             self.assertIn("no HID devices found", out)
@@ -542,7 +542,7 @@ class UnreadableDeviceTests(unittest.TestCase):
                                  "0003:000028DE:00001142", "Hidden")
             (hidden / "uevent").chmod(0o000)
             try:
-                with patch.object(hid.sys, "argv", ["winsteam-hid.py"]), \
+                with patch.object(hid.sys, "argv", ["winsteam_hid.py"]), \
                         patch("sys.stdout", io.StringIO()), \
                         patch("sys.stderr", io.StringIO()) as err:
                     code = hid.main()

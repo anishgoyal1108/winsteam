@@ -16,7 +16,7 @@ import winsteam_display as display
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_hdr_cli", Path(__file__).parents[1] / "winsteam-hdr.py"
+    "winsteam_hdr_cli", Path(__file__).parents[1] / "winsteam_hdr.py"
 )
 hdr = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hdr)
@@ -91,7 +91,7 @@ class HdrCliTestCase(unittest.TestCase):
         with patch.dict(os.environ, self.env, clear=True), \
                 patch("shutil.which", side_effect=which), \
                 patch.object(display.subprocess, "run", side_effect=run), \
-                patch.object(sys, "argv", ["winsteam-hdr.py", *args]), \
+                patch.object(sys, "argv", ["winsteam_hdr.py", *args]), \
                 contextlib.redirect_stdout(buffer):
             code = hdr.main()
         return code, buffer.getvalue()
@@ -105,7 +105,7 @@ class UsageTests(HdrCliTestCase):
     def test_no_arguments_prints_usage_and_fails(self):
         code, out = self.run_command()
         self.assertEqual(code, 2)
-        self.assertIn("winsteam-hdr.py", out)
+        self.assertIn("winsteam_hdr.py", out)
         self.assertEqual(self.calls, [])
 
     def test_an_unknown_action_prints_usage_and_fails(self):
@@ -114,7 +114,7 @@ class UsageTests(HdrCliTestCase):
                 self.calls = []
                 code, out = self.run_command(action)
                 self.assertEqual(code, 2)
-                self.assertIn("winsteam-hdr.py", out)
+                self.assertIn("winsteam_hdr.py", out)
                 self.assertEqual(self.calls, [])
 
     def test_an_action_with_no_output_names_is_refused(self):
@@ -336,7 +336,7 @@ class SwayBackendTests(HdrCliTestCase):
         with patch.dict(os.environ, self.env, clear=True), \
                 patch("shutil.which", side_effect=which), \
                 patch.object(display.subprocess, "run", side_effect=run), \
-                patch.object(sys, "argv", ["winsteam-hdr.py", *args]), \
+                patch.object(sys, "argv", ["winsteam_hdr.py", *args]), \
                 contextlib.redirect_stdout(buffer):
             code = hdr.main()
         return code, buffer.getvalue()

@@ -42,17 +42,17 @@ _libdir=/usr/lib/winsteam
 # Commands worth exposing on PATH. The rest are internal helpers that the tool
 # calls through WINSTEAM_HOME and that nobody runs by hand.
 _commands=(
-    "winsteam:winsteam-launcher.py"
-    "winsteam-launcher:winsteam-launcher.py"
+    "winsteam:winsteam_launcher.py"
+    "winsteam-launcher:winsteam_launcher.py"
     "winsteam-setup:winsteam-setup.sh"
     "winsteam-game:winsteam-game.sh"
     "winsteam-stop:winsteam-stop.sh"
-    "winsteam-detect:winsteam-detect.py"
-    "winsteam-migrate:winsteam-migrate.py"
-    "winsteam-library:winsteam-library.py"
+    "winsteam-detect:winsteam_detect.py"
+    "winsteam-migrate:winsteam_migrate.py"
+    "winsteam-library:winsteam_library.py"
     "winsteam-update:winsteam-update.sh"
-    "winsteam-hdr:winsteam-hdr.py"
-    "winsteam-gpu:winsteam-gpu.py"
+    "winsteam-hdr:winsteam_hdr.py"
+    "winsteam-gpu:winsteam_gpu.py"
     "winsteam-url-handler:winsteam-url-handler.sh"
 )
 

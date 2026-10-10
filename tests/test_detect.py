@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_detect", Path(__file__).parents[1] / "winsteam-detect.py"
+    "winsteam_detect", Path(__file__).parents[1] / "winsteam_detect.py"
 )
 detect = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(detect)
@@ -508,7 +508,7 @@ class CheckTests(DetectCase):
 class MainTests(DetectCase):
     def run_main(self, argv):
         stdout = io.StringIO()
-        with patch.object(detect.sys, "argv", ["winsteam-detect.py"] + argv):
+        with patch.object(detect.sys, "argv", ["winsteam_detect.py"] + argv):
             with patch.object(detect.sys, "stdout", stdout):
                 code = detect.main()
         return code, stdout.getvalue()

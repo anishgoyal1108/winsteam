@@ -29,7 +29,7 @@ package_managed() {
     case "$WINSTEAM_HOME" in
         /usr/*|/opt/*) return 0 ;;
     esac
-    have pacman && pacman -Qo "$WINSTEAM_HOME/winsteam-launcher.py" >/dev/null 2>&1
+    have pacman && pacman -Qo "$WINSTEAM_HOME/winsteam_launcher.py" >/dev/null 2>&1
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -101,9 +101,9 @@ cmd_install() {
     # The tag archive unpacks into a single directory named for the tag.
     _src=$_tmp
     for _d in "$_tmp"/*/; do
-        [ -f "$_d/winsteam-launcher.py" ] && { _src=${_d%/}; break; }
+        [ -f "$_d/winsteam_launcher.py" ] && { _src=${_d%/}; break; }
     done
-    [ -f "$_src/winsteam-launcher.py" ] || die "release does not look like WinSteam"
+    [ -f "$_src/winsteam_launcher.py" ] || die "release does not look like WinSteam"
 
     # Keep the previous tree so a bad release can be rolled back by hand, and
     # never copy a .git directory in even if one is in the archive.

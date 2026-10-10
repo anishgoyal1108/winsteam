@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-login.py: is anyone signed in to the Windows Steam client?
+winsteam_login.py: is anyone signed in to the Windows Steam client?
 
 WHY
 ---
@@ -30,8 +30,8 @@ The first two are required. ActiveUser is reported but not required: wine
 flushes the registry lazily, so a fresh login may not be in user.reg yet.
 
 Usage:
-    winsteam-login.py            human-readable, exit 0 if signed in
-    winsteam-login.py --json
+    winsteam_login.py            human-readable, exit 0 if signed in
+    winsteam_login.py --json
 """
 import json
 import re

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-renderer.py: declare a game's rendering engine and apply whatever the
+winsteam_renderer.py: declare a game's rendering engine and apply whatever the
 Steam overlay needs for it.
 
 WHY THIS EXISTS
@@ -50,14 +50,14 @@ door needed a different fix:
 
 USAGE
 -----
-    winsteam-renderer.py detect  <appid>          # print the detected engine
-    winsteam-renderer.py bitness <appid>          # print 32, 64, or unknown
-    winsteam-renderer.py prepare <appid> [engine] # set it up; print env to export
-    winsteam-renderer.py status  <appid> [engine] # human-readable report
-    winsteam-renderer.py revert  <appid>          # remove what prepare installed
+    winsteam_renderer.py detect  <appid>          # print the detected engine
+    winsteam_renderer.py bitness <appid>          # print 32, 64, or unknown
+    winsteam_renderer.py prepare <appid> [engine] # set it up; print env to export
+    winsteam_renderer.py status  <appid> [engine] # human-readable report
+    winsteam_renderer.py revert  <appid>          # remove what prepare installed
 
 `prepare` writes `VAR=VALUE` lines to stdout and everything else to stderr, so a
-shell can do:  eval "$(winsteam-renderer.py prepare 275850 vulkan)"
+shell can do:  eval "$(winsteam_renderer.py prepare 275850 vulkan)"
 """
 import os
 import re
@@ -253,7 +253,7 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     try:
         copy_loader(src, dst)
         marker.write_text(
-            "vulkan-1.dll placed by winsteam-renderer.py so Steam's "
+            "vulkan-1.dll placed by winsteam_renderer.py so Steam's "
             "Vulkan overlay layer can load.\n"
         )
         log(f"  {renderer}: installed {bits}-bit Khronos loader -> {dst}")

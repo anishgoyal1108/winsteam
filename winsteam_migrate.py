@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-migrate.py: bring data across from a Linux Steam install into the
+winsteam_migrate.py: bring data across from a Linux Steam install into the
 Windows Steam prefix.
 
 WHY
@@ -48,12 +48,12 @@ silently.
 Nothing is written unless --apply is given.
 
 Usage:
-    winsteam-migrate.py report                    what would move
-    winsteam-migrate.py launchopts [--apply]
-    winsteam-migrate.py saves [--apply] [--appid N]
-    winsteam-migrate.py controllers [--apply]
-    winsteam-migrate.py nonsteam [--apply]
-    winsteam-migrate.py all [--apply]
+    winsteam_migrate.py report                    what would move
+    winsteam_migrate.py launchopts [--apply]
+    winsteam_migrate.py saves [--apply] [--appid N]
+    winsteam_migrate.py controllers [--apply]
+    winsteam_migrate.py nonsteam [--apply]
+    winsteam_migrate.py all [--apply]
 """
 import re
 import shutil
@@ -265,7 +265,7 @@ def do_launchopts(apply_):
     if not list((env.steam_dir / "userdata").glob("*/config/localconfig.vdf")):
         print("\nThe Windows client has not logged in yet, so it has no "
               "localconfig.vdf to write into.\nLog in once, quit the client, "
-              "then re-run:  winsteam-migrate.py launchopts --apply",
+              "then re-run:  winsteam_migrate.py launchopts --apply",
               file=sys.stderr)
         return 1
     if steam_client_running():
@@ -273,7 +273,7 @@ def do_launchopts(apply_):
               "Stop it first.", file=sys.stderr)
         return 1
 
-    tool = env.home / "winsteam-launchopts.py"
+    tool = env.home / "winsteam_launchopts.py"
     ok = failed = 0
     for r in chosen:
         if not r["trailing"]:

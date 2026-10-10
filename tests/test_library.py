@@ -25,7 +25,7 @@ PLACEHOLDER_ENV = SimpleNamespace(
 
 with patch.object(winsteam_env, "env", PLACEHOLDER_ENV):
     SPEC = importlib.util.spec_from_file_location(
-        "winsteam_library", Path(__file__).parents[1] / "winsteam-library.py"
+        "winsteam_library", Path(__file__).parents[1] / "winsteam_library.py"
     )
     library = importlib.util.module_from_spec(SPEC)
     SPEC.loader.exec_module(library)
@@ -487,18 +487,18 @@ class AddTests(LibraryTestCase):
 
 class CommandTests(LibraryTestCase):
     def run_main(self, *argv):
-        with patch.object(sys, "argv", ["winsteam-library.py", *argv]):
+        with patch.object(sys, "argv", ["winsteam_library.py", *argv]):
             return self.call(library.main)
 
     def test_no_arguments_prints_the_usage(self):
         code, out, _ = self.run_main()
         self.assertEqual(code, 2)
-        self.assertIn("winsteam-library.py add", out)
+        self.assertIn("winsteam_library.py add", out)
 
     def test_an_unknown_command_prints_the_usage(self):
         code, out, _ = self.run_main("remove", "D:\\SteamLibrary")
         self.assertEqual(code, 2)
-        self.assertIn("winsteam-library.py list", out)
+        self.assertIn("winsteam_library.py list", out)
 
     def test_list_shows_every_registered_folder(self):
         self.vdf.write_text(SAMPLE)

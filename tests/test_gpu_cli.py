@@ -13,12 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam_gpu as gpu
 
-
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_gpu_cli", Path(__file__).parents[1] / "winsteam-gpu.py"
-)
-cli = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(cli)
+# The CLI face lives in the same module as the enumeration it fronts.
+cli = gpu
 
 
 AMD = "0x1002"
@@ -101,7 +97,7 @@ class GpuCliTestCase(unittest.TestCase):
         buffer = io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), \
                 patch.object(cli.subprocess, "run", side_effect=run), \
-                patch.object(sys, "argv", ["winsteam-gpu.py", *args]), \
+                patch.object(sys, "argv", ["winsteam_gpu.py", *args]), \
                 contextlib.redirect_stdout(buffer):
             code = cli.main()
         return code, buffer.getvalue()
@@ -129,7 +125,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
                 pass
 
         with (
-            patch.object(cli.gpu, "resolve",
+            patch.object(cli, "resolve",
                          side_effect=[gpu.Gpu(card="card0", vendor="amd"),
                                       gpu.Gpu(card="card1", vendor="nvidia")]),
             patch.dict(sys.modules, {
@@ -151,7 +147,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
         self.assertEqual(self.confirm("use_game_for_interface"), 1)
 
     def test_an_unresolvable_selector_is_a_usage_error(self):
-        with patch.object(cli.gpu, "resolve", return_value=None):
+        with patch.object(cli, "resolve", return_value=None):
             self.assertEqual(cli.confirm_alignment("missing", "card1"), 2)
 
 
@@ -232,7 +228,7 @@ class EnvTests(GpuCliTestCase):
         self.assertNotIn("DRI_PRIME=", out)
 
     def test_the_printed_text_parses_back_into_the_same_assignments(self):
-        # The output is consumed by `export $(winsteam-gpu.py env ...)`, so it
+        # The output is consumed by `export $(winsteam_gpu.py env ...)`, so it
         # has to survive a plain whitespace split.
         for selector in ("card0", "card1", "card2", "0", "1", "2",
                          "amd", "nvidia", "0000:01:00.0"):
@@ -313,7 +309,7 @@ class UsageTests(GpuCliTestCase):
             with self.subTest(command=command):
                 code, out = self.run_command(command)
                 self.assertEqual(code, 2)
-                self.assertIn("winsteam-gpu.py", out)
+                self.assertIn("winsteam-gpu list", out)
 
     def test_the_usage_text_lists_every_command_it_accepts(self):
         _, out = self.run_command("nonsense")

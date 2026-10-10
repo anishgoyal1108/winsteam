@@ -114,7 +114,7 @@ ADOPT_LIB="${WINSTEAM_STEAM_ROOT:-}"
 if [ -n "$MIGRATE_FROM" ]; then
     export WINSTEAM_MIGRATE_FROM="$MIGRATE_FROM"
     ADOPT_LIB="$MIGRATE_FROM"
-    if python3 "$WINSTEAM_HOME/winsteam-detect.py" --check "$MIGRATE_FROM" --json \
+    if python3 "$WINSTEAM_HOME/winsteam_detect.py" --check "$MIGRATE_FROM" --json \
          2>/dev/null | grep -q '"full_install": true'; then
         export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
         WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
@@ -384,7 +384,7 @@ run_setup() {
             # The client rewrites this file on exit, so an edit now is lost.
             say "  WARNING: steam.exe is running; not editing libraryfolders.vdf"
         else
-            "$WINSTEAM_HOME/winsteam-library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
+            "$WINSTEAM_HOME/winsteam_library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
                 && say "  registered $_winpath" \
                 || say "  WARNING: could not register $_winpath (see $SETUP_LOG)"
         fi
@@ -398,7 +398,7 @@ run_setup() {
     # Each of these is separately opt-in. They move data the user already has,
     # so consenting to "install Windows Steam" is not consent to rearrange
     # saves or launch options.
-    _mig="$WINSTEAM_HOME/winsteam-migrate.py"
+    _mig="$WINSTEAM_HOME/winsteam_migrate.py"
     if [ "$DO_MIG_LAUNCHOPTS" = 1 ]; then
     step "Migrating launch options"
     python3 "$_mig" launchopts --apply 2>&1 | tee -a "$SETUP_LOG"
@@ -572,12 +572,12 @@ install_desktop() {
     # caches the miss. It was Icon=winsteam, which made WinSteam
     # look exactly like Linux Steam in the application menu -- the one place
     # the two most need telling apart.
-    if [ -f "$WINSTEAM_HOME/winsteam-icon.py" ]; then
-        python3 "$WINSTEAM_HOME/winsteam-icon.py" 2>&1 | while IFS= read -r _l; do
+    if [ -f "$WINSTEAM_HOME/winsteam_icon.py" ]; then
+        python3 "$WINSTEAM_HOME/winsteam_icon.py" 2>&1 | while IFS= read -r _l; do
             say "$_l"
         done
     else
-        say "WARNING: winsteam-icon.py is missing; entries will have no icon"
+        say "WARNING: winsteam_icon.py is missing; entries will have no icon"
     fi
     cat > "$_apps/winsteam-url-handler.desktop" <<EOF
 [Desktop Entry]
@@ -599,7 +599,7 @@ Type=Application
 Name=WinSteam
 GenericName=Windows Steam Launcher
 Comment=Per-game settings and launcher for the Windows Steam client
-Exec=python3 $WINSTEAM_HOME/winsteam-launcher.py
+Exec=python3 $WINSTEAM_HOME/winsteam_launcher.py
 Icon=winsteam
 Terminal=false
 StartupNotify=true

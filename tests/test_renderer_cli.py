@@ -17,7 +17,7 @@ import winsteam_renderer_config
 
 RENDERER_SPEC = importlib.util.spec_from_file_location(
     "winsteam_renderer_cli_test",
-    Path(__file__).parents[1] / "winsteam-renderer.py",
+    Path(__file__).parents[1] / "winsteam_renderer.py",
 )
 renderer = importlib.util.module_from_spec(RENDERER_SPEC)
 RENDERER_SPEC.loader.exec_module(renderer)
@@ -1474,7 +1474,7 @@ class RevertTests(RendererTestCase):
 
 class CommandLineTests(RendererTestCase):
     def run_main(self, *argv):
-        with patch.object(renderer.sys, "argv", ["winsteam-renderer.py", *argv]), \
+        with patch.object(renderer.sys, "argv", ["winsteam_renderer.py", *argv]), \
                 self.captured() as (out, err):
             code = renderer.main()
         return code, out.getvalue(), err.getvalue()
@@ -1483,7 +1483,7 @@ class CommandLineTests(RendererTestCase):
         code, out, _err = self.run_main()
 
         self.assertEqual(code, 2)
-        self.assertIn("winsteam-renderer.py detect", out)
+        self.assertIn("winsteam_renderer.py detect", out)
 
         code, out, _err = self.run_main("detect")
         self.assertEqual(code, 2)

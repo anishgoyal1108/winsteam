@@ -12,7 +12,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_migrate", Path(__file__).parents[1] / "winsteam-migrate.py"
+    "winsteam_migrate", Path(__file__).parents[1] / "winsteam_migrate.py"
 )
 migrate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(migrate)
@@ -761,7 +761,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         with captured() as (out, _):
             rc = migrate.do_launchopts(True)
         self.assertEqual(rc, 0)
-        tool = str(self.fx.tools / "winsteam-launchopts.py")
+        tool = str(self.fx.tools / "winsteam_launchopts.py")
         self.assertIn(
             ["python3", tool, "set", "570", "-novid -console"], self.calls
         )
@@ -1321,22 +1321,22 @@ class DoReportTests(MigrateTestCase):
 
 class MainTests(MigrateTestCase):
     def run_main(self, *argv):
-        with patch.object(migrate.sys, "argv", ["winsteam-migrate.py", *argv]):
+        with patch.object(migrate.sys, "argv", ["winsteam_migrate.py", *argv]):
             with captured() as (out, err):
                 rc = migrate.main()
         return rc, out.getvalue(), err.getvalue()
 
     def test_no_arguments_prints_usage_and_fails(self):
-        with patch.object(migrate.sys, "argv", ["winsteam-migrate.py"]):
+        with patch.object(migrate.sys, "argv", ["winsteam_migrate.py"]):
             with captured() as (out, _):
                 rc = migrate.main()
         self.assertEqual(rc, 2)
-        self.assertIn("winsteam-migrate.py report", out.getvalue())
+        self.assertIn("winsteam_migrate.py report", out.getvalue())
 
     def test_unknown_command_prints_usage_and_fails(self):
         rc, out, _ = self.run_main("frobnicate")
         self.assertEqual(rc, 2)
-        self.assertIn("winsteam-migrate.py report", out)
+        self.assertIn("winsteam_migrate.py report", out)
 
     def test_missing_linux_install_is_refused_before_any_work(self):
         with patch.object(migrate, "env", SimpleNamespace(steam_root=None)):

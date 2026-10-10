@@ -32,7 +32,7 @@ def _patched_libraries(paths):
 
 SPEC = importlib.util.spec_from_file_location(
     "winsteam_launcher_install_state",
-    Path(__file__).parents[1] / "winsteam-launcher.py",
+    Path(__file__).parents[1] / "winsteam_launcher.py",
 )
 launcher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(launcher)

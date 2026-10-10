@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""winsteam-launcher.py -- per-game config editor and launcher for Windows Steam.
+"""winsteam_launcher.py -- per-game config editor and launcher for Windows Steam.
 
 A GUI front end for `winsteam-games.conf` + `winsteam-game.sh`. It exists
 because Windows Steam has no `%command%` and no per-game environment field, so

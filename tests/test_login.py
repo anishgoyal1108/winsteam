@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "winsteam_login", Path(__file__).parents[1] / "winsteam-login.py"
+    "winsteam_login", Path(__file__).parents[1] / "winsteam_login.py"
 )
 login = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(login)
@@ -376,7 +376,7 @@ class StatusTests(LoginCase):
 class MainTests(LoginCase):
     def run_main(self, argv=()):
         stdout = io.StringIO()
-        with patch.object(login.sys, "argv", ["winsteam-login.py"] + list(argv)):
+        with patch.object(login.sys, "argv", ["winsteam_login.py"] + list(argv)):
             with patch.object(login.sys, "stdout", stdout):
                 code = login.main()
         return code, stdout.getvalue()

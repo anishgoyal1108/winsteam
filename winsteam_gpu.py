@@ -28,6 +28,8 @@ variables are simply exported into the session.
 """
 import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -245,12 +247,91 @@ def profile_script():
     return ""
 
 
+COMMANDS = """\
+    winsteam-gpu list            what is present
+    winsteam-gpu env <selector>  KEY=VALUE pairs to export, or nothing
+    winsteam-gpu current         the selector matching the current override
+    winsteam-gpu same <a> <b>    whether two selectors name the same GPU
+    winsteam-gpu confirm <a> <b> confirm using GPU a instead of GPU b
+"""
+
+
+def current_profile():
+    """What the Flatpak override currently points at, as a vendor name.
+
+    Only meaningful under Flatpak; a native install has no persistent override
+    to read back, so it reports "auto".
+    """
+    app = os.environ.get("WINSTEAM_FLATPAK_APP", "")
+    if not app or os.environ.get("WINSTEAM_FLATPAK", "0") != "1":
+        return "auto"
+    try:
+        r = subprocess.run(["flatpak", "override", "--user", "--show", app],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return "auto"
+    for line in (r.stdout or "").splitlines():
+        if not line.startswith("DRI_PRIME="):
+            continue
+        val = line.split("=", 1)[1].strip()
+        for g in gpus():
+            if val in (g.pci_id, g.pci_slot,
+                       "pci-" + g.pci_slot.replace(":", "_").replace(".", "_")):
+                return g.vendor
+    return "auto"
+
+
+def confirm_alignment(interface_selector, game_selector):
+    """Show the shared GPU warning and report whether alignment was accepted."""
+    interface_gpu = resolve(interface_selector)
+    game_gpu = resolve(game_selector)
+    if interface_gpu is None or game_gpu is None:
+        return 2
+
+    from PyQt6.QtWidgets import QApplication
+    from winsteam_theme import apply_app_theme
+    from winsteam_ui import choose_gpu_alignment
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("WinSteam")
+    apply_app_theme(app)
+    choice = choose_gpu_alignment(
+        None,
+        device_label(interface_gpu),
+        device_label(game_gpu),
+    )
+    # The shell caller can only force the interface GPU onto the game, so
+    # "use_game_for_interface" and "cancel" both mean "do not proceed" here.
+    return 0 if choice == "use_interface_for_game" else 1
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+    if cmd == "list":
+        print(describe())
+        return 0
+    if cmd == "current":
+        print(current_profile())
+        return 0
+    if cmd == "env":
+        if len(sys.argv) < 3:
+            return 2
+        environment = env_for(sys.argv[2])
+        if not environment:
+            return 1
+        print(" ".join(f"{k}={v}" for k, v in environment.items()))
+        return 0
+    if cmd == "same":
+        if len(sys.argv) < 4:
+            return 2
+        return 0 if same_device(sys.argv[2], sys.argv[3]) else 1
+    if cmd == "confirm":
+        if len(sys.argv) < 4:
+            return 2
+        return confirm_alignment(sys.argv[2], sys.argv[3])
+    print(COMMANDS)
+    return 2
+
+
 if __name__ == "__main__":
-    # Diagnostic dump, not a supported command.
-    import sys
-    print(describe())
-    for sel in sys.argv[1:]:
-        g = resolve(sel)
-        print(f"\n  {sel!r} -> {g['card'] + ' ' + g['pci_id'] if g else 'no match'}")
-        for k, v in env_for(sel).items():
-            print(f"      {k}={v}")
+    sys.exit(main())

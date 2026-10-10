@@ -434,7 +434,7 @@ class SetupWizard(QDialog):
         try:
             import json
             r = subprocess.run(
-                ["python3", str(env.home / "winsteam-detect.py"), "--json"],
+                ["python3", str(env.home / "winsteam_detect.py"), "--json"],
                 capture_output=True, text=True, timeout=30)
             found = json.loads(r.stdout) if r.stdout.strip() else []
         except Exception:
@@ -475,7 +475,7 @@ class SetupWizard(QDialog):
         try:
             import json
             r = subprocess.run(
-                ["python3", str(env.home / "winsteam-detect.py"),
+                ["python3", str(env.home / "winsteam_detect.py"),
                  "--check", d, "--json"],
                 capture_output=True, text=True, timeout=30)
             res = json.loads(r.stdout)
@@ -984,7 +984,7 @@ class SetupWizard(QDialog):
         try:
             import json
             r = subprocess.run(
-                ["python3", str(env.home / "winsteam-login.py"), "--json"],
+                ["python3", str(env.home / "winsteam_login.py"), "--json"],
                 capture_output=True, text=True, timeout=30)
             return json.loads(r.stdout) if r.stdout.strip() else {}
         except Exception:
@@ -1061,7 +1061,7 @@ class SetupWizard(QDialog):
 
     def _migrate_launchopts(self):
         r = subprocess.run(
-            ["python3", str(env.home / "winsteam-migrate.py"), "launchopts",
+            ["python3", str(env.home / "winsteam_migrate.py"), "launchopts",
              "--apply"], capture_output=True, text=True, timeout=180)
         lines = [l for l in (r.stdout or "").splitlines() if l.strip()]
         return lines[-1] if lines else ""
@@ -1087,7 +1087,7 @@ class SetupWizard(QDialog):
         if r.returncode != 0:
             tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
             return "could not re-attach libraries: " + (tail[-1] if tail else "failed")
-        subprocess.run(["python3", str(env.home / "winsteam-library.py"), "list"],
+        subprocess.run(["python3", str(env.home / "winsteam_library.py"), "list"],
                        capture_output=True, text=True, timeout=60)
         return "done"
 
@@ -1126,7 +1126,7 @@ class SetupWizard(QDialog):
         self.accept()
 
     def _launch_launcher_and_close(self):
-        script = env.home / "winsteam-launcher.py"
+        script = env.home / "winsteam_launcher.py"
         try:
             # Not detached silently: if the launcher cannot start, say so here
             # rather than closing the wizard onto an empty desktop.
@@ -1146,7 +1146,7 @@ class SetupWizard(QDialog):
         else:
             if proc.returncode not in (0, None):
                 summary, tail = failure_message(
-                    "winsteam-launcher.py", proc.returncode, 0,
+                    "winsteam_launcher.py", proc.returncode, 0,
                     (out or b"").decode("utf-8", "replace"))
                 OutputDialog(self, "The launcher did not start", summary,
                              tail).exec()

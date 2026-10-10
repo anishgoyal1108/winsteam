@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-winsteam-launchopts.py: get/set a game's launch options in the Windows Steam
+winsteam_launchopts.py: get/set a game's launch options in the Windows Steam
 client's localconfig.vdf.
 
 WHY
@@ -25,10 +25,10 @@ state that is not ours -- is left exactly as it was found, down to the line
 endings and any byte that is not valid UTF-8.
 
 Usage:
-    winsteam-launchopts.py get <appid>
-    winsteam-launchopts.py set <appid> "<launch options>"
-    winsteam-launchopts.py set <appid> --clear
-    winsteam-launchopts.py list
+    winsteam_launchopts.py get <appid>
+    winsteam_launchopts.py set <appid> "<launch options>"
+    winsteam_launchopts.py set <appid> --clear
+    winsteam_launchopts.py list
 """
 import re
 import shutil

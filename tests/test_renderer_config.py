@@ -37,7 +37,7 @@ from winsteam_renderer_ui import RendererCompatibilityPanel, RendererContext
 
 RENDERER_SPEC = importlib.util.spec_from_file_location(
     "winsteam_renderer_config_test",
-    Path(__file__).parents[1] / "winsteam-renderer.py",
+    Path(__file__).parents[1] / "winsteam_renderer.py",
 )
 renderer_helper = importlib.util.module_from_spec(RENDERER_SPEC)
 RENDERER_SPEC.loader.exec_module(renderer_helper)

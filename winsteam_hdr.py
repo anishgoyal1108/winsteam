@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Turn HDR on or off for one or more outputs, on whatever desktop is running.
 
-    winsteam-hdr.py enable  DP-2,HDMI-A-1
-    winsteam-hdr.py disable DP-2
-    winsteam-hdr.py status
+    winsteam_hdr.py enable  DP-2,HDMI-A-1
+    winsteam_hdr.py disable DP-2
+    winsteam_hdr.py status
 
 Wide colour gamut is switched with HDR. On KDE they are separate settings, and
 enabling HDR alone gives the brightness range while leaving colour primaries at
