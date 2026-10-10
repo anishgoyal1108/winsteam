@@ -227,9 +227,12 @@ def install_native(root: str | Path | None = None) -> tuple[bool, str]:
         payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
     except (ValueError, OSError) as error:
         return False, f"could not fetch vkSumi: {error}"
-    atomic_write(library, payload)
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(layer_manifest(library))
+    try:
+        atomic_write(library, payload)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(layer_manifest(library))
+    except OSError as error:
+        return False, f"could not install vkSumi: {error}"
     return True, (
         f"installed vkSumi {RELEASE} for a native Steam "
         f"({manifest}); 64-bit games only, which is all upstream ships "
