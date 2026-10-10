@@ -171,7 +171,7 @@ def _run(cmd, timeout=TIMEOUT):
     try:
         return subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
 
 

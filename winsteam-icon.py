@@ -64,7 +64,7 @@ def _run(argv, timeout):
     """A converter run that cannot hang the installer."""
     try:
         return subprocess.run(argv, capture_output=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
