@@ -105,22 +105,13 @@ class Conf:
         self.lines[start + 1:end] = body
 
     def save(self):
-        """Write the file back. Returns True on success.
-
-        The return value matters: the caller reports failure when this is
-        falsey, and with no return statement it was None on every successful
-        write, so saving always claimed to have failed.
-        """
-        try:
-            backup = self.path.with_suffix(self.path.suffix + ".bak")
-            if self.path.exists():
-                shutil.copy2(self.path, backup)
-            atomic_write(
-                self.path,
-                ("\n".join(self.lines).rstrip("\n") + "\n").encode())
-            return True
-        except OSError:
-            return False
+        """Write the file back, raising OSError when it cannot be written."""
+        backup = self.path.with_suffix(self.path.suffix + ".bak")
+        if self.path.exists():
+            shutil.copy2(self.path, backup)
+        atomic_write(
+            self.path,
+            ("\n".join(self.lines).rstrip("\n") + "\n").encode())
 
 
 # --------------------------------------------------------------------------

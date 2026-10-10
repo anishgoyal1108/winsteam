@@ -1320,7 +1320,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
             self.assertFalse(launcher.Launcher.save(window))
 
         warning.assert_called_once()
-        self.assertIn(str(path), warning.call_args.args[2])
+        self.assertIn("Permission denied", warning.call_args.args[2])
         self.assertEqual(window.toast.messages, [])
 
     def test_a_failing_compatibility_write_is_reported(self):

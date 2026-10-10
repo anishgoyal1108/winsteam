@@ -1466,24 +1466,12 @@ class Launcher(QMainWindow):
     def save(self):
         if not self.current:
             return False
-        try:
-            if CONF.exists():
-                shutil.copy2(CONF, str(CONF) + ".bak")
-        except OSError:
-            pass
         self.conf.put(self.current, self.collect())
-        if not self.conf.save():
-            QMessageBox.warning(self, "Could not save",
-                                f"Writing {CONF} failed. Check its ownership.")
-            return False
         try:
+            self.conf.save()
             self.compatibility.save()
         except OSError as error:
-            QMessageBox.warning(
-                self,
-                "Could not save compatibility settings",
-                str(error),
-            )
+            QMessageBox.warning(self, "Could not save", str(error))
             return False
         self.toast.show_message("Settings saved", 3500, "good")
         return True

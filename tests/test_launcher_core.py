@@ -74,7 +74,7 @@ class ConfRoundTripTests(unittest.TestCase):
         self.assertIsNone(conf.get("123"))
 
         conf.put("123", {"NAME": "Alpha"})
-        self.assertTrue(conf.save())
+        conf.save()
         self.assertTrue(self.path.exists())
         self.assertEqual(launcher.Conf(self.path).get("123")["NAME"], "Alpha")
 
@@ -188,7 +188,7 @@ class ConfRoundTripTests(unittest.TestCase):
         }
         conf = launcher.Conf(self.path)
         conf.put("123", awkward)
-        self.assertTrue(conf.save())
+        conf.save()
         first_text = self.path.read_text()
 
         reloaded = launcher.Conf(self.path)
@@ -202,7 +202,7 @@ class ConfRoundTripTests(unittest.TestCase):
         # Saving the same values again must be a no-op on disk, otherwise the
         # file grows or reshuffles every time a game is opened and saved.
         reloaded.put("123", awkward)
-        self.assertTrue(reloaded.save())
+        reloaded.save()
         self.assertEqual(self.path.read_text(), first_text)
 
     def test_a_very_long_value_is_stored_verbatim(self):
@@ -227,7 +227,7 @@ class ConfRoundTripTests(unittest.TestCase):
         conf = launcher.Conf(self.path)
         conf.put("123", {"NAME": "Beta"})
 
-        self.assertTrue(conf.save())
+        conf.save()
 
         backup = self.path.with_suffix(".conf.bak")
         self.assertEqual(backup.read_text(), "[123]\nNAME=Alpha\n")
@@ -240,7 +240,8 @@ class ConfRoundTripTests(unittest.TestCase):
         conf = launcher.Conf(blocked / "games.conf")
         conf.put("123", {"NAME": "Alpha"})
 
-        self.assertFalse(conf.save())
+        with self.assertRaises(OSError):
+            conf.save()
 
     def test_save_ends_the_file_with_exactly_one_newline(self):
         conf = launcher.Conf(self.path)
