@@ -172,7 +172,6 @@ def normalize_prefix_root(path):
             )
         return None, "no wine prefix found there (expected pfx/drive_c inside)"
 
-    warn = None
     # protonfixes parses an app id out of the prefix path and raises IndexError
     # when there are no digits in it, which surfaces as an opaque crash at
     # launch. Cheap to catch here, miserable to diagnose later.
