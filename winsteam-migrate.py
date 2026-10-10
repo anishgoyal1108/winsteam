@@ -63,7 +63,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from winsteam_env import env
+from winsteam_env import env, steam_client_running
 from winsteam_steamfiles import vdf_unescape
 
 # Regenerable inside a game prefix; copying these wastes time and can resurrect
@@ -91,16 +91,6 @@ def accounts(root: Path):
         return [d for d in ud.iterdir() if d.is_dir() and d.name.isdigit()]
     except OSError:
         return []
-
-
-def client_running():
-    try:
-        return subprocess.run(["pgrep", "-x", "steam.exe"],
-                              capture_output=True).returncode == 0
-    except OSError:
-        # Without pgrep there is no way to tell. Say yes: refusing to write is
-        # recoverable, rewriting localconfig.vdf under a live client is not.
-        return True
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +268,7 @@ def do_launchopts(apply_):
               "then re-run:  winsteam-migrate.py launchopts --apply",
               file=sys.stderr)
         return 1
-    if client_running():
+    if steam_client_running():
         print("\nsteam.exe is running; it rewrites localconfig.vdf on exit. "
               "Stop it first.", file=sys.stderr)
         return 1

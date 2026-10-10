@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 import winsteam_renderer_detect as renderer_detect
-from winsteam_env import env
+from winsteam_env import env, steam_client_running
 from winsteam_steamfiles import manifest_appid, read_manifest
 from winsteam_pinned_archive import atomic_write
 
@@ -392,7 +392,7 @@ def linux_steam_running():
 
 
 def winsteam_running():
-    return subprocess.run(["pgrep", "-x", "steam.exe"], capture_output=True).returncode == 0
+    return steam_client_running()
 
 
 def winsteam_session_running():

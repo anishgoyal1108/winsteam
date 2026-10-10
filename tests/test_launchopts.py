@@ -55,7 +55,7 @@ class LaunchOptsCase(unittest.TestCase):
         self.steam = Path(self._tmp.name) / "Steam"
         self.enterContext(patch.object(launchopts, "STEAM", self.steam))
         # Nothing in these tests may look for, or wait on, a real client.
-        self.enterContext(patch.object(launchopts, "client_running",
+        self.enterContext(patch.object(launchopts, "steam_client_running",
                                        return_value=False))
 
     def write_config(self, apps=None, user="123", text=None):
@@ -310,7 +310,7 @@ class SetTests(LaunchOptsCase):
         path = self.write_config()
         before = path.read_bytes()
 
-        with patch.object(launchopts, "client_running", return_value=True):
+        with patch.object(launchopts, "steam_client_running", return_value=True):
             with self.assertRaises(SystemExit) as raised:
                 launchopts.set_("620", "-lost")
 
@@ -381,18 +381,18 @@ class ClientRunningTests(unittest.TestCase):
     def test_a_matching_process_means_the_client_is_up(self):
         with patch.object(launchopts.subprocess, "run") as run:
             run.return_value.returncode = 0
-            self.assertTrue(launchopts.client_running())
+            self.assertTrue(launchopts.steam_client_running())
 
     def test_no_matching_process_means_the_client_is_down(self):
         with patch.object(launchopts.subprocess, "run") as run:
             run.return_value.returncode = 1
-            self.assertFalse(launchopts.client_running())
+            self.assertFalse(launchopts.steam_client_running())
 
     def test_the_probe_names_the_windows_client_and_avoids_a_shell(self):
         # Going through a shell would hand this string to sh to interpret.
         with patch.object(launchopts.subprocess, "run") as run:
             run.return_value.returncode = 1
-            launchopts.client_running()
+            launchopts.steam_client_running()
 
         argv, kwargs = run.call_args[0][0], run.call_args[1]
         self.assertIsInstance(argv, list)
@@ -403,7 +403,7 @@ class ClientRunningTests(unittest.TestCase):
     def test_the_probe_does_not_leak_output_to_the_terminal(self):
         with patch.object(launchopts.subprocess, "run") as run:
             run.return_value.returncode = 1
-            launchopts.client_running()
+            launchopts.steam_client_running()
 
         self.assertTrue(run.call_args[1].get("capture_output"))
 

@@ -35,7 +35,7 @@ import shutil
 import subprocess
 import sys
 
-from winsteam_env import env
+from winsteam_env import env, steam_client_running
 from winsteam_steamfiles import find_block, vdf_escape, vdf_unescape
 
 STEAM = env.steam_dir
@@ -96,11 +96,6 @@ def config_path():
     return hits[0]
 
 
-def client_running():
-    return subprocess.run(["pgrep", "-x", "steam.exe"],
-                          capture_output=True).returncode == 0
-
-
 def apps_block(lines):
     b = find_block(lines, 0, "apps")
     if b is None:
@@ -136,7 +131,7 @@ def get(appid):
 
 
 def set_(appid, value):
-    if client_running():
+    if steam_client_running():
         sys.exit("steam.exe is running: it rewrites localconfig.vdf on exit, so "
                  "this edit would be lost. Stop the client first.")
     if any(ch in value for ch in "\n\r"):

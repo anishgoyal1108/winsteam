@@ -264,6 +264,20 @@ if __name__ == "__main__":
     print(f"  {'installed':<12} {env.installed_tag()}")
 
 
+def steam_client_running() -> bool:
+    """Whether the Windows Steam client is running.
+
+    True when the probe cannot run: refusing to write is recoverable, while
+    rewriting a config under a live client is not.
+    """
+    import subprocess
+    try:
+        return subprocess.run(["pgrep", "-x", "steam.exe"],
+                              capture_output=True).returncode == 0
+    except OSError:
+        return True
+
+
 def assign_drive_letters(
     paths: list[str | Path],
     prefix_root: str | Path | None = None,

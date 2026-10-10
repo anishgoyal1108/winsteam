@@ -521,7 +521,7 @@ class CommandTests(LibraryTestCase):
     def test_add_refuses_while_the_client_is_running(self):
         # The client rewrites this file when it exits, so the edit would go.
         self.vdf.write_text(SAMPLE)
-        with patch.object(library, "client_running", return_value=True):
+        with patch.object(library, "steam_client_running", return_value=True):
             code, _, err = self.run_main("add", "D:\\SteamLibrary")
 
         self.assertEqual(code, 1)
@@ -529,7 +529,7 @@ class CommandTests(LibraryTestCase):
         self.assertEqual(self.vdf.read_text(), SAMPLE)
 
     def test_add_registers_the_folder_when_the_client_is_stopped(self):
-        with patch.object(library, "client_running", return_value=False):
+        with patch.object(library, "steam_client_running", return_value=False):
             code, _, _ = self.run_main("add", "D:\\SteamLibrary")
 
         self.assertEqual(code, 0)
@@ -539,9 +539,9 @@ class CommandTests(LibraryTestCase):
     def test_the_running_check_looks_for_the_windows_client(self):
         with patch.object(library.subprocess, "run") as run:
             run.return_value = SimpleNamespace(returncode=0)
-            self.assertTrue(library.client_running())
+            self.assertTrue(library.steam_client_running())
             run.return_value = SimpleNamespace(returncode=1)
-            self.assertFalse(library.client_running())
+            self.assertFalse(library.steam_client_running())
 
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
 

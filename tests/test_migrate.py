@@ -238,17 +238,17 @@ class AccountsTests(MigrateTestCase):
 
 class ClientRunningTests(MigrateTestCase):
     def test_asks_pgrep_for_an_exact_process_name_match(self):
-        migrate.client_running()
+        migrate.steam_client_running()
         self.assertEqual(self.calls, [["pgrep", "-x", "steam.exe"]])
 
     def test_non_zero_exit_means_the_client_is_not_running(self):
-        self.assertFalse(migrate.client_running())
+        self.assertFalse(migrate.steam_client_running())
 
     def test_zero_exit_means_the_client_is_running(self):
         with patch.object(
             migrate.subprocess, "run", recording_run(self.calls, pgrep_rc=0)
         ):
-            self.assertTrue(migrate.client_running())
+            self.assertTrue(migrate.steam_client_running())
 
 
 class VdfLaunchOptsTests(MigrateTestCase):
@@ -1665,17 +1665,17 @@ class ClientRunningTests(unittest.TestCase):
         # Guessing "not running" would let the migration rewrite
         # localconfig.vdf underneath a live client.
         with patch.object(migrate.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertTrue(migrate.client_running())
+            self.assertTrue(migrate.steam_client_running())
 
     def test_a_match_means_running(self):
         with patch.object(migrate.subprocess, "run",
                           return_value=FakeProc(0)):
-            self.assertTrue(migrate.client_running())
+            self.assertTrue(migrate.steam_client_running())
 
     def test_no_match_means_not_running(self):
         with patch.object(migrate.subprocess, "run",
                           return_value=FakeProc(1)):
-            self.assertFalse(migrate.client_running())
+            self.assertFalse(migrate.steam_client_running())
 
 
 class RepeatedRunTests(MigrateTestCase):

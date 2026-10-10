@@ -40,7 +40,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from winsteam_env import env
+from winsteam_env import env, steam_client_running
 from winsteam_steamfiles import vdf_escape, vdf_unescape
 
 VDF = env.steam_dir / "steamapps" / "libraryfolders.vdf"
@@ -156,16 +156,6 @@ def marker_contentid(host_dir: Path, label=""):
     if not derived:
         print(f"reusing the contentid this folder already has: {cid}")
     return cid, True
-
-
-def client_running():
-    try:
-        return subprocess.run(["pgrep", "-x", "steam.exe"],
-                              capture_output=True).returncode == 0
-    except OSError:
-        # Without pgrep there is no way to tell, and refusing is recoverable
-        # while writing under a live client is not.
-        return True
 
 
 def read():
@@ -344,7 +334,7 @@ def main():
         if len(sys.argv) < 3:
             print(__doc__)
             return 2
-        if client_running():
+        if steam_client_running():
             print("steam.exe is running: it rewrites libraryfolders.vdf on "
                   "exit, so this edit would be lost. Stop the client first.",
                   file=sys.stderr)
