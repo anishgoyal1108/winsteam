@@ -178,15 +178,21 @@ def _run(cmd, timeout=TIMEOUT):
 # ---------------------------------------------------------------------------
 # per-compositor state
 # ---------------------------------------------------------------------------
-def _kde_state():
-    r = _run(["kscreen-doctor", "-j"])
+def _json(cmd, expect):
+    """Run a compositor query and decode its JSON, or None on any failure."""
+    r = _run(cmd)
     if not r or r.returncode != 0:
-        return {}
+        return None
     try:
         data = json.loads(r.stdout)
-    except Exception:
-        return {}
-    if not isinstance(data, dict):
+    except ValueError:
+        return None
+    return data if isinstance(data, expect) else None
+
+
+def _kde_state():
+    data = _json(["kscreen-doctor", "-j"], dict)
+    if data is None:
         return {}
     state = {}
     for o in data.get("outputs", []):
@@ -209,14 +215,8 @@ def _kde_state():
 
 
 def _hypr_state():
-    r = _run(["hyprctl", "-j", "monitors"])
-    if not r or r.returncode != 0:
-        return {}
-    try:
-        mons = json.loads(r.stdout)
-    except Exception:
-        return {}
-    if not isinstance(mons, list):
+    mons = _json(["hyprctl", "-j", "monitors"], list)
+    if mons is None:
         return {}
     state = {}
     for m in mons:
@@ -234,14 +234,8 @@ def _hypr_state():
 
 
 def _sway_state():
-    r = _run(["swaymsg", "-t", "get_outputs", "-r"])
-    if not r or r.returncode != 0:
-        return {}
-    try:
-        outs = json.loads(r.stdout)
-    except Exception:
-        return {}
-    if not isinstance(outs, list):
+    outs = _json(["swaymsg", "-t", "get_outputs", "-r"], list)
+    if outs is None:
         return {}
     outs = [o for o in outs if isinstance(o, dict)]
     return {o.get("name"): {
