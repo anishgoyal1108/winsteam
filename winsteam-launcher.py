@@ -292,8 +292,46 @@ class Launcher(QMainWindow):
         self._needs_update = False
 
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(self.build_library_pane())
 
-        # ---- left: the library -------------------------------------------
+        right = self.build_game_editor()
+        # The editor is taller than most windows once the env table has room,
+        # so the pane itself scrolls rather than squeezing every widget.
+        rscroll = QScrollArea()
+        rscroll.setWidget(right)
+        rscroll.setWidgetResizable(True)
+        rscroll.setFrameShape(QFrame.Shape.NoFrame)
+        rscroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        # With no game selected, every field would be blank and every control
+        # would act on nothing, so show why the panel is empty instead.
+        self.right_stack = QStackedWidget()
+        self.right_stack.addWidget(self.build_empty_state())
+        self.right_stack.addWidget(rscroll)
+        split.addWidget(self.right_stack)
+        split.setSizes([360, 820])
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.build_welcome())
+        self.stack.addWidget(split)
+        self.setCentralWidget(self.stack)
+
+        # No status bar: transient feedback goes to a toast in the corner.
+        self.toast = Toast(self)
+        self.fill_outputs()
+        self.refill()
+        self._update_tag = ""
+        self.update_status()
+        QTimer.singleShot(1500, self.check_for_update)
+        self._session_timer = QTimer(self)
+        self._session_timer.timeout.connect(self.refresh_force_stop_button)
+        self._session_timer.start(1500)
+        self.refresh_force_stop_button()
+        self.show_gate()
+
+    def build_library_pane(self):
+        """The left pane: brand, client controls, filter and game list."""
         left = QWidget()
         left.setObjectName("pane")
         lv = QVBoxLayout(left)
@@ -401,9 +439,11 @@ class Launcher(QMainWindow):
         self.count_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         set_tone(self.count_lbl, "muted")
         lv.addWidget(self.count_lbl)
-        split.addWidget(left)
+        return left
 
-        # ---- right: the editor -------------------------------------------
+
+    def build_game_editor(self):
+        """The right pane: the per-game editor stack."""
         right = QWidget()
         right.setObjectName("pane")
         rv = QVBoxLayout(right)
@@ -594,41 +634,7 @@ class Launcher(QMainWindow):
         self.editor_split.setStretchFactor(2, 1)
         self.editor_split.setSizes([360, 300, 130])
         rv.addWidget(self.editor_split, 1)
-
-        # The editor is taller than most windows once the env table has room,
-        # so the pane itself scrolls rather than squeezing every widget.
-        rscroll = QScrollArea()
-        rscroll.setWidget(right)
-        rscroll.setWidgetResizable(True)
-        rscroll.setFrameShape(QFrame.Shape.NoFrame)
-        rscroll.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-        # With no game selected, every field would be blank and every control
-        # would act on nothing, so show why the panel is empty instead.
-        self.right_stack = QStackedWidget()
-        self.right_stack.addWidget(self.build_empty_state())
-        self.right_stack.addWidget(rscroll)
-        split.addWidget(self.right_stack)
-        split.setSizes([360, 820])
-
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.build_welcome())
-        self.stack.addWidget(split)
-        self.setCentralWidget(self.stack)
-
-        # No status bar: transient feedback goes to a toast in the corner.
-        self.toast = Toast(self)
-        self.fill_outputs()
-        self.refill()
-        self._update_tag = ""
-        self.update_status()
-        QTimer.singleShot(1500, self.check_for_update)
-        self._session_timer = QTimer(self)
-        self._session_timer.timeout.connect(self.refresh_force_stop_button)
-        self._session_timer.start(1500)
-        self.refresh_force_stop_button()
-        self.show_gate()
+        return right
 
     def refresh_library(self):
         """Re-read the libraries and re-evaluate every game's state.
@@ -1366,11 +1372,11 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam_display import layer_installed
             from winsteam_env_validation import LAYER_SWITCHES
 
             cached = frozenset(
-                key for key in LAYER_SWITCHES if layer_installed(key)
+                key for key in LAYER_SWITCHES
+                if display.layer_installed(key)
             )
             self._layers = cached
         return cached
