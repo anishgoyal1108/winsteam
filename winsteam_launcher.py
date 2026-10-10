@@ -146,40 +146,6 @@ def renderer_overrides_detection(detected: str, selected: str) -> bool:
     return not {detected, selected} <= {"d7vk", "dxwrapper"}
 
 
-def steam_icon():
-    """The Steam logo, looked up the way any desktop app finds an icon.
-
-    Theme lookup first, then the standard XDG icon directories -- derived from
-    the environment, never a fixed path, so this works on a machine where Steam
-    is a Flatpak, a native package, or absent. Returns None when nothing is
-    installed and the caller falls back to text.
-    """
-    for name in ("steam", "com.valvesoftware.Steam", "steam_icon"):
-        ic = QIcon.fromTheme(name)
-        if not ic.isNull():
-            return ic
-    roots = []
-    xdg = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    home_share = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
-    roots.append(Path(home_share))
-    roots += [Path(d) for d in xdg.split(":") if d]
-    if env.steam_root:
-        roots.append(Path(env.steam_root))
-    for r in roots:
-        for pat in ("icons/hicolor/*/apps/steam.*",
-                    "icons/hicolor/*/apps/com.valvesoftware.Steam.*",
-                    "public/steam_icon.*"):
-            try:
-                for hit in sorted(r.glob(pat)):
-                    if hit.is_file():
-                        ic = QIcon(str(hit))
-                        if not ic.isNull():
-                            return ic
-            except OSError:
-                continue
-    return None
-
-
 def art_icon(appid, w=88, h=41, dim=False, warning=False):
     """List thumbnail, or None. Read straight from the Steam client's own
     image cache on disk, so it is instant and works offline."""

@@ -2485,68 +2485,6 @@ class ArtworkTests(LauncherWidgetTest):
         self.assertLessEqual(size.height(), 20)
 
 
-class SteamIconTests(LauncherWidgetTest):
-    def look_up(self, extra_env=None, steam_root=None):
-        environment = {
-            "XDG_DATA_DIRS": str(self.dir / "share"),
-            "XDG_DATA_HOME": str(self.dir / "home-share"),
-        }
-        environment.update(extra_env or {})
-        with (
-            patch.object(launcher.QIcon, "fromTheme", return_value=QIcon()),
-            patch.dict(os.environ, environment),
-            patch.object(launcher, "env",
-                         SimpleNamespace(steam_root=steam_root)),
-        ):
-            return launcher.steam_icon()
-
-    def install_icon(self, root, relative):
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pixmap = QPixmap(48, 48)
-        pixmap.fill(Qt.GlobalColor.darkBlue)
-        pixmap.save(str(path))
-        return path
-
-    def test_a_themed_icon_is_preferred_over_searching_the_disk(self):
-        with patch.object(launcher.QIcon, "fromTheme",
-                          return_value=QIcon(QPixmap(16, 16))) as from_theme:
-            icon = launcher.steam_icon()
-
-        self.assertIsNotNone(icon)
-        self.assertEqual(from_theme.call_args.args[0], "steam")
-
-    def test_an_installed_icon_is_found_in_the_xdg_data_directories(self):
-        self.install_icon(self.dir / "share",
-                          Path("icons/hicolor/48x48/apps/steam.png"))
-
-        icon = self.look_up()
-
-        self.assertIsNotNone(icon)
-        self.assertFalse(icon.isNull())
-
-    def test_a_flatpak_named_icon_is_found_too(self):
-        self.install_icon(
-            self.dir / "home-share",
-            Path("icons/hicolor/48x48/apps/com.valvesoftware.Steam.png"),
-        )
-
-        self.assertIsNotNone(self.look_up())
-
-    def test_the_client_install_itself_is_searched_last(self):
-        root = self.dir / "steam-root"
-        self.install_icon(root, Path("public/steam_icon.png"))
-
-        self.assertIsNotNone(self.look_up(steam_root=root))
-
-    def test_no_steam_anywhere_means_the_caller_falls_back_to_text(self):
-        self.assertIsNone(self.look_up())
-
-    def test_an_unreadable_data_directory_is_skipped_rather_than_fatal(self):
-        with patch.object(Path, "glob", side_effect=OSError):
-            self.assertIsNone(self.look_up())
-
-
 class GatePageTests(LauncherWidgetTest):
     def test_the_empty_editor_explains_itself(self):
         page = launcher.Launcher.build_empty_state(SimpleNamespace())
