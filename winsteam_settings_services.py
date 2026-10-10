@@ -39,8 +39,19 @@ GLOBAL_ENV_CHOICES = [
 # config file read/write, preserving comments and unknown keys
 # ---------------------------------------------------------------------------
 def read_config() -> dict:
-    """All settings from the config file, unprefixed hand-edited keys too."""
-    return load_config(CONFIG, only_winsteam=False)
+    """All settings from the config file, unprefixed hand-edited keys too.
+
+    Retired WINSTEAM_CEF_MODE spellings are normalized here so no reader has
+    to know them: "unmanaged" was the opt-in accelerated mode and "auto" the
+    old default.
+    """
+    values = load_config(CONFIG, only_winsteam=False)
+    mode = values.get("WINSTEAM_CEF_MODE")
+    if mode == "unmanaged":
+        values["WINSTEAM_CEF_MODE"] = "gpu"
+    elif mode == "auto":
+        values["WINSTEAM_CEF_MODE"] = "software"
+    return values
 
 
 def write_config(updates: dict):

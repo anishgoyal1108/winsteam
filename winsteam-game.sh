@@ -249,8 +249,13 @@ GPU_PREV=""
 # environment. An unspecified game follows the interface GPU. A conflicting
 # explicit choice must be acknowledged, then the interface GPU is used for both
 # for this launch. The graphical launcher also saves that aligned choice.
+# The same legacy-spelling mapping winsteam-cef.sh resolves.
 case "$WINSTEAM_CEF_MODE" in
-    gpu|unmanaged)
+    unmanaged) WINSTEAM_CEF_MODE=gpu ;;
+    auto) WINSTEAM_CEF_MODE=software ;;
+esac
+case "$WINSTEAM_CEF_MODE" in
+    gpu)
         if [ -z "$WINSTEAM_CEF_GPU" ] ||
            ! python3 "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
             echo "ERROR: GPU acceleration for the Steam interface needs a valid GPU selection." >&2

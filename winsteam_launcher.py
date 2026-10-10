@@ -1670,7 +1670,7 @@ class Launcher(QMainWindow):
         """
         self._restart_for_gpu_alignment = False
         cfg = read_config()
-        if cfg.get("WINSTEAM_CEF_MODE", "software") not in ("gpu", "unmanaged"):
+        if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
             return True
 
         import winsteam_gpu as gpumod

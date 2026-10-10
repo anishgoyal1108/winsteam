@@ -107,10 +107,7 @@ class SettingsDialog(SettingsActionsBase):
         cef_mode = cfg.get("WINSTEAM_CEF_MODE", "software")
         self.gpu_section = GpuAccelerationSection(
             gpu_rows,
-            # "unmanaged" was the previous opt-in accelerated mode. Reading
-            # it here migrates existing users without presenting it as a UI
-            # choice or writing it back.
-            enabled=cef_mode in ("gpu", "unmanaged"),
+            enabled=cef_mode == "gpu",
             selected=cfg.get("WINSTEAM_CEF_GPU", ""),
             display_card=display.card if display else None,
         )
