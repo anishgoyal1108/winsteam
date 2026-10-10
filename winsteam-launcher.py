@@ -1372,11 +1372,10 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam_env_validation import LAYER_SWITCHES
+            from winsteam_env_validation import LAYER_SWITCHES, layer_installed
 
             cached = frozenset(
-                key for key in LAYER_SWITCHES
-                if display.layer_installed(key)
+                key for key in LAYER_SWITCHES if layer_installed(key)
             )
             self._layers = cached
         return cached

@@ -43,6 +43,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from winsteam_env_validation import layer_installed
+
 DRM = Path("/sys/class/drm")
 TIMEOUT = 8          # every compositor call is bounded; none of them may hang
 
@@ -393,54 +395,6 @@ def nvidia_needs_hdr_layer():
     if v is None:
         return False
     return v < NVIDIA_HDR_NATIVE
-
-
-# Where a Vulkan loader looks for implicit layers. The Flatpak entries matter
-# because the games run inside the Flatpak Steam: a layer installed only on the
-# host is not on the loader's path there, so "the package is installed" and
-# "the game can use it" are different questions.
-LAYER_SEARCH_ROOTS = (
-    Path("/usr/share/vulkan/implicit_layer.d"),
-    Path("/usr/local/share/vulkan/implicit_layer.d"),
-    Path("/etc/vulkan/implicit_layer.d"),
-    Path.home() / ".local/share/vulkan/implicit_layer.d",
-    Path("/var/lib/flatpak/runtime"),
-    Path.home() / ".local/share/flatpak/runtime",
-)
-
-
-def _tool_layer_roots():
-    """Layers the selected Proton build carries itself.
-
-    These are not on the loader's path to begin with. Proton puts them there
-    when their variable asks for it, one add_vk_implicit_layer call per layer,
-    so a layer found here is available even though a plain layer listing inside
-    the sandbox does not show it.
-    """
-    from winsteam_env import env
-
-    return (Path(env.tool_dir) / "files/share",)
-
-
-def layer_installed(enable_variable):
-    """Whether an implicit Vulkan layer switched on by this variable is present.
-
-    Matched by what a layer manifest declares rather than by package or file
-    name, because the same layer ships under several names. The Flatpak roots
-    are searched too: the games run inside the Steam Flatpak, so a layer
-    installed only on the host is not on the loader's path there.
-    """
-    for root in (*LAYER_SEARCH_ROOTS, *_tool_layer_roots()):
-        if not root.is_dir():
-            continue
-        for manifest in root.rglob("*.json"):
-            try:
-                text = manifest.read_text(errors="replace")
-            except OSError:
-                continue
-            if enable_variable in text:
-                return True
-    return False
 
 
 def hdr_layer_installed():
