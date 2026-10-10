@@ -229,8 +229,7 @@ def install_native(root: str | Path | None = None) -> tuple[bool, str]:
         return False, f"could not fetch vkSumi: {error}"
     try:
         atomic_write(library, payload)
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(layer_manifest(library))
+        atomic_write(manifest, layer_manifest(library).encode())
     except OSError as error:
         return False, f"could not install vkSumi: {error}"
     return True, (
