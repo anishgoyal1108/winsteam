@@ -147,9 +147,12 @@ class Env:
         # Compat tool: named, or the most recent thing that looks like one.
         tool = get("WINSTEAM_TOOL")
         if not tool and self.compat_dir.is_dir():
-            cands = [d for d in self.compat_dir.iterdir()
-                     if (d / "proton").is_file()]
-            cands.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+            try:
+                cands = [d for d in self.compat_dir.iterdir()
+                         if (d / "proton").is_file()]
+                cands.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+            except OSError:
+                cands = []
             # A patched build first: a stock proton starts but cannot run the
             # Windows client, so choosing one silently produces a broken setup.
             def patched(d):
