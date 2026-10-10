@@ -800,9 +800,10 @@ def activation_environment(
             vkd3d_flags.append(key.removeprefix("vkd3d."))
         elif option.adapter == "wined3d":
             name = key.removeprefix("wined3d.")
-            adapted = "0x1" if option.kind == "bool" and _enabled(value) else value
-            if option.kind == "bool" and not _enabled(value):
-                adapted = "0x0"
+            if option.kind == "bool":
+                adapted = "0x1" if _enabled(value) else "0x0"
+            else:
+                adapted = value
             wined3d_values.append(f"{name}={adapted}")
         elif option.adapter == "dxvk_hud":
             name = key.removeprefix("dxvk.hud.")
@@ -841,36 +842,24 @@ def activation_environment(
         if legacy != active_config_path(appid, name, active_root):
             _discard_stale(legacy)
 
-    active_dxvk = active_config_path(appid, "active-dxvk", active_root)
-    if dxvk_lines:
-        active_dxvk.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(active_dxvk, "\n".join(dxvk_lines).rstrip() + "\n")
-        environment["DXVK_CONFIG_FILE"] = str(active_dxvk)
-    else:
-        _discard_stale(active_dxvk)
+    # Each layer only reads a file. Writing a per-game one and pointing the
+    # variable at it keeps these settings out of the user's own config, which
+    # every other game would inherit.
+    def materialize(name, lines, variable):
+        active = active_config_path(appid, name, active_root)
+        if lines:
+            _atomic_write(active, "\n".join(lines).rstrip() + "\n")
+            environment[variable] = str(active)
+        else:
+            _discard_stale(active)
+
+    materialize("active-dxvk", dxvk_lines, "DXVK_CONFIG_FILE")
     if vkd3d_flags:
         environment["VKD3D_CONFIG"] = ",".join(vkd3d_flags)
     if wined3d_values:
         environment["WINE_D3D_CONFIG"] = ",".join(wined3d_values)
-    active_vkbasalt = active_config_path(appid, "active-vkbasalt", active_root)
-    if vkbasalt_lines:
-        # vkBasalt only reads a file. Writing one and pointing the layer at it
-        # keeps the per-game settings out of the user's own vkBasalt.conf.
-        active_vkbasalt.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(active_vkbasalt, "\n".join(vkbasalt_lines).rstrip() + "\n")
-        environment["VKBASALT_CONFIG_FILE"] = str(active_vkbasalt)
-    else:
-        _discard_stale(active_vkbasalt)
-    active_vksumi = active_config_path(appid, "active-vksumi", active_root)
-    if vksumi_lines:
-        # vkSumi reads a file and nothing else. Pointing VKSUMI_CONFIG_FILE at
-        # a per-game one keeps these settings out of the user's own
-        # ~/.config/vkSumi/vkSumi.conf, which every other game would inherit.
-        active_vksumi.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(active_vksumi, "\n".join(vksumi_lines).rstrip() + "\n")
-        environment["VKSUMI_CONFIG_FILE"] = str(active_vksumi)
-    else:
-        _discard_stale(active_vksumi)
+    materialize("active-vkbasalt", vkbasalt_lines, "VKBASALT_CONFIG_FILE")
+    materialize("active-vksumi", vksumi_lines, "VKSUMI_CONFIG_FILE")
     if optiscaler_parts:
         # protonfixes edits OptiScaler.ini inside the prefix from this string,
         # and ignores any option the shipped ini does not already have.
