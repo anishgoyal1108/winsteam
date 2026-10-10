@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from collections.abc import Mapping
 
+from winsteam_env import config_path
 from winsteam_pinned_archive import atomic_write
 from winsteam_dxwrapper import (
     FALSE_VALUES,
@@ -42,8 +43,7 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 def config_root() -> Path:
-    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "winsteam" / "renderers"
+    return config_path().parent / "renderers"
 
 
 def active_config_root() -> Path:
