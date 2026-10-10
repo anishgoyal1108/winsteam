@@ -386,7 +386,7 @@ def do_saves(apply_, only_appid=None):
         print("\n(dry run, pass --apply to copy)")
         return 0
 
-    copied = skipped = already = 0
+    copied = skipped = already = failed = 0
     for appid, src_user, files, _, _ in plan:
         for rel, p in files:
             d = dest_user / rel
@@ -408,11 +408,14 @@ def do_saves(apply_, only_appid=None):
                     shutil.copy2(p, d)
                     copied += 1
             except OSError as e:
+                failed += 1
                 print(f"  {appid}/{rel}: {e.strerror}", file=sys.stderr)
     print(f"copied {copied} file(s); {skipped} kept aside as .from-<appid>")
     if already:
         print(f"{already} file(s) were already migrated")
-    return 0
+    if failed:
+        print(f"{failed} file(s) could not be copied", file=sys.stderr)
+    return 1 if failed else 0
 
 
 # ---------------------------------------------------------------------------
@@ -443,7 +446,7 @@ def do_controllers(apply_):
     if not apply_:
         print("\n(dry run, pass --apply to copy)")
         return 0
-    copied = kept = 0
+    copied = kept = failed = 0
     for s, d in pairs:
         for src in s.rglob("*"):
             if src.is_dir():
@@ -457,9 +460,12 @@ def do_controllers(apply_):
                 shutil.copy2(src, dst)
                 copied += 1
             except OSError as e:
+                failed += 1
                 print(f"  {src.name}: {e.strerror}", file=sys.stderr)
     print(f"copied {copied} controller file(s); {kept} left as they were")
-    return 0
+    if failed:
+        print(f"{failed} file(s) could not be copied", file=sys.stderr)
+    return 1 if failed else 0
 
 
 # ---------------------------------------------------------------------------

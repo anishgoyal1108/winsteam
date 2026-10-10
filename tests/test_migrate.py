@@ -997,7 +997,8 @@ class DoSavesTests(MigrateTestCase):
         )
         with captured() as (out, err):
             rc = migrate.do_saves(True)
-        self.assertEqual(rc, 0)
+        # The failure is reported in the exit code but does not stop the rest.
+        self.assertEqual(rc, 1)
         self.assertEqual((dest / "Documents" / "save.dat").read_text(), "abc")
         self.assertFalse((dest / "Documents" / "dangling.lnk").exists())
         # The unreadable entry is not counted as data waiting to move.
@@ -1014,7 +1015,8 @@ class DoSavesTests(MigrateTestCase):
         })
         with captured() as (out, err):
             rc = migrate.do_saves(True)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
+        self.assertIn("could not be copied", err.getvalue())
         self.assertEqual(
             (dest / "Documents").read_text(), "a file where a directory belongs"
         )
