@@ -509,7 +509,7 @@ class RendererConfigTests(unittest.TestCase):
         configuration file for the tab to write. They are offered in the
         Environment section instead, with the same prerequisites.
         """
-        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         for key in (
             "VKD3D_LOW_LATENCY_OFFSET",
@@ -689,7 +689,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
         getenv and opens no config file, so there is nothing for the Advanced
         tab to offer and all three belong in the Environment section.
         """
-        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         low_latency = {
             key for key in ENV_OPTION_BY_KEY
@@ -827,7 +827,7 @@ class DxvkHudTests(unittest.TestCase):
         )
 
     def test_the_switch_is_offered_in_the_environment_section(self):
-        from winsteam_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         option = ENV_OPTION_BY_KEY["DXVK_HUD"]
         self.assertEqual(option.value, "1")

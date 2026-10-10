@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QApplication,
 )
 
-from winsteam_env_validation import (
+from winsteam_game_env_validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -24,14 +24,14 @@ from winsteam_env_validation import (
     serialize_env_entries,
     validate_environment,
 )
-from winsteam_env_issues import group_environment_issues
+from winsteam_game_env_issues import group_environment_issues
 from winsteam_settings_ui import SAREK_WARNING, EnvironmentSection
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_game_env_ui import (
     EnvironmentContext, EnvironmentTextEdit, EnvironmentWarningsPanel,
     GameEnvironmentPanel, confirm_environment_issues,
 )
-from winsteam_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
+from winsteam_game_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
 SPEC = importlib.util.spec_from_file_location(

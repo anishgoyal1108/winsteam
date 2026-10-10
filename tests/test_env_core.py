@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam_env
 from winsteam_env import assign_drive_letters, windows_path_for
-from winsteam_env_catalog import (
+from winsteam_game_env_catalog import (
     AMD_ONLY,
     APP_MANAGED_NAMES,
     DEFAULT_VALUES,
@@ -41,7 +41,7 @@ from winsteam_env_catalog import (
     WINE_NAMES,
     WINED3D_ONLY,
 )
-from winsteam_env_options import (
+from winsteam_game_env_options import (
     ALL_RENDERERS,
     DXVK_RENDERERS,
     ENV_CATEGORY_ORDER,
@@ -53,8 +53,8 @@ from winsteam_env_options import (
     option_supported,
     options_for_renderer,
 )
-from winsteam_env_issues import group_environment_issues
-from winsteam_env_validation import (
+from winsteam_game_env_issues import group_environment_issues
+from winsteam_game_env_validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,

@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_settings_ui as ui
-from winsteam_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
+from winsteam_game_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
 from winsteam_settings_services import GLOBAL_ENV_CHOICES
 from winsteam_settings_ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,

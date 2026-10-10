@@ -43,7 +43,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from winsteam_env_validation import layer_installed
+from winsteam_game_env_validation import layer_installed
 
 DRM = Path("/sys/class/drm")
 TIMEOUT = 8          # every compositor call is bounded; none of them may hang

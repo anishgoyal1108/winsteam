@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_gpu
-from winsteam_env_validation import EnvEntry, EnvIssue
+from winsteam_game_env_validation import EnvEntry, EnvIssue
 from winsteam_flatpak import SandboxEnvironment
 from winsteam_renderer_ui import RendererWarningsPanel
 from winsteam_theme import color

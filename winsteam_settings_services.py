@@ -23,7 +23,7 @@ from winsteam_env import (
     assign_drive_letters, config_path, env, load_config, windows_path_for,
 )
 from winsteam_pinned_archive import atomic_write
-from winsteam_env_options import ENV_OPTIONS
+from winsteam_game_env_options import ENV_OPTIONS
 from winsteam_theme import set_tone
 
 CONFIG = config_path()

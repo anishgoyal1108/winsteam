@@ -65,7 +65,7 @@ from winsteam_icons import (
 from winsteam_logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
 from winsteam_theme import apply_app_theme, color, set_tone
-from winsteam_env_validation import (
+from winsteam_game_env_validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
     effective_env_values,
@@ -1372,7 +1372,7 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam_env_validation import LAYER_SWITCHES, layer_installed
+            from winsteam_game_env_validation import LAYER_SWITCHES, layer_installed
 
             cached = frozenset(
                 key for key in LAYER_SWITCHES if layer_installed(key)

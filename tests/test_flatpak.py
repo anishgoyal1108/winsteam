@@ -12,7 +12,7 @@ from winsteam_flatpak import (
     read_metadata,
     sandbox_environment,
 )
-from winsteam_env_validation import EnvEntry, validate_environment
+from winsteam_game_env_validation import EnvEntry, validate_environment
 
 
 class ParseLayerTests(unittest.TestCase):
@@ -210,7 +210,7 @@ class SandboxWarningTests(unittest.TestCase):
     """
 
     def _check(self, text, sandbox):
-        from winsteam_env_validation import parse_environment
+        from winsteam_game_env_validation import parse_environment
 
         return validate_environment(
             parse_environment(text, "game").entries, "dxvk", "nvidia",
@@ -363,7 +363,7 @@ class SandboxWarningTests(unittest.TestCase):
 
     def test_a_sandbox_entry_is_not_labelled_as_a_game_setting(self):
         """It came from neither the game nor global settings."""
-        from winsteam_env_issues import group_environment_issues
+        from winsteam_game_env_issues import group_environment_issues
         from winsteam_game_env_ui import _environment_entry_label
 
         sandbox = SandboxEnvironment({"MANGOHUD": "1"}, frozenset(), {})
@@ -385,7 +385,7 @@ class ManagedVariableBlindSpotTests(unittest.TestCase):
     GPU = ("MESA_VK_DEVICE_SELECT", "VK_DRIVER_FILES")
 
     def _check(self, text, sandbox):
-        from winsteam_env_validation import parse_environment
+        from winsteam_game_env_validation import parse_environment
 
         return validate_environment(
             parse_environment(text, "game").entries, "dxvk", "nvidia",

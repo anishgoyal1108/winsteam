@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
-from winsteam_env_validation import (
+from winsteam_game_env_validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -1339,7 +1339,7 @@ class MissingLayerTests(unittest.TestCase):
     CATEGORY = "Layer not installed"
 
     def _check(self, text, installed):
-        from winsteam_env_validation import parse_environment, validate_environment
+        from winsteam_game_env_validation import parse_environment, validate_environment
 
         return validate_environment(
             parse_environment(text, "game").entries, "vulkan", "nvidia",
@@ -1371,8 +1371,8 @@ class MissingLayerTests(unittest.TestCase):
         )
 
     def test_every_layer_switch_is_one_the_catalogue_knows(self):
-        from winsteam_env_catalog import KNOWN_NAMES
-        from winsteam_env_validation import LAYER_SWITCHES
+        from winsteam_game_env_catalog import KNOWN_NAMES
+        from winsteam_game_env_validation import LAYER_SWITCHES
 
         for key in LAYER_SWITCHES:
             with self.subTest(key=key):

@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 import winsteam_theme
 import winsteam_ui as ui
-from winsteam_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
+from winsteam_game_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
 from winsteam_theme import resolve_theme
 from winsteam_game_env_ui import (
     EnvironmentWarningsPanel,

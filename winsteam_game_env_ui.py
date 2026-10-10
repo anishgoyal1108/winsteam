@@ -22,8 +22,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
-from winsteam_env_options import (
+from winsteam_game_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
+from winsteam_game_env_options import (
     ENV_CATEGORY_ORDER,
     OPTION_BY_KEY,
     OPTION_BY_PAIR,
@@ -33,7 +33,7 @@ from winsteam_env_options import (
     option_supported,
     options_for_renderer,
 )
-from winsteam_env_validation import (
+from winsteam_game_env_validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -41,7 +41,7 @@ from winsteam_env_validation import (
     EnvParseResult,
     parse_environment,
 )
-from winsteam_env_issues import EnvIssueGroup, group_environment_issues
+from winsteam_game_env_issues import EnvIssueGroup, group_environment_issues
 from winsteam_icons import svg_icon
 from winsteam_theme import color, set_tone
 from winsteam_ui import WrappingLabel

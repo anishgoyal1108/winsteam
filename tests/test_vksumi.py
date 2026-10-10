@@ -161,12 +161,12 @@ class BundleTests(unittest.TestCase):
 
 class DetectionAgreementTests(unittest.TestCase):
     def test_the_switch_this_installs_is_the_one_validation_checks(self):
-        from winsteam_env_validation import LAYER_SWITCHES
+        from winsteam_game_env_validation import LAYER_SWITCHES
 
         self.assertIn("ENABLE_VKSUMI", LAYER_SWITCHES)
 
     def test_the_switch_is_offered_in_the_editor(self):
-        from winsteam_env_options import OPTION_BY_KEY
+        from winsteam_game_env_options import OPTION_BY_KEY
 
         self.assertIn("ENABLE_VKSUMI", OPTION_BY_KEY)
 

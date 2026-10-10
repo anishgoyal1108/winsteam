@@ -11,8 +11,8 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QMessageBox, QPushButton, QWidget,
 )
 
-from winsteam_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
-from winsteam_env_options import (
+from winsteam_game_env_catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
+from winsteam_game_env_options import (
     ENV_CATEGORY_ORDER, OPTION_BY_PAIR, VALUED_KEYS,
 )
 from winsteam_game_env_ui import EnvironmentTextEdit
