@@ -788,11 +788,8 @@ class SettingsActions(QDialog):
         if not t:
             self.prefix_note.setText("")
             return
-        root, msg = normalize_prefix_root(t)
-        if root is None:
-            set_tone(self.prefix_note, "warning")
-            self.prefix_note.setText(msg)
-        elif msg:
+        _root, msg = normalize_prefix_root(t)
+        if msg:
             set_tone(self.prefix_note, "warning")
             self.prefix_note.setText(msg)
         else:
