@@ -23,7 +23,7 @@ KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
 # --------------------------------------------------------------------------
 # config file: parsed line-wise so comments survive a save
 # --------------------------------------------------------------------------
-class Conf:
+class GamesConf:
     def __init__(self, path):
         self.path = path
         self.lines = []

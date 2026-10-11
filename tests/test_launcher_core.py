@@ -68,7 +68,7 @@ class ConfRoundTripTests(unittest.TestCase):
         self.path = self.dir / "games.conf"
 
     def test_missing_file_reads_as_empty_and_is_created_on_save(self):
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         self.assertEqual(conf.sections(), {})
         self.assertIsNone(conf.get("123"))
@@ -76,7 +76,7 @@ class ConfRoundTripTests(unittest.TestCase):
         conf.put("123", {"NAME": "Alpha"})
         conf.save()
         self.assertTrue(self.path.exists())
-        self.assertEqual(launcher.Conf(self.path).get("123")["NAME"], "Alpha")
+        self.assertEqual(launcher.GamesConf(self.path).get("123")["NAME"], "Alpha")
 
     def test_sections_span_from_their_header_to_the_next_one(self):
         self.path.write_text(
@@ -87,7 +87,7 @@ class ConfRoundTripTests(unittest.TestCase):
             "[456]\n"
             "NAME=Beta\n"
         )
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         self.assertEqual(set(conf.sections()), {"123", "456"})
         self.assertEqual(conf.sections()["123"], (1, 4))
@@ -95,7 +95,7 @@ class ConfRoundTripTests(unittest.TestCase):
 
     def test_a_non_numeric_header_terminates_the_previous_section(self):
         self.path.write_text("[123]\nNAME=Alpha\n[defaults]\nNAME=Wrong\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         self.assertEqual(set(conf.sections()), {"123"})
         self.assertEqual(conf.get("123"), {"NAME": "Alpha"})
@@ -103,7 +103,7 @@ class ConfRoundTripTests(unittest.TestCase):
     def test_unknown_appid_has_no_values(self):
         self.path.write_text("[123]\nNAME=Alpha\n")
 
-        self.assertIsNone(launcher.Conf(self.path).get("999"))
+        self.assertIsNone(launcher.GamesConf(self.path).get("999"))
 
     def test_keys_outside_the_known_set_are_ignored_but_preserved(self):
         self.path.write_text(
@@ -112,7 +112,7 @@ class ConfRoundTripTests(unittest.TestCase):
             "FUTUREKEY=keep me\n"
             "lowercase=keep me too\n"
         )
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         self.assertEqual(conf.get("123"), {"NAME": "Alpha"})
 
@@ -137,37 +137,37 @@ class ConfRoundTripTests(unittest.TestCase):
             "NAME=Beta\n"
             "ENV=KEEP=1\n"
         )
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
         conf.put("123", {"NAME": "Alpha", "ENV": "NEW=2"})
         conf.save()
 
         text = self.path.read_text()
         self.assertIn("# top of file", text)
         self.assertIn("# why this game is special", text)
-        self.assertEqual(launcher.Conf(self.path).get("456"),
+        self.assertEqual(launcher.GamesConf(self.path).get("456"),
                          {"NAME": "Beta", "ENV": "KEEP=1"})
-        self.assertEqual(launcher.Conf(self.path).get("123")["ENV"], "NEW=2")
+        self.assertEqual(launcher.GamesConf(self.path).get("123")["ENV"], "NEW=2")
 
     def test_a_new_section_is_appended_without_disturbing_the_old_ones(self):
         self.path.write_text("[123]\nNAME=Alpha\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("456", {"NAME": "Beta", "ARGS": "-novid"})
         conf.save()
 
-        reloaded = launcher.Conf(self.path)
+        reloaded = launcher.GamesConf(self.path)
         self.assertEqual(reloaded.get("123"), {"NAME": "Alpha"})
         self.assertEqual(reloaded.get("456")["NAME"], "Beta")
         self.assertEqual(reloaded.get("456")["ARGS"], "-novid")
 
     def test_a_key_absent_from_the_section_is_added_to_it(self):
         self.path.write_text("[123]\nNAME=Alpha\n\n[456]\nNAME=Beta\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("123", {"NAME": "Alpha", "ARGS": "-novid", "GPU": "card0"})
         conf.save()
 
-        reloaded = launcher.Conf(self.path)
+        reloaded = launcher.GamesConf(self.path)
         self.assertEqual(reloaded.get("123")["ARGS"], "-novid")
         self.assertEqual(reloaded.get("123")["GPU"], "card0")
         # The added lines belong to [123], not to the section after it.
@@ -186,12 +186,12 @@ class ConfRoundTripTests(unittest.TestCase):
             "RENDERER": "dxvk",
             "UIMODE": "bigpicture",
         }
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
         conf.put("123", awkward)
         conf.save()
         first_text = self.path.read_text()
 
-        reloaded = launcher.Conf(self.path)
+        reloaded = launcher.GamesConf(self.path)
         stored = reloaded.get("123")
         for key, value in awkward.items():
             if value == "":
@@ -207,24 +207,24 @@ class ConfRoundTripTests(unittest.TestCase):
 
     def test_a_very_long_value_is_stored_verbatim(self):
         value = "-arg " * 4000
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
         conf.put("123", {"ARGS": value})
         conf.save()
 
-        self.assertEqual(launcher.Conf(self.path).get("123")["ARGS"], value)
+        self.assertEqual(launcher.GamesConf(self.path).get("123")["ARGS"], value)
 
     def test_repeated_key_lines_read_back_the_value_that_was_written(self):
         self.path.write_text("[123]\nENV=FIRST=1\nENV=SECOND=1\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("123", {"ENV": "THIRD=1"})
         conf.save()
 
-        self.assertEqual(launcher.Conf(self.path).get("123")["ENV"], "THIRD=1")
+        self.assertEqual(launcher.GamesConf(self.path).get("123")["ENV"], "THIRD=1")
 
     def test_save_keeps_a_backup_of_the_previous_contents(self):
         self.path.write_text("[123]\nNAME=Alpha\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
         conf.put("123", {"NAME": "Beta"})
 
         conf.save()
@@ -237,14 +237,14 @@ class ConfRoundTripTests(unittest.TestCase):
         blocked.mkdir()
         blocked.chmod(0o500)
         self.addCleanup(blocked.chmod, 0o755)
-        conf = launcher.Conf(blocked / "games.conf")
+        conf = launcher.GamesConf(blocked / "games.conf")
         conf.put("123", {"NAME": "Alpha"})
 
         with self.assertRaises(OSError):
             conf.save()
 
     def test_save_ends_the_file_with_exactly_one_newline(self):
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
         conf.put("123", {"NAME": "Alpha"})
         conf.save()
 
@@ -265,12 +265,12 @@ class DuplicateSectionTests(unittest.TestCase):
         self.path.write_text(
             "[220]\nNAME=First\nARGS=-first\n\n[220]\nNAME=Second\n")
 
-        self.assertEqual(launcher.Conf(self.path).get("220")["NAME"], "First")
+        self.assertEqual(launcher.GamesConf(self.path).get("220")["NAME"], "First")
 
     def test_the_first_block_for_an_appid_is_the_one_written(self):
         self.path.write_text(
             "[220]\nNAME=First\n\n[220]\nNAME=Second\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("220", {"NAME": "Edited"})
         conf.save()
@@ -278,13 +278,13 @@ class DuplicateSectionTests(unittest.TestCase):
         text = self.path.read_text()
         self.assertIn("NAME=Edited", text)
         self.assertIn("NAME=Second", text)
-        self.assertEqual(launcher.Conf(self.path).get("220")["NAME"], "Edited")
+        self.assertEqual(launcher.GamesConf(self.path).get("220")["NAME"], "Edited")
 
     def test_a_foreign_section_between_two_blocks_is_not_swallowed(self):
         self.path.write_text(
             "[220]\nNAME=First\n\n[global]\nX=1\n\n[220]\nNAME=Second\n")
 
-        sections = launcher.Conf(self.path).sections()
+        sections = launcher.GamesConf(self.path).sections()
 
         start, end = sections["220"]
         self.assertEqual(start, 0)
@@ -300,7 +300,7 @@ class RepeatedKeyTests(unittest.TestCase):
     def test_a_saved_section_does_not_keep_saying_two_things_at_once(self):
         self.path.write_text(
             "[123]\nENV=FIRST=1\nARGS=-a\nENV=SECOND=1\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("123", {"ENV": "THIRD=1", "ARGS": "-a"})
         conf.save()
@@ -313,7 +313,7 @@ class RepeatedKeyTests(unittest.TestCase):
     def test_lines_that_are_not_settings_are_still_left_alone(self):
         self.path.write_text(
             "[123]\n# a note\nENV=FIRST=1\n\nENV=SECOND=1\nOTHER=keep\n")
-        conf = launcher.Conf(self.path)
+        conf = launcher.GamesConf(self.path)
 
         conf.put("123", {"ENV": "THIRD=1"})
         conf.save()

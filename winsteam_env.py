@@ -227,7 +227,7 @@ class Env:
         return out
 
     @property
-    def conf(self) -> Path:
+    def games_conf(self) -> Path:
         """Where the per-game settings live.
 
         Not beside the code: an installed copy lives under a read-only prefix,

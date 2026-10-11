@@ -1087,7 +1087,7 @@ class GameLoadTests(LauncherWidgetTest):
             launcher.Launcher._load_current(window)
 
     def test_nothing_is_loaded_without_a_selected_game(self):
-        window = self.make_window({}, launcher.Conf(self.dir / "games.conf"))
+        window = self.make_window({}, launcher.GamesConf(self.dir / "games.conf"))
         window.current = None
 
         self.load(window)
@@ -1098,7 +1098,7 @@ class GameLoadTests(LauncherWidgetTest):
     def test_a_game_with_no_stored_section_falls_back_to_its_real_name(self):
         window = self.make_window(
             {"220": ("Half-Life 2", "Half-Life 2")},
-            launcher.Conf(self.dir / "games.conf"),
+            launcher.GamesConf(self.dir / "games.conf"),
         )
 
         self.load(window)
@@ -1126,7 +1126,7 @@ class GameLoadTests(LauncherWidgetTest):
             "ENV=DXVK_HDR=1\n"
         )
         window = self.make_window(
-            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.GamesConf(path)
         )
 
         self.load(window)
@@ -1151,7 +1151,7 @@ class GameLoadTests(LauncherWidgetTest):
         path = self.dir / "games.conf"
         path.write_text("[220]\nHDR=DP-1,DP-9\n")
         window = self.make_window(
-            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.GamesConf(path)
         )
 
         self.load(window)
@@ -1168,7 +1168,7 @@ class GameLoadTests(LauncherWidgetTest):
         path = self.dir / "games.conf"
         path.write_text("[220]\nGPU=nvidia\n")
         window = self.make_window(
-            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.GamesConf(path)
         )
 
         with patch.object(winsteam_gpu, "resolve",
@@ -1181,7 +1181,7 @@ class GameLoadTests(LauncherWidgetTest):
         path = self.dir / "games.conf"
         path.write_text("[220]\nGPU=card9\n")
         window = self.make_window(
-            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.Conf(path)
+            {"220": ("Half-Life 2", "Half-Life 2")}, launcher.GamesConf(path)
         )
 
         with patch.object(winsteam_gpu, "resolve", return_value=None):
@@ -1192,7 +1192,7 @@ class GameLoadTests(LauncherWidgetTest):
     def test_an_undetected_engine_leaves_the_renderer_box_empty(self):
         window = self.make_window(
             {"220": ("Half-Life 2", "Half-Life 2")},
-            launcher.Conf(self.dir / "games.conf"),
+            launcher.GamesConf(self.dir / "games.conf"),
         )
 
         self.load(window, detected="")
@@ -1203,7 +1203,7 @@ class GameLoadTests(LauncherWidgetTest):
     def test_a_game_without_a_windows_build_reports_no_detected_engine(self):
         window = self.make_window(
             {"220": ("Half-Life 2", "Half-Life 2")},
-            launcher.Conf(self.dir / "games.conf"),
+            launcher.GamesConf(self.dir / "games.conf"),
         )
 
         self.load(window, detected="no-windows-build")
@@ -1213,7 +1213,7 @@ class GameLoadTests(LauncherWidgetTest):
         self.assertEqual(window.renderer.currentIndex(), -1)
 
     def test_a_game_missing_from_the_library_still_opens(self):
-        window = self.make_window({}, launcher.Conf(self.dir / "games.conf"))
+        window = self.make_window({}, launcher.GamesConf(self.dir / "games.conf"))
 
         self.load(window)
 
@@ -1286,15 +1286,15 @@ class CollectAndSaveTests(LauncherWidgetTest):
     def test_saving_then_reloading_returns_the_same_settings(self):
         path = self.dir / "games.conf"
         window = self.make_window(
-            conf=launcher.Conf(path),
+            conf=launcher.GamesConf(path),
             entries=[EnvEntry("DXVK_HDR", "1", "game", 0)],
         )
         window.name.setText('Grüße "quoted"')
 
-        with patch.object(launcher, "CONF", path):
+        with patch.object(launcher, "GAMES_CONF", path):
             self.assertTrue(launcher.Launcher.save(window))
 
-        stored = launcher.Conf(path).get("220")
+        stored = launcher.GamesConf(path).get("220")
         collected = launcher.Launcher.collect(window)
         for key, value in collected.items():
             if value == "":
@@ -1307,15 +1307,15 @@ class CollectAndSaveTests(LauncherWidgetTest):
         path = self.dir / "games.conf"
         existing = self.dir / "installed.conf"
         existing.write_text("[1]\n")
-        window = self.make_window(conf=launcher.Conf(path))
+        window = self.make_window(conf=launcher.GamesConf(path))
 
         with (
-            patch.object(launcher, "CONF", existing),
+            patch.object(launcher, "GAMES_CONF", existing),
             patch.object(launcher.shutil, "copy2", side_effect=OSError),
         ):
             self.assertTrue(launcher.Launcher.save(window))
 
-        self.assertEqual(launcher.Conf(path).get("220")["RENDERER"], "dxvk")
+        self.assertEqual(launcher.GamesConf(path).get("220")["RENDERER"], "dxvk")
 
     def test_saving_without_a_game_selected_does_nothing(self):
         window = self.make_window(conf=Mock())
@@ -1330,10 +1330,10 @@ class CollectAndSaveTests(LauncherWidgetTest):
         blocked.chmod(0o500)
         self.addCleanup(blocked.chmod, 0o755)
         path = blocked / "games.conf"
-        window = self.make_window(conf=launcher.Conf(path))
+        window = self.make_window(conf=launcher.GamesConf(path))
 
         with (
-            patch.object(launcher, "CONF", path),
+            patch.object(launcher, "GAMES_CONF", path),
             patch.object(launcher.QMessageBox, "warning") as warning,
         ):
             self.assertFalse(launcher.Launcher.save(window))
@@ -1344,11 +1344,11 @@ class CollectAndSaveTests(LauncherWidgetTest):
 
     def test_a_failing_compatibility_write_is_reported(self):
         path = self.dir / "games.conf"
-        window = self.make_window(conf=launcher.Conf(path))
+        window = self.make_window(conf=launcher.GamesConf(path))
         window.compatibility.save.side_effect = OSError("read-only file system")
 
         with (
-            patch.object(launcher, "CONF", path),
+            patch.object(launcher, "GAMES_CONF", path),
             patch.object(launcher.QMessageBox, "warning") as warning,
         ):
             self.assertFalse(launcher.Launcher.save(window))

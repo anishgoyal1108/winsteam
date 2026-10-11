@@ -447,7 +447,7 @@ class LibraryAndConfTests(unittest.TestCase):
                 # conf is a live property, so it has to be read while the
                 # replacement environment is still in place.
                 with patch.dict(os.environ, settings | extra, clear=True):
-                    return winsteam_env.Env().conf
+                    return winsteam_env.Env().games_conf
 
             self.assertEqual(resolve_conf(), xdg)
 

@@ -444,9 +444,9 @@ class SettingsActions(QDialog):
         rm(env.cache)
         rm(env.state / "session-appid")
         rm(CONFIG)
-        # env.conf is the per-game file the launcher reads; the home copy is
+        # env.games_conf is the per-game file the launcher reads; the home copy is
         # the legacy location and may still be there.
-        rm(env.conf)
+        rm(env.games_conf)
         rm(env.home / "winsteam-games.conf")
         if everything:
             # The prefix holds the Windows Steam install and anything installed

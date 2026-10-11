@@ -44,7 +44,7 @@ from winsteam_games import (
     _GAME_BITNESS_CACHE,
     _RENDERER_CACHE,
     SORT_LABELS,
-    Conf,
+    GamesConf,
     all_games,
     detect_game_bitness,
     detect_renderer,
@@ -100,7 +100,7 @@ from winsteam_ui import (
 )
 
 DIR = env.home
-CONF = env.conf
+GAMES_CONF = env.games_conf
 GAME_SH = DIR / "winsteam-game.sh"
 STOP_SCRIPT = DIR / "winsteam-stop.sh"
 
@@ -220,7 +220,7 @@ class Launcher(QMainWindow):
         super().__init__()
         self.setWindowTitle("WinSteam Launcher")
         self.resize(1180, 780)
-        self.conf = Conf(CONF)
+        self.conf = GamesConf(GAMES_CONF)
         self.game_metadata = steam_game_metadata()
         self.games = all_games(self.game_metadata)
         self.last_played = steam_last_played()

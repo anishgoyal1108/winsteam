@@ -93,7 +93,7 @@ class ServiceTestCase(unittest.TestCase):
             flatpak_app="com.valvesoftware.Steam",
             installed_tag=lambda: None,
             reload=lambda: None,
-            conf=self.tmp / "config" / "winsteam" / "games.conf",
+            games_conf=self.tmp / "config" / "winsteam" / "games.conf",
         )
         values.update(overrides)
         fake = SimpleNamespace(**values)
