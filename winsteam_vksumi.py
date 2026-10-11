@@ -92,7 +92,7 @@ def steam_runtime_version(app: str = "com.valvesoftware.Steam", run=None) -> str
     return ""
 
 
-def installed(version: str = "", run=None) -> bool:
+def installed_flatpak(version: str = "", run=None) -> bool:
     """Whether the layer extension is already there for this runtime branch."""
     reference = f"{EXTENSION}//{version}" if version else EXTENSION
     result = _run(["flatpak", "info", reference], run)
@@ -218,10 +218,15 @@ def layer_manifest(library: Path) -> str:
     }, indent=4) + "\n"
 
 
+def installed_native(root: str | Path | None = None) -> bool:
+    return (native_library_path(root).is_file()
+            and native_manifest_path(root).is_file())
+
+
 def install_native(root: str | Path | None = None) -> tuple[bool, str]:
     library = native_library_path(root)
     manifest = native_manifest_path(root)
-    if library.is_file() and manifest.is_file():
+    if installed_native(root):
         return True, "already installed for a native Steam"
     try:
         payload = extract_layer(_fetch(NATIVE_PACKAGE, NATIVE_SHA256))
@@ -279,7 +284,7 @@ def install(
             f"could not read the runtime version of {app}, so the matching "
             "vkSumi bundle is unknown"
         )
-    if installed(version, run):
+    if installed_flatpak(version, run):
         return True, f"already installed for the {version} runtime"
     if version not in BUNDLES:
         return False, (
@@ -332,13 +337,10 @@ def main(argv: list[str]) -> int:
     if command == "status":
         if is_flatpak:
             version = steam_runtime_version(app)
-            ready = installed(version)
+            ready = installed_flatpak(version)
             where = f"runtime {version or '?'}"
         else:
-            ready = (
-                native_library_path().is_file()
-                and native_manifest_path().is_file()
-            )
+            ready = installed_native()
             where = "native"
         print(f"{'ready' if ready else 'not installed'} ({where})")
         return 0 if ready else 1
