@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 from winsteam_env import env
 from winsteam_files import open_directory
 import winsteam_flatpak
+import winsteam_gpu as gpumod
 import winsteam_renderer_detect as renderer_detect
 from winsteam_games import (
     _GAME_BITNESS_CACHE,
@@ -730,7 +731,6 @@ class Launcher(QMainWindow):
         self.banner.clear()
 
     def _fill_gpus(self):
-        import winsteam_gpu as gpumod
         self.gpu.clear()
         try:
             rows = gpumod.gpus()
@@ -879,7 +879,6 @@ class Launcher(QMainWindow):
         stored_gpu = (vals.get("GPU", "") or "").strip()
         idx = self.gpu.findData(stored_gpu)
         if idx < 0 and stored_gpu and stored_gpu != "auto":
-            import winsteam_gpu as gpumod
             g = gpumod.resolve(stored_gpu)
             if g:
                 idx = self.gpu.findData(g.card)
@@ -1298,10 +1297,9 @@ class Launcher(QMainWindow):
 
     def _game_gpu_vendor(self):
         try:
-            import winsteam_gpu as gpumod
             device = gpumod.resolve(self.gpu.currentData() or "")
             return device.vendor if device else ""
-        except (ImportError, OSError):
+        except OSError:
             return ""
 
     def environment_issues(self):
@@ -1671,8 +1669,6 @@ class Launcher(QMainWindow):
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
             return True
-
-        import winsteam_gpu as gpumod
 
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()
         if not interface_selector:
