@@ -187,7 +187,7 @@ def hookable_prologue(window):
     return any(window.startswith(prologue) for prologue in HOOKABLE_PROLOGUES)
 
 
-def process(path, check_only):
+def patch_overlay_dll(path, check_only):
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(
         directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXCEPTION']])
@@ -282,14 +282,14 @@ def main():
     ap.add_argument('--check', action='store_true',
                     help='report what would change without writing')
     a = ap.parse_args()
-    bad = False
+    unhandled = False
     for f in a.files:
         try:
-            bad |= process(f, a.check)
+            unhandled |= patch_overlay_dll(f, a.check)
         except Exception as e:
             print(f"{f}: ERROR {e}")
-            bad = True
-    return 1 if bad else 0
+            unhandled = True
+    return 1 if unhandled else 0
 
 
 if __name__ == '__main__':
