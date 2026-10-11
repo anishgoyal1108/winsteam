@@ -104,6 +104,25 @@ class FakeProcess:
         return QByteArray(b"")
 
 
+class FakeRunner:
+    """Stands in for winsteam_logs.Runner so nothing is ever started."""
+
+    instances = []
+
+    def __init__(self, parent, on_output=None, on_finished=None):
+        self.parent = parent
+        self.on_output = on_output
+        self.on_finished = on_finished
+        self.started = None
+        self.env_extra = None
+        FakeRunner.instances.append(self)
+
+    def start(self, program, args, label="", env_extra=None):
+        self.started = (program, list(args))
+        self.env_extra = env_extra
+        return True
+
+
 def gpu_combo(cards=("card0", "card1")):
     combo = QComboBox()
     for card in cards:
@@ -1473,14 +1492,14 @@ class LaunchCommandTests(LauncherWidgetTest):
             out=QPlainTextEdit(),
             proc=None,
             _restart_for_gpu_alignment=False,
-            _qenv=launcher.Launcher._qenv,
             _game_finished=Mock(),
         )
 
     def run_launch(self, window, winsteam=False, linux=False, session="",
                    answer=QMessageBox.StandardButton.No):
+        del FakeRunner.instances[:]
         with (
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "linux_steam_running", return_value=linux),
             patch.object(launcher, "winsteam_running", return_value=winsteam),
             patch.object(launcher, "session_appid", return_value=session),
@@ -1508,7 +1527,7 @@ class LaunchCommandTests(LauncherWidgetTest):
 
         self.run_launch(window)
 
-        self.assertFalse(window.proc.environment.contains("FORCE_RESTART"))
+        self.assertIsNone(window.proc.env_extra)
 
     def test_a_running_linux_client_blocks_the_launch(self):
         window = self.make_window()
@@ -1516,7 +1535,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         warning, _question = self.run_launch(window, linux=True)
 
         self.assertIn("Linux Steam", warning.call_args.args[1])
-        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(FakeRunner.instances, [])
 
     def test_a_gpu_realignment_restarts_the_client_without_asking(self):
         window = self.make_window()
@@ -1526,7 +1545,7 @@ class LaunchCommandTests(LauncherWidgetTest):
                                              session="440")
 
         question.assert_not_called()
-        self.assertEqual(window.proc.environment.value("FORCE_RESTART"), "1")
+        self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
         self.assertFalse(window._restart_for_gpu_alignment)
 
     def test_a_session_belonging_to_another_game_offers_a_restart(self):
@@ -1544,7 +1563,7 @@ class LaunchCommandTests(LauncherWidgetTest):
                         answer=QMessageBox.StandardButton.No)
 
         self.assertIsNone(window.proc)
-        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(FakeRunner.instances, [])
 
     def test_accepting_the_restart_passes_the_force_flag_through(self):
         window = self.make_window()
@@ -1552,7 +1571,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         self.run_launch(window, winsteam=True, session="440",
                         answer=QMessageBox.StandardButton.Yes)
 
-        self.assertEqual(window.proc.environment.value("FORCE_RESTART"), "1")
+        self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
 
     def test_relaunching_the_same_game_does_not_ask_anything(self):
         window = self.make_window()
@@ -1561,14 +1580,14 @@ class LaunchCommandTests(LauncherWidgetTest):
                                              session="220")
 
         question.assert_not_called()
-        self.assertFalse(window.proc.environment.contains("FORCE_RESTART"))
+        self.assertIsNone(window.proc.env_extra)
 
     def test_a_clean_exit_is_noted_without_a_dialog(self):
         window = self.make_window()
         window.out.setPlainText("some output")
 
         with patch.object(launcher, "OutputDialog") as dialog:
-            launcher.Launcher._game_finished(window, 0)
+            launcher.Launcher._game_finished(window, True, 0, 5.0, "")
 
         dialog.assert_not_called()
         self.assertIn("[exited rc=0]", window.out.toPlainText())
@@ -1578,7 +1597,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         window.out.setPlainText("wine: could not load ntdll")
 
         with patch.object(launcher, "OutputDialog") as dialog:
-            launcher.Launcher._game_finished(window, 3)
+            launcher.Launcher._game_finished(window, False, 3, 5.0, "")
 
         self.assertIn("[exited rc=3]", window.out.toPlainText())
         dialog.assert_called_once()
@@ -1843,53 +1862,18 @@ class ForceStopButtonTests(LauncherWidgetTest):
         self.assertIn("Force stopping", window.force_stop_btn.text())
         self.assertIn("being stopped", window.force_stop_btn.toolTip())
 
-    def test_output_is_accumulated_across_reads(self):
-        process = Mock()
-        process.readAll.side_effect = [QByteArray(b"killing "),
-                                       QByteArray(b"pid 42")]
-        window = bind(
-            SimpleNamespace(
-                _force_stop_process=process,
-                _force_stop_output=bytearray(),
-            ),
-            "_read_force_stop_output",
-        )
-
-        launcher.Launcher._read_force_stop_output(window)
-        launcher.Launcher._read_force_stop_output(window)
-
-        self.assertEqual(bytes(window._force_stop_output), b"killing pid 42")
-
-    def test_nothing_is_read_once_the_process_is_gone(self):
-        window = bind(
-            SimpleNamespace(
-                _force_stop_process=None,
-                _force_stop_output=bytearray(b"earlier"),
-            ),
-            "_read_force_stop_output",
-        )
-
-        launcher.Launcher._read_force_stop_output(window)
-
-        self.assertEqual(bytes(window._force_stop_output), b"earlier")
-
-    def make_finish_window(self, output=b""):
-        return bind(
-            SimpleNamespace(
-                _force_stop_process=Mock(
-                    readAll=Mock(return_value=QByteArray(b""))),
-                _force_stop_output=bytearray(output),
-                refresh_force_stop_button=Mock(),
-                toast=FakeToast(),
-            ),
-            "_read_force_stop_output",
+    def make_finish_window(self):
+        return SimpleNamespace(
+            _force_stop_process=Mock(),
+            refresh_force_stop_button=Mock(),
+            toast=FakeToast(),
         )
 
     def test_a_successful_stop_is_confirmed_and_the_button_refreshed(self):
         window = self.make_finish_window()
 
         with patch.object(launcher.QMessageBox, "warning") as warning:
-            launcher.Launcher._force_stop_finished(window, 0)
+            launcher.Launcher._force_stop_finished(window, True, 0, 5.0, "")
 
         warning.assert_not_called()
         self.assertIn("force stopped", window.toast.messages[0][0])
@@ -1897,19 +1881,20 @@ class ForceStopButtonTests(LauncherWidgetTest):
         window.refresh_force_stop_button.assert_called_once_with()
 
     def test_a_failed_stop_shows_the_output_it_produced(self):
-        window = self.make_finish_window(b"could not kill pid 42\n")
+        window = self.make_finish_window()
 
         with patch.object(launcher.QMessageBox, "warning") as warning:
-            launcher.Launcher._force_stop_finished(window, 1)
+            launcher.Launcher._force_stop_finished(
+                window, False, 1, 5.0, "could not kill pid 42\n")
 
         self.assertEqual(warning.call_args.args[2], "could not kill pid 42")
         self.assertEqual(window.toast.messages, [])
 
     def test_a_silent_failure_still_explains_itself(self):
-        window = self.make_finish_window(b"")
+        window = self.make_finish_window()
 
         with patch.object(launcher.QMessageBox, "warning") as warning:
-            launcher.Launcher._force_stop_finished(window, 1)
+            launcher.Launcher._force_stop_finished(window, False, 1, 5.0, "")
 
         self.assertTrue(warning.call_args.args[2].strip())
 
@@ -2205,35 +2190,20 @@ class LibraryRefreshTests(LauncherWidgetTest):
 
 class UpdateNoticeTests(LauncherWidgetTest):
     def test_a_newer_release_is_announced_once_it_is_known(self):
-        window = SimpleNamespace(
-            _upd=Mock(readAll=Mock(
-                return_value=QByteArray(b"newer release available: v9.1\n"))),
-            update_status=Mock(),
-        )
+        window = SimpleNamespace(update_status=Mock())
 
-        launcher.Launcher._update_checked(window)
+        launcher.Launcher._update_checked(
+            window, True, 0, 1.0, "newer release available: v9.1\n")
 
         self.assertEqual(window._update_tag, "v9.1")
         window.update_status.assert_called_once_with()
 
     def test_being_up_to_date_leaves_no_tag_behind(self):
-        window = SimpleNamespace(
-            _upd=Mock(readAll=Mock(return_value=QByteArray(b"up to date\n"))),
-            update_status=Mock(),
-        )
+        window = SimpleNamespace(update_status=Mock())
 
-        launcher.Launcher._update_checked(window)
+        launcher.Launcher._update_checked(window, True, 0, 1.0, "up to date\n")
 
         self.assertEqual(window._update_tag, "")
-
-    def test_an_update_check_that_produced_nothing_readable_is_dropped(self):
-        window = SimpleNamespace(_upd=Mock(readAll=Mock(side_effect=OSError)),
-                                 update_status=Mock())
-
-        launcher.Launcher._update_checked(window)
-
-        self.assertFalse(hasattr(window, "_update_tag"))
-        window.update_status.assert_not_called()
 
     def test_only_a_known_tag_is_worth_a_notification(self):
         window = SimpleNamespace(_update_tag="", toast=FakeToast())
@@ -2252,7 +2222,7 @@ class UpdateNoticeTests(LauncherWidgetTest):
         )
 
         with patch.object(launcher.QMessageBox, "information") as information:
-            launcher.Launcher._update_done(window, 0)
+            launcher.Launcher._update_done(window, True, 0, 5.0, "")
 
         self.assertEqual(window._update_tag, "")
         self.assertIsNone(window.proc)
@@ -2266,7 +2236,7 @@ class UpdateNoticeTests(LauncherWidgetTest):
         )
 
         with patch.object(launcher.QMessageBox, "warning") as warning:
-            launcher.Launcher._update_done(window, 1)
+            launcher.Launcher._update_done(window, False, 1, 5.0, "")
 
         self.assertEqual(window._update_tag, "v9.1")
         self.assertIn("previous build", warning.call_args.args[2])
@@ -2539,10 +2509,11 @@ class GatePageTests(LauncherWidgetTest):
 
 class WinelandUpdateTests(LauncherWidgetTest):
     def test_the_update_check_runs_the_shared_update_script(self):
+        del FakeRunner.instances[:]
         window = SimpleNamespace(_update_checked=Mock())
 
         with (
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
         ):
             launcher.Launcher.check_for_update(window)
@@ -2553,18 +2524,19 @@ class WinelandUpdateTests(LauncherWidgetTest):
         )
 
     def test_a_declined_update_starts_nothing(self):
+        del FakeRunner.instances[:]
         window = SimpleNamespace(out=QPlainTextEdit(), proc=None,
                                  _update_done=Mock())
 
         with (
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
             patch.object(launcher.QMessageBox, "question",
                          return_value=QMessageBox.StandardButton.No),
         ):
             launcher.Launcher.run_update(window)
 
-        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(FakeRunner.instances, [])
         self.assertEqual(window.out.toPlainText(), "")
 
     def test_an_accepted_update_runs_the_script_and_shows_its_output(self):
@@ -2572,7 +2544,7 @@ class WinelandUpdateTests(LauncherWidgetTest):
                                  _update_done=Mock())
 
         with (
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
             patch.object(launcher.QMessageBox, "question",
                          return_value=QMessageBox.StandardButton.Yes),
@@ -2699,10 +2671,10 @@ class CompatibilityPanelTests(LauncherWidgetTest):
 
 class ForceStopDialogTests(LauncherWidgetTest):
     def make_window(self):
+        del FakeRunner.instances[:]
         window = QWidget()
         self.window = window
         window._force_stop_process = None
-        window._force_stop_output = bytearray(b"stale")
         window.refresh_force_stop_button = Mock()
         window._read_force_stop_output = Mock()
         window._force_stop_finished = Mock()
@@ -2717,12 +2689,12 @@ class ForceStopDialogTests(LauncherWidgetTest):
             patch.object(launcher, "winsteam_session_running",
                          return_value=True),
             patch.object(launcher, "STOP_SCRIPT", script),
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher.QMessageBox, "exec", lambda self: 0),
         ):
             launcher.Launcher.force_stop_steam(window)
 
-        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(FakeRunner.instances, [])
         self.assertIsNone(window._force_stop_process)
 
     def test_a_missing_stop_script_is_reported_instead_of_run(self):
@@ -2732,7 +2704,7 @@ class ForceStopDialogTests(LauncherWidgetTest):
             patch.object(launcher, "winsteam_session_running",
                          return_value=True),
             patch.object(launcher, "STOP_SCRIPT", self.dir / "gone.sh"),
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher.QMessageBox, "exec", lambda self: 0),
             patch.object(launcher.QMessageBox, "clickedButton",
                          lambda self: next(
@@ -2742,7 +2714,7 @@ class ForceStopDialogTests(LauncherWidgetTest):
         ):
             launcher.Launcher.force_stop_steam(window)
 
-        self.assertEqual(FakeProcess.instances, [])
+        self.assertEqual(FakeRunner.instances, [])
         self.assertIn("gone.sh", warning.call_args.args[2])
 
     def test_confirming_runs_the_stop_script_and_updates_the_button(self):
@@ -2754,7 +2726,7 @@ class ForceStopDialogTests(LauncherWidgetTest):
             patch.object(launcher, "winsteam_session_running",
                          return_value=True),
             patch.object(launcher, "STOP_SCRIPT", script),
-            patch.object(launcher, "QProcess", FakeProcess),
+            patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher.QMessageBox, "exec", lambda self: 0),
             patch.object(launcher.QMessageBox, "clickedButton",
                          lambda self: next(
@@ -2765,7 +2737,6 @@ class ForceStopDialogTests(LauncherWidgetTest):
 
         self.assertEqual(window._force_stop_process.started,
                          ("/bin/sh", [str(script), "--force"]))
-        self.assertEqual(bytes(window._force_stop_output), b"")
         window.refresh_force_stop_button.assert_called_once_with()
 
 

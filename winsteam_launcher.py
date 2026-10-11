@@ -233,7 +233,6 @@ class Launcher(QMainWindow):
         self._loading_renderer = False
         self._loading_game = False
         self._force_stop_process = None
-        self._force_stop_output = bytearray()
         self._restart_for_gpu_alignment = False
         # Widgets built further down. Declared here so slots that fire during
         # construction can test `is None` instead of probing with hasattr.
@@ -1042,17 +1041,11 @@ class Launcher(QMainWindow):
 
     # ---- wineland updates --------------------------------------------------
     def check_for_update(self):
-        self._upd = QProcess(self)
-        self._upd.finished.connect(self._update_checked)
-        self._upd.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._upd = Runner(self, on_finished=self._update_checked)
         self._upd.start("sh", [str(env.home / "winsteam-update.sh"), "check"])
 
-    def _update_checked(self, *_):
-        try:
-            txt = bytes(self._upd.readAll()).decode("utf-8", "replace")
-        except Exception:
-            return
-        m = re.search(r"newer release available:\s*(\S+)", txt)
+    def _update_checked(self, _ok, _code, _ran_for, text):
+        m = re.search(r"newer release available:\s*(\S+)", text)
         self._update_tag = m.group(1) if m else ""
         self.update_status()
 
@@ -1067,15 +1060,11 @@ class Launcher(QMainWindow):
             return
         self.out.clear()
         self.out.appendPlainText("$ winsteam-update.sh update")
-        self.proc = QProcess(self)
-        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.proc.readyRead.connect(
-            lambda: self.out.appendPlainText(
-                bytes(self.proc.readAll()).decode("utf-8", "replace").rstrip()))
-        self.proc.finished.connect(self._update_done)
+        self.proc = Runner(self, on_output=self.out.appendPlainText,
+                           on_finished=self._update_done)
         self.proc.start("sh", [str(env.home / "winsteam-update.sh"), "update"])
 
-    def _update_done(self, code, _status=None):
+    def _update_done(self, _ok, code, _ran_for, _text):
         self.proc = None
         self.out.appendPlainText(f"[exited rc={code}]")
         if code == 0:
@@ -1500,27 +1489,15 @@ class Launcher(QMainWindow):
             )
             return
 
-        self._force_stop_output.clear()
-        self._force_stop_process = QProcess(self)
-        self._force_stop_process.setProcessChannelMode(
-            QProcess.ProcessChannelMode.MergedChannels
-        )
-        self._force_stop_process.readyRead.connect(self._read_force_stop_output)
-        self._force_stop_process.finished.connect(self._force_stop_finished)
+        self._force_stop_process = Runner(
+            self, on_finished=self._force_stop_finished)
         self._force_stop_process.start(
             "/bin/sh", [str(STOP_SCRIPT), "--force"]
         )
         self.refresh_force_stop_button()
 
-    def _read_force_stop_output(self):
-        if self._force_stop_process is not None:
-            self._force_stop_output.extend(
-                bytes(self._force_stop_process.readAll())
-            )
-
-    def _force_stop_finished(self, code, _status=None):
-        self._read_force_stop_output()
-        output = self._force_stop_output.decode("utf-8", "replace").strip()
+    def _force_stop_finished(self, _ok, code, _ran_for, text):
+        output = text.strip()
         self._force_stop_process = None
         self.refresh_force_stop_button()
         if code == 0:
@@ -1788,17 +1765,12 @@ class Launcher(QMainWindow):
                 force = "1"
         self.out.clear()
         self.out.appendPlainText(f"$ winsteam-game.sh {appid}")
-        self.proc = QProcess(self)
-        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.proc.readyRead.connect(
-            lambda: self.out.appendPlainText(
-                bytes(self.proc.readAll()).decode("utf-8", "replace").rstrip()))
-        self.proc.finished.connect(self._game_finished)
-        e = self._qenv({"FORCE_RESTART": force} if force else {})
-        self.proc.setProcessEnvironment(e)
-        self.proc.start("sh", [str(GAME_SH), appid])
+        self.proc = Runner(self, on_output=self.out.appendPlainText,
+                           on_finished=self._game_finished)
+        self.proc.start("sh", [str(GAME_SH), appid],
+                        env_extra={"FORCE_RESTART": force} if force else None)
 
-    def _game_finished(self, code, _status=None):
+    def _game_finished(self, _ok, code, _ran_for, _text):
         self.out.appendPlainText(f"[exited rc={code}]")
         if code == 0:
             return
@@ -1810,14 +1782,6 @@ class Launcher(QMainWindow):
             log_path=env.log_dir / "winsteam-game.log")
         OutputDialog(self, "The game session failed", summary, tail,
                      log_path=env.log_dir / "winsteam-game.log").exec()
-
-    @staticmethod
-    def _qenv(d):
-        from PyQt6.QtCore import QProcessEnvironment
-        e = QProcessEnvironment.systemEnvironment()
-        for k, v in d.items():
-            e.insert(k, v)
-        return e
 
     def closeEvent(self, event):
         if not winsteam_session_running():

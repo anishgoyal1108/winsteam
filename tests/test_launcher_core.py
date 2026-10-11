@@ -882,23 +882,6 @@ class ForceStopTests(unittest.TestCase):
         self.assertEqual(len(detail), 1500)
 
 
-class ProcessEnvironmentTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_extra_variables_are_added_to_the_inherited_environment(self):
-        environment = launcher.Launcher._qenv({"FORCE_RESTART": "1"})
-
-        self.assertEqual(environment.value("FORCE_RESTART"), "1")
-        self.assertTrue(environment.contains("PATH"))
-
-    def test_no_extra_variables_still_yields_the_inherited_environment(self):
-        environment = launcher.Launcher._qenv({})
-
-        self.assertTrue(environment.contains("PATH"))
-        self.assertFalse(environment.contains("FORCE_RESTART"))
-
 
 class ShortcutRegenerationTests(unittest.TestCase):
     def setUp(self):
