@@ -55,6 +55,20 @@ def system_icon(name):
     return icon
 
 
+def _rasterize(renderer, width, height):
+    """Draw an SVG renderer onto a transparent pixmap at the screen's DPR."""
+    screen = QApplication.primaryScreen()
+    dpr = screen.devicePixelRatio() if screen else 1.0
+    pixmap = QPixmap(round(width * dpr), round(height * dpr))
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    renderer.render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(dpr)
+    return pixmap
+
+
 def svg_icon(name, size=16, colour=None, *, role="text"):
     """A QIcon from icons/<name>.svg, tinted.
 
@@ -82,15 +96,7 @@ def svg_icon(name, size=16, colour=None, *, role="text"):
             # clears the cache, which is when it is worth looking again.
             _ICON_CACHE[key] = QIcon()
             return _ICON_CACHE[key]
-        scr = QApplication.primaryScreen()
-        dpr = scr.devicePixelRatio() if scr else 1.0
-        pm = QPixmap(int(size * dpr), int(size * dpr))
-        pm.fill(Qt.GlobalColor.transparent)
-        pt = QPainter(pm)
-        pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r.render(pt)
-        pt.end()
-        pm.setDevicePixelRatio(dpr)
+        pm = _rasterize(r, size, size)
         ic = QIcon(pm)
     except Exception:
         ic = QIcon()
@@ -141,16 +147,7 @@ def themed_svg_pixmap(path, *, height=None, width=None):
             width = round(height * natural.width() / natural.height())
         elif height is None:
             height = round(width * natural.height() / natural.width())
-        screen = QApplication.primaryScreen()
-        dpr = screen.devicePixelRatio() if screen else 1.0
-        pixmap = QPixmap(round(width * dpr), round(height * dpr))
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        renderer.render(painter)
-        painter.end()
-        pixmap.setDevicePixelRatio(dpr)
-        return pixmap
+        return _rasterize(renderer, width, height)
     except (OSError, ValueError):
         return None
 
