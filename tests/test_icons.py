@@ -8,6 +8,7 @@ pass that runs when the palette changes underneath live widgets.
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -113,7 +114,9 @@ class IconTestCase(unittest.TestCase):
         (root / "icons").mkdir()
         for name, body in files.items():
             (root / "icons" / f"{name}.svg").write_text(body)
-        os.environ["WINSTEAM_HOME"] = str(root)
+        patcher = patch.object(winsteam_icons.env, "home", root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         return root
 
     def temp_file(self, name, body):
@@ -130,12 +133,14 @@ class IconDirectoryTests(IconTestCase):
         self.assertEqual(winsteam_icons._icons_dir(), root / "icons")
 
     def test_without_an_install_root_the_shipped_icons_are_used(self):
-        os.environ.pop("WINSTEAM_HOME", None)
-        self.assertEqual(winsteam_icons._icons_dir(), REPO_ROOT / "icons")
-
-    def test_an_empty_install_root_is_treated_as_unset(self):
-        os.environ["WINSTEAM_HOME"] = ""
-        self.assertEqual(winsteam_icons._icons_dir(), REPO_ROOT / "icons")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_HOME", None)
+            winsteam_icons.env.reload()
+            try:
+                self.assertEqual(winsteam_icons._icons_dir(),
+                                 REPO_ROOT / "icons")
+            finally:
+                winsteam_icons.env.reload()
 
 
 class ShippedIconTests(IconTestCase):

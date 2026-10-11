@@ -15,14 +15,13 @@ from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
 
+from winsteam_env import env
 from winsteam_theme import color, current_theme, on_theme_applied
 
 
 def _icons_dir():
-    base = os.environ.get("WINSTEAM_HOME")
-    if base:
-        return Path(base) / "icons"
-    return Path(__file__).resolve().parent / "icons"
+    # env.home already honors WINSTEAM_HOME and falls back to this tree.
+    return Path(env.home) / "icons"
 
 
 _ICON_CACHE = {}
