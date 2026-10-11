@@ -10,8 +10,8 @@ from winsteam_game_env_validation import (
     UNKNOWN,
     EnvEntry,
     EnvIssue,
-    effective_env_values,
-    serialize_env_entries,
+    effective_environment_values,
+    serialize_environment_entries,
     validate_environment,
 )
 
@@ -523,9 +523,9 @@ class EnvironmentNameAndDuplicateTests(unittest.TestCase):
 
         self.assertEqual({issue.entry for issue in issues}, set(entries))
         self.assertIn("game row 2", issues[0].reason)
-        self.assertEqual(effective_env_values(entries), {"DXVK_LOG_PATH": "0"})
+        self.assertEqual(effective_environment_values(entries), {"DXVK_LOG_PATH": "0"})
         self.assertEqual(
-            serialize_env_entries(entries),
+            serialize_environment_entries(entries),
             "DXVK_LOG_PATH=/tmp/a DXVK_LOG_PATH=/tmp/b DXVK_LOG_PATH=0",
         )
 

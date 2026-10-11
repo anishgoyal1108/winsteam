@@ -112,12 +112,12 @@ def parse_environment(text: str, source: EnvSource) -> EnvParseResult:
     return EnvParseResult(tuple(entries), tuple(issues))
 
 
-def serialize_env_entries(entries: Sequence[EnvEntry]) -> str:
+def serialize_environment_entries(entries: Sequence[EnvEntry]) -> str:
     """Serialize ordered entries without collapsing conflicting assignments."""
     return " ".join(f"{entry.key}={entry.value}" for entry in entries)
 
 
-def effective_env_values(entries: Sequence[EnvEntry]) -> dict[str, str]:
+def effective_environment_values(entries: Sequence[EnvEntry]) -> dict[str, str]:
     """Collapse entries using the same last-assignment-wins launch ordering."""
     return {entry.key: entry.value for entry in entries}
 

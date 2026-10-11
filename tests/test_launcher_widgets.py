@@ -884,7 +884,7 @@ class EnvironmentTests(LauncherWidgetTest):
                       "_game_environment_entries")
 
         self.assertEqual(
-            launcher.effective_env_values(
+            launcher.effective_environment_values(
                 launcher.Launcher._game_environment_entries(window)),
             {"MANGOHUD": "1"},
         )

@@ -19,9 +19,9 @@ from winsteam_game_env_validation import (
     UNKNOWN,
     EnvEntry,
     EnvIssue,
-    effective_env_values,
+    effective_environment_values,
     parse_environment,
-    serialize_env_entries,
+    serialize_environment_entries,
     validate_environment,
 )
 from winsteam_game_env_issues import group_environment_issues
@@ -74,9 +74,9 @@ class EnvironmentValidationTests(unittest.TestCase):
         ]
 
         self.assertEqual(
-            serialize_env_entries(entries), "DXVK_HDR=1 DXVK_HDR=0"
+            serialize_environment_entries(entries), "DXVK_HDR=1 DXVK_HDR=0"
         )
-        self.assertEqual(effective_env_values(entries), {"DXVK_HDR": "0"})
+        self.assertEqual(effective_environment_values(entries), {"DXVK_HDR": "0"})
 
     def test_launcher_detects_and_caches_game_bitness(self):
         launcher._GAME_BITNESS_CACHE.clear()
@@ -116,7 +116,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            serialize_env_entries(panel.entries()),
+            serialize_environment_entries(panel.entries()),
             "MANGOHUD=1 DXVK_HDR=1",
         )
 
@@ -137,7 +137,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertTrue(panel._option_rows["MANGOHUD=1"].isHidden())
         self.assertFalse(panel._option_rows["DXVK_HDR=1"].isHidden())
         self.assertEqual(
-            serialize_env_entries(panel.entries()),
+            serialize_environment_entries(panel.entries()),
             "DXVK_HDR=1",
         )
 

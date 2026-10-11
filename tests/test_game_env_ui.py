@@ -13,8 +13,8 @@ from winsteam_game_env_validation import (
     UNKNOWN,
     EnvEntry,
     EnvIssue,
-    effective_env_values,
-    serialize_env_entries,
+    effective_environment_values,
+    serialize_environment_entries,
 )
 from winsteam_game_env_ui import (
     EnvironmentContext, EnvironmentTextEdit, GameEnvironmentPanel,
@@ -323,9 +323,9 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         entries = panel.entries()
 
         self.assertEqual(_pairs(entries), ["DXVK_HUD=fps", "DXVK_HUD=devinfo"])
-        self.assertEqual(effective_env_values(entries), {"DXVK_HUD": "devinfo"})
+        self.assertEqual(effective_environment_values(entries), {"DXVK_HUD": "devinfo"})
         self.assertEqual(
-            serialize_env_entries(entries), "DXVK_HUD=fps DXVK_HUD=devinfo"
+            serialize_environment_entries(entries), "DXVK_HUD=fps DXVK_HUD=devinfo"
         )
 
     def test_issues_without_a_row_do_not_highlight_anything(self):

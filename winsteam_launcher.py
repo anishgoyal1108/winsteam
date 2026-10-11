@@ -69,9 +69,9 @@ from winsteam_theme import apply_app_theme, color, set_tone
 from winsteam_game_env_validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
-    effective_env_values,
+    effective_environment_values,
     parse_environment,
-    serialize_env_entries,
+    serialize_environment_entries,
     validate_environment,
 )
 import winsteam_display as display
@@ -1296,7 +1296,7 @@ class Launcher(QMainWindow):
             self, "_auto_renderer", ""
         )
         entries = self._environment_entries()
-        effective = effective_env_values(entries)
+        effective = effective_environment_values(entries)
         smooth_motion = effective.get(
             "NVPRESENT_ENABLE_SMOOTH_MOTION", ""
         ).strip().lower() not in ENV_FALSE_VALUES
@@ -1401,7 +1401,7 @@ class Launcher(QMainWindow):
         vals = {}
         if self.name.text().strip():
             vals["NAME"] = self.name.text().strip()
-        vals["ENV"] = serialize_env_entries(self._game_environment_entries())
+        vals["ENV"] = serialize_environment_entries(self._game_environment_entries())
         vals["HDR"] = ",".join(
             self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
             for i in range(self.hdr.count())
@@ -1551,7 +1551,7 @@ class Launcher(QMainWindow):
     # ---- HDR advice --------------------------------------------------------
     def _effective_env_pairs(self):
         """Global environment with explicit per-game values taking priority."""
-        return effective_env_values(self._environment_entries())
+        return effective_environment_values(self._environment_entries())
 
     def _set_env(self, key, value):
         self.env_panel.set_assignment(key, value)
