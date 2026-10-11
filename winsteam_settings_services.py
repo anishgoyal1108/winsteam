@@ -423,9 +423,9 @@ class SettingsActions(QDialog):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        self.do_reset(everything)
+        self._perform_reset(everything)
 
-    def do_reset(self, everything):
+    def _perform_reset(self, everything):
         removed, failed = [], []
 
         def rm(path):

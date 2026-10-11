@@ -1174,7 +1174,7 @@ class ResetTests(ServiceTestCase):
 
     def reset(self, everything):
         with patch.object(services.QMessageBox, "information") as info:
-            self.dialog.do_reset(everything)
+            self.dialog._perform_reset(everything)
         return info.call_args.args[2]
 
     def test_resetting_data_clears_the_cache_session_and_settings(self):
@@ -1241,7 +1241,7 @@ class ResetTests(ServiceTestCase):
 
 
 class ResetConfirmationTests(ServiceTestCase):
-    """The button dance in front of do_reset, which is what stops an accident."""
+    """The button dance in front of _perform_reset, which is what stops an accident."""
 
     def setUp(self):
         super().setUp()

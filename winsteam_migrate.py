@@ -209,7 +209,7 @@ def one_row_per_app(rows):
 
 
 # ---------------------------------------------------------------------------
-def do_launchopts(apply_):
+def migrate_launchopts(apply_):
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -324,7 +324,7 @@ def walk_files(base: Path):
         yield rel, p
 
 
-def do_saves(apply_, only_appid=None):
+def migrate_saves(apply_, only_appid=None):
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -419,7 +419,7 @@ def do_saves(apply_, only_appid=None):
 
 
 # ---------------------------------------------------------------------------
-def do_controllers(apply_):
+def migrate_controllers(apply_):
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -469,7 +469,7 @@ def do_controllers(apply_):
 
 
 # ---------------------------------------------------------------------------
-def do_nonsteam(apply_):
+def migrate_nonsteam(apply_):
     """shortcuts.vdf holds non-Steam games. It is binary VDF and its entries
     carry Linux paths, which mean nothing inside the prefix -- so this copies
     the file and reports that the exe paths need repointing, rather than
@@ -514,15 +514,15 @@ def do_nonsteam(apply_):
 
 
 # ---------------------------------------------------------------------------
-def do_report():
+def report_all():
     root = linux_root()
     print(f"migrating from: {root}")
     print(f"           to : {env.prefix}\n")
     rc = 0
-    for title, fn in (("LAUNCH OPTIONS", lambda: do_launchopts(False)),
-                      ("SAVES / COMPATDATA", lambda: do_saves(False)),
-                      ("CONTROLLERS", lambda: do_controllers(False)),
-                      ("NON-STEAM GAMES", lambda: do_nonsteam(False))):
+    for title, fn in (("LAUNCH OPTIONS", lambda: migrate_launchopts(False)),
+                      ("SAVES / COMPATDATA", lambda: migrate_saves(False)),
+                      ("CONTROLLERS", lambda: migrate_controllers(False)),
+                      ("NON-STEAM GAMES", lambda: migrate_nonsteam(False))):
         print(f"--- {title} " + "-" * (56 - len(title)))
         rc |= fn()
         print()
@@ -549,19 +549,19 @@ def main():
         return 1
 
     if cmd == "report":
-        return do_report()
+        return report_all()
     if cmd == "launchopts":
-        return do_launchopts(apply_)
+        return migrate_launchopts(apply_)
     if cmd == "saves":
-        return do_saves(apply_, appid)
+        return migrate_saves(apply_, appid)
     if cmd == "controllers":
-        return do_controllers(apply_)
+        return migrate_controllers(apply_)
     if cmd == "nonsteam":
-        return do_nonsteam(apply_)
+        return migrate_nonsteam(apply_)
     if cmd == "all":
         rc = 0
-        for fn in (lambda: do_launchopts(apply_), lambda: do_saves(apply_),
-                   lambda: do_controllers(apply_), lambda: do_nonsteam(apply_)):
+        for fn in (lambda: migrate_launchopts(apply_), lambda: migrate_saves(apply_),
+                   lambda: migrate_controllers(apply_), lambda: migrate_nonsteam(apply_)):
             rc |= fn()
             print()
         return rc

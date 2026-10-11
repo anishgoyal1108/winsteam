@@ -635,7 +635,7 @@ class WalkFilesTests(MigrateTestCase):
 class DoLaunchOptsTests(MigrateTestCase):
     def test_no_accounts_reports_nothing_to_do(self):
         with captured() as (out, _):
-            rc = migrate.do_launchopts(False)
+            rc = migrate.migrate_launchopts(False)
         self.assertEqual(rc, 0)
         self.assertIn("no launch options found", out.getvalue())
 
@@ -645,7 +645,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         )
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            rc = migrate.do_launchopts(False)
+            rc = migrate.migrate_launchopts(False)
         text = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("app 570", text)
@@ -660,7 +660,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", "-novid")])
         self.fx.launch_options("22222222", [("620", "-console")])
         with captured() as (out, _):
-            migrate.do_launchopts(False)
+            migrate.migrate_launchopts(False)
         text = out.getvalue()
         self.assertIn("app 570", text)
         self.assertIn("app 620", text)
@@ -672,7 +672,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.windows_login()
 
         with captured() as (out, err):
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
 
         self.assertEqual(rc, 0)
         self.assertIn("11111111", err.getvalue())
@@ -689,7 +689,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.windows_login()
 
         with captured() as (out, err):
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
 
         self.assertEqual(rc, 0)
         self.assertNotIn("!!", err.getvalue())
@@ -702,14 +702,14 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.windows_login()
 
         with captured() as (out, _err):
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
 
         self.assertIn("wrote LaunchOptions for 2 game(s)", out.getvalue())
 
     def test_a_wrapper_is_flagged_rather_than_dropped(self):
         self.fx.launch_options("11111111", [("570", "gamemoderun %command%")])
         with captured() as (out, _):
-            migrate.do_launchopts(False)
+            migrate.migrate_launchopts(False)
         text = out.getvalue()
         self.assertIn("needs attention", text)
         self.assertIn("gamemoderun", text)
@@ -720,7 +720,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         )
         self.fx.windows_login()
         with captured() as (out, _):
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
         text = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("needs attention", text)
@@ -733,7 +733,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", "%command% -novid")])
         before = snapshot(self._tmp.name)
         with captured() as (_, err):
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 1)
         self.assertIn("has not logged in yet", err.getvalue())
         self.assertEqual(self.calls, [])
@@ -747,7 +747,7 @@ class DoLaunchOptsTests(MigrateTestCase):
             migrate.subprocess, "run", recording_run(self.calls, pgrep_rc=0)
         ):
             with captured() as (_, err):
-                rc = migrate.do_launchopts(True)
+                rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 1)
         self.assertIn("steam.exe is running", err.getvalue())
         self.assertEqual(self.calls, [["pgrep", "-x", "steam.exe"]])
@@ -759,7 +759,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         )
         self.fx.windows_login()
         with captured() as (out, _):
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 0)
         tool = str(self.fx.tools / "winsteam_launchopts.py")
         self.assertIn(
@@ -771,7 +771,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", '%command% --map "de dust"')])
         self.fx.windows_login()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         writes = [c for c in self.calls if c[0] != "pgrep"]
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][-1], '--map "de dust"')
@@ -784,7 +784,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         )
         self.fx.windows_login()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         writes = [c for c in self.calls if c[0] != "pgrep"]
         self.assertEqual([c[3] for c in writes], ["620"])
 
@@ -797,7 +797,7 @@ class DoLaunchOptsTests(MigrateTestCase):
             recording_run(self.calls, tool_rc=1, tool_stderr="no such app\n"),
         ):
             with captured() as (out, err):
-                migrate.do_launchopts(True)
+                migrate.migrate_launchopts(True)
         self.assertIn("app 570", err.getvalue())
         self.assertIn("no such app", err.getvalue())
         self.assertIn("wrote LaunchOptions for 0 game(s)", out.getvalue())
@@ -806,11 +806,11 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", "%command% -novid")])
         self.fx.windows_login()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         first = [c for c in self.calls if c[0] != "pgrep"]
         self.calls.clear()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         second = [c for c in self.calls if c[0] != "pgrep"]
         self.assertEqual(first, second)
 
@@ -818,7 +818,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", "%command% -name Café☕")])
         self.fx.windows_login()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         writes = [c for c in self.calls if c[0] != "pgrep"]
         self.assertEqual(writes[0][-1], "-name Café☕")
 
@@ -826,14 +826,14 @@ class DoLaunchOptsTests(MigrateTestCase):
 class DoSavesTests(MigrateTestCase):
     def test_missing_target_prefix_is_an_error(self):
         with captured() as (_, err):
-            rc = migrate.do_saves(False)
+            rc = migrate.migrate_saves(False)
         self.assertEqual(rc, 1)
         self.assertIn("create the prefix first", err.getvalue().replace("\n", " "))
 
     def test_missing_compatdata_is_not_an_error(self):
         self.fx.dest_steamuser()
         with captured() as (out, _):
-            rc = migrate.do_saves(False)
+            rc = migrate.migrate_saves(False)
         self.assertEqual(rc, 0)
         self.assertIn("no compatdata", out.getvalue())
 
@@ -842,7 +842,7 @@ class DoSavesTests(MigrateTestCase):
         self.fx.game_prefix(570, {"Documents/My Games/Dota/save.dat": "abc"})
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            rc = migrate.do_saves(False)
+            rc = migrate.migrate_saves(False)
         text = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("1 game prefix(es) hold data, 1 files", text)
@@ -856,14 +856,14 @@ class DoSavesTests(MigrateTestCase):
         empty.mkdir(parents=True)
         self.fx.game_prefix(570, {"Documents/save.dat": "abc"})
         with captured() as (out, _):
-            migrate.do_saves(False)
+            migrate.migrate_saves(False)
         self.assertIn("1 game prefix(es)", out.getvalue())
 
     def test_prefixes_holding_only_cache_directories_are_ignored(self):
         self.fx.dest_steamuser()
         self.fx.game_prefix(620, {"AppData/Local/D3DSCache/shader.bin": "x"})
         with captured() as (out, _):
-            migrate.do_saves(False)
+            migrate.migrate_saves(False)
         self.assertIn("0 game prefix(es) hold data, 0 files", out.getvalue())
 
     def test_apply_copies_saves_into_the_shared_prefix(self):
@@ -873,7 +873,7 @@ class DoSavesTests(MigrateTestCase):
             "AppData/Roaming/Dota/config.ini": "res=1080",
         })
         with captured() as (out, _):
-            rc = migrate.do_saves(True)
+            rc = migrate.migrate_saves(True)
         self.assertEqual(rc, 0)
         self.assertEqual(
             (dest / "Documents/My Games/Dota/save.dat").read_text(), "abc"
@@ -891,7 +891,7 @@ class DoSavesTests(MigrateTestCase):
             "AppData/Local/GPUCache/data": "y",
         })
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         self.assertTrue((dest / "Documents/save.dat").is_file())
         self.assertFalse((dest / "AppData/Local/Temp").exists())
         self.assertFalse((dest / "AppData/Local/GPUCache").exists())
@@ -901,7 +901,7 @@ class DoSavesTests(MigrateTestCase):
         rel = "Documents/My Games/Café Ünicode/sáve 1.dat"
         self.fx.game_prefix(570, {rel: "ünïcode payload"})
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         self.assertEqual((dest / rel).read_text(encoding="utf-8"), "ünïcode payload")
 
     def test_an_existing_destination_file_is_never_clobbered(self):
@@ -911,7 +911,7 @@ class DoSavesTests(MigrateTestCase):
         existing.write_text("newer windows save")
         self.fx.game_prefix(570, {"Documents/save.dat": "older linux save"})
         with captured() as (out, _):
-            rc = migrate.do_saves(True)
+            rc = migrate.migrate_saves(True)
         self.assertEqual(rc, 0)
         self.assertEqual(existing.read_text(), "newer windows save")
         alongside = dest / "Documents" / "save.dat.from-570"
@@ -926,7 +926,7 @@ class DoSavesTests(MigrateTestCase):
         self.fx.game_prefix(570, {"Documents/save.dat": "older"})
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            migrate.do_saves(False)
+            migrate.migrate_saves(False)
         self.assertIn("1 file(s) already exist at the destination", out.getvalue())
         self.assertUnchanged(before)
 
@@ -935,7 +935,7 @@ class DoSavesTests(MigrateTestCase):
         self.fx.game_prefix(570, {"Documents/shared.dat": "from 570"})
         self.fx.game_prefix(620, {"Documents/shared.dat": "from 620"})
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         first = (dest / "Documents" / "shared.dat").read_text()
         self.assertEqual(first, "from 570")
         self.assertEqual(
@@ -947,7 +947,7 @@ class DoSavesTests(MigrateTestCase):
         self.fx.game_prefix(570, {"Documents/dota.dat": "a"})
         self.fx.game_prefix(620, {"Documents/portal.dat": "b"})
         with captured():
-            migrate.do_saves(True, "620")
+            migrate.migrate_saves(True, "620")
         self.assertFalse((dest / "Documents" / "dota.dat").exists())
         self.assertTrue((dest / "Documents" / "portal.dat").is_file())
 
@@ -956,7 +956,7 @@ class DoSavesTests(MigrateTestCase):
         self.fx.game_prefix(570, {"Documents/dota.dat": "a"})
         self.fx.game_prefix(620, {"Documents/portal.dat": "b"})
         with captured():
-            migrate.do_saves(True, 620)
+            migrate.migrate_saves(True, 620)
         self.assertFalse((dest / "Documents" / "dota.dat").exists())
         self.assertTrue((dest / "Documents" / "portal.dat").is_file())
 
@@ -964,7 +964,7 @@ class DoSavesTests(MigrateTestCase):
         dest = self.fx.dest_steamuser()
         self.fx.game_prefix(570, {"Documents/dota.dat": "a"})
         with captured() as (out, _):
-            rc = migrate.do_saves(True, "999999")
+            rc = migrate.migrate_saves(True, "999999")
         self.assertEqual(rc, 0)
         self.assertEqual(list(dest.rglob("*")), [])
         self.assertIn("0 game prefix(es)", out.getvalue())
@@ -975,7 +975,7 @@ class DoSavesTests(MigrateTestCase):
         source = src_user / "Documents" / "save.dat"
         os.utime(source, (1_600_000_000, 1_600_000_000))
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         copied = dest / "Documents" / "save.dat"
         self.assertEqual(copied.read_bytes(), source.read_bytes())
         self.assertEqual(int(copied.stat().st_mtime), 1_600_000_000)
@@ -986,7 +986,7 @@ class DoSavesTests(MigrateTestCase):
         compat = self.fx.linux / "steamapps" / "compatdata"
         before = snapshot(compat)
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         self.assertEqual(snapshot(compat), before)
 
     def test_a_file_that_cannot_be_read_does_not_stop_the_rest(self):
@@ -996,7 +996,7 @@ class DoSavesTests(MigrateTestCase):
             src_user / "Documents" / "gone.dat"
         )
         with captured() as (out, err):
-            rc = migrate.do_saves(True)
+            rc = migrate.migrate_saves(True)
         # The failure is reported in the exit code but does not stop the rest.
         self.assertEqual(rc, 1)
         self.assertEqual((dest / "Documents" / "save.dat").read_text(), "abc")
@@ -1014,7 +1014,7 @@ class DoSavesTests(MigrateTestCase):
             "AppData/Roaming/config.ini": "keep",
         })
         with captured() as (out, err):
-            rc = migrate.do_saves(True)
+            rc = migrate.migrate_saves(True)
         self.assertEqual(rc, 1)
         self.assertIn("could not be copied", err.getvalue())
         self.assertEqual(
@@ -1035,7 +1035,7 @@ class DoSavesTests(MigrateTestCase):
         aside.write_text("previously set aside")
         self.fx.game_prefix(570, {"Documents/save.dat": "linux save"})
         with captured() as (out, _):
-            rc = migrate.do_saves(True)
+            rc = migrate.migrate_saves(True)
         self.assertEqual(rc, 0)
         self.assertEqual(existing.read_text(), "windows save")
         self.assertEqual(aside.read_text(), "previously set aside")
@@ -1046,7 +1046,7 @@ class DoSavesTests(MigrateTestCase):
         for appid in range(1000, 1025):
             self.fx.game_prefix(appid, {"Documents/save.dat": str(appid)})
         with captured() as (out, _):
-            migrate.do_saves(False)
+            migrate.migrate_saves(False)
         text = out.getvalue()
         self.assertIn("25 game prefix(es)", text)
         self.assertIn("... and 5 more", text)
@@ -1065,7 +1065,7 @@ class DoControllersTests(MigrateTestCase):
 
     def test_no_controller_configuration_is_reported(self):
         with captured() as (out, _):
-            rc = migrate.do_controllers(False)
+            rc = migrate.migrate_controllers(False)
         self.assertEqual(rc, 0)
         self.assertIn("no controller configuration found", out.getvalue())
 
@@ -1073,7 +1073,7 @@ class DoControllersTests(MigrateTestCase):
         remote, shared = self.make_configs()
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            rc = migrate.do_controllers(False)
+            rc = migrate.migrate_controllers(False)
         text = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn(str(remote), text)
@@ -1084,7 +1084,7 @@ class DoControllersTests(MigrateTestCase):
     def test_apply_copies_configs_into_the_windows_steam_directory(self):
         self.make_configs("11111111")
         with captured() as (out, _):
-            rc = migrate.do_controllers(True)
+            rc = migrate.migrate_controllers(True)
         self.assertEqual(rc, 0)
         self.assertEqual(
             (self.fx.steam_dir / "userdata" / "11111111" / "241100" / "remote"
@@ -1104,7 +1104,7 @@ class DoControllersTests(MigrateTestCase):
         second.mkdir(parents=True)
         (second / "controller_config.vdf").write_text("second account")
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         for steamid, expected in (("11111111", "per-account binding"),
                                   ("22222222", "second account")):
             path = (self.fx.steam_dir / "userdata" / steamid / "241100"
@@ -1116,7 +1116,7 @@ class DoControllersTests(MigrateTestCase):
         shared.mkdir(parents=True)
         (shared / "layout.vdf").write_text("shared only")
         with captured() as (out, _):
-            rc = migrate.do_controllers(True)
+            rc = migrate.migrate_controllers(True)
         self.assertEqual(rc, 0)
         self.assertEqual(
             (self.fx.steam_dir / "config" / "controller_configs"
@@ -1130,30 +1130,30 @@ class DoControllersTests(MigrateTestCase):
         keep.parent.mkdir(parents=True)
         keep.write_text("written by the windows client")
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         self.assertEqual(keep.read_text(), "written by the windows client")
 
     def test_applying_twice_leaves_the_destination_identical(self):
         self.make_configs()
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         after_first = snapshot(self.fx.steam_dir)
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         self.assertEqual(snapshot(self.fx.steam_dir), after_first)
 
     def test_the_source_tree_is_left_untouched_by_apply(self):
         self.make_configs()
         before = snapshot(self.fx.linux)
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         self.assertEqual(snapshot(self.fx.linux), before)
 
     def test_a_configs_path_that_is_a_file_is_not_treated_as_a_source(self):
         (self.fx.linux / "config").mkdir(parents=True)
         (self.fx.linux / "config" / "controller_configs").write_text("not a dir")
         with captured() as (out, _):
-            rc = migrate.do_controllers(False)
+            rc = migrate.migrate_controllers(False)
         self.assertEqual(rc, 0)
         self.assertIn("no controller configuration found", out.getvalue())
 
@@ -1168,7 +1168,7 @@ class DoNonSteamTests(MigrateTestCase):
     def test_no_shortcuts_file_is_reported(self):
         self.fx.account("11111111")
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(False)
+            rc = migrate.migrate_nonsteam(False)
         self.assertEqual(rc, 0)
         self.assertIn("no non-Steam shortcuts found", out.getvalue())
 
@@ -1176,7 +1176,7 @@ class DoNonSteamTests(MigrateTestCase):
         self.write_shortcuts("11111111", ["Heroic Launcher", "Lutris"])
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(False)
+            rc = migrate.migrate_nonsteam(False)
         text = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("2 non-Steam entries", text)
@@ -1188,14 +1188,14 @@ class DoNonSteamTests(MigrateTestCase):
     def test_the_linux_path_caveat_is_always_stated(self):
         self.write_shortcuts("11111111", ["Heroic Launcher"])
         with captured() as (out, _):
-            migrate.do_nonsteam(False)
+            migrate.migrate_nonsteam(False)
         self.assertIn("a Linux path cannot resolve inside the prefix",
                       out.getvalue())
 
     def test_unicode_entry_names_are_decoded(self):
         self.write_shortcuts("11111111", ["Café☕ Launcher"])
         with captured() as (out, _):
-            migrate.do_nonsteam(False)
+            migrate.migrate_nonsteam(False)
         self.assertIn("Café☕ Launcher", out.getvalue())
 
     def test_undecodable_bytes_do_not_raise(self):
@@ -1203,7 +1203,7 @@ class DoNonSteamTests(MigrateTestCase):
         path = account / "config" / "shortcuts.vdf"
         path.write_bytes(b"\x01AppName\x00\xff\xfe broken\x00\x08\x08")
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(False)
+            rc = migrate.migrate_nonsteam(False)
         self.assertEqual(rc, 0)
         self.assertIn("1 non-Steam entries", out.getvalue())
 
@@ -1211,14 +1211,14 @@ class DoNonSteamTests(MigrateTestCase):
         account = self.fx.account("11111111")
         (account / "config" / "shortcuts.vdf").write_bytes(b"\x00shortcuts\x00\x08\x08")
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(False)
+            rc = migrate.migrate_nonsteam(False)
         self.assertEqual(rc, 0)
         self.assertIn("0 non-Steam entries", out.getvalue())
 
     def test_more_than_fifteen_entries_are_summarised(self):
         self.write_shortcuts("11111111", [f"Game {i}" for i in range(20)])
         with captured() as (out, _):
-            migrate.do_nonsteam(False)
+            migrate.migrate_nonsteam(False)
         text = out.getvalue()
         self.assertIn("20 non-Steam entries", text)
         self.assertIn("... and 5 more", text)
@@ -1227,7 +1227,7 @@ class DoNonSteamTests(MigrateTestCase):
         self.write_shortcuts("11111111", ["First"])
         self.write_shortcuts("22222222", ["Second"])
         with captured() as (out, _):
-            migrate.do_nonsteam(False)
+            migrate.migrate_nonsteam(False)
         text = out.getvalue()
         self.assertIn("- First", text)
         self.assertIn("- Second", text)
@@ -1235,7 +1235,7 @@ class DoNonSteamTests(MigrateTestCase):
     def test_apply_copies_the_file_byte_for_byte(self):
         source = self.write_shortcuts("11111111", ["Heroic Launcher"])
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(True)
+            rc = migrate.migrate_nonsteam(True)
         dest = (self.fx.steam_dir / "userdata" / "11111111" / "config"
                 / "shortcuts.vdf")
         self.assertEqual(rc, 0)
@@ -1245,7 +1245,7 @@ class DoNonSteamTests(MigrateTestCase):
     def test_no_backup_is_made_when_the_destination_is_absent(self):
         self.write_shortcuts("11111111", ["Heroic Launcher"])
         with captured():
-            migrate.do_nonsteam(True)
+            migrate.migrate_nonsteam(True)
         dest = (self.fx.steam_dir / "userdata" / "11111111" / "config"
                 / "shortcuts.vdf")
         self.assertFalse(Path(str(dest) + ".bak").exists())
@@ -1258,7 +1258,7 @@ class DoNonSteamTests(MigrateTestCase):
         dest.write_bytes(shortcuts_blob(["Written By Windows Steam"]))
         original = dest.read_bytes()
         with captured():
-            migrate.do_nonsteam(True)
+            migrate.migrate_nonsteam(True)
         self.assertEqual(dest.read_bytes(), source.read_bytes())
         self.assertEqual(Path(str(dest) + ".bak").read_bytes(), original)
 
@@ -1266,14 +1266,14 @@ class DoNonSteamTests(MigrateTestCase):
         self.write_shortcuts("11111111", ["Heroic Launcher"])
         before = snapshot(self.fx.linux)
         with captured():
-            migrate.do_nonsteam(True)
+            migrate.migrate_nonsteam(True)
         self.assertEqual(snapshot(self.fx.linux), before)
 
     def test_a_shortcuts_directory_is_not_mistaken_for_a_file(self):
         account = self.fx.account("11111111")
         (account / "config" / "shortcuts.vdf").mkdir()
         with captured() as (out, _):
-            rc = migrate.do_nonsteam(False)
+            rc = migrate.migrate_nonsteam(False)
         self.assertEqual(rc, 0)
         self.assertIn("no non-Steam shortcuts found", out.getvalue())
 
@@ -1293,7 +1293,7 @@ class DoReportTests(MigrateTestCase):
     def test_report_covers_all_four_sections(self):
         self.populate()
         with captured() as (out, _):
-            rc = migrate.do_report()
+            rc = migrate.report_all()
         text = out.getvalue()
         self.assertEqual(rc, 0)
         for heading in ("LAUNCH OPTIONS", "SAVES / COMPATDATA", "CONTROLLERS",
@@ -1306,14 +1306,14 @@ class DoReportTests(MigrateTestCase):
         self.populate()
         before = snapshot(self._tmp.name)
         with captured():
-            migrate.do_report()
+            migrate.report_all()
         self.assertUnchanged(before)
 
     def test_report_on_an_empty_install_still_succeeds(self):
         self.fx.dest_steamuser()
         before = snapshot(self._tmp.name)
         with captured() as (out, _):
-            rc = migrate.do_report()
+            rc = migrate.report_all()
         self.assertEqual(rc, 0)
         self.assertIn("no launch options found", out.getvalue())
         self.assertUnchanged(before)
@@ -1488,22 +1488,22 @@ class SafetyTests(MigrateTestCase):
     def test_every_dry_run_leaves_the_whole_tree_byte_identical(self):
         self.build_everything()
         before = snapshot(self._tmp.name)
-        for action in (lambda: migrate.do_launchopts(False),
-                       lambda: migrate.do_saves(False),
-                       lambda: migrate.do_controllers(False),
-                       lambda: migrate.do_nonsteam(False),
-                       migrate.do_report):
+        for action in (lambda: migrate.migrate_launchopts(False),
+                       lambda: migrate.migrate_saves(False),
+                       lambda: migrate.migrate_controllers(False),
+                       lambda: migrate.migrate_nonsteam(False),
+                       migrate.report_all):
             with captured():
                 action()
             self.assertUnchanged(before)
 
     def test_dry_runs_never_spawn_a_process(self):
         self.build_everything()
-        for action in (lambda: migrate.do_launchopts(False),
-                       lambda: migrate.do_saves(False),
-                       lambda: migrate.do_controllers(False),
-                       lambda: migrate.do_nonsteam(False),
-                       migrate.do_report):
+        for action in (lambda: migrate.migrate_launchopts(False),
+                       lambda: migrate.migrate_saves(False),
+                       lambda: migrate.migrate_controllers(False),
+                       lambda: migrate.migrate_nonsteam(False),
+                       migrate.report_all):
             with captured():
                 action()
         self.assertEqual(self.calls, [])
@@ -1513,17 +1513,17 @@ class SafetyTests(MigrateTestCase):
         self.fx.windows_login()
         linux_before = snapshot(self.fx.linux)
         with captured():
-            migrate.do_launchopts(True)
-            migrate.do_saves(True)
-            migrate.do_controllers(True)
-            migrate.do_nonsteam(True)
+            migrate.migrate_launchopts(True)
+            migrate.migrate_saves(True)
+            migrate.migrate_controllers(True)
+            migrate.migrate_nonsteam(True)
         self.assertEqual(snapshot(self.fx.linux), linux_before)
 
     def test_only_python3_and_pgrep_are_ever_executed(self):
         self.build_everything()
         self.fx.windows_login()
         with captured():
-            migrate.do_launchopts(True)
+            migrate.migrate_launchopts(True)
         self.assertTrue(self.calls)
         for call in self.calls:
             self.assertIn(call[0], ("pgrep", "python3"))
@@ -1685,10 +1685,10 @@ class RepeatedRunTests(MigrateTestCase):
         dest = self.fx.dest_steamuser()
         self.fx.game_prefix(570, {"Documents/save.dat": "payload"})
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         after_first = snapshot(dest)
         with captured() as (out, _):
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         self.assertEqual(snapshot(dest), after_first)
         self.assertEqual(
             sorted(p.name for p in (dest / "Documents").iterdir()),
@@ -1703,7 +1703,7 @@ class RepeatedRunTests(MigrateTestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("windows")
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         self.assertEqual(target.read_text(), "windows")
         self.assertEqual(
             (dest / "Documents" / "save.dat.from-570").read_text(), "linux"
@@ -1713,9 +1713,9 @@ class RepeatedRunTests(MigrateTestCase):
         self.fx.dest_steamuser()
         self.fx.game_prefix(570, {"Documents/save.dat": "payload"})
         with captured():
-            migrate.do_saves(True)
+            migrate.migrate_saves(True)
         with captured() as (out, _):
-            migrate.do_saves(False)
+            migrate.migrate_saves(False)
         self.assertNotIn("already exist at the destination", out.getvalue())
 
     def test_the_shortcuts_backup_survives_a_second_run(self):
@@ -1727,9 +1727,9 @@ class RepeatedRunTests(MigrateTestCase):
         original = shortcuts_blob(["WindowsOriginal"])
         dest.write_bytes(original)
         with captured():
-            migrate.do_nonsteam(True)
+            migrate.migrate_nonsteam(True)
         with captured():
-            migrate.do_nonsteam(True)
+            migrate.migrate_nonsteam(True)
         backup = dest.with_name("shortcuts.vdf.bak")
         self.assertEqual(backup.read_bytes(), original)
 
@@ -1742,7 +1742,7 @@ class RepeatedRunTests(MigrateTestCase):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text("windows side edit")
         with captured() as (out, _):
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         self.assertEqual(dest.read_text(), "windows side edit")
         self.assertIn("1 left as they were", out.getvalue())
 
@@ -1753,10 +1753,10 @@ class RepeatedRunTests(MigrateTestCase):
         dest_dir = (self.fx.steam_dir / "userdata" / "11111111" / "241100"
                     / "remote")
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         after_first = snapshot(dest_dir)
         with captured():
-            migrate.do_controllers(True)
+            migrate.migrate_controllers(True)
         self.assertEqual(snapshot(dest_dir), after_first)
 
 
@@ -1769,35 +1769,35 @@ class ExitCodeTests(MigrateTestCase):
             recording_run(self.calls, tool_rc=1, tool_stderr="denied"),
         ):
             with captured():
-                rc = migrate.do_launchopts(True)
+                rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 1)
 
     def test_launchopts_succeeds_when_every_write_worked(self):
         self.fx.launch_options("11111111", [("570", "-novid")])
         self.fx.windows_login()
         with captured():
-            rc = migrate.do_launchopts(True)
+            rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 0)
 
     def test_report_propagates_a_failure(self):
         # No users/ directory in the prefix, so the saves stage fails.
         self.fx.launch_options("11111111", [("570", "-novid")])
         with captured():
-            rc = migrate.do_report()
+            rc = migrate.report_all()
         self.assertEqual(rc, 1)
 
     def test_report_succeeds_when_every_stage_does(self):
         self.fx.dest_steamuser()
         with captured():
-            rc = migrate.do_report()
+            rc = migrate.report_all()
         self.assertEqual(rc, 0)
 
 
 class MissingSourceInstallTests(MigrateTestCase):
     def test_every_stage_reports_a_missing_source_install(self):
         with patch.object(migrate, "linux_root", return_value=None):
-            for stage in (migrate.do_launchopts, migrate.do_saves,
-                          migrate.do_controllers, migrate.do_nonsteam):
+            for stage in (migrate.migrate_launchopts, migrate.migrate_saves,
+                          migrate.migrate_controllers, migrate.migrate_nonsteam):
                 with captured() as (_, err):
                     rc = stage(False)
                 self.assertEqual(rc, 1, stage.__name__)
