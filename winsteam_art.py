@@ -61,7 +61,7 @@ def _safe_appid(appid) -> str:
     return s if s.isascii() and s.isdigit() else ""
 
 
-def _stamp(roots, aid):
+def _stamp(roots, appid):
     """What a search for this appid depended on: the folders and their times.
 
     A miss recorded without this never expired, so artwork Steam downloaded
@@ -69,7 +69,7 @@ def _stamp(roots, aid):
     """
     out = []
     for root in roots:
-        folder = root / "appcache" / "librarycache" / aid
+        folder = root / "appcache" / "librarycache" / appid
         try:
             times = [folder.stat().st_mtime_ns]
             for child in sorted(folder.iterdir()):
@@ -114,22 +114,22 @@ def steam_roots():
 def art_path(appid, kind="header"):
     """Local path to this game's artwork, or None. Never raises and never
     downloads: a missing picture is a placeholder, not an error."""
-    aid = _safe_appid(appid)
-    if not aid or kind not in NAMES:
+    appid = _safe_appid(appid)
+    if not appid or kind not in NAMES:
         return None
-    key = (aid, kind)
+    key = (appid, kind)
     roots = steam_roots()
     if not roots:
         # Nothing was searched, so nothing is known to be missing. Recording a
         # miss here blacklisted every appid for the life of the process when
         # the prefix happened not to be mounted as the window opened.
         return None
-    stamp = _stamp(roots, aid)
+    stamp = _stamp(roots, appid)
     if _MISS.get(key) == stamp:
         return None
     wanted = NAMES[kind]
     for root in roots:
-        folder = root / "appcache" / "librarycache" / aid
+        folder = root / "appcache" / "librarycache" / appid
         if not folder.is_dir():
             continue
         # Exact names at the top level first, then anywhere beneath, which
