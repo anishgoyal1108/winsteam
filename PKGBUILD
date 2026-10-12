@@ -61,12 +61,38 @@ package() {
 
     install -dm755 "$pkgdir$_libdir" "$pkgdir$_libdir/icons"
 
+    # Explicit, so a stray script at the root cannot ship by accident.
+    # vet-launch-args.sh stays out on purpose: it is a developer diagnostic.
+    local _modules=(
+        gen-game-shortcuts.sh
+        install-prefix-graphics.sh
+        reapply-wineland-patches.sh
+        run-winsteam-safe.sh
+        winsteam-cef.sh
+        winsteam-env.sh
+        winsteam-game.sh
+        winsteam-run-in-prefix.sh
+        winsteam-selfupdate.sh
+        winsteam-setup.sh
+        winsteam-stop.sh
+        winsteam-update.sh
+        winsteam-url-handler.sh
+        winsteam_detect.py
+        winsteam_gpu.py
+        winsteam_hdr.py
+        winsteam_hid.py
+        winsteam_icon.py
+        winsteam_launcher.py
+        winsteam_launchopts.py
+        winsteam_library.py
+        winsteam_login.py
+        winsteam_migrate.py
+        winsteam_perms.py
+        winsteam_renderer.py
+        winsteam_vksumi.py
+    )
     local f
-    for f in *.py *.sh; do
-        [ -e "$f" ] || continue
-        case "$f" in
-            PKGBUILD) continue ;;
-        esac
+    for f in "${_modules[@]}"; do
         install -Dm755 "$f" "$pkgdir$_libdir/$f"
     done
 
