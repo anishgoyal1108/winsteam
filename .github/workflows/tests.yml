@@ -26,8 +26,12 @@ jobs:
 
       - name: Check the sources parse
         run: |
-          for f in *.py; do python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"; done
-          for f in *.sh; do sh -n "$f"; done
+          for f in *.py winsteam/*.py winsteam/*/*.py patches/data/*.py \
+                   patches/data/*/*.py; do
+            [ -e "$f" ] || continue
+            python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"
+          done
+          for f in *.sh patches/*.sh; do sh -n "$f"; done
 
       # Much of the suite reports through unittest subTest. A runner that does
       # not fail on a failing subtest would pass this whole job while ignoring
@@ -55,7 +59,7 @@ jobs:
       - name: Run the unit suite
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python3 -m pytest tests -q --cov=. --cov-report=
+        run: python3 -m pytest tests -q --cov=. --cov=patches --cov-report=
 
       # Reported without the tests themselves, which would otherwise inflate
       # the figure to near 100% and hide a drop in what actually ships.
