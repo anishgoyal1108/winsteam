@@ -2873,3 +2873,36 @@ class InstallStateButtonTests(LauncherWidgetTest):
 
         opened.assert_not_called()
         self.assertIn("no folder here", warned.call_args.args[2])
+
+class LauncherConstructionTests(LauncherWidgetTest):
+    """One real construction, so the builder methods and the stand-ins used
+    everywhere else cannot drift apart silently."""
+
+    def test_the_window_builds_and_carries_the_widgets_methods_reach_for(self):
+        conf = self.dir / "games.conf"
+        conf.write_text("[220]\nNAME=Half-Life 2\n")
+        with (
+            patch.object(launcher, "GAMES_CONF", conf),
+            patch.object(games_module, "steam_game_metadata",
+                         return_value={}),
+            patch.object(games_module, "steam_last_played", return_value={}),
+            patch.object(games_module, "installed_games", return_value={}),
+            patch.object(launcher.display, "outputs", return_value=[]),
+            patch.object(launcher.display, "backend", return_value="none"),
+            patch.object(launcher.gpumod, "gpus", return_value=[]),
+            patch.object(launcher.gpumod, "display_gpu", return_value=None),
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=False),
+            patch.object(launcher.QTimer, "singleShot"),
+        ):
+            window = launcher.Launcher()
+        self.addCleanup(window.deleteLater)
+        window._session_timer.stop()
+
+        for name in ("env_panel", "compatibility", "renderer_warnings",
+                     "toast", "list", "filter", "gpu", "renderer", "hdr",
+                     "out", "launch_btn", "client_btn", "force_stop_btn"):
+            with self.subTest(widget=name):
+                self.assertIsNotNone(getattr(window, name))
+        self.assertEqual(window.conf.get("220"), {"NAME": "Half-Life 2"})
+
