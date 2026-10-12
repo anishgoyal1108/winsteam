@@ -26,13 +26,13 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_gpu
-from winsteam_game_env_validation import EnvEntry, EnvIssue
-from winsteam_flatpak import SandboxEnvironment
-from winsteam_renderer_ui import RendererWarningsPanel
-from winsteam_theme import color
-from winsteam_game_env_ui import EnvironmentWarningsPanel
+from winsteam.game_env.validation import EnvEntry, EnvIssue
+from winsteam.flatpak import SandboxEnvironment
+from winsteam.renderer.ui import RendererWarningsPanel
+from winsteam.theme import color
+from winsteam.game_env.ui import EnvironmentWarningsPanel
 from winsteam_gpu import Gpu
-import winsteam_games as games_module
+import winsteam.games as games_module
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -105,7 +105,7 @@ class FakeProcess:
 
 
 class FakeRunner:
-    """Stands in for winsteam_logs.Runner so nothing is ever started."""
+    """Stands in for winsteam.logs.Runner so nothing is ever started."""
 
     instances = []
 
@@ -1910,14 +1910,14 @@ class ForceStopButtonTests(LauncherWidgetTest):
 
 class BannerTests(LauncherWidgetTest):
     def test_a_game_with_no_artwork_leaves_the_banner_empty_but_visible(self):
-        import winsteam_art
+        import winsteam.art
 
         banner = Mock()
         window = SimpleNamespace(banner=banner)
 
         with (
             patch.object(launcher, "read_config", return_value={}),
-            patch.object(winsteam_art, "art_path", return_value=None),
+            patch.object(winsteam.art, "art_path", return_value=None),
         ):
             launcher.Launcher.show_banner(window, "220")
 
@@ -1926,7 +1926,7 @@ class BannerTests(LauncherWidgetTest):
         banner.setPixmap.assert_not_called()
 
     def test_cached_artwork_is_shown_at_a_fixed_width(self):
-        import winsteam_art
+        import winsteam.art
 
         art = self.dir / "header.png"
         QPixmap(920, 430).save(str(art))
@@ -1935,7 +1935,7 @@ class BannerTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "read_config", return_value={}),
-            patch.object(winsteam_art, "art_path", return_value=art),
+            patch.object(winsteam.art, "art_path", return_value=art),
         ):
             launcher.Launcher.show_banner(window, "220")
 
@@ -1943,7 +1943,7 @@ class BannerTests(LauncherWidgetTest):
         self.assertEqual(banner.setPixmap.call_args.args[0].width(), 460)
 
     def test_unreadable_artwork_falls_back_to_an_empty_banner(self):
-        import winsteam_art
+        import winsteam.art
 
         broken = self.dir / "header.png"
         broken.write_text("not an image")
@@ -1952,21 +1952,21 @@ class BannerTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "read_config", return_value={}),
-            patch.object(winsteam_art, "art_path", return_value=broken),
+            patch.object(winsteam.art, "art_path", return_value=broken),
         ):
             launcher.Launcher.show_banner(window, "220")
 
         banner.clear.assert_called_once_with()
 
     def test_an_art_cache_that_raises_leaves_the_banner_empty(self):
-        import winsteam_art
+        import winsteam.art
 
         banner = Mock()
         window = SimpleNamespace(banner=banner)
 
         with (
             patch.object(launcher, "read_config", return_value={}),
-            patch.object(winsteam_art, "art_path", side_effect=OSError),
+            patch.object(winsteam.art, "art_path", side_effect=OSError),
         ):
             launcher.Launcher.show_banner(window, "220")
 
@@ -2410,9 +2410,9 @@ class ArtworkTests(LauncherWidgetTest):
         return path
 
     def art(self, path, **kwargs):
-        import winsteam_art
+        import winsteam.art
 
-        with patch.object(winsteam_art, "art_path", return_value=path):
+        with patch.object(winsteam.art, "art_path", return_value=path):
             return launcher.art_icon("220", **kwargs)
 
     def test_cached_header_art_becomes_a_list_thumbnail(self):
@@ -2434,9 +2434,9 @@ class ArtworkTests(LauncherWidgetTest):
         self.assertIsNone(self.art(broken))
 
     def test_an_art_cache_that_cannot_be_read_is_not_fatal(self):
-        import winsteam_art
+        import winsteam.art
 
-        with patch.object(winsteam_art, "art_path", side_effect=OSError):
+        with patch.object(winsteam.art, "art_path", side_effect=OSError):
             self.assertIsNone(launcher.art_icon("220"))
 
     def test_the_dimmed_and_flagged_variants_still_produce_a_thumbnail(self):

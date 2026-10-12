@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from winsteam_pinned_archive import atomic_write, install_pinned_archive
+from winsteam.pinned_archive import atomic_write, install_pinned_archive
 
 
 VERSION = "1.3.296.0"
@@ -77,7 +77,7 @@ def main(argv: list[str]) -> int:
     if command == "status":
         print("ready" if runtime_ready() else "not installed")
         return 0 if runtime_ready() else 1
-    print("usage: winsteam_vulkan_runtime.py [install|status]", file=sys.stderr)
+    print("usage: python3 -m winsteam.vulkan_runtime [install|status]", file=sys.stderr)
     return 2
 
 

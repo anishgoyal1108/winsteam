@@ -6,8 +6,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
-from winsteam_settings_ui import GpuAccelerationSection
-from winsteam_ui import choose_gpu_alignment
+from winsteam.settings.ui import GpuAccelerationSection
+from winsteam.ui import choose_gpu_alignment
 from winsteam_gpu import Gpu
 
 

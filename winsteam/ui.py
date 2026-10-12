@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam_icons import svg_icon
-from winsteam_theme import color
+from winsteam.icons import svg_icon
+from winsteam.theme import color
 
 
 class WrappingLabel(QLabel):

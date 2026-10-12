@@ -6,16 +6,16 @@ from pathlib import Path
 import re
 from collections.abc import Mapping
 
-from winsteam_env import config_path
-from winsteam_pinned_archive import atomic_write
-from winsteam_dxwrapper import (
+from winsteam.env import config_path
+from winsteam.pinned_archive import atomic_write
+from winsteam.renderer.dxwrapper import (
     FALSE_VALUES,
     TRUE_VALUES,
     parse_ini,
     parse_ini_issues,
     render_ini,
 )
-from winsteam_renderer_options import (
+from winsteam.renderer.options import (
     OPTION_BY_KEY,
     RENDERER_OPTIONS,
     Renderer,
@@ -57,7 +57,7 @@ def active_config_root() -> Path:
     saying anything. winsteam-setup.sh grants the prefix root to the sandbox,
     so a file written under it is one the game can actually read.
     """
-    from winsteam_env import env
+    from winsteam.env import env
 
     return Path(env.prefix_root) / "renderers"
 

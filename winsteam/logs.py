@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from winsteam_env import env
+from winsteam.env import env
 
 
 # Captured at import: a start failure emits no finished() signal, and the

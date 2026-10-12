@@ -63,8 +63,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from winsteam_env import env, steam_client_running
-from winsteam_steamfiles import vdf_unescape
+from winsteam.env import env, steam_client_running
+from winsteam.steamfiles import vdf_unescape
 
 # Regenerable inside a game prefix; copying these wastes time and can resurrect
 # stale shader caches that the game would rebuild anyway.

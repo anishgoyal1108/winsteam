@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_art
-from winsteam_art import NAMES, _safe_appid, art_path, steam_roots
+import winsteam.art
+from winsteam.art import NAMES, _safe_appid, art_path, steam_roots
 
 
 class ArtTestCase(unittest.TestCase):
@@ -18,8 +18,8 @@ class ArtTestCase(unittest.TestCase):
         self.tmp = Path(directory.name)
         # The lookup remembers appid/kind pairs it found nothing for, so each
         # test starts from an empty one.
-        winsteam_art._MISS.clear()
-        self.addCleanup(winsteam_art._MISS.clear)
+        winsteam.art._MISS.clear()
+        self.addCleanup(winsteam.art._MISS.clear)
         self.home = self.tmp / "home"
         self.home.mkdir()
         home = patch("pathlib.Path.home", return_value=self.home)
@@ -28,7 +28,7 @@ class ArtTestCase(unittest.TestCase):
 
     def environment(self, WINSTEAM_PREFIX=None, WINSTEAM_STEAM_ROOT=None):
         """The env object with only the locations under our control."""
-        from winsteam_env import env
+        from winsteam.env import env
 
         env._resolve()
         steam_dir = (
@@ -162,7 +162,7 @@ class ArtPathTests(ArtTestCase):
         with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
             for appid, (kind, names) in enumerate(NAMES.items(), start=1000):
                 for offset, name in enumerate(names):
-                    winsteam_art._MISS.clear()
+                    winsteam.art._MISS.clear()
                     with self.subTest(kind=kind, name=name):
                         target = self.put(root, appid + offset, name)
                         self.assertEqual(art_path(appid + offset, kind), target)
@@ -306,7 +306,7 @@ class MissCacheTests(ArtTestCase):
         (root / "appcache" / "librarycache" / "440").mkdir(parents=True)
         with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
             self.assertIsNone(art_path(440))
-            self.assertIn(("440", "header"), winsteam_art._MISS)
+            self.assertIn(("440", "header"), winsteam.art._MISS)
 
     def test_the_recorded_misses_can_be_forgotten(self):
         root = self.make_root("Steam")
@@ -314,18 +314,18 @@ class MissCacheTests(ArtTestCase):
         with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
             art_path(440)
 
-        winsteam_art.clear_cache()
+        winsteam.art.clear_cache()
 
-        self.assertEqual(winsteam_art._MISS, {})
+        self.assertEqual(winsteam.art._MISS, {})
 
     def test_the_record_of_misses_does_not_grow_without_end(self):
         root = self.make_root("Steam")
         with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
-            for appid in range(winsteam_art._MISS_LIMIT + 5):
+            for appid in range(winsteam.art._MISS_LIMIT + 5):
                 art_path(appid)
 
-        self.assertLessEqual(len(winsteam_art._MISS),
-                             winsteam_art._MISS_LIMIT)
+        self.assertLessEqual(len(winsteam.art._MISS),
+                             winsteam.art._MISS_LIMIT)
 
 
 class DeterministicLookupTests(ArtTestCase):
@@ -336,7 +336,7 @@ class DeterministicLookupTests(ArtTestCase):
 
         with self.environment(WINSTEAM_STEAM_ROOT=str(root)):
             first = art_path(440)
-            winsteam_art.clear_cache()
+            winsteam.art.clear_cache()
             second = art_path(440)
 
         self.assertEqual(first, second)

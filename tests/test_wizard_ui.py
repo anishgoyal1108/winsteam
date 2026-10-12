@@ -8,11 +8,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QWidget
 
-import winsteam_wizard_ui as ui
-from winsteam_theme import color as theme_color
+import winsteam.wizard_ui as ui
+from winsteam.theme import color as theme_color
 
 
-WIZARD_SOURCE = (Path(__file__).parents[1] / "winsteam_wizard.py").read_text()
+WIZARD_SOURCE = (Path(__file__).parents[1] / "winsteam" / "wizard.py").read_text()
 
 
 class SheenTests(unittest.TestCase):

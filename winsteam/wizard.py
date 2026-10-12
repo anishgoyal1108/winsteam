@@ -40,13 +40,13 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam_env import assign_drive_letters, env, windows_path_for
-from winsteam_icons import set_themed_svg, svg_icon
-from winsteam_logs import LogViewer, OutputDialog, Runner, failure_message
-from winsteam_settings_services import write_config
-from winsteam_ui import CommandRow
+from winsteam.env import assign_drive_letters, env, windows_path_for
+from winsteam.icons import set_themed_svg, svg_icon
+from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
+from winsteam.settings.services import write_config
+from winsteam.ui import CommandRow
 import winsteam_perms as perms
-import winsteam_wizard_ui as ui
+import winsteam.wizard_ui as ui
 
 
 STEP_TITLES = [
@@ -498,7 +498,7 @@ class SetupWizard(QDialog):
         """[(path, letter)], from the shared rule the Settings window also uses.
 
         This used to be implemented here. Two copies of the same rule drifted
-        apart, so it lives in winsteam_env now and both callers share it.
+        apart, so it lives in winsteam.env now and both callers share it.
         """
         return assign_drive_letters(
             paths, self.prefix_edit.text().strip() or env.prefix_root)

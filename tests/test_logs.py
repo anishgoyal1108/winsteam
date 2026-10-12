@@ -17,8 +17,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
 )
 
-import winsteam_logs
-from winsteam_logs import (
+import winsteam.logs
+from winsteam.logs import (
     TOO_QUICK_SECONDS,
     LogViewer,
     OutputDialog,
@@ -84,11 +84,11 @@ class FakeProcess:
 
 def fake_processes():
     FakeProcess.instances = []
-    return patch.object(winsteam_logs, "QProcess", FakeProcess)
+    return patch.object(winsteam.logs, "QProcess", FakeProcess)
 
 
 def fixed_clock(*times):
-    return patch.object(winsteam_logs, "_now", Mock(side_effect=list(times)))
+    return patch.object(winsteam.logs, "_now", Mock(side_effect=list(times)))
 
 
 def write_lines(path, count, prefix="line"):
@@ -680,7 +680,7 @@ class OutputDialogTests(unittest.TestCase):
     def test_copying_takes_the_whole_report_and_not_just_the_headline(self):
         dialog = OutputDialog(None, "Title", "summary", "detail")
 
-        with patch.object(winsteam_logs, "QGuiApplication") as gui:
+        with patch.object(winsteam.logs, "QGuiApplication") as gui:
             self.buttons(dialog)["Copy details"].click()
 
         gui.clipboard.return_value.setText.assert_called_once_with(
@@ -698,7 +698,7 @@ class LogViewerTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def viewer(self, log_dir):
-        return patch.object(winsteam_logs, "env",
+        return patch.object(winsteam.logs, "env",
                             SimpleNamespace(log_dir=Path(log_dir)))
 
     def make_log(self, directory, name, content="entry\n", mtime=None):
@@ -905,7 +905,7 @@ class LogViewerTests(unittest.TestCase):
             copy = [b for b in view.findChildren(QPushButton)
                     if b.text() == "Copy visible text"][0]
 
-            with patch.object(winsteam_logs, "QGuiApplication") as gui:
+            with patch.object(winsteam.logs, "QGuiApplication") as gui:
                 copy.click()
 
             gui.clipboard.return_value.setText.assert_called_once_with(
@@ -1031,7 +1031,7 @@ class LogEncodingTests(unittest.TestCase):
         self.assertIsNotNone(app)
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "run.log").write_bytes("café\n".encode("utf-8"))
-            with patch.object(winsteam_logs, "env",
+            with patch.object(winsteam.logs, "env",
                               SimpleNamespace(log_dir=Path(d))):
                 view = LogViewer()
                 used = self.encodings_used(view.load)
@@ -1049,7 +1049,7 @@ class RotatedLogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for name in ("a.log", "b.log"):
                 (Path(d) / name).write_text("entry\n")
-            with patch.object(winsteam_logs, "env",
+            with patch.object(winsteam.logs, "env",
                               SimpleNamespace(log_dir=Path(d))):
                 view = LogViewer()
                 real_stat = Path.stat

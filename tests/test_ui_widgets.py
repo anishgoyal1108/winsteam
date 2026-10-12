@@ -17,16 +17,16 @@ from PyQt6.QtWidgets import (
     QLabel, QMessageBox, QSizePolicy, QWidget,
 )
 
-import winsteam_theme
-import winsteam_ui as ui
-from winsteam_game_env_validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
-from winsteam_theme import resolve_theme
-from winsteam_game_env_ui import (
+import winsteam.theme
+import winsteam.ui as ui
+from winsteam.game_env.validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
+from winsteam.theme import resolve_theme
+from winsteam.game_env.ui import (
     EnvironmentWarningsPanel,
     confirm_environment_issues,
     confirm_renderer_issues,
 )
-from winsteam_ui import (
+from winsteam.ui import (
     SettingsScrollDialog,
     SettingsSection,
     WarningConfirmationDialog,
@@ -77,17 +77,17 @@ class WidgetTestCase(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.addCleanup(self._restore_theme, winsteam_theme._active_theme)
+        self.addCleanup(self._restore_theme, winsteam.theme._active_theme)
         self.theme = resolve_theme({
             "WINSTEAM_THEME_PALETTE": "winsteam",
             "WINSTEAM_THEME_MODE": "dark",
             "WINSTEAM_THEME_ACCENT": "mauve",
         }, QPalette())
-        winsteam_theme._active_theme = self.theme
+        winsteam.theme._active_theme = self.theme
 
     @staticmethod
     def _restore_theme(theme):
-        winsteam_theme._active_theme = theme
+        winsteam.theme._active_theme = theme
 
     def answer_dialog(self, label, call, *, inspect=None):
         """Run a modal confirmation and press the button with this label."""
@@ -806,13 +806,13 @@ class EmptyIssueDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_no_environment_issues_raises_no_dialog(self):
-        import winsteam_game_env_ui as env_ui
+        import winsteam.game_env.ui as env_ui
         with patch.object(env_ui.QMessageBox, "exec") as shown:
             self.assertTrue(confirm_environment_issues(None, []))
         shown.assert_not_called()
 
     def test_no_renderer_issues_raises_no_dialog(self):
-        import winsteam_game_env_ui as env_ui
+        import winsteam.game_env.ui as env_ui
         with patch.object(env_ui.QMessageBox, "exec") as shown:
             self.assertTrue(confirm_renderer_issues(None, []))
         shown.assert_not_called()

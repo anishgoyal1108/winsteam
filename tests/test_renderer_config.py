@@ -5,14 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import winsteam_renderer_detect as detection
+import winsteam.renderer.detect as detection
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
-import winsteam_renderer_config as c
-from winsteam_renderer_config import (
+import winsteam.renderer.config as c
+from winsteam.renderer.config import (
     renderer_config_path,
     supported_renderer_values,
     activation_environment,
@@ -21,7 +21,7 @@ from winsteam_renderer_config import (
     validate_renderer_environment,
     write_renderer_config,
 )
-from winsteam_renderer_options import (
+from winsteam.renderer.options import (
     OPTION_BY_KEY,
     RENDERER_OPTIONS,
     SOURCE_BOOL_KEYS,
@@ -32,7 +32,7 @@ from winsteam_renderer_options import (
     VKD3D_SOURCE_FLAGS,
     options_for_renderer,
 )
-from winsteam_renderer_ui import RendererCompatibilityPanel, RendererContext
+from winsteam.renderer.ui import RendererCompatibilityPanel, RendererContext
 
 
 RENDERER_SPEC = importlib.util.spec_from_file_location(
@@ -187,7 +187,7 @@ class RendererConfigTests(unittest.TestCase):
         control.enabled.setChecked(True)
         control.editor.setText("2880")
 
-        with patch("winsteam_renderer_ui.write_renderer_config") as write:
+        with patch("winsteam.renderer.ui.write_renderer_config") as write:
             panel.save()
 
         saved = {
@@ -342,7 +342,7 @@ class RendererConfigTests(unittest.TestCase):
                 "ddraw.emulateFrontBuffer": "True",
             }, directory)
             with patch(
-                "winsteam_renderer_config.config_root",
+                "winsteam.renderer.config.config_root",
                 return_value=Path(directory),
             ), patch.object(
                 renderer_helper,
@@ -425,7 +425,7 @@ class RendererConfigTests(unittest.TestCase):
             }, directory)
             with (
                 patch(
-                    "winsteam_renderer_config.config_root",
+                    "winsteam.renderer.config.config_root",
                     return_value=Path(directory),
                 ),
                 patch.dict(
@@ -509,7 +509,7 @@ class RendererConfigTests(unittest.TestCase):
         configuration file for the tab to write. They are offered in the
         Environment section instead, with the same prerequisites.
         """
-        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         for key in (
             "VKD3D_LOW_LATENCY_OFFSET",
@@ -689,7 +689,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
         getenv and opens no config file, so there is nothing for the Advanced
         tab to offer and all three belong in the Environment section.
         """
-        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         low_latency = {
             key for key in ENV_OPTION_BY_KEY
@@ -827,7 +827,7 @@ class DxvkHudTests(unittest.TestCase):
         )
 
     def test_the_switch_is_offered_in_the_environment_section(self):
-        from winsteam_game_env_options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
+        from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         option = ENV_OPTION_BY_KEY["DXVK_HUD"]
         self.assertEqual(option.value, "1")
@@ -1016,7 +1016,7 @@ class ActiveConfigReachabilityTests(unittest.TestCase):
         )
 
     def test_the_active_file_lives_under_the_prefix_root(self):
-        from winsteam_env import env
+        from winsteam.env import env
 
         self.assertEqual(
             c.active_config_root(), Path(env.prefix_root) / "renderers"

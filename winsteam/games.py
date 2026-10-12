@@ -11,10 +11,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import winsteam_renderer_detect as renderer_detect
-from winsteam_env import env, steam_client_running
-from winsteam_steamfiles import manifest_appid, read_manifest
-from winsteam_pinned_archive import atomic_write
+import winsteam.renderer.detect as renderer_detect
+from winsteam.env import env, steam_client_running
+from winsteam.steamfiles import manifest_appid, read_manifest
+from winsteam.pinned_archive import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
         "PRELAUNCH", "POSTLAUNCH")
@@ -167,7 +167,7 @@ def steam_game_metadata():
     """Cached names and release dates from every available Steam client."""
     merged = {}
     try:
-        from winsteam_appinfo import load_appinfo
+        from winsteam.appinfo import load_appinfo
         for root in steam_client_roots():
             appinfo = load_appinfo(root)
             if not appinfo:

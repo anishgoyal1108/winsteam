@@ -8,7 +8,7 @@ from PyQt6.QtGui import QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from winsteam_game_env_validation import (
+from winsteam.game_env.validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -16,7 +16,7 @@ from winsteam_game_env_validation import (
     effective_environment_values,
     serialize_environment_entries,
 )
-from winsteam_game_env_ui import (
+from winsteam.game_env.ui import (
     EnvironmentContext, EnvironmentTextEdit, GameEnvironmentPanel,
 )
 

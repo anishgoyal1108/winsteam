@@ -13,9 +13,9 @@ from typing import Literal, Sequence
 
 from pathlib import Path
 
-from winsteam_env import env
-from winsteam_game_env_options import ALL_RENDERERS, OPTION_BY_KEY
-from winsteam_game_env_catalog import (
+from winsteam.env import env
+from winsteam.game_env.options import ALL_RENDERERS, OPTION_BY_KEY
+from winsteam.game_env.catalog import (
     AMD_ONLY,
     APP_MANAGED_NAMES,
     D7VK_ONLY,

@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_env
-from winsteam_env import assign_drive_letters, windows_path_for
-from winsteam_game_env_catalog import (
+import winsteam.env
+from winsteam.env import assign_drive_letters, windows_path_for
+from winsteam.game_env.catalog import (
     AMD_ONLY,
     APP_MANAGED_NAMES,
     DEFAULT_VALUES,
@@ -41,7 +41,7 @@ from winsteam_game_env_catalog import (
     WINE_NAMES,
     WINED3D_ONLY,
 )
-from winsteam_game_env_options import (
+from winsteam.game_env.options import (
     ALL_RENDERERS,
     DXVK_RENDERERS,
     ENV_CATEGORY_ORDER,
@@ -53,8 +53,8 @@ from winsteam_game_env_options import (
     option_supported,
     options_for_renderer,
 )
-from winsteam_game_env_issues import group_environment_issues
-from winsteam_game_env_validation import (
+from winsteam.game_env.issues import group_environment_issues
+from winsteam.game_env.validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -72,7 +72,7 @@ def build_env(home, **variables):
     environment = {"HOME": str(home)}
     environment.update({k: v for k, v in variables.items() if v is not None})
     with patch.dict(os.environ, environment, clear=True):
-        resolved = winsteam_env.Env()
+        resolved = winsteam.env.Env()
         # Resolution is lazy; force it while the replacement environment is
         # still in place.
         resolved._resolve()
@@ -447,7 +447,7 @@ class LibraryAndConfTests(unittest.TestCase):
                 # conf is a live property, so it has to be read while the
                 # replacement environment is still in place.
                 with patch.dict(os.environ, settings | extra, clear=True):
-                    return winsteam_env.Env().games_conf
+                    return winsteam.env.Env().games_conf
 
             self.assertEqual(resolve_conf(), xdg)
 
@@ -910,7 +910,7 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
         the same variable as a plain checkbox here gives the user two controls
         for one value and an immediate "set in both places" warning.
         """
-        from winsteam_renderer_options import RENDERER_OPTIONS
+        from winsteam.renderer.options import RENDERER_OPTIONS
 
         adapted = {
             option.key for option in RENDERER_OPTIONS

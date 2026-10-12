@@ -35,12 +35,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam_env import env
-from winsteam_files import open_directory
-import winsteam_flatpak
+from winsteam.env import env
+from winsteam.files import open_directory
+import winsteam.flatpak
 import winsteam_gpu as gpumod
-import winsteam_renderer_detect as renderer_detect
-from winsteam_games import (
+import winsteam.renderer.detect as renderer_detect
+from winsteam.games import (
     _GAME_BITNESS_CACHE,
     _RENDERER_CACHE,
     SORT_LABELS,
@@ -59,14 +59,14 @@ from winsteam_games import (
     winsteam_running,
     winsteam_session_running,
 )
-from winsteam_icons import (
+from winsteam.icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,
 )
-from winsteam_logs import (LogViewer, OutputDialog, Runner,
+from winsteam.logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
-from winsteam_theme import apply_app_theme, color, set_tone
-from winsteam_game_env_validation import (
+from winsteam.theme import apply_app_theme, color, set_tone
+from winsteam.game_env.validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
     effective_environment_values,
@@ -74,27 +74,27 @@ from winsteam_game_env_validation import (
     serialize_environment_entries,
     validate_environment,
 )
-import winsteam_display as display
-from winsteam_settings_dialog import SettingsDialog
-from winsteam_settings_services import (
+import winsteam.display as display
+from winsteam.settings.dialog import SettingsDialog
+from winsteam.settings.services import (
     normalize_prefix_root, prefix_registered, read_config, register_prefix,
     write_config,
 )
-from winsteam_wizard import SetupWizard
-from winsteam_renderer_ui import (
+from winsteam.wizard import SetupWizard
+from winsteam.renderer.ui import (
     RendererContext,
     RendererCompatibilityPanel,
     RendererWarningsPanel,
 )
-from winsteam_renderer_options import RENDERER_LABELS
-from winsteam_game_env_ui import (
+from winsteam.renderer.options import RENDERER_LABELS
+from winsteam.game_env.ui import (
     EnvironmentContext,
     EnvironmentWarningsPanel,
     GameEnvironmentPanel,
     confirm_environment_issues,
     confirm_renderer_issues,
 )
-from winsteam_ui import (
+from winsteam.ui import (
     choose_close_action,
     choose_gpu_alignment,
 )
@@ -146,7 +146,7 @@ def art_icon(appid, w=88, h=41, dim=False, warning=False):
     """List thumbnail, or None. Read straight from the Steam client's own
     image cache on disk, so it is instant and works offline."""
     try:
-        from winsteam_art import art_path
+        from winsteam.art import art_path
         p = art_path(appid, "header")
         if not p:
             return None
@@ -717,7 +717,7 @@ class Launcher(QMainWindow):
             self.banner.clear()
             return
         try:
-            from winsteam_art import art_path
+            from winsteam.art import art_path
             p = art_path(appid, "header")
             if p:
                 pm = QPixmap(str(p))
@@ -1324,7 +1324,7 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam_game_env_validation import LAYER_SWITCHES, layer_installed
+            from winsteam.game_env.validation import LAYER_SWITCHES, layer_installed
 
             cached = frozenset(
                 key for key in LAYER_SWITCHES if layer_installed(key)
@@ -1344,11 +1344,11 @@ class Launcher(QMainWindow):
         if cached is None:
             if env.flatpak:
                 app = env.flatpak_app
-                cached = winsteam_flatpak.sandbox_environment(
-                    app, metadata=winsteam_flatpak.read_metadata(app)
+                cached = winsteam.flatpak.sandbox_environment(
+                    app, metadata=winsteam.flatpak.read_metadata(app)
                 )
             else:
-                cached = winsteam_flatpak.SandboxEnvironment()
+                cached = winsteam.flatpak.SandboxEnvironment()
             self._sandbox = cached
         return cached
 

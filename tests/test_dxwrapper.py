@@ -10,8 +10,8 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import winsteam_dxwrapper as dxwrapper
-from winsteam_dxwrapper import (
+import winsteam.renderer.dxwrapper as dxwrapper
+from winsteam.renderer.dxwrapper import (
     MARKER_NAME,
     VERSION,
     DxvkSelection,
@@ -22,7 +22,7 @@ from winsteam_dxwrapper import (
     prepare,
     render_ini,
 )
-import winsteam_pinned_archive as archive_transport
+import winsteam.pinned_archive as archive_transport
 
 
 class _Response:
@@ -707,7 +707,7 @@ class CommandLineTests(unittest.TestCase):
     def test_status_reports_a_missing_runtime_with_a_failing_exit_code(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
-                code, out, _ = self._run(["winsteam_dxwrapper.py", "status"])
+                code, out, _ = self._run(["winsteam.renderer.dxwrapper.py", "status"])
 
             self.assertEqual(code, 1)
             self.assertEqual(out.strip(), "not installed")
@@ -716,8 +716,8 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
                 self.assertEqual(
-                    self._run(["winsteam_dxwrapper.py"]),
-                    self._run(["winsteam_dxwrapper.py", "status"]),
+                    self._run(["winsteam.renderer.dxwrapper.py"]),
+                    self._run(["winsteam.renderer.dxwrapper.py", "status"]),
                 )
 
     def test_status_reports_a_complete_runtime(self):
@@ -727,7 +727,7 @@ class CommandLineTests(unittest.TestCase):
             for name in dxwrapper.ARCHIVE_MEMBERS.values():
                 (base / name).write_bytes(b"x")
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
-                code, out, _ = self._run(["winsteam_dxwrapper.py", "status"])
+                code, out, _ = self._run(["winsteam.renderer.dxwrapper.py", "status"])
 
             self.assertEqual(code, 0)
             self.assertEqual(out.strip(), "ready")
@@ -738,14 +738,14 @@ class CommandLineTests(unittest.TestCase):
             with patch.object(
                 dxwrapper, "install_runtime", return_value=base
             ) as installer:
-                code, out, _ = self._run(["winsteam_dxwrapper.py", "install"])
+                code, out, _ = self._run(["winsteam.renderer.dxwrapper.py", "install"])
 
             installer.assert_called_once_with()
             self.assertEqual(code, 0)
             self.assertEqual(out.strip(), str(base))
 
     def test_an_unknown_command_prints_usage_to_stderr(self):
-        code, out, err = self._run(["winsteam_dxwrapper.py", "frobnicate"])
+        code, out, err = self._run(["winsteam.renderer.dxwrapper.py", "frobnicate"])
 
         self.assertEqual(code, 2)
         self.assertEqual(out, "")

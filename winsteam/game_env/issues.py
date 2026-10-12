@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Sequence
 
-from winsteam_game_env_validation import (
+from winsteam.game_env.validation import (
     UNKNOWN,
     EnvEntry,
     EnvIssue,

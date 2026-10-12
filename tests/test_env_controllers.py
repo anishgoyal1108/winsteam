@@ -39,8 +39,8 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from winsteam_game_env_catalog import KNOWN_NAMES
-from winsteam_game_env_validation import parse_environment, validate_environment
+from winsteam.game_env.catalog import KNOWN_NAMES
+from winsteam.game_env.validation import parse_environment, validate_environment
 
 
 def _check(text, wayland=None):

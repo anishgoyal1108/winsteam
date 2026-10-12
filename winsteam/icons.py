@@ -15,8 +15,8 @@ from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
 
-from winsteam_env import env
-from winsteam_theme import color, current_theme, on_theme_applied
+from winsteam.env import env
+from winsteam.theme import color, current_theme, on_theme_applied
 
 
 def _icons_dir():

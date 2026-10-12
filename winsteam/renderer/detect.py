@@ -10,8 +10,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from winsteam_env import env
-from winsteam_steamfiles import read_manifest
+from winsteam.env import env
+from winsteam.steamfiles import read_manifest
 
 
 # ---------------------------------------------------------------------------

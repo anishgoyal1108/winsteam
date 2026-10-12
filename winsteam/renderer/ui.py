@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam_renderer_config import (
+from winsteam.renderer.config import (
     ConfigIssue,
     read_renderer_config,
     parse_config,
@@ -28,12 +28,12 @@ from winsteam_renderer_config import (
     validate_renderer_environment,
     write_renderer_config,
 )
-from winsteam_renderer_options import (
+from winsteam.renderer.options import (
     RENDERER_LABELS,
     RendererOption,
     options_for_renderer,
 )
-from winsteam_theme import set_tone
+from winsteam.theme import set_tone
 
 
 @dataclass(frozen=True)

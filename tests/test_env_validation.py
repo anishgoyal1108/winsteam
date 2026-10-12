@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QApplication,
 )
 
-from winsteam_game_env_validation import (
+from winsteam.game_env.validation import (
     CONFLICT,
     UNKNOWN,
     EnvEntry,
@@ -24,14 +24,14 @@ from winsteam_game_env_validation import (
     serialize_environment_entries,
     validate_environment,
 )
-from winsteam_game_env_issues import group_environment_issues
-from winsteam_settings_ui import SAREK_WARNING, EnvironmentSection
-from winsteam_settings_services import GLOBAL_ENV_CHOICES
-from winsteam_game_env_ui import (
+from winsteam.game_env.issues import group_environment_issues
+from winsteam.settings.ui import SAREK_WARNING, EnvironmentSection
+from winsteam.settings.services import GLOBAL_ENV_CHOICES
+from winsteam.game_env.ui import (
     EnvironmentContext, EnvironmentTextEdit, EnvironmentWarningsPanel,
     GameEnvironmentPanel, confirm_environment_issues,
 )
-from winsteam_game_env_options import ENV_CATEGORY_ORDER, ENV_OPTIONS
+from winsteam.game_env.options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -208,7 +208,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
 
     def test_ddraw_import_and_legacy_api_metadata_select_d7vk(self):
-        import winsteam_renderer_detect as detection
+        import winsteam.renderer.detect as detection
 
         self.assertEqual(detection.engine_from_apis({"d3d": "7"}), "d7vk")
         self.assertEqual(detection.engine_from_apis({"d3d": "8"}), "d3d8")
@@ -219,7 +219,7 @@ class EnvironmentValidationTests(unittest.TestCase):
                 self.assertEqual(detection.detect("123")[0], "d7vk")
 
     def test_local_ddraw_dll_is_legacy_renderer_evidence(self):
-        import winsteam_renderer_detect as detection
+        import winsteam.renderer.detect as detection
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -229,7 +229,7 @@ class EnvironmentValidationTests(unittest.TestCase):
                 self.assertEqual(detection.detect("123")[0], "d7vk")
 
     def test_d3d8_import_has_its_own_renderer_profile(self):
-        import winsteam_renderer_detect as detection
+        import winsteam.renderer.detect as detection
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -251,7 +251,7 @@ class EnvironmentValidationTests(unittest.TestCase):
             box for box in section.boxes
             if box.property("pair") == "PROTON_DXVK_SAREK=1"
         )
-        with patch("winsteam_settings_ui.QMessageBox.warning") as show_warning:
+        with patch("winsteam.settings.ui.QMessageBox.warning") as show_warning:
             sarek.setChecked(True)
         show_warning.assert_called_once_with(
             section, "DXVK Sarek", SAREK_WARNING

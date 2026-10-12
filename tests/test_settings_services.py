@@ -22,9 +22,9 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam_perms
-import winsteam_review
-import winsteam_settings_services as services
-from winsteam_settings_services import (
+import winsteam.review
+import winsteam.settings.services as services
+from winsteam.settings.services import (
     SettingsActions,
     _PendingEnv,
     hid_devices,
@@ -176,7 +176,7 @@ class ReadConfigTests(ServiceTestCase):
         self.assertEqual(read_config(), {"WINSTEAM_LIBRARIES": ""})
 
     def test_a_repeated_key_takes_the_last_value_in_the_file(self):
-        # Matches how winsteam_env loads the same file, so the two halves of
+        # Matches how winsteam.env loads the same file, so the two halves of
         # the tooling agree about what the config says.
         self.write("A=first\nA=second\n")
 
@@ -1391,13 +1391,13 @@ class ShortcutRegenerationTests(ServiceTestCase):
 
 class LogViewerTests(ServiceTestCase):
     def test_opening_the_logs_hands_the_viewer_the_dialog_as_its_parent(self):
-        import winsteam_logs
+        import winsteam.logs
 
         self.make_env()
         dialog = SettingsActions()
         self.addCleanup(dialog.deleteLater)
 
-        with patch.object(winsteam_logs, "LogViewer") as viewer:
+        with patch.object(winsteam.logs, "LogViewer") as viewer:
             dialog.open_logs()
 
         self.assertIs(viewer.call_args.args[0], dialog)
@@ -1762,7 +1762,7 @@ class ReviewCriticalChangesTests(ServiceTestCase):
                 )
 
         with (
-            patch.object(winsteam_review, "ChangeReview", FakeReview),
+            patch.object(winsteam.review, "ChangeReview", FakeReview),
             patch.object(
                 services.subprocess, "run", return_value=completed(stdout=releases)
             ),

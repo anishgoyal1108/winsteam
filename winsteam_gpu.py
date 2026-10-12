@@ -289,8 +289,8 @@ def confirm_alignment(interface_selector, game_selector):
         return 2
 
     from PyQt6.QtWidgets import QApplication
-    from winsteam_theme import apply_app_theme
-    from winsteam_ui import choose_gpu_alignment
+    from winsteam.theme import apply_app_theme
+    from winsteam.ui import choose_gpu_alignment
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("WinSteam")

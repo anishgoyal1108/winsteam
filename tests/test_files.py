@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from winsteam_files import open_directory
+from winsteam.files import open_directory
 
 
 class OpenDirectoryTests(unittest.TestCase):
@@ -101,7 +101,7 @@ class OpenDirectoryTests(unittest.TestCase):
         self.assertEqual(self.calls[0][1], str(nested.resolve()))
 
     def test_an_opener_that_is_not_installed_is_skipped_without_running(self):
-        with patch("winsteam_files.shutil.which", side_effect=lambda p: None if p == "xdg-open" else f"/usr/bin/{p}"):
+        with patch("winsteam.files.shutil.which", side_effect=lambda p: None if p == "xdg-open" else f"/usr/bin/{p}"):
             opened, _message = open_directory(self.path, spawn=self._spawn)
 
         self.assertTrue(opened)
@@ -109,8 +109,8 @@ class OpenDirectoryTests(unittest.TestCase):
 
     def test_the_spawned_process_outlives_the_launcher(self):
         """Otherwise closing WinSteam closes the file manager window with it."""
-        with patch("winsteam_files.subprocess.Popen") as popen:
-            from winsteam_files import _spawn
+        with patch("winsteam.files.subprocess.Popen") as popen:
+            from winsteam.files import _spawn
 
             _spawn(["xdg-open", str(self.path)])
 

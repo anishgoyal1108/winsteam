@@ -88,7 +88,7 @@ echo "launching: $GAME_NAME ($APPID)"
 # exists on the 9060 XT but has nothing plugged into it. Those games ran in SDR
 # for months and the log claimed the toggle worked. Check the output exists
 # first, and say so loudly when it does not.
-# HDR is applied through winsteam_display.py, which knows how to do it on KDE,
+# HDR is applied through the display module, which knows how to do it on KDE,
 # Hyprland and Sway and says so honestly when it cannot. The old version called
 # kscreen-doctor directly, so on any other desktop the switch silently did
 # nothing and the game ran in SDR with no message.

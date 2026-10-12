@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_renderer_config
+import winsteam.renderer.config
 
 
 RENDERER_SPEC = importlib.util.spec_from_file_location(
@@ -22,14 +22,14 @@ RENDERER_SPEC = importlib.util.spec_from_file_location(
 renderer = importlib.util.module_from_spec(RENDERER_SPEC)
 RENDERER_SPEC.loader.exec_module(renderer)
 
-import winsteam_renderer_detect as detection
+import winsteam.renderer.detect as detection
 
 
 def _patched_libraries(paths):
     """Patch the live env.libraries property for the with-block."""
     from unittest.mock import PropertyMock
 
-    from winsteam_env import Env
+    from winsteam.env import Env
 
     return patch.object(Env, "libraries", new_callable=PropertyMock,
                         return_value=list(paths))
@@ -101,7 +101,7 @@ class RendererTestCase(unittest.TestCase):
         self.addCleanup(offline.stop)
 
         config_root = patch.object(
-            winsteam_renderer_config,
+            winsteam.renderer.config,
             "config_root",
             return_value=self.config,
         )
@@ -1382,7 +1382,7 @@ class PrepareRendererConfigTests(RendererTestCase):
         self.assertEqual(renderer.prepare_renderer_config("1", None), {})
 
     def test_verification_never_writes_an_active_config(self):
-        winsteam_renderer_config.write_renderer_config(
+        winsteam.renderer.config.write_renderer_config(
             "1", "vkd3d", {"vkd3d.nodxr": "True"}, self.config
         )
 
@@ -1392,7 +1392,7 @@ class PrepareRendererConfigTests(RendererTestCase):
         self.assertFalse((self.config / "1" / "active-dxvk.conf").exists())
 
     def test_an_activation_failure_is_reported_rather_than_raised(self):
-        with patch.object(winsteam_renderer_config, "activation_environment",
+        with patch.object(winsteam.renderer.config, "activation_environment",
                           side_effect=OSError("read-only config")), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(renderer.prepare_renderer_config("1", "dxvk"), {})
@@ -1400,7 +1400,7 @@ class PrepareRendererConfigTests(RendererTestCase):
         self.assertIn("could not activate settings", err.getvalue())
 
     def test_list_valued_variables_merge_with_what_the_user_already_set(self):
-        winsteam_renderer_config.write_renderer_config(
+        winsteam.renderer.config.write_renderer_config(
             "1", "vkd3d", {"vkd3d.nodxr": "True"}, self.config
         )
         self.set_environment(WINSTEAM_GLOBAL_ENV="VKD3D_CONFIG=single_queue")

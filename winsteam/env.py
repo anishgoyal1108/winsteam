@@ -3,7 +3,7 @@ winsteam-env.sh.
 
 Import it instead of hardcoding anything:
 
-    from winsteam_env import env
+    from winsteam.env import env
     env.prefix, env.steam_dir, env.tool_dir, ...
 
 Resolution order for every value is the same as the shell version: an existing
@@ -120,7 +120,9 @@ class Env:
         home = Path.home()
         # Where the tooling lives: this file's own directory unless told
         # otherwise, so the tree can be relocated without edits.
-        self.home = Path(get("WINSTEAM_HOME", str(Path(__file__).resolve().parent)))
+        # This file lives in the winsteam/ package one level below the tree.
+        self.home = Path(get(
+            "WINSTEAM_HOME", str(Path(__file__).resolve().parent.parent)))
 
         state = get("WINSTEAM_STATE") or str(
             Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "winsteam")

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sys
 
-from winsteam_pinned_archive import atomic_write, install_pinned_archive
+from winsteam.pinned_archive import atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
 ARCHIVE_URL = (

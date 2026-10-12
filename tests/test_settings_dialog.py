@@ -12,13 +12,13 @@ from PyQt6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QMessageBox, QPushButton,
 )
 
-import winsteam_review
-import winsteam_settings_dialog as dialog_module
-import winsteam_settings_services as services
-from winsteam_env import env
-from winsteam_settings_dialog import SettingsDialog
-from winsteam_theme import THEME_DEFAULTS, theme_preferences
-from winsteam_ui import SettingsSection
+import winsteam.review
+import winsteam.settings.dialog as dialog_module
+import winsteam.settings.services as services
+from winsteam.env import env
+from winsteam.settings.dialog import SettingsDialog
+from winsteam.theme import THEME_DEFAULTS, theme_preferences
+from winsteam.ui import SettingsSection
 from winsteam_gpu import Gpu
 
 
@@ -776,7 +776,7 @@ class LibraryTests(SettingsDialogTestCase):
 class ReviewTests(SettingsDialogTestCase):
     def test_an_unchanged_dialog_is_saved_without_a_review(self):
         dialog = self.build()
-        with mock.patch.object(winsteam_review, "ChangeReview", StubReview):
+        with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
             dialog.save()
         self.assertEqual(StubReview.instances, [])
         self.assertEqual(self.informed.call_count, 1)
@@ -786,7 +786,7 @@ class ReviewTests(SettingsDialogTestCase):
         target.mkdir()
         dialog = self.build()
         dialog.prefix_edit.setText(str(target))
-        with mock.patch.object(winsteam_review, "ChangeReview", StubReview):
+        with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
             dialog.save()
         self.assertEqual(len(StubReview.instances), 1)
         review = StubReview.instances[0]
@@ -809,7 +809,7 @@ class ReviewTests(SettingsDialogTestCase):
             def exec(self):
                 return QDialog.DialogCode.Rejected
 
-        with mock.patch.object(winsteam_review, "ChangeReview", Declined):
+        with mock.patch.object(winsteam.review, "ChangeReview", Declined):
             dialog.save()
         self.assertEqual(self.config_path.read_text(), before)
         self.informed.assert_not_called()
@@ -821,9 +821,9 @@ class ReviewTests(SettingsDialogTestCase):
         (target / ".bashrc").write_text("")
         dialog = self.build()
         dialog.prefix_edit.setText(str(target / "Documents" / "nope"))
-        with mock.patch.object(winsteam_review, "vet_prefix",
+        with mock.patch.object(winsteam.review, "vet_prefix",
                                lambda path: ("invalid", "cannot be used")):
-            with mock.patch.object(winsteam_review, "ChangeReview", StubReview):
+            with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
                 dialog.save()
         self.assertEqual(StubReview.instances, [])
         self.assertEqual(self.warned.call_count, 1)

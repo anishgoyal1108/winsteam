@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_env
+import winsteam.env
 
 
 # The script is hyphenated, so it is loaded by path. Its module-level VDF path
@@ -23,7 +23,7 @@ PLACEHOLDER_ENV = SimpleNamespace(
     steam_dir=Path("/nonexistent/winsteam/pfx/drive_c/Program Files (x86)/Steam"),
 )
 
-with patch.object(winsteam_env, "env", PLACEHOLDER_ENV):
+with patch.object(winsteam.env, "env", PLACEHOLDER_ENV):
     SPEC = importlib.util.spec_from_file_location(
         "winsteam_library", Path(__file__).parents[1] / "winsteam_library.py"
     )

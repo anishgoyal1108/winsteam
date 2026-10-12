@@ -66,8 +66,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-from winsteam_env import env
-from winsteam_dxwrapper import (
+from winsteam.env import env
+from winsteam.renderer.dxwrapper import (
     DxvkSelection,
     cleanup as cleanup_dxwrapper,
     conflicting_files as dxwrapper_conflicting_files,
@@ -75,7 +75,7 @@ from winsteam_dxwrapper import (
     prepare as prepare_dxwrapper,
     runtime_ready as dxwrapper_runtime_ready,
 )
-from winsteam_renderer_detect import (
+from winsteam.renderer.detect import (
     NO_WINDOWS_BUILD,
     candidate_exes,
     detect,
@@ -88,7 +88,7 @@ from winsteam_renderer_detect import (
     pe_bitness,
     vulkan_exe,
 )
-from winsteam_vulkan_runtime import copy_loader, ensure_loader, loader_path
+from winsteam.vulkan_runtime import copy_loader, ensure_loader, loader_path
 
 DIR = env.home
 PFX_STEAM = env.steam_dir
@@ -362,7 +362,7 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
             "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
         }
     try:
-        from winsteam_renderer_config import read_renderer_config
+        from winsteam.renderer.config import read_renderer_config
 
         overrides = prepare_dxwrapper(
             target,
@@ -475,7 +475,7 @@ def prepare_renderer_config(appid, engine, apply=True):
     if engine not in set(ENGINES):
         return {}
     try:
-        from winsteam_renderer_config import activation_environment
+        from winsteam.renderer.config import activation_environment
 
         root = install_dir(appid)
         if not apply:

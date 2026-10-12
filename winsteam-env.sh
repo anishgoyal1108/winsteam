@@ -44,7 +44,7 @@ export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
 # Chosen by installed-game count, not by preferring one packaging over the
 # other: a leftover Flatpak used to win over a real native install. An explicit
 # WINSTEAM_STEAM_ROOT always wins; the fixed order only breaks ties. Kept
-# equivalent to _pick_steam_root() in winsteam_env.py, because the shell and
+# equivalent to _pick_steam_root() in winsteam/env.py, because the shell and
 # Python disagreeing here would make every derived path disagree too.
 if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
     _ws_best=""; _ws_best_n=-1
@@ -70,7 +70,7 @@ if [ -z "${WINSTEAM_FLATPAK:-}" ]; then
     # Any path inside a Flatpak's per-app data directory means the sandbox.
     # Matched on /.var/app/ rather than on one app id under $HOME, so a Steam
     # installed under a different id, or a home directory somewhere unusual,
-    # is still recognised -- and so this agrees with winsteam_env.py, which
+    # is still recognised -- and so this agrees with winsteam/env.py, which
     # applies the same rule.
     case "$WINSTEAM_STEAM_ROOT" in
         */.var/app/*) WINSTEAM_FLATPAK=1 ;;

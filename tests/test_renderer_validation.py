@@ -8,8 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QComboBox, QLineEdit
 
-import winsteam_renderer_config
-from winsteam_renderer_config import (
+import winsteam.renderer.config
+from winsteam.renderer.config import (
     ConfigIssue,
     activation_environment,
     dxwrapper_backend_path,
@@ -23,8 +23,8 @@ from winsteam_renderer_config import (
     validate_renderer_environment,
     write_renderer_config,
 )
-from winsteam_renderer_options import OPTION_BY_KEY
-from winsteam_renderer_ui import (
+from winsteam.renderer.options import OPTION_BY_KEY
+from winsteam.renderer.ui import (
     OverrideControl,
     RendererCompatibilityPanel,
     RendererContext,
@@ -54,7 +54,7 @@ class TemporaryConfigTestCase(unittest.TestCase):
         self.config = self.root / "renderers"
         self.config.mkdir()
         patcher = patch.object(
-            winsteam_renderer_config, "config_root", return_value=self.config
+            winsteam.renderer.config, "config_root", return_value=self.config
         )
         patcher.start()
         self.addCleanup(patcher.stop)

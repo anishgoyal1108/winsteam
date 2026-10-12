@@ -16,15 +16,15 @@ from PyQt6.QtWidgets import (
     QListWidget,
 )
 
-from winsteam_theme import color
-import winsteam_games as games_module
+from winsteam.theme import color
+import winsteam.games as games_module
 
 
 def _patched_libraries(paths):
     """Patch the live env.libraries property for the with-block."""
     from unittest.mock import PropertyMock
 
-    from winsteam_env import Env
+    from winsteam.env import Env
 
     return patch.object(Env, "libraries", new_callable=PropertyMock,
                         return_value=list(paths))

@@ -11,16 +11,16 @@ from PyQt6.QtWidgets import (
     QApplication, QLabel, QMessageBox, QPushButton,
 )
 
-import winsteam_settings_ui as ui
-from winsteam_game_env_options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
-from winsteam_settings_services import GLOBAL_ENV_CHOICES
-from winsteam_settings_ui import (
+import winsteam.settings.ui as ui
+from winsteam.game_env.options import ENV_CATEGORY_ORDER, OPTION_BY_PAIR
+from winsteam.settings.services import GLOBAL_ENV_CHOICES
+from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
 from winsteam_gpu import Gpu
-from winsteam_theme import (
+from winsteam.theme import (
     ACCENT_CHOICES, PALETTE_CHOICES, THEME_DEFAULTS, THEME_MODES,
     theme_preferences,
 )

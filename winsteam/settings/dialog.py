@@ -1,24 +1,24 @@
 """The composed WinSteam settings dialog.
 
-Operational actions live in :mod:`winsteam_settings_services`. This module
+Operational actions live in :mod:`winsteam.settings.services`. This module
 assembles small section components and owns the current save workflow.
 """
 from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from winsteam_env import env
+from winsteam.env import env
 from winsteam_gpu import display_gpu, gpus
-from winsteam_settings_services import (
+from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, CONFIG, SettingsActions as SettingsActionsBase,
     hid_devices, read_config, write_config,
 )
-from winsteam_settings_ui import (
+from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
-from winsteam_theme import apply_app_theme, theme_preferences
-from winsteam_ui import (
+from winsteam.theme import apply_app_theme, theme_preferences
+from winsteam.ui import (
     WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
     setup_settings_window,
 )

@@ -35,8 +35,8 @@ import shutil
 import subprocess
 import sys
 
-from winsteam_env import env, steam_client_running
-from winsteam_steamfiles import find_block, vdf_escape, vdf_unescape
+from winsteam.env import env, steam_client_running
+from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
 
 STEAM = env.steam_dir
 

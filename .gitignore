@@ -20,6 +20,9 @@
 !icons/
 !icons/*.svg
 
+!winsteam/
+!winsteam/**
+
 # Screenshots used by the README.
 !assets/
 !assets/*.png

@@ -9,8 +9,8 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import winsteam_vulkan_runtime as runtime
-import winsteam_pinned_archive as archive_transport
+import winsteam.vulkan_runtime as runtime
+import winsteam.pinned_archive as archive_transport
 
 
 class _Response:
@@ -269,7 +269,7 @@ class CommandLineTests(unittest.TestCase):
     def test_status_reports_a_missing_runtime_with_a_failing_exit_code(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
-                code, out, _ = self._run(["winsteam_vulkan_runtime.py",
+                code, out, _ = self._run(["winsteam.vulkan_runtime.py",
                                           "status"])
 
             self.assertEqual(code, 1)
@@ -279,7 +279,7 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             _populate(directory)
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
-                code, out, _ = self._run(["winsteam_vulkan_runtime.py",
+                code, out, _ = self._run(["winsteam.vulkan_runtime.py",
                                           "status"])
 
             self.assertEqual(code, 0)
@@ -289,8 +289,8 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
                 self.assertEqual(
-                    self._run(["winsteam_vulkan_runtime.py"]),
-                    self._run(["winsteam_vulkan_runtime.py", "status"]),
+                    self._run(["winsteam.vulkan_runtime.py"]),
+                    self._run(["winsteam.vulkan_runtime.py", "status"]),
                 )
 
     def test_install_prints_the_cache_directory(self):
@@ -299,7 +299,7 @@ class CommandLineTests(unittest.TestCase):
             with patch.object(
                 runtime, "install_runtime", return_value=base
             ) as installer:
-                code, out, _ = self._run(["winsteam_vulkan_runtime.py",
+                code, out, _ = self._run(["winsteam.vulkan_runtime.py",
                                           "install"])
 
             installer.assert_called_once_with()
@@ -307,7 +307,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(out.strip(), str(base))
 
     def test_an_unknown_command_prints_usage_to_stderr(self):
-        code, out, err = self._run(["winsteam_vulkan_runtime.py", "wibble"])
+        code, out, err = self._run(["winsteam.vulkan_runtime.py", "wibble"])
 
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
@@ -353,7 +353,7 @@ class ArchiveContentsTests(unittest.TestCase):
     def test_the_two_installers_describe_their_archives_the_same_way(self):
         # One module mapping member to destination and the other mapping
         # destination to member reads alike and means the opposite.
-        import winsteam_dxwrapper as dxwrapper
+        import winsteam.renderer.dxwrapper as dxwrapper
 
         for table in (runtime.ARCHIVE_MEMBERS, dxwrapper.ARCHIVE_MEMBERS):
             with self.subTest(table=sorted(table)):
@@ -382,10 +382,10 @@ class VulkanRuntimeTests(unittest.TestCase):
     def test_install_verifies_and_extracts_both_loader_architectures(self):
         archive = self._archive()
         with tempfile.TemporaryDirectory() as directory, patch(
-            "winsteam_vulkan_runtime.ARCHIVE_SHA256",
+            "winsteam.vulkan_runtime.ARCHIVE_SHA256",
             hashlib.sha256(archive).hexdigest(),
         ), patch(
-            "winsteam_pinned_archive.urllib.request.urlopen",
+            "winsteam.pinned_archive.urllib.request.urlopen",
             return_value=_Response(archive),
         ):
             runtime.install_runtime(directory)
@@ -402,7 +402,7 @@ class VulkanRuntimeTests(unittest.TestCase):
 
     def test_install_rejects_an_unverified_archive(self):
         with tempfile.TemporaryDirectory() as directory, patch(
-            "winsteam_pinned_archive.urllib.request.urlopen",
+            "winsteam.pinned_archive.urllib.request.urlopen",
             return_value=_Response(b"not the expected archive"),
         ):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):

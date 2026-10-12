@@ -30,9 +30,9 @@ import re
 import sys
 from pathlib import Path
 
-from winsteam_env import STEAM_ROOT_CANDIDATES
+from winsteam.env import STEAM_ROOT_CANDIDATES
 
-from winsteam_steamfiles import vdf_unescape
+from winsteam.steamfiles import vdf_unescape
 
 # What a Steam directory looks like. Nothing here is a hard requirement on its
 # own -- a library-only folder has steamapps and nothing else -- so the check

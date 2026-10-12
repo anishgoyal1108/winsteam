@@ -17,9 +17,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-import winsteam_wizard as wizard
-import winsteam_wizard_ui as ui
-from winsteam_wizard import OPT_IN, REQUIRED_STAGES, STAGES, STEP_TITLES
+import winsteam.wizard as wizard
+import winsteam.wizard_ui as ui
+from winsteam.wizard import OPT_IN, REQUIRED_STAGES, STAGES, STEP_TITLES
 
 
 REPO = Path(__file__).parents[1]
@@ -989,7 +989,7 @@ class InstallTests(WizardCase):
         super().setUp()
         self.process = self.enterContext(patch.object(wizard, "QProcess"))
         self.write_config = self.enterContext(
-            patch("winsteam_wizard.write_config"))
+            patch("winsteam.wizard.write_config"))
 
     def started(self):
         return self.process.return_value.start.call_args
@@ -1138,7 +1138,7 @@ class ClosingDuringInstallTests(WizardCase):
     def setUp(self):
         super().setUp()
         self.process = self.enterContext(patch.object(wizard, "QProcess"))
-        self.enterContext(patch("winsteam_wizard.write_config"))
+        self.enterContext(patch("winsteam.wizard.write_config"))
         self.dialog = wizard.SetupWizard()
         self.addCleanup(self.dialog.deleteLater)
 
@@ -1188,7 +1188,7 @@ class InstallNavigationTests(WizardCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(wizard, "QProcess"))
-        self.enterContext(patch("winsteam_wizard.write_config"))
+        self.enterContext(patch("winsteam.wizard.write_config"))
 
     def test_back_is_out_of_the_way_while_the_install_runs(self):
         # Greyed out but still on screen reads as "this might come back";

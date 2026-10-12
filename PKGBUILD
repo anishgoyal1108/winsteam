@@ -69,6 +69,11 @@ package() {
         esac
         install -Dm755 "$f" "$pkgdir$_libdir/$f"
     done
+
+    # The winsteam/ package the entry points import, mirroring the patches loop.
+    while IFS= read -r -d '' f; do
+        install -Dm644 "$f" "$pkgdir$_libdir/$f"
+    done < <(find winsteam -type f -name '*.py' ! -path '*/__pycache__/*' -print0)
     for f in *.svg; do
         [ -e "$f" ] || continue
         install -Dm644 "$f" "$pkgdir$_libdir/$f"

@@ -191,9 +191,9 @@ def theme_preferences(config: dict | None = None) -> dict[str, str]:
 
 def saved_theme_preferences() -> dict[str, str]:
     """Read only appearance keys from the config file."""
-    # Deferred import: winsteam_env surveys the filesystem when first loaded,
+    # Deferred import: winsteam.env surveys the filesystem when first loaded,
     # and this runs before any window exists.
-    from winsteam_env import load_config
+    from winsteam.env import load_config
 
     values = {key: value for key, value in load_config().items()
               if key in THEME_DEFAULTS}

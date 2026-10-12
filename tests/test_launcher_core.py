@@ -10,14 +10,14 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
-import winsteam_games as games_module
+import winsteam.games as games_module
 
 
 def _patched_libraries(paths):
     """Patch the live env.libraries property for the with-block."""
     from unittest.mock import PropertyMock
 
-    from winsteam_env import Env
+    from winsteam.env import Env
 
     return patch.object(Env, "libraries", new_callable=PropertyMock,
                         return_value=list(paths))
@@ -408,14 +408,14 @@ class LibraryScanTests(unittest.TestCase):
         self.assertEqual(games["440"], ("Team Fortress 2", ""))
 
     def test_an_unreadable_appinfo_cache_leaves_the_installed_games_alone(self):
-        import winsteam_appinfo
+        import winsteam.appinfo
 
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
 
         with (
             _patched_libraries([self.library]),
             patch.object(games_module, "steam_client_roots", return_value=(self.dir,)),
-            patch.object(winsteam_appinfo, "load_appinfo",
+            patch.object(winsteam.appinfo, "load_appinfo",
                          side_effect=OSError("appinfo.vdf is unreadable")),
         ):
             # A broken cache costs the not-installed half of the library and
@@ -425,7 +425,7 @@ class LibraryScanTests(unittest.TestCase):
                              {"220": ("Half-Life 2", "Half-Life 2")})
 
     def test_release_dates_are_merged_across_steam_installations(self):
-        import winsteam_appinfo
+        import winsteam.appinfo
 
         first = SimpleNamespace(metadata=lambda: {"220": {"name": "HL2"}})
         second = SimpleNamespace(
@@ -434,7 +434,7 @@ class LibraryScanTests(unittest.TestCase):
         with (
             patch.object(games_module, "steam_client_roots",
                          return_value=(self.dir / "a", self.dir / "b")),
-            patch.object(winsteam_appinfo, "load_appinfo",
+            patch.object(winsteam.appinfo, "load_appinfo",
                          side_effect=[first, second]),
         ):
             metadata = launcher.steam_game_metadata()
@@ -442,12 +442,12 @@ class LibraryScanTests(unittest.TestCase):
         self.assertEqual(metadata["220"]["release_date"], 42)
 
     def test_a_steam_install_with_no_cache_contributes_nothing(self):
-        import winsteam_appinfo
+        import winsteam.appinfo
 
         with (
             patch.object(games_module, "steam_client_roots",
                          return_value=(self.dir,)),
-            patch.object(winsteam_appinfo, "load_appinfo", return_value=None),
+            patch.object(winsteam.appinfo, "load_appinfo", return_value=None),
         ):
             self.assertEqual(launcher.steam_game_metadata(), {})
 

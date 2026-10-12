@@ -88,7 +88,7 @@ def steam_roots():
     so it comes before the Linux install, which only holds art for what that
     client happened to display.
     """
-    from winsteam_env import env
+    from winsteam.env import env
 
     roots = [env.steam_dir]
     if env.steam_root:

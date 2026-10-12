@@ -37,7 +37,7 @@ import json
 import re
 import sys
 
-from winsteam_env import env
+from winsteam.env import env
 
 
 def login_accounts():

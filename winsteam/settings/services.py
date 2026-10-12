@@ -19,12 +19,12 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
 )
-from winsteam_env import (
+from winsteam.env import (
     assign_drive_letters, config_path, env, load_config, windows_path_for,
 )
-from winsteam_pinned_archive import atomic_write
-from winsteam_game_env_options import ENV_OPTIONS
-from winsteam_theme import set_tone
+from winsteam.pinned_archive import atomic_write
+from winsteam.game_env.options import ENV_OPTIONS
+from winsteam.theme import set_tone
 
 CONFIG = config_path()
 
@@ -266,7 +266,7 @@ class SettingsActions(QDialog):
 
     # ---- maintenance ------------------------------------------------------
     def open_logs(self):
-        from winsteam_logs import LogViewer
+        from winsteam.logs import LogViewer
 
         LogViewer(self).exec()
 
@@ -632,7 +632,7 @@ class SettingsActions(QDialog):
         describes the settings as they WOULD be, because verifying the ones
         already on disk would answer a question nobody asked.
         """
-        from winsteam_review import (
+        from winsteam.review import (
             ChangeReview,
             proton_change_note,
             vet_library,

@@ -10,7 +10,7 @@ from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit
 
 import winsteam_perms as perms
-import winsteam_review as review
+import winsteam.review as review
 
 
 LEVELS = ("ok", "caution", "danger", "invalid")

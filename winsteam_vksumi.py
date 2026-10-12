@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from winsteam_pinned_archive import atomic_write
+from winsteam.pinned_archive import atomic_write
 
 
 EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
@@ -327,7 +327,7 @@ def remove(
 
 def main(argv: list[str]) -> int:
     command = argv[1] if len(argv) > 1 else "status"
-    from winsteam_env import env
+    from winsteam.env import env
 
     app, is_flatpak = env.flatpak_app, env.flatpak
     if command == "install":

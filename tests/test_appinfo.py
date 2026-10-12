@@ -6,8 +6,8 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_appinfo
-from winsteam_appinfo import AppInfo, load_appinfo
+import winsteam.appinfo
+from winsteam.appinfo import AppInfo, load_appinfo
 
 
 # The container magics and the binary-VDF type tags are spelled out here from
@@ -155,19 +155,19 @@ class AppInfoFormatTests(unittest.TestCase):
         return AppInfo(path).load()
 
     def test_constants_match_the_on_disk_format(self):
-        self.assertEqual(winsteam_appinfo.MAGIC_V27, MAGIC_V27)
-        self.assertEqual(winsteam_appinfo.MAGIC_V28, MAGIC_V28)
-        self.assertEqual(winsteam_appinfo.MAGIC_V29, MAGIC_V29)
-        self.assertEqual(winsteam_appinfo.BIN_NONE, T_NONE)
-        self.assertEqual(winsteam_appinfo.BIN_STRING, T_STRING)
-        self.assertEqual(winsteam_appinfo.BIN_INT32, T_INT32)
-        self.assertEqual(winsteam_appinfo.BIN_FLOAT32, T_FLOAT32)
-        self.assertEqual(winsteam_appinfo.BIN_POINTER, T_POINTER)
-        self.assertEqual(winsteam_appinfo.BIN_WIDESTRING, T_WIDESTRING)
-        self.assertEqual(winsteam_appinfo.BIN_COLOR, T_COLOR)
-        self.assertEqual(winsteam_appinfo.BIN_UINT64, T_UINT64)
-        self.assertEqual(winsteam_appinfo.BIN_END, T_END)
-        self.assertEqual(winsteam_appinfo.BIN_INT64, T_INT64)
+        self.assertEqual(winsteam.appinfo.MAGIC_V27, MAGIC_V27)
+        self.assertEqual(winsteam.appinfo.MAGIC_V28, MAGIC_V28)
+        self.assertEqual(winsteam.appinfo.MAGIC_V29, MAGIC_V29)
+        self.assertEqual(winsteam.appinfo.BIN_NONE, T_NONE)
+        self.assertEqual(winsteam.appinfo.BIN_STRING, T_STRING)
+        self.assertEqual(winsteam.appinfo.BIN_INT32, T_INT32)
+        self.assertEqual(winsteam.appinfo.BIN_FLOAT32, T_FLOAT32)
+        self.assertEqual(winsteam.appinfo.BIN_POINTER, T_POINTER)
+        self.assertEqual(winsteam.appinfo.BIN_WIDESTRING, T_WIDESTRING)
+        self.assertEqual(winsteam.appinfo.BIN_COLOR, T_COLOR)
+        self.assertEqual(winsteam.appinfo.BIN_UINT64, T_UINT64)
+        self.assertEqual(winsteam.appinfo.BIN_END, T_END)
+        self.assertEqual(winsteam.appinfo.BIN_INT64, T_INT64)
 
     def test_v29_file_yields_every_app(self):
         f = AppInfoFile()
