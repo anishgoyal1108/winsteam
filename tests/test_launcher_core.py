@@ -883,6 +883,57 @@ class ForceStopTests(unittest.TestCase):
 
 
 
+class ShellConfReaderParityTests(unittest.TestCase):
+    """winsteam-game.sh parses games.conf with awk; it must agree with
+    GamesConf on the cases a hand-edited file actually produces."""
+
+    AWK = None
+
+    @classmethod
+    def setUpClass(cls):
+        import re
+
+        source = (Path(__file__).parents[1] / "winsteam-game.sh").read_text()
+        match = re.search(r"awk -v want=\"\[\$APPID\]\" '(.*?)'", source,
+                          re.S)
+        assert match, "the awk section reader moved"
+        cls.AWK = match.group(1)
+
+    def shell_section(self, text, appid):
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "games.conf"
+            conf.write_text(text)
+            result = subprocess.run(
+                ["awk", "-v", f"want=[{appid}]", self.AWK, str(conf)],
+                capture_output=True, text=True, check=True)
+        values = {}
+        for line in result.stdout.splitlines():
+            key, _, value = line.partition("=")
+            values.setdefault(key.strip(), value)
+        return {k: v for k, v in values.items() if k in games_module.KEYS}
+
+    CASES = (
+        "[220]\nNAME=First\nARGS=-novid\n",
+        # a header someone left a trailing space on
+        "[220] \nNAME=Spaced\n",
+        # a comment inside the block
+        "[220]\n# note\nNAME=Commented\n",
+        # duplicate blocks: the first one wins in both readers
+        "[220]\nNAME=First\n\n[220]\nNAME=Second\nARGS=-later\n",
+        # a value holding an equals sign
+        "[220]\nENV=DXVK_HUD=fps MANGOHUD=1\n",
+    )
+
+    def test_both_readers_agree_on_edge_case_configs(self):
+        for text in self.CASES:
+            with self.subTest(text=text):
+                with tempfile.TemporaryDirectory() as directory:
+                    conf = Path(directory) / "games.conf"
+                    conf.write_text(text)
+                    python_view = launcher.GamesConf(conf).get("220") or {}
+                self.assertEqual(self.shell_section(text, "220"), python_view)
+
+
 class ShortcutRegenerationTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

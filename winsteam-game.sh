@@ -45,9 +45,12 @@ PREFIX_STEAM="$WINSTEAM_STEAM_DIR"
 log() { printf '%s [game] %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 
 # --- parse the [appid] section ---
+# Same rules as GamesConf in winsteam_games.py: a trailing-space header still
+# counts, and only the FIRST block for an appid is read.
 sect=$(awk -v want="[$APPID]" '
-    $0 == want { inside = 1; next }
-    /^\[/      { inside = 0 }
+    { line = $0; sub(/[ \t]+$/, "", line) }
+    line == want && !seen { inside = 1; seen = 1; next }
+    line ~ /^\[/          { inside = 0 }
     inside && NF && $0 !~ /^#/ { print }
 ' "$CONF")
 
