@@ -319,3 +319,110 @@ class DebExtractionTests(unittest.TestCase):
 
     def test_the_native_package_is_pinned_with_a_checksum(self):
         self.assertEqual(len(v.NATIVE_SHA256), 64)
+
+class _Response:
+    """Stands in for the urlopen response the fetch reads."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self, limit):
+        return self.data[:limit]
+
+
+class DownloadVerificationTests(unittest.TestCase):
+    """The pinned digest and origin are the whole security story."""
+
+    PAYLOAD = b"a layer bundle"
+
+    def digest(self, payload=PAYLOAD):
+        import hashlib
+
+        return hashlib.sha256(payload).hexdigest()
+
+    def test_a_matching_payload_lands_with_no_part_file_left(self):
+        with tempfile.TemporaryDirectory() as root, patch(
+            "winsteam.pinned_archive.urllib.request.urlopen",
+            return_value=_Response(self.PAYLOAD),
+        ), patch.dict(
+            v.BUNDLES, {"25.08": ("bundle.flatpak", self.digest())}
+        ):
+            target = v.download_bundle("25.08", root)
+
+            self.assertEqual(target.read_bytes(), self.PAYLOAD)
+            self.assertEqual(list(Path(root).glob("*.part")), [])
+
+    def test_a_wrong_digest_is_refused_with_the_actual_hash(self):
+        with tempfile.TemporaryDirectory() as root, patch(
+            "winsteam.pinned_archive.urllib.request.urlopen",
+            return_value=_Response(b"tampered"),
+        ), patch.dict(
+            v.BUNDLES, {"25.08": ("bundle.flatpak", self.digest())}
+        ):
+            with self.assertRaises(ValueError) as caught:
+                v.download_bundle("25.08", root)
+
+            self.assertIn(self.digest(b"tampered"), str(caught.exception))
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_an_oversized_payload_is_refused(self):
+        oversized = b"x" * (v.MAX_BUNDLE_SIZE + 1)
+        with patch(
+            "winsteam.pinned_archive.urllib.request.urlopen",
+            return_value=_Response(oversized),
+        ), patch.dict(
+            v.BUNDLES, {"25.08": ("bundle.flatpak", self.digest(oversized))}
+        ):
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                v.download_bundle("25.08")
+
+    def test_a_foreign_host_is_refused_before_any_request(self):
+        with patch.object(
+            v, "BASE_URL", "https://example.com/vkSumi/"
+        ), patch(
+            "winsteam.pinned_archive.urllib.request.urlopen",
+        ) as opened:
+            with self.assertRaisesRegex(ValueError, "GitHub over HTTPS"):
+                v._fetch("bundle.flatpak", self.digest())
+
+            opened.assert_not_called()
+
+
+class MainDispatchTests(unittest.TestCase):
+    def dispatch(self, *argv, flatpak=True):
+        fake_env = SimpleNamespace(
+            flatpak_app="com.valvesoftware.Steam", flatpak=flatpak)
+        with patch("winsteam.env.env", fake_env):
+            return v.main(["winsteam_vksumi.py", *argv])
+
+    def test_install_reports_the_message_and_maps_ok_to_zero(self):
+        with patch.object(v, "install", return_value=(True, "done")):
+            self.assertEqual(self.dispatch("install"), 0)
+        with patch.object(v, "install", return_value=(False, "no")):
+            self.assertEqual(self.dispatch("install"), 1)
+
+    def test_status_answers_zero_only_when_ready(self):
+        with (
+            patch.object(v, "steam_runtime_version", return_value="25.08"),
+            patch.object(v, "installed_flatpak", return_value=True),
+        ):
+            self.assertEqual(self.dispatch("status"), 0)
+        with (
+            patch.object(v, "steam_runtime_version", return_value="25.08"),
+            patch.object(v, "installed_flatpak", return_value=False),
+        ):
+            self.assertEqual(self.dispatch("status"), 1)
+
+    def test_remove_maps_the_pair_to_an_exit_code(self):
+        with patch.object(v, "remove", return_value=(True, "removed")):
+            self.assertEqual(self.dispatch("remove"), 0)
+
+    def test_an_unknown_command_is_a_usage_error(self):
+        self.assertEqual(self.dispatch("wibble"), 2)
+
