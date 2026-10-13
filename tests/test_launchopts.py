@@ -11,11 +11,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launchopts", Path(__file__).parents[1] / "winsteam_launchopts.py"
-)
-launchopts = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(launchopts)
+import winsteam_launchopts as launchopts
 
 
 def config_text(apps):

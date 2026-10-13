@@ -23,11 +23,7 @@ def _patched_libraries(paths):
                         return_value=list(paths))
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launcher_core", Path(__file__).parents[1] / "winsteam_launcher.py"
-)
-launcher = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(launcher)
+import winsteam_launcher as launcher
 
 
 MANIFEST = (

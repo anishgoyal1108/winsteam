@@ -8,11 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_hid", Path(__file__).parents[1] / "winsteam_hid.py"
-)
-hid = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(hid)
+import winsteam_hid as hid
 
 
 # Report descriptors start with a Usage Page item followed by a Usage item.

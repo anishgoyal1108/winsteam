@@ -14,11 +14,7 @@ from winsteam.game_env.validation import EnvEntry
 from winsteam_gpu import Gpu
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launcher_advice", Path(__file__).parents[1] / "winsteam_launcher.py"
-)
-launcher = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(launcher)
+import winsteam_launcher as launcher
 
 
 DEVICES = [

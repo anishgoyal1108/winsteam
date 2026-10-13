@@ -15,12 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.renderer.config
 
 
-RENDERER_SPEC = importlib.util.spec_from_file_location(
-    "winsteam_renderer_cli_test",
-    Path(__file__).parents[1] / "winsteam_renderer.py",
-)
-renderer = importlib.util.module_from_spec(RENDERER_SPEC)
-RENDERER_SPEC.loader.exec_module(renderer)
+import winsteam_renderer as renderer
 
 import winsteam.renderer.detect as detection
 

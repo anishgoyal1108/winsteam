@@ -34,11 +34,7 @@ from winsteam.game_env.ui import (
 from winsteam.game_env.options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_launcher_env", Path(__file__).parents[1] / "winsteam_launcher.py"
-)
-launcher = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(launcher)
+import winsteam_launcher as launcher
 
 
 class EnvironmentValidationTests(unittest.TestCase):
@@ -182,12 +178,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(displayed, "DXVK_HDR=1\nMANGOHUD=1")
 
     def test_d7vk_renderer_enables_the_supported_proton_switch(self):
-        spec = importlib.util.spec_from_file_location(
-            "winsteam_renderer_test",
-            Path(__file__).parents[1] / "winsteam_renderer.py",
-        )
-        renderer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(renderer)
+        import winsteam_renderer as renderer
 
         self.assertEqual(
             renderer.prepare("123", "d7vk", apply=False),
@@ -195,12 +186,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         )
 
     def test_d3d8_renderer_enables_the_supported_proton_switch(self):
-        spec = importlib.util.spec_from_file_location(
-            "winsteam_renderer_d3d8_prepare_test",
-            Path(__file__).parents[1] / "winsteam_renderer.py",
-        )
-        renderer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(renderer)
+        import winsteam_renderer as renderer
 
         self.assertEqual(
             renderer.prepare("123", "d3d8", apply=False),

@@ -15,11 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.display as display
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_hdr_cli", Path(__file__).parents[1] / "winsteam_hdr.py"
-)
-hdr = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(hdr)
+import winsteam_hdr as hdr
 
 
 def base_block(extension_count=1):

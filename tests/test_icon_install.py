@@ -12,11 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtGui import QImage
 
-SPEC = importlib.util.spec_from_file_location(
-    "winsteam_icon", Path(__file__).parents[1] / "winsteam_icon.py"
-)
-icon = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(icon)
+import winsteam_icon as icon
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
