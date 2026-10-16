@@ -64,14 +64,31 @@ def _option(
     label: str,
     description: str,
     renderers: str,
-    **kwargs,
+    *,
+    kind: OptionKind = "bool",
+    adapter: Adapter = "dxvk",
+    choices: tuple[str, ...] = (),
+    minimum: float | None = None,
+    maximum: float | None = None,
+    sarek_supported: bool = True,
+    sarek_only: bool = False,
+    requires_any_environment: frozenset[str] = frozenset(),
+    blocked_by_environment: frozenset[str] = frozenset(),
 ) -> RendererOption:
     return RendererOption(
         key,
         label,
         description,
         frozenset(cast("list[Renderer]", renderers.split())),
-        **kwargs,
+        kind=kind,
+        adapter=adapter,
+        choices=choices,
+        minimum=minimum,
+        maximum=maximum,
+        sarek_supported=sarek_supported,
+        sarek_only=sarek_only,
+        requires_any_environment=requires_any_environment,
+        blocked_by_environment=blocked_by_environment,
     )
 
 RENDERER_OPTIONS: tuple[RendererOption, ...] = (
