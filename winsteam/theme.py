@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from collections.abc import Mapping
 from types import MappingProxyType
 
 from PyQt6.QtCore import QObject
@@ -57,7 +58,7 @@ _PALETTE_VALUES = frozenset(value for value, _label in PALETTE_CHOICES)
 class Theme:
     name: str
     mode: str
-    colors: dict[str, str]
+    colors: Mapping[str, str]
 
     def __post_init__(self):
         # Frozen means the fields cannot be rebound; the dict behind one could
