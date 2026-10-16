@@ -8,13 +8,15 @@ adapts each family to the configuration mechanism that renderer reads.
 from collections.abc import Mapping
 from dataclasses import dataclass
 import re
-from typing import Literal, cast
+from typing import Literal, cast, get_args
 
 
 Renderer = Literal[
     "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
     "vulkan",
 ]
+# The one renderer vocabulary. Everything else derives from the Literal.
+ALL_RENDERERS: frozenset[str] = frozenset(get_args(Renderer))
 OptionKind = Literal["bool", "choice", "int", "float", "text"]
 Adapter = Literal[
     "dxvk", "dxvk_hud", "dxwrapper", "vkd3d_flag", "wined3d", "vkbasalt",

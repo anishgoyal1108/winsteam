@@ -15,6 +15,7 @@ from pathlib import Path
 
 from winsteam.env import env
 from winsteam.game_env.options import ALL_RENDERERS, OPTION_BY_KEY
+from winsteam.renderer.options import Renderer as RendererName
 from winsteam.game_env.catalog import (
     AMD_ONLY,
     APP_MANAGED_NAMES,
@@ -42,14 +43,10 @@ CONFLICT: Literal["conflict"] = "conflict"
 UNKNOWN: Literal["unknown"] = "unknown"
 Severity = Literal["conflict", "unknown"]
 EnvSource = Literal["global", "game", "sandbox"]
-Renderer = Literal[
-    "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
-    "vkd3d", "vulkan",
-]
-VALID_RENDERERS = frozenset({
-    "", "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk",
-    "vkd3d", "vulkan",
-})
+# Validation also accepts "no renderer selected", which the shared
+# vocabulary deliberately does not contain.
+Renderer = RendererName | Literal[""]
+VALID_RENDERERS = ALL_RENDERERS | {""}
 VALID_SOURCES = frozenset({"global", "game", "sandbox"})
 VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
 SMOOTH_MOTION_KEYS = frozenset({

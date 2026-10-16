@@ -75,6 +75,9 @@ from winsteam.renderer.dxwrapper import (
     prepare as prepare_dxwrapper,
     runtime_ready as dxwrapper_runtime_ready,
 )
+from typing import get_args
+
+from winsteam.renderer.options import Renderer
 from winsteam.renderer.detect import (
     NO_WINDOWS_BUILD,
     candidate_exes,
@@ -95,10 +98,7 @@ PFX_STEAM = env.steam_dir
 HOOKFIX = DIR / "patches" / "data" / "steam-overlay-hookfix.py"
 WINELAND = env.tool_dir
 
-ENGINES = (
-    "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
-    "vulkan",
-)
+ENGINES = get_args(Renderer)
 
 # Steam currently ships only the 64-bit CEF loader. Keep the legacy 32-bit path
 # as a fast local source for installations that still have it.

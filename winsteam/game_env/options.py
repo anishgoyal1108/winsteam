@@ -4,10 +4,7 @@ from dataclasses import dataclass
 from collections.abc import Iterable
 
 
-ALL_RENDERERS = frozenset({
-    "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
-    "vulkan",
-})
+from winsteam.renderer.options import ALL_RENDERERS
 ENV_CATEGORY_ORDER = (
     "Monitoring",
     "Compatibility",
