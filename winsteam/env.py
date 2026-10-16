@@ -31,7 +31,7 @@ def load_config(path: str | Path | None = None, *,
     only_winsteam=False also returns keys outside the WINSTEAM_ namespace,
     which the settings backend keeps for hand-edited files.
     """
-    out = {}
+    out: dict[str, str] = {}
     f = Path(path) if path is not None else config_path()
     try:
         # surrogateescape so a byte the shell half tolerates does not take the
@@ -99,7 +99,7 @@ class Env:
 
     def reload(self) -> None:
         """Forget the resolved environment; the next access re-resolves."""
-        self.__init__()
+        self.__init__()  # type: ignore[misc]
 
     def __getattr__(self, name):
         if self.__dict__.get("_resolved") or name.startswith("__"):
@@ -327,12 +327,12 @@ def assign_drive_letters(
     pool = [c for c in "defghijklmnopqruvwxy" if c not in taken]
     for path in paths:
         parent = str(Path(path).parent)
-        letter = existing.get(parent)
-        if letter is None:
-            letter = pool.pop(0) if pool else "?"
-            taken.add(letter)
-            existing[parent] = letter
-        out.append((str(path), letter))
+        assigned = existing.get(parent)
+        if assigned is None:
+            assigned = pool.pop(0) if pool else "?"
+            taken.add(assigned)
+            existing[parent] = assigned
+        out.append((str(path), assigned))
     return out
 
 

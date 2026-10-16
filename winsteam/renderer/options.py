@@ -8,7 +8,7 @@ adapts each family to the configuration mechanism that renderer reads.
 from collections.abc import Mapping
 from dataclasses import dataclass
 import re
-from typing import Literal
+from typing import Literal, cast
 
 
 Renderer = Literal[
@@ -68,11 +68,11 @@ def _option(
         key,
         label,
         description,
-        frozenset(renderers.split()),
+        frozenset(cast("list[Renderer]", renderers.split())),
         **kwargs,
     )
 
-RENDERER_OPTIONS = (
+RENDERER_OPTIONS: tuple[RendererOption, ...] = (
     # D7VK and its DXVK D3D9 backend
     _option("ddraw.forceLegacyPresent", "Use legacy presentation", "Fixes games that update the primary surface without a normal flip.", "d7vk"),
     _option("ddraw.emulateFrontBuffer", "Emulate the front buffer", "Keeps a readable front buffer for menus, pause screens, and mixed GDI drawing.", "d7vk"),
@@ -288,7 +288,9 @@ DXWRAPPER_BOOL_SECTIONS = {
     """),
 }
 
-DXWRAPPER_NUMERIC_OPTIONS = {
+DXWRAPPER_NUMERIC_OPTIONS: dict[
+    str, tuple[OptionKind, float | None, float | None]
+] = {
     "Compatibility.SingleProcAffinity": ("int", 0, 256),
     "Compatibility.WinVersionLieSP": ("int", 0, 5),
     "ddraw.DdrawOverrideBitMode": ("choice", None, None),
@@ -700,7 +702,7 @@ def _dxwrapper_option(
     minimum: float | None = None,
     maximum: float | None = None,
 ) -> RendererOption:
-    choices = ()
+    choices: tuple[str, ...] = ()
     if name == "DdrawOverrideBitMode":
         choices = ("8", "16", "24", "32")
     elif name == "WinVersionLie":
@@ -966,6 +968,7 @@ def option_supported_by_environment(
 
 
 def _environment_enabled(value: str | None) -> bool:
-    return bool(value) and value.strip().lower() not in {
+    return value is not None and value.strip().lower() not in {
+        "",
         "0", "false", "no", "off", "disable", "disabled", "none",
     }

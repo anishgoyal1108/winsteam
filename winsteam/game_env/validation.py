@@ -1130,13 +1130,14 @@ def _validate_controller_conflicts(
             collector.add(ignore, CONFLICT, "Controller filter conflict", reason)
 
     no_steam_input = effective.get("PROTON_NO_STEAMINPUT")
-    disabled_here = bool(no_steam_input and _is_enabled(no_steam_input.value))
+    disabled_here = (no_steam_input is not None
+                     and _is_enabled(no_steam_input.value))
     dependants = sorted(
         key for key in effective
         if key in STEAM_INPUT_NAMES and key != "PROTON_EMULATE_STEAMINPUT"
         and _is_enabled(effective[key].value)
     )
-    if disabled_here and dependants:
+    if no_steam_input is not None and disabled_here and dependants:
         reason = (
             f"PROTON_NO_STEAMINPUT turns Steam Input off, and "
             f"{_join_names(dependants)} only {'configure' if len(dependants) > 1 else 'configures'} "
@@ -1335,7 +1336,7 @@ def _validate_frame_limiter_conflict(
         or active.get("PROTON_FRAME_RATE")
         or (dxvk_config if config_has_cap else None)
     )
-    if not mango_has_cap or not renderer_cap:
+    if mango is None or not mango_has_cap or renderer_cap is None:
         return
     reason = f"MangoHud and {renderer_cap.key} both limit frame rate. Two limiters can fight each other and worsen frame pacing. Set MangoHud fps_limit=0 or remove the renderer limiter."
     collector.add(mango, CONFLICT, "Frame limiter conflict", reason)
@@ -1581,7 +1582,7 @@ def _validate_active_conflicts(
     )
     # DXVK_ASYNC is not mentioned here any more: no installed DXVK build reads
     # it, so it is reported once as a retired name instead of twice.
-    if low_latency and config_enables_async:
+    if low_latency and config_entry is not None and config_enables_async:
         reason = "PROTON_DXVK_LOWLATENCY forces DXVK async compilation off. Remove the dxvk.enableAsync=True setting so the environment does not request both behaviors."
         collector.add(low_latency, CONFLICT, "DXVK compilation conflict", reason)
         collector.add(config_entry, CONFLICT, "DXVK compilation conflict", reason)

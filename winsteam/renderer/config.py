@@ -110,7 +110,7 @@ def read_config_text(path: str | Path) -> str:
 
 def parse_config_issues(text: str) -> list[ConfigIssue]:
     """Report repeated keys before normal parsing applies last-value wins."""
-    seen = {}
+    seen: dict[str, tuple[str, int]] = {}
     issues = []
     for line_number, line in enumerate((text or "").splitlines(), 1):
         stripped = line.strip()
@@ -193,7 +193,7 @@ def _migrate_hud_string(values: dict[str, str]) -> dict[str, str]:
     legacy = values.pop("dxvk.hud", None)
     if legacy is None:
         return values
-    elements = []
+    elements: list[str] = []
     for part in legacy.split(","):
         name, separator, setting = part.strip().partition("=")
         name = name.strip()
@@ -334,7 +334,7 @@ def validate_renderer_config(
 def _validate_shared_renderer_combinations(
     values: Mapping[str, str],
 ) -> list[ConfigIssue]:
-    issues = []
+    issues: list[ConfigIssue] = []
     limiter_keys = (
         "dxvk.maxFrameRate",
         "d3d9.maxFrameRate",

@@ -20,7 +20,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git python python-pyqt6 python-pefile \
-            python-pytest python-pytest-cov
+            python-pytest python-pytest-cov mypy
 
       - uses: actions/checkout@v5
 
@@ -36,6 +36,11 @@ jobs:
       # Much of the suite reports through unittest subTest. A runner that does
       # not fail on a failing subtest would pass this whole job while ignoring
       # thousands of assertions, so prove it fails before trusting it.
+      # Only the already-typed modules are checked, per mypy.ini, so the
+      # typed half cannot drift while the rest is migrated.
+      - name: Type-check the typed modules
+        run: mypy
+
       - name: Check the runner reports subtest failures
         run: |
           mkdir -p /tmp/probe

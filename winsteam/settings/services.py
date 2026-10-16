@@ -6,6 +6,7 @@ operations shared by the composed settings dialog.
 """
 
 import json
+from collections.abc import Mapping
 import os
 import shutil
 import subprocess
@@ -38,7 +39,7 @@ GLOBAL_ENV_CHOICES = [
 # ---------------------------------------------------------------------------
 # config file read/write, preserving comments and unknown keys
 # ---------------------------------------------------------------------------
-def read_config() -> dict:
+def read_config() -> dict[str, str]:
     """All settings from the config file, unprefixed hand-edited keys too.
 
     Retired WINSTEAM_CEF_MODE spellings are normalized here so no reader has
@@ -54,7 +55,7 @@ def read_config() -> dict:
     return values
 
 
-def write_config(updates: dict):
+def write_config(updates: Mapping[str, str]) -> None:
     """Rewrite only the keys given; every comment and unrelated key survives.
 
     Raises ValueError for a value the file cannot represent and OSError when
