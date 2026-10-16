@@ -10,10 +10,12 @@ from dataclasses import dataclass
 import math
 import re
 from typing import Literal, Sequence
+from collections.abc import Container
 
 from pathlib import Path
 
 from winsteam.env import env
+from winsteam.flatpak import SandboxEnvironment
 from winsteam.game_env.options import ALL_RENDERERS, OPTION_BY_KEY
 from winsteam.renderer.options import Renderer as RendererName
 from winsteam.game_env.catalog import (
@@ -1255,7 +1257,7 @@ LAYER_SWITCHES = {
 def _validate_missing_layers(
     active: dict[str, EnvEntry],
     collector: _IssueCollector,
-    installed_layers,
+    installed_layers: Container[str] | None,
 ) -> None:
     """A layer switched on where no layer is installed.
 
@@ -1659,7 +1661,8 @@ def _validate_nvapi_gpu(
             )
 
 
-def _how_to_undo(names: Sequence[str], sandbox) -> str:
+def _how_to_undo(names: Sequence[str],
+                 sandbox: SandboxEnvironment) -> str:
     """Where to remove these, which is a file rather than a command.
 
     flatpak override has no inverse for an [Environment] entry: --unset-env
@@ -1682,7 +1685,8 @@ def _how_to_undo(names: Sequence[str], sandbox) -> str:
     )
 
 
-def _origin_phrase(names: Sequence[str], sandbox) -> str:
+def _origin_phrase(names: Sequence[str],
+                   sandbox: SandboxEnvironment) -> str:
     """Name the file when they all came from one, and generalise when not."""
     sources = {sandbox.origin.get(name, "") for name in names}
     sources.discard("")
@@ -1693,7 +1697,7 @@ def _origin_phrase(names: Sequence[str], sandbox) -> str:
 
 def _validate_sandbox(
     effective: dict[str, EnvEntry],
-    sandbox,
+    sandbox: "SandboxEnvironment | None",
     collector: _IssueCollector,
 ) -> None:
     """What the Flatpak sandbox does to these variables on the way in.
@@ -1706,7 +1710,7 @@ def _validate_sandbox(
     group carries, and a paragraph per variable pushed the later ones off the
     bottom of the box: seven findings, three of them readable.
     """
-    if not sandbox:
+    if sandbox is None:
         return
     removed = sorted(key for key in effective if key in sandbox.cleared)
     overridden = sorted(
@@ -1818,9 +1822,9 @@ def validate_environment(
     renderer: Renderer,
     gpu_vendor: str = "",
     game_bitness: int | None = None,
-    sandbox=None,
+    sandbox: "SandboxEnvironment | None" = None,
     wayland: bool | None = None,
-    installed_layers=None,
+    installed_layers: Container[str] | None = None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment."""
     if renderer not in VALID_RENDERERS:
