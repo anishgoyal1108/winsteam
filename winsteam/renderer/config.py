@@ -18,7 +18,6 @@ from winsteam.renderer.dxwrapper import (
 from winsteam.renderer.options import (
     OPTION_BY_KEY,
     RENDERER_OPTIONS,
-    Renderer,
     RendererOption,
     _environment_enabled,
     option_supported_by_sarek,
@@ -246,7 +245,7 @@ def _validate_value(option: RendererOption, value: str) -> str:
 
 def validate_renderer_config(
     values: Mapping[str, str],
-    renderer: Renderer | str,
+    renderer: str,
     sarek: bool = False,
     environment: Mapping[str, str] | None = None,
 ) -> list[ConfigIssue]:
@@ -504,7 +503,7 @@ def _dxwrapper_presentation_issues(
 
 def validate_renderer_environment(
     values: Mapping[str, str],
-    renderer: Renderer | str,
+    renderer: str,
     environment: Mapping[str, str],
     external_values: Mapping[str, str] | None = None,
 ) -> list[ConfigIssue]:
@@ -524,7 +523,7 @@ def validate_renderer_environment(
 
 def _renderer_config_source_issues(
     values: Mapping[str, str],
-    renderer: Renderer | str,
+    renderer: str,
     environment: Mapping[str, str],
     external_values: Mapping[str, str],
 ) -> list[ConfigIssue]:
@@ -584,7 +583,7 @@ def _direct_environment_issues(
 
 def _adapter_environment_issues(
     values: Mapping[str, str],
-    renderer: Renderer | str,
+    renderer: str,
     environment: Mapping[str, str],
 ) -> list[ConfigIssue]:
     issues = []
@@ -658,7 +657,7 @@ def _validate_dxwrapper_environment(
 
 def write_renderer_config(
     appid: str | int,
-    renderer: Renderer | str,
+    renderer: str,
     values: Mapping[str, str],
     root: str | Path | None = None,
 ) -> Path:
@@ -714,7 +713,7 @@ def _enabled(value: str) -> bool:
 
 def supported_renderer_values(
     values: Mapping[str, str],
-    renderer: Renderer | str,
+    renderer: str,
     sarek: bool = False,
     selected_environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
@@ -757,7 +756,7 @@ def _discard_stale(path: Path) -> None:
 
 def activation_environment(
     appid: str | int,
-    renderer: Renderer | str,
+    renderer: str,
     game_root: str | Path | None = None,
     root: str | Path | None = None,
     sarek: bool = False,
