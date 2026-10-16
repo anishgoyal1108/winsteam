@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 
 from winsteam.env import config_path
+from winsteam.game_env.validation import CONFLICT, UNKNOWN, Severity
 from winsteam.pinned_archive import atomic_write
 from winsteam.renderer.dxwrapper import (
     FALSE_VALUES,
@@ -27,7 +28,7 @@ from winsteam.renderer.options import (
 
 @dataclass(frozen=True)
 class ConfigIssue:
-    severity: str
+    severity: Severity
     category: str
     key: str
     reason: str
@@ -118,7 +119,7 @@ def parse_config_issues(text: str) -> list[ConfigIssue]:
         match = LINE_PATTERN.match(line)
         if not match:
             issues.append(ConfigIssue(
-                "unknown",
+                UNKNOWN,
                 "Unrecognized renderer line",
                 f"line {line_number}",
                 f"Line {line_number} is not a key=value renderer setting. It will be preserved, but WinSteam cannot verify it.",
@@ -133,7 +134,7 @@ def parse_config_issues(text: str) -> list[ConfigIssue]:
                 f"with values {previous_value!r} and {value!r}. Keep one entry."
             )
             issues.append(ConfigIssue(
-                "conflict", "Repeated renderer setting", key, detail
+                CONFLICT, "Repeated renderer setting", key, detail
             ))
         seen[key] = (value, line_number)
     return issues
@@ -254,7 +255,7 @@ def validate_renderer_config(
         option = OPTION_BY_KEY.get(key)
         if option is None:
             issues.append(ConfigIssue(
-                "unknown",
+                UNKNOWN,
                 "Unknown renderer option",
                 key,
                 f"{key} is not read by the installed renderer sources. It will be preserved but WinSteam cannot verify it.",
@@ -262,7 +263,7 @@ def validate_renderer_config(
             continue
         if renderer not in option.renderers:
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Renderer mismatch",
                 key,
                 f"{key} belongs to {', '.join(sorted(option.renderers))}, not {renderer}.",
@@ -270,14 +271,14 @@ def validate_renderer_config(
             continue
         if sarek and not option_supported_by_sarek(option):
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Sarek limitation",
                 key,
                 f"{key} depends on functionality that the Sarek D7VK backend does not implement.",
             ))
         if not sarek and option.sarek_only:
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Sarek-only option",
                 key,
                 f"{key} is only implemented by DXVK Sarek and is not read by the selected standard renderer.",
@@ -298,19 +299,19 @@ def validate_renderer_config(
                     f"selected through {blockers}."
                 )
             issues.append(ConfigIssue(
-                "conflict", "Renderer build mismatch", key, reason
+                CONFLICT, "Renderer build mismatch", key, reason
             ))
         invalid = _validate_value(option, value)
         if invalid:
             issues.append(ConfigIssue(
-                "conflict", "Invalid renderer value", key, invalid
+                CONFLICT, "Invalid renderer value", key, invalid
             ))
         if key == "dxvk.framePace" and not re.fullmatch(
             r"(?:max-frame-latency|min-latency|low-latency|low-latency-vrr-[1-9][0-9]*)",
             value,
         ):
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Invalid renderer value",
                 key,
                 "Use max-frame-latency, min-latency, low-latency, or low-latency-vrr followed by the refresh rate.",
@@ -319,7 +320,7 @@ def validate_renderer_config(
             "low-latency-vrr-"
         ):
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Sarek limitation",
                 key,
                 "DXVK Sarek does not implement the VRR-aware frame pacing mode. Use max-frame-latency, min-latency, or low-latency.",
@@ -350,7 +351,7 @@ def _validate_shared_renderer_combinations(
             "renderer limiter so their waits do not interfere with each other."
         )
         issues.extend(
-            ConfigIssue("conflict", "Frame limiter conflict", key, reason)
+            ConfigIssue(CONFLICT, "Frame limiter conflict", key, reason)
             for key in active_limiters
         )
 
@@ -369,7 +370,7 @@ def _validate_shared_renderer_combinations(
             "value for the active presentation path."
         )
         issues.extend(
-            ConfigIssue("conflict", "Presentation conflict", key, reason)
+            ConfigIssue(CONFLICT, "Presentation conflict", key, reason)
             for key in explicit
         )
     return issues
@@ -423,7 +424,7 @@ def _dxwrapper_pair_issues(
         if len(present) == 1:
             missing = height if width in present else width
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Incomplete resolution pair",
                 next(iter(present)),
                 f"{label} needs both width and height. Add {missing}.",
@@ -443,7 +444,7 @@ def _dxwrapper_scaling_issues(
     limit_modes = "dxwrapper.Dd7to9.DdrawLimitDisplayModeCount"
     if custom_keys <= set(values) and not _enabled(values.get(limit_modes, "")):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Missing resolution dependency",
             limit_modes,
             "The custom resolution is only offered to the game when Limit Display Mode Count is enabled.",
@@ -456,7 +457,7 @@ def _dxwrapper_scaling_issues(
     }
     if _enabled(values.get(native, "")) and override_keys <= set(values):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Conflicting output resolutions",
             native,
             "Use either the monitor's native resolution or an override width and height, not both.",
@@ -470,7 +471,7 @@ def _dxwrapper_scaling_issues(
     ):
         if _enabled(values.get(key, "")) and not scaling_enabled:
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Missing scaling dependency",
                 key,
                 f"{key} needs native-resolution scaling or an output width and height.",
@@ -493,7 +494,7 @@ def _dxwrapper_presentation_issues(
     exclusive = "dxwrapper.d3d9.ForceExclusiveFullscreen"
     if window_modes and _enabled(values.get(exclusive, "")):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Conflicting presentation modes",
             exclusive,
             "Exclusive fullscreen cannot be used with a dxwrapper window mode.",
@@ -534,21 +535,21 @@ def _renderer_config_source_issues(
     }
     if dxvk_values and "DXVK_CONFIG_FILE" in environment:
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Competing renderer config files",
             "DXVK_CONFIG_FILE",
             "WinSteam already creates the selected renderer config file. A custom DXVK_CONFIG_FILE replaces it, so one set of compatibility options will be ignored.",
         ))
     if dxvk_values and "DXVK_CONFIG" in environment:
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Duplicate renderer configuration",
             "DXVK_CONFIG",
             "DXVK_CONFIG and the Advanced tab both configure this renderer. Keep each option in one place so launch order does not change the result.",
         ))
     for key in sorted(set(values) & set(external_values)):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Duplicate renderer setting",
             key,
             f"{key} is set in both the game's dxvk.conf and WinSteam's {renderer} compatibility file. The WinSteam value currently wins.",
@@ -573,7 +574,7 @@ def _direct_environment_issues(
         overlap = sorted(config_keys & set(values))
         if env_key in environment and overlap:
             issues.append(ConfigIssue(
-                "conflict",
+                CONFLICT,
                 "Duplicate renderer setting",
                 env_key,
                 f"{env_key} overlaps {', '.join(overlap)} in the Advanced tab. Keep the setting in one place.",
@@ -609,7 +610,7 @@ def _adapter_environment_issues(
         used.add(family_variable)
     for variable in sorted(used & set(environment)):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Duplicate renderer configuration",
             variable,
             f"{variable} is set in Environment Variables and the Advanced tab also writes it. The Advanced tab wins, so the value here is discarded. Keep these options in one place.",
@@ -628,7 +629,7 @@ def _validate_dxwrapper_environment(
         and _enabled(values.get(integer_key, ""))
     ):
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Duplicate scaling setting",
             "WINE_FULLSCREEN_INTEGER_SCALING",
             "Wine and dxwrapper are both set to apply integer scaling. Keep it in one layer so the image is not scaled twice.",
@@ -647,7 +648,7 @@ def _validate_dxwrapper_environment(
     fsr_enabled = _environment_enabled(environment.get("WINE_FULLSCREEN_FSR"))
     if fsr_enabled and wrapper_scaling:
         issues.append(ConfigIssue(
-            "conflict",
+            CONFLICT,
             "Competing resolution scaling",
             "WINE_FULLSCREEN_FSR",
             "Wine fullscreen FSR and dxwrapper output scaling can both resize the same frame. Keep scaling in one layer to avoid double scaling and incorrect mouse coordinates.",

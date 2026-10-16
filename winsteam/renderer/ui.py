@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from winsteam.game_env.validation import CONFLICT
 from winsteam.renderer.config import (
     ConfigIssue,
     read_renderer_config,
@@ -522,7 +523,7 @@ class RendererWarningsPanel(QWidget):
         for (severity, category), grouped in groups.items():
             heading = QLabel(category)
             heading.setToolTip("\n\n".join(issue.reason for issue in grouped))
-            set_tone(heading, "warning" if severity == "conflict" else "unknown")
+            set_tone(heading, "warning" if severity == CONFLICT else "unknown")
             self.layout.addWidget(heading)
             keys = QLabel("\n".join(dict.fromkeys(issue.key for issue in grouped)))
             keys.setWordWrap(True)

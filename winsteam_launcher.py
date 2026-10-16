@@ -1375,7 +1375,8 @@ class Launcher(QMainWindow):
             color("warning")
             if (
                 any(group.severity == ENV_CONFLICT for group in groups)
-                or any(issue.severity == "conflict" for issue in renderer_issues)
+                or any(issue.severity == ENV_CONFLICT
+                       for issue in renderer_issues)
             )
             else color("unknown")
         )

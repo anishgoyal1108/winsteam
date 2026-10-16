@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 
+from winsteam.game_env.validation import CONFLICT, UNKNOWN, Severity
 from winsteam.pinned_archive import atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
@@ -41,7 +42,7 @@ TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 @dataclass(frozen=True)
 class IniIssue:
-    severity: str
+    severity: Severity
     category: str
     key: str
     reason: str
@@ -122,7 +123,7 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
         name, separator, value = line.partition("=")
         if not separator or not section:
             issues.append(IniIssue(
-                "unknown",
+                UNKNOWN,
                 "Unrecognized dxwrapper line",
                 f"line {line_number}",
                 f"Line {line_number} is not inside an INI section with a key=value setting.",
@@ -132,7 +133,7 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
         if key in seen:
             previous_value, previous_line = seen[key]
             issues.append(IniIssue(
-                "conflict",
+                CONFLICT,
                 "Repeated dxwrapper setting",
                 key,
                 f"{key} is set on lines {previous_line} and {line_number} with values {previous_value!r} and {value.strip()!r}.",

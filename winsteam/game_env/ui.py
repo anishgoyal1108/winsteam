@@ -64,7 +64,7 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
         severity = self._severities.get(self.currentBlock().blockNumber())
         if not severity:
             return
-        highlight = QColor(color("warning" if severity == "conflict" else "unknown"))
+        highlight = QColor(color("warning" if severity == CONFLICT else "unknown"))
         highlight.setAlpha(64)
         formatting = QTextCharFormat()
         formatting.setBackground(highlight)
@@ -526,7 +526,7 @@ class GameEnvironmentPanel(QWidget):
             row = issue.entry.row
             if row is None:
                 continue
-            if issue.severity == "conflict" or row not in severities:
+            if issue.severity == CONFLICT or row not in severities:
                 severities[row] = issue.severity
         # QSyntaxHighlighter updates the document's character formats. Qt can
         # surface that as a textChanged notification even though no text was
