@@ -31,7 +31,7 @@ import subprocess
 from html import escape
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QProcess, QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont, QGuiApplication
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
@@ -125,7 +125,12 @@ class SetupWizard(QDialog):
         self.setWindowTitle("WinSteam setup")
         self.resize(960, 660)
         self.setStyleSheet(ui.wizard_qss())
-        self.proc = None
+        # The setup run goes through the shared Runner so its output arrives
+        # in whole lines and a failure to start is reported, not swallowed.
+        self._setup_runner = Runner(
+            self,
+            on_output=self._install_line,
+            on_finished=lambda ok, code, ran_for, text: self._finished(code))
         self._anim = None
         # Set before the pages are built: a page can validate itself during
         # construction, and that path reads these.
@@ -799,6 +804,11 @@ class SetupWizard(QDialog):
         if updates:
             write_config(updates)
 
+    @property
+    def proc(self):
+        """The running setup process, None when no install is in flight."""
+        return self._setup_runner.proc
+
     def start_install(self):
         if self.proc is not None:
             return
@@ -808,43 +818,36 @@ class SetupWizard(QDialog):
         self.log.appendPlainText("$ winsteam-setup.sh " + " ".join(args))
         self.bar.setBusy(True)
         self.stage_label.setText("Starting...")
-        self.proc = QProcess(self)
-        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.proc.readyRead.connect(self._read)
-        self.proc.finished.connect(self._finished)
-        self.proc.start("sh", [str(env.home / "winsteam-setup.sh")] + args)
+        self._setup_runner.start(
+            "sh", [str(env.home / "winsteam-setup.sh")] + args,
+            label="winsteam-setup.sh")
         # Once the process exists the navigation rules already say what the
         # buttons should look like. Setting them by hand here and never asking
         # again is why Back stayed on screen, greyed out, for the whole
         # install.
         self._refresh_nav()
 
-    def _read(self):
-        try:
-            text = bytes(self.proc.readAll()).decode("utf-8", "replace")
-        except Exception:
+    def _install_line(self, line):
+        m = re.match(r"@@STEP (\d+) (\d+) (.*)", line)
+        if m:
+            self.stage_label.setText(
+                f"Step {m.group(1)} of {m.group(2)}, {m.group(3)}")
             return
-        for line in text.splitlines():
-            m = re.match(r"@@STEP (\d+) (\d+) (.*)", line)
-            if m:
-                self.stage_label.setText(
-                    f"Step {m.group(1)} of {m.group(2)}, {m.group(3)}")
-                continue
-            m = re.match(r"@@PCT (\d+)", line)
-            if m:
-                self.bar.setBusy(False)
-                self.bar.setValue(int(m.group(1)))
-                continue
-            # The message is optional: a bare "@@DONE ok" used to fall through
-            # and get echoed to the user as a raw marker.
-            m = re.match(r"@@DONE (ok|fail)\s*(.*)$", line)
-            if m:
-                if m.group(2).strip():
-                    self.substep.setText(m.group(2).strip())
-                continue
-            if line.strip():
-                self.substep.setText(line.strip()[:120])
-                self.log.appendPlainText(line)
+        m = re.match(r"@@PCT (\d+)", line)
+        if m:
+            self.bar.setBusy(False)
+            self.bar.setValue(int(m.group(1)))
+            return
+        # The message is optional: a bare "@@DONE ok" used to fall through
+        # and get echoed to the user as a raw marker.
+        m = re.match(r"@@DONE (ok|fail)\s*(.*)$", line)
+        if m:
+            if m.group(2).strip():
+                self.substep.setText(m.group(2).strip())
+            return
+        if line.strip():
+            self.substep.setText(line.strip()[:120])
+            self.log.appendPlainText(line)
 
     def confirm_close_during_install(self):
         """What to do about a running install when the window is closed."""
@@ -869,9 +872,7 @@ class SetupWizard(QDialog):
             return True
         if self.confirm_close_during_install() != "stop":
             return False
-        proc, self.proc = self.proc, None
-        proc.kill()
-        proc.waitForFinished(3000)
+        self._setup_runner.stop()
         return True
 
     def closeEvent(self, event):
@@ -888,7 +889,9 @@ class SetupWizard(QDialog):
         super().reject()
 
     def _finished(self, code, _status=None):
-        self.proc = None
+        # Already cleared when the Runner delivered this; direct calls (kill
+        # paths, tests) still need the slot freed before the nav re-reads it.
+        self._setup_runner.proc = None
         self.bar.setBusy(False)
         self.back_btn.setEnabled(True)
         self.log.appendPlainText(f"[exited rc={code}]")

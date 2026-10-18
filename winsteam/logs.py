@@ -124,6 +124,14 @@ class Runner:
         if self.on_finished:
             self.on_finished(ok, code, ran_for, "\n".join(self.buffer))
 
+    def stop(self, timeout_ms=3000):
+        """Kill the child and free the slot without waiting for its signals."""
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        proc.kill()
+        proc.waitForFinished(timeout_ms)
+
     def text(self):
         return "\n".join(self.buffer)
 

@@ -185,7 +185,9 @@ class WizardCase(unittest.TestCase):
     def make_wizard(self):
         w = Wizard()
         w.index = 0
-        w.proc = None
+        w._setup_runner = wizard.Runner(
+            w, on_output=w._install_line,
+            on_finished=lambda ok, code, ran_for, text: w._finished(code))
         w._anim = None
         w.migrate_from = ""
         w._extra_paths = []
@@ -987,7 +989,8 @@ class CommandRowTests(WizardCase):
 class InstallTests(WizardCase):
     def setUp(self):
         super().setUp()
-        self.process = self.enterContext(patch.object(wizard, "QProcess"))
+        import winsteam.logs as logs_module
+        self.process = self.enterContext(patch.object(logs_module, "QProcess"))
         self.write_config = self.enterContext(
             patch("winsteam.wizard.write_config"))
 
@@ -1137,7 +1140,8 @@ class ClosingDuringInstallTests(WizardCase):
 
     def setUp(self):
         super().setUp()
-        self.process = self.enterContext(patch.object(wizard, "QProcess"))
+        import winsteam.logs as logs_module
+        self.process = self.enterContext(patch.object(logs_module, "QProcess"))
         self.enterContext(patch("winsteam.wizard.write_config"))
         self.dialog = wizard.SetupWizard()
         self.addCleanup(self.dialog.deleteLater)
@@ -1187,7 +1191,8 @@ class ClosingDuringInstallTests(WizardCase):
 class InstallNavigationTests(WizardCase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(wizard, "QProcess"))
+        import winsteam.logs as logs_module
+        self.enterContext(patch.object(logs_module, "QProcess"))
         self.enterContext(patch("winsteam.wizard.write_config"))
 
     def test_back_is_out_of_the_way_while_the_install_runs(self):
@@ -1253,13 +1258,9 @@ class ProposedConfigurationTests(WizardCase):
 
 
 class InstallOutputTests(WizardCase):
-    def setUp(self):
-        super().setUp()
-        self.wiz.proc = MagicMock()
-
     def feed(self, text):
-        self.wiz.proc.readAll.return_value = text.encode()
-        self.wiz._read()
+        for line in text.split("\n")[:-1]:
+            self.wiz._install_line(line)
 
     def test_a_step_marker_becomes_the_headline(self):
         self.feed("@@STEP 3 12 Creating the wine prefix\n")
@@ -1294,10 +1295,6 @@ class InstallOutputTests(WizardCase):
         self.feed("\n   \n")
         self.assertEqual(self.wiz.substep.text(), "something happened")
 
-    def test_output_that_is_not_valid_text_is_still_kept(self):
-        self.wiz.proc.readAll.return_value = b"\xff\xfe broken but readable\n"
-        self.wiz._read()
-        self.assertIn("broken but readable", self.wiz.log.toPlainText())
 
     def test_a_completion_marker_with_no_message_is_not_echoed_raw(self):
         for line in ("@@DONE ok", "@@DONE fail", "@@DONE ok "):
@@ -1313,10 +1310,6 @@ class InstallOutputTests(WizardCase):
 
         self.assertEqual(self.wiz.substep.text(), "graphics installed")
 
-    def test_a_read_that_fails_does_not_take_the_wizard_down(self):
-        self.wiz.proc.readAll.return_value = None
-        self.wiz._read()
-        self.assertEqual(self.wiz.log.toPlainText(), "")
 
     def test_progress_survives_a_line_split_across_two_reads(self):
         self.feed("@@PCT 20\n")
