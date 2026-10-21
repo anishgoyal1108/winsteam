@@ -1292,9 +1292,7 @@ class Launcher(QMainWindow):
             return ""
 
     def environment_issues(self):
-        renderer = self.renderer.currentData() or getattr(
-            self, "_auto_renderer", ""
-        )
+        renderer = self.renderer.currentData() or self._auto_renderer
         entries = self._environment_entries()
         effective = effective_environment_values(entries)
         smooth_motion = effective.get(

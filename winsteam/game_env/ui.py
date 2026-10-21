@@ -513,7 +513,7 @@ class GameEnvironmentPanel(QWidget):
             )
             if len(row_entries) > 1:
                 issues.append(EnvIssue(
-                    "conflict",
+                    CONFLICT,
                     "Multiple assignments on one line",
                     row_entries[0],
                     "Put each KEY=VALUE assignment on its own line.",
