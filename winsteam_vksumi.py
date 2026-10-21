@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Install vkSumi, the colour grading Vulkan layer, where the games can see it.
 
 vkSumi is not bundled with Proton the way vkBasalt and the low latency layer

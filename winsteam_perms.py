@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """What the Steam Flatpak sandbox must be able to reach for WinSteam to work,
 derived entirely from the user's configuration and verified by doing the thing.
 
@@ -522,8 +523,6 @@ def report(env, app=None):
 
 
 if __name__ == "__main__":
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from winsteam.env import env
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")

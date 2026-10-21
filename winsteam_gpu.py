@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """GPU enumeration and render-device selection, without assuming a particular
 machine's hardware.
 
