@@ -454,15 +454,15 @@ run_setup() {
     else
         say "WARNING: install-prefix-graphics.sh missing; prefix may use wined3d"
     fi
-    if [ -f "$WINSTEAM_HOME/winsteam_dxwrapper.py" ]; then
-        python3 "$WINSTEAM_HOME/winsteam_dxwrapper.py" install \
+    if [ -f "$WINSTEAM_HOME/winsteam/renderer/dxwrapper.py" ]; then
+        PYTHONPATH="$WINSTEAM_HOME" python3 -m winsteam.renderer.dxwrapper install \
             >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: dxwrapper install reported an error (see $SETUP_LOG)"
     else
-        say "WARNING: winsteam_dxwrapper.py is missing. dxwrapper is unavailable"
+        say "WARNING: the dxwrapper module is missing. dxwrapper is unavailable"
     fi
-    if [ -f "$WINSTEAM_HOME/winsteam_vulkan_runtime.py" ]; then
-        python3 "$WINSTEAM_HOME/winsteam_vulkan_runtime.py" install \
+    if [ -f "$WINSTEAM_HOME/winsteam/vulkan_runtime.py" ]; then
+        PYTHONPATH="$WINSTEAM_HOME" python3 -m winsteam.vulkan_runtime install \
             >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: Vulkan overlay runtime install failed. See $SETUP_LOG"
     else
