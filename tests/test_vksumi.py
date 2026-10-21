@@ -388,7 +388,7 @@ class DownloadVerificationTests(unittest.TestCase):
         ), patch(
             "winsteam.pinned_archive.urllib.request.urlopen",
         ) as opened:
-            with self.assertRaisesRegex(ValueError, "GitHub over HTTPS"):
+            with self.assertRaisesRegex(ValueError, "github.com over HTTPS"):
                 v._fetch("bundle.flatpak", self.digest())
 
             opened.assert_not_called()

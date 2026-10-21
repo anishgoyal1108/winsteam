@@ -26,15 +26,12 @@ publishes. The Flatpak extension is the only place a 32-bit vkSumi exists, so a
 That is upstream's packaging, not a choice made here.
 """
 
-import hashlib
 import os
 import subprocess
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from winsteam.pinned_archive import atomic_write
+from winsteam.pinned_archive import atomic_write, fetch_pinned
 
 
 EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
@@ -137,21 +134,14 @@ def native_manifest_path(root: str | Path | None = None) -> Path:
 
 
 def _fetch(name: str, digest: str) -> bytes:
-    url = BASE_URL + name
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname != "github.com":
-        raise ValueError("vkSumi downloads must come from GitHub over HTTPS")
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "WinSteam vkSumi installer"}
+    return fetch_pinned(
+        BASE_URL + name,
+        "github.com",
+        digest,
+        MAX_BUNDLE_SIZE,
+        name,
+        "WinSteam vkSumi installer",
     )
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        payload = response.read(MAX_BUNDLE_SIZE + 1)
-    if len(payload) > MAX_BUNDLE_SIZE:
-        raise ValueError(f"{name} exceeds the 8 MiB size limit")
-    actual = hashlib.sha256(payload).hexdigest()
-    if actual != digest:
-        raise ValueError(f"{name} checksum mismatch: {actual}")
-    return payload
 
 
 def extract_layer(package: bytes) -> bytes:

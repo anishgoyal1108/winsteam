@@ -41,6 +41,31 @@ def atomic_write(path: Path, data: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def fetch_pinned(
+    url: str,
+    host: str,
+    sha256: str,
+    max_size: int,
+    label: str,
+    user_agent: str,
+) -> bytes:
+    """Fetch a pinned file over HTTPS and verify its size and checksum."""
+    parsed_url = urllib.parse.urlsplit(url)
+    if parsed_url.scheme != "https" or parsed_url.hostname != host:
+        raise ValueError(f"{label} must use {host} over HTTPS")
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
+        payload = response.read(max_size + 1)
+    if len(payload) > max_size:
+        raise ValueError(
+            f"{label} exceeds the {max_size >> 20} MiB size limit"
+        )
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != sha256:
+        raise ValueError(f"{label} checksum mismatch: {digest}")
+    return payload
+
+
 def install_pinned_archive(
     url: str,
     host: str,
@@ -52,19 +77,9 @@ def install_pinned_archive(
     user_agent: str,
 ) -> Path:
     """Fetch a pinned zip over HTTPS, verify its checksum, unpack members."""
-    parsed_url = urllib.parse.urlsplit(url)
-    if parsed_url.scheme != "https" or parsed_url.hostname != host:
-        raise ValueError(f"{label} archive must use {host} over HTTPS")
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        archive = response.read(max_size + 1)
-    if len(archive) > max_size:
-        raise ValueError(
-            f"{label} archive exceeds the {max_size >> 20} MiB size limit"
-        )
-    digest = hashlib.sha256(archive).hexdigest()
-    if digest != sha256:
-        raise ValueError(f"{label} archive checksum mismatch: {digest}")
+    archive = fetch_pinned(
+        url, host, sha256, max_size, f"{label} archive", user_agent
+    )
     with zipfile.ZipFile(BytesIO(archive)) as bundle:
         for member, destination in members.items():
             try:
