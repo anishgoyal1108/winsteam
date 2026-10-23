@@ -102,7 +102,7 @@ def _runtime_entry_points(steam_root):
             if ep.is_file():
                 out.append(ep)
     except OSError:
-        pass
+        pass  # no readable common dir means no runtimes to report
     return out
 
 
@@ -129,9 +129,9 @@ def _sample_file(directory, limit=400):
                     if p.is_file() and p.stat().st_size > 0:
                         return p
                 except OSError:
-                    pass
+                    continue  # unreadable file, try the next one
     except OSError:
-        pass
+        pass  # unwalkable directory has no sample to offer
     return None
 
 
@@ -320,7 +320,7 @@ def _check_native(reqs):
                     try:
                         probe.unlink()
                     except OSError:
-                        pass
+                        pass  # a probe left behind is harmless
             elif r.mode == "exec":
                 r.ok = os.access(r.target, os.R_OK | os.X_OK)
                 r.detail = "" if r.ok else f"cannot execute {r.target}"
@@ -360,7 +360,7 @@ def check(env, app=None):
             try:
                 r.target.mkdir(parents=True, exist_ok=True)
             except OSError:
-                pass
+                pass  # unmakeable path fails the write probe below instead
 
     token = "winsteam-probe-" + uuid.uuid4().hex[:12]
     try:
@@ -424,7 +424,7 @@ def check(env, app=None):
             try:
                 probe.unlink()
             except OSError:
-                pass
+                pass  # a probe left behind is harmless
         else:
             r.detail = "unrecognised answer from the sandbox"
     return reqs
