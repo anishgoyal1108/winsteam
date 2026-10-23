@@ -593,58 +593,103 @@ def _validate_renderer_config_value(
         _validate_wined3d_config(entry, collector)
 
 
+def _is_nonneg_rate(value: str) -> bool:
+    try:
+        rate = float(value)
+    except ValueError:
+        return False
+    return math.isfinite(rate) and rate >= 0
+
+
+def _int_in_range(low: int, high: int) -> "Callable[[str], bool]":
+    def check(value: str) -> bool:
+        try:
+            return low <= int(value) <= high
+        except ValueError:
+            return False
+    return check
+
+
+def _is_bit(value: str) -> bool:
+    return value.strip() in {"0", "1"}
+
+
+@dataclass(frozen=True)
+class _ValueRule:
+    """A value check keyed on the entry name, reporting a fixed message."""
+
+    applies: "Callable[[str], bool]"
+    valid: "Callable[[str], bool]"
+    message: "Callable[[EnvEntry], str]"
+
+
+_PACING_VALUE_RULES = (
+    _ValueRule(
+        lambda key: key == "PROTON_CLOAK_OCCLUDERS",
+        lambda value: value.strip().lower() in {
+            "off", "never", "none", "stock", "disable", "0", "cover", "auto",
+            "on", "1", "true", "fs", "fullscreen", "always", "all", "force",
+        },
+        lambda entry: "Wine-Wineland does not recognize this cloaking value. Use off, cover, fs, or always.",
+    ),
+    _ValueRule(
+        lambda key: key == "DXVK_FRAME_PACE",
+        lambda value: bool(re.fullmatch(
+            r"(?:low-latency|max-frame-latency|min-latency|low-latency-vrr-[1-9][0-9]*)",
+            value.strip(),
+        )),
+        lambda entry: "DXVK does not recognize this pacing mode. Use low-latency, max-frame-latency, min-latency, or low-latency-vrr followed by the refresh rate.",
+    ),
+    _ValueRule(
+        lambda key: key in {"DXVK_FRAME_RATE", "VKD3D_FRAME_RATE", "PROTON_FRAME_RATE"},
+        _is_nonneg_rate,
+        lambda entry: f"{entry.key} needs a non-negative frame rate. A value of 0 disables its limiter.",
+    ),
+    _ValueRule(
+        lambda key: key == "VKD3D_LOW_LATENCY_OFFSET",
+        _int_in_range(0, 500),
+        lambda entry: "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.",
+    ),
+    _ValueRule(
+        lambda key: key == "VKD3D_SWAPCHAIN_LATENCY_FRAMES",
+        _int_in_range(1, 16),
+        lambda entry: "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.",
+    ),
+    _ValueRule(
+        lambda key: key.startswith("LOW_LATENCY_LAYER_"),
+        _is_bit,
+        lambda entry: f"{entry.key} needs 0 or 1.",
+    ),
+    _ValueRule(
+        lambda key: key == "VKD3D_SWAPCHAIN_PRESENT_MODE",
+        lambda value: value.strip().upper() in VKD3D_PRESENT_MODES,
+        lambda entry: f"VKD3D_SWAPCHAIN_PRESENT_MODE needs one of {', '.join(sorted(VKD3D_PRESENT_MODES))}.",
+    ),
+    _ValueRule(
+        lambda key: key == "VKD3D_SWAPCHAIN_IMAGES",
+        _int_in_range(2, 8),
+        lambda entry: "VKD3D_SWAPCHAIN_IMAGES must be a whole number from 2 through 8.",
+    ),
+    _ValueRule(
+        lambda key: key in SMOOTH_MOTION_KEYS,
+        _is_bit,
+        lambda entry: f"{entry.key} needs 0 or 1.",
+    ),
+    _ValueRule(
+        lambda key: key in SAREK_ONLY,
+        _is_bit,
+        lambda entry: f"{entry.key} needs 0 or 1.",
+    ),
+)
+
+
 def _validate_pacing_value(
     entry: EnvEntry,
     collector: _IssueCollector,
 ) -> None:
-    if entry.key == "PROTON_CLOAK_OCCLUDERS" and entry.value.strip().lower() not in {
-        "off", "never", "none", "stock", "disable", "0", "cover", "auto",
-        "on", "1", "true", "fs", "fullscreen", "always", "all", "force",
-    }:
-        collector.add(entry, CONFLICT, "Invalid value", "Wine-Wineland does not recognize this cloaking value. Use off, cover, fs, or always.")
-    if entry.key == "DXVK_FRAME_PACE" and not re.fullmatch(
-        r"(?:low-latency|max-frame-latency|min-latency|low-latency-vrr-[1-9][0-9]*)",
-        entry.value.strip(),
-    ):
-        collector.add(entry, CONFLICT, "Invalid value", "DXVK does not recognize this pacing mode. Use low-latency, max-frame-latency, min-latency, or low-latency-vrr followed by the refresh rate.")
-    if entry.key in {"DXVK_FRAME_RATE", "VKD3D_FRAME_RATE", "PROTON_FRAME_RATE"}:
-        try:
-            rate = float(entry.value)
-            valid_rate = math.isfinite(rate) and rate >= 0
-        except ValueError:
-            valid_rate = False
-        if not valid_rate:
-            collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs a non-negative frame rate. A value of 0 disables its limiter.")
-    if entry.key == "VKD3D_LOW_LATENCY_OFFSET":
-        try:
-            valid_offset = 0 <= int(entry.value) <= 500
-        except ValueError:
-            valid_offset = False
-        if not valid_offset:
-            collector.add(entry, CONFLICT, "Invalid value", "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.")
-    if entry.key == "VKD3D_SWAPCHAIN_LATENCY_FRAMES":
-        try:
-            valid_frames = 1 <= int(entry.value) <= 16
-        except ValueError:
-            valid_frames = False
-        if not valid_frames:
-            collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.")
-    if entry.key.startswith("LOW_LATENCY_LAYER_") and entry.value.strip() not in {"0", "1"}:
-        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
-    if entry.key == "VKD3D_SWAPCHAIN_PRESENT_MODE" and entry.value.strip().upper() not in VKD3D_PRESENT_MODES:
-        listed = ", ".join(sorted(VKD3D_PRESENT_MODES))
-        collector.add(entry, CONFLICT, "Invalid value", f"VKD3D_SWAPCHAIN_PRESENT_MODE needs one of {listed}.")
-    if entry.key == "VKD3D_SWAPCHAIN_IMAGES":
-        try:
-            valid_images = 2 <= int(entry.value) <= 8
-        except ValueError:
-            valid_images = False
-        if not valid_images:
-            collector.add(entry, CONFLICT, "Invalid value", "VKD3D_SWAPCHAIN_IMAGES must be a whole number from 2 through 8.")
-    if entry.key in SMOOTH_MOTION_KEYS and entry.value.strip() not in {"0", "1"}:
-        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
-    if entry.key in SAREK_ONLY and entry.value.strip() not in {"0", "1"}:
-        collector.add(entry, CONFLICT, "Invalid value", f"{entry.key} needs 0 or 1.")
+    for rule in _PACING_VALUE_RULES:
+        if rule.applies(entry.key) and not rule.valid(entry.value):
+            collector.add(entry, CONFLICT, "Invalid value", rule.message(entry))
 
 
 def _validate_log_value(
@@ -1079,6 +1124,107 @@ STEAM_INPUT_DELETED = frozenset({
 })
 
 
+def _validate_sdl_input_override(
+    sdl: EnvEntry,
+    active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    """Report the settings Proton assigns over once SDL input is selected."""
+    # PROTON_ENABLE_HIDRAW is deliberately not reported against this path.
+    # Proton does set PROTON_DISABLE_HIDRAW=1 here, but running a real
+    # controller through the prefix with +hid tracing showed every one of its
+    # interfaces still created as is_hidraw 1, with and without the SDL path.
+    # There is no measured breakage to warn about, so there is no warning.
+    raw = effective.get("PROTON_DISABLE_HIDRAW")
+    if raw and not _is_enabled(raw.value):
+        reason = (
+            f"PROTON_DISABLE_HIDRAW={raw.value} asks to keep raw HID on, "
+            f"but {sdl.key} makes Proton assign PROTON_DISABLE_HIDRAW=1 "
+            "over it rather than defaulting it, so the value set here is "
+            "discarded. Keep one of the two."
+        )
+        collector.add(sdl, CONFLICT, "Controller passthrough conflict", reason)
+        collector.add(raw, CONFLICT, "Controller passthrough conflict", reason)
+
+    steam_input = effective.get("PROTON_NO_STEAMINPUT")
+    if steam_input and not _is_enabled(steam_input.value):
+        reason = (
+            f"PROTON_NO_STEAMINPUT={steam_input.value} asks for Steam Input, "
+            f"but {sdl.key} makes Proton set PROTON_NO_STEAMINPUT=1 itself. "
+            "SDL input and Steam Input are two paths for the same "
+            "controller and only one of them runs."
+        )
+        collector.add(sdl, CONFLICT, "Steam Input conflict", reason)
+        collector.add(steam_input, CONFLICT, "Steam Input conflict", reason)
+
+    emulate = active.get("PROTON_EMULATE_STEAMINPUT")
+    virtual = sorted(
+        key for key in (
+            "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+            "SteamVirtualGamepadInfo",
+        ) if key in effective
+    )
+    if virtual and not emulate:
+        reason = (
+            f"{sdl.key} makes Proton delete {_join_names(virtual)} unless "
+            "PROTON_EMULATE_STEAMINPUT is also on, so the Steam virtual "
+            "gamepad disappears and a game that only accepts it sees no "
+            "controller. Add PROTON_EMULATE_STEAMINPUT=1 to keep it."
+        )
+        for key in virtual:
+            collector.add(
+                effective[key], CONFLICT,
+                "Steam virtual gamepad conflict", reason,
+            )
+        collector.add(sdl, CONFLICT, "Steam virtual gamepad conflict", reason)
+
+    ignore = effective.get("SDL_GAMECONTROLLER_IGNORE_DEVICES")
+    if ignore:
+        reason = (
+            f"{sdl.key} makes Proton delete SDL_GAMECONTROLLER_IGNORE_DEVICES, "
+            "so this list is dropped and the controllers it names come back."
+        )
+        collector.add(sdl, CONFLICT, "Controller filter conflict", reason)
+        collector.add(ignore, CONFLICT, "Controller filter conflict", reason)
+
+
+def _validate_wayland_steam_input(
+    active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
+    collector: _IssueCollector,
+) -> None:
+    """Report Steam Input names the Wayland default deletes when unanswered."""
+    on_wayland = sorted(
+        key for key in effective
+        if key in STEAM_INPUT_DELETED and _is_enabled(effective[key].value)
+    )
+    if not on_wayland:
+        return
+    reason = (
+        "The native Wayland driver is selected in Settings, and Proton "
+        "defaults PROTON_NO_STEAMINPUT to 1 under it and then deletes "
+        f"{_join_names(on_wayland)}, so nothing set here reaches the "
+        "game. Add PROTON_NO_STEAMINPUT=0 to keep Steam Input on: it is "
+        "a default rather than a restriction, and setting it explicitly "
+        "leaves all of these in place."
+    )
+    # The deletion happens before Proton consults PROTON_EMULATE_STEAMINPUT, so
+    # it does not rescue them here the way it does on the SDL path. Measured,
+    # and surprising enough to say.
+    emulating = active.get("PROTON_EMULATE_STEAMINPUT")
+    if emulating and _is_enabled(emulating.value):
+        reason += (
+            " PROTON_EMULATE_STEAMINPUT does not cover this: Proton "
+            "runs the Wayland deletions before it looks at that option."
+        )
+    for key in on_wayland:
+        collector.add(
+            effective[key], CONFLICT,
+            "Steam Input off by default on Wayland", reason,
+        )
+
+
 def _validate_controller_conflicts(
     active: dict[str, EnvEntry],
     effective: dict[str, EnvEntry],
@@ -1108,63 +1254,7 @@ def _validate_controller_conflicts(
         (active[key] for key in sorted(SDL_INPUT_NAMES) if key in active), None
     )
     if sdl:
-        # PROTON_ENABLE_HIDRAW is deliberately not reported against this path.
-        # Proton does set PROTON_DISABLE_HIDRAW=1 here, but running a real
-        # controller through the prefix with +hid tracing showed every one of
-        # its interfaces still created as is_hidraw 1, with and without the SDL
-        # path. There is no measured breakage to warn about, so there is no
-        # warning.
-        raw = effective.get("PROTON_DISABLE_HIDRAW")
-        if raw and not _is_enabled(raw.value):
-            reason = (
-                f"PROTON_DISABLE_HIDRAW={raw.value} asks to keep raw HID on, "
-                f"but {sdl.key} makes Proton assign PROTON_DISABLE_HIDRAW=1 "
-                "over it rather than defaulting it, so the value set here is "
-                "discarded. Keep one of the two."
-            )
-            collector.add(sdl, CONFLICT, "Controller passthrough conflict", reason)
-            collector.add(raw, CONFLICT, "Controller passthrough conflict", reason)
-
-        steam_input = effective.get("PROTON_NO_STEAMINPUT")
-        if steam_input and not _is_enabled(steam_input.value):
-            reason = (
-                f"PROTON_NO_STEAMINPUT={steam_input.value} asks for Steam Input, "
-                f"but {sdl.key} makes Proton set PROTON_NO_STEAMINPUT=1 itself. "
-                "SDL input and Steam Input are two paths for the same "
-                "controller and only one of them runs."
-            )
-            collector.add(sdl, CONFLICT, "Steam Input conflict", reason)
-            collector.add(steam_input, CONFLICT, "Steam Input conflict", reason)
-
-        emulate = active.get("PROTON_EMULATE_STEAMINPUT")
-        virtual = sorted(
-            key for key in (
-                "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
-                "SteamVirtualGamepadInfo",
-            ) if key in effective
-        )
-        if virtual and not emulate:
-            reason = (
-                f"{sdl.key} makes Proton delete {_join_names(virtual)} unless "
-                "PROTON_EMULATE_STEAMINPUT is also on, so the Steam virtual "
-                "gamepad disappears and a game that only accepts it sees no "
-                "controller. Add PROTON_EMULATE_STEAMINPUT=1 to keep it."
-            )
-            for key in virtual:
-                collector.add(
-                    effective[key], CONFLICT,
-                    "Steam virtual gamepad conflict", reason,
-                )
-            collector.add(sdl, CONFLICT, "Steam virtual gamepad conflict", reason)
-
-        ignore = effective.get("SDL_GAMECONTROLLER_IGNORE_DEVICES")
-        if ignore:
-            reason = (
-                f"{sdl.key} makes Proton delete SDL_GAMECONTROLLER_IGNORE_DEVICES, "
-                "so this list is dropped and the controllers it names come back."
-            )
-            collector.add(sdl, CONFLICT, "Controller filter conflict", reason)
-            collector.add(ignore, CONFLICT, "Controller filter conflict", reason)
+        _validate_sdl_input_override(sdl, active, effective, collector)
 
     no_steam_input = effective.get("PROTON_NO_STEAMINPUT")
     disabled_here = (no_steam_input is not None
@@ -1204,33 +1294,7 @@ def _validate_controller_conflicts(
     # off by default, it does not make it unavailable, so this fires only when
     # nothing here has answered the default -- never when it is set to 0.
     if wayland and no_steam_input is None:
-        on_wayland = sorted(
-            key for key in effective
-            if key in STEAM_INPUT_DELETED and _is_enabled(effective[key].value)
-        )
-        if on_wayland:
-            reason = (
-                "The native Wayland driver is selected in Settings, and Proton "
-                "defaults PROTON_NO_STEAMINPUT to 1 under it and then deletes "
-                f"{_join_names(on_wayland)}, so nothing set here reaches the "
-                "game. Add PROTON_NO_STEAMINPUT=0 to keep Steam Input on: it is "
-                "a default rather than a restriction, and setting it explicitly "
-                "leaves all of these in place."
-            )
-            # The deletion happens before Proton consults
-            # PROTON_EMULATE_STEAMINPUT, so it does not rescue them here the way
-            # it does on the SDL path. Measured, and surprising enough to say.
-            emulating = active.get("PROTON_EMULATE_STEAMINPUT")
-            if emulating and _is_enabled(emulating.value):
-                reason += (
-                    " PROTON_EMULATE_STEAMINPUT does not cover this: Proton "
-                    "runs the Wayland deletions before it looks at that option."
-                )
-            for key in on_wayland:
-                collector.add(
-                    effective[key], CONFLICT,
-                    "Steam Input off by default on Wayland", reason,
-                )
+        _validate_wayland_steam_input(active, effective, collector)
 
 
 # Variables whose only job is to switch on an implicit Vulkan layer. Each is
