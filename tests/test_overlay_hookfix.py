@@ -78,3 +78,106 @@ class BuildPatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import os
+import struct
+import tempfile
+
+from _synthetic_pe import build_pe
+
+WINDOW = (
+    bytes.fromhex("554889e5488b45") + bytes([0xD8])
+    + bytes.fromhex("4885c0") + bytes([0x74, 0x10])
+    + bytes.fromhex("48c70000000000")
+)
+# UNWIND_INFO the patcher accepts: version 1, SizeOfProlog 4, one code, frame
+# register set, and a single SET_FPREG at code offset 4.
+UNWIND = bytes([1, 4, 1, 0, 4, 3]) + b"\x00\x00"
+
+
+def _dll_with_one_entry(window=WINDOW, unwind=UNWIND, unwind_rva=0x1100):
+    text = bytearray(0x400)
+    text[0:len(window)] = window
+    return build_pe(
+        bytes(text),
+        [(0x1000, 0x1000 + len(window), unwind_rva)],
+        {unwind_rva: unwind},
+    )
+
+
+class OverlayDllPatchTests(unittest.TestCase):
+    def _written(self, blob):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dxgi.dll")
+            with open(path, "wb") as handle:
+                handle.write(blob)
+            unhandled = hookfix.patch_overlay_dll(path, False)
+            with open(path, "rb") as handle:
+                patched = handle.read()
+            backup = os.path.exists(path + ".orig")
+        return unhandled, patched
+
+    def _window_at(self, blob, rva=0x1000):
+        import pefile
+
+        pe = pefile.PE(data=blob, fast_load=True)
+        offset = pe.get_offset_from_rva(rva)
+        return bytes(pe.__data__[offset:offset + 20])
+
+    def test_check_reports_the_target_without_writing(self):
+        blob = _dll_with_one_entry()
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dxgi.dll")
+            with open(path, "wb") as handle:
+                handle.write(blob)
+
+            self.assertFalse(hookfix.patch_overlay_dll(path, True))
+
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), blob)
+            self.assertFalse(os.path.exists(path + ".orig"))
+
+    def test_applying_rewrites_the_prologue_to_a_hookable_one(self):
+        unhandled, patched = self._written(_dll_with_one_entry())
+
+        self.assertFalse(unhandled)
+        self.assertTrue(hookfix.hookable_prologue(self._window_at(patched)))
+
+    def test_applying_bumps_the_unwind_prolog_length(self):
+        _unhandled, patched = self._written(_dll_with_one_entry())
+
+        import pefile
+
+        pe = pefile.PE(data=patched, fast_load=True)
+        unwind_offset = pe.get_offset_from_rva(0x1100)
+        self.assertEqual(patched[unwind_offset + 1], 5)
+        self.assertEqual(patched[unwind_offset + 4], 5)
+
+    def test_an_already_hookable_dll_is_left_alone(self):
+        hookable = hookfix.HOOKABLE_PROLOGUES[0] + bytes(20 - len(hookfix.HOOKABLE_PROLOGUES[0]))
+        unhandled, patched = self._written(_dll_with_one_entry(window=hookable))
+
+        self.assertFalse(unhandled)
+        self.assertEqual(self._window_at(patched)[:len(hookfix.HOOKABLE_PROLOGUES[0])],
+                         hookfix.HOOKABLE_PROLOGUES[0])
+
+    def test_an_unsupported_prologue_is_reported_but_not_touched(self):
+        alien = b"\xcc" * 20
+        unhandled, patched = self._written(_dll_with_one_entry(window=alien))
+
+        self.assertFalse(unhandled)
+        self.assertEqual(self._window_at(patched), alien)
+
+    def test_a_shared_unwind_record_is_refused(self):
+        text = bytearray(0x400)
+        text[0:len(WINDOW)] = WINDOW
+        blob = build_pe(
+            bytes(text),
+            [(0x1000, 0x1000 + len(WINDOW), 0x1100),
+             (0x1200, 0x1210, 0x1100)],
+            {0x1100: UNWIND},
+        )
+        _unhandled, patched = self._written(blob)
+
+        self.assertEqual(self._window_at(patched), WINDOW)
