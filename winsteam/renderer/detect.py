@@ -8,6 +8,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 
 from winsteam.env import env
@@ -17,7 +18,7 @@ from winsteam.steamfiles import read_manifest
 # ---------------------------------------------------------------------------
 # locating the game
 # ---------------------------------------------------------------------------
-def install_dir(appid):
+def install_dir(appid: str) -> Path | None:
     for lib in env.libraries:
         fields = read_manifest(lib / f"appmanifest_{appid}.acf")
         if not fields or not fields["installdir"]:
@@ -28,7 +29,7 @@ def install_dir(appid):
     return None
 
 
-def pe_bitness(path):
+def pe_bitness(path: str | Path) -> int | None:
     """32 or 64 from the COFF machine field, or None if not a PE."""
     try:
         with open(path, "rb") as f:
@@ -45,7 +46,7 @@ def pe_bitness(path):
         return None
 
 
-def exe_imports(path, names):
+def exe_imports(path: str | Path, names: Iterable[str]) -> set[str]:
     """Cheap check: is any of `names` present as a literal in the file?
 
     Full import-table parsing would be tidier, but games load these by name
@@ -63,7 +64,7 @@ def exe_imports(path, names):
     return {n for n in names if n.lower().encode() in low}
 
 
-def candidate_exes(root):
+def candidate_exes(root: Path) -> list[Path]:
     """The game's own executables, most likely first.
 
     Size alone is not enough: Deadlock ships Valve's vconsole2.exe, which
@@ -112,14 +113,14 @@ def candidate_exes(root):
 PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
 
 
-def _cache_file(appid):
+def _cache_file(appid: str) -> Path:
     d = Path(os.environ.get("WINSTEAM_CACHE") or
              (Path.home() / ".cache" / "winsteam")) / "renderer"
     d.mkdir(parents=True, exist_ok=True)
     return d / f"{appid}.json"
 
 
-def pcgw_apis(appid, timeout=25):
+def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     """{'d3d': str, 'gl': str, 'vk': str} for an appid, or None.
 
     Cached on disk: this is stable metadata, and re-querying once per game per
@@ -158,7 +159,7 @@ def pcgw_apis(appid, timeout=25):
     return out
 
 
-def engine_from_apis(apis):
+def engine_from_apis(apis: dict[str, str] | None) -> str | None:
     """Map the wiki's API versions onto an engine.
 
     Direct3D wins whenever it is listed, because that is what a Windows build
@@ -199,7 +200,7 @@ def engine_from_apis(apis):
 NO_WINDOWS_BUILD = "no-windows-build"
 
 
-def detect(appid):
+def detect(appid: str) -> tuple[str | None, Path | None]:
     root = install_dir(appid)
     if root is None:
         # Not installed, so there is nothing local to inspect -- but the engine
@@ -352,7 +353,7 @@ def _runtime_dlls(root):
     return [p for _, p in out[:6]]
 
 
-def dynamic_vulkan_exe(root):
+def dynamic_vulkan_exe(root: Path) -> Path | None:
     """The process image for a game whose renderer MODULE loads vulkan-1.dll.
 
     Source 2 and Source 1 keep the Vulkan backend in a separate module --
@@ -383,7 +384,7 @@ def dynamic_vulkan_exe(root):
     return None
 
 
-def vulkan_exe(appid):
+def vulkan_exe(appid: str) -> Path | None:
     """The executable next to which the loader must sit."""
     engine, exe = detect(appid)
     # is_file: the Source/Source 2 branches of detect() return the install ROOT
@@ -400,7 +401,7 @@ def vulkan_exe(appid):
     return dynamic_vulkan_exe(root)
 
 
-def detected_game_executable(appid):
+def detected_game_executable(appid: str) -> Path | None:
     """Return the best detected process image for a game."""
     _engine, detected_path = detect(appid)
     if detected_path is not None and detected_path.suffix.lower() == ".exe":
