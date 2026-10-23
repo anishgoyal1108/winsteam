@@ -19,6 +19,7 @@ So nothing is discarded any more. Two pieces:
              detail is usually written by the shell scripts rather than
              printed to the pipe.
 """
+from collections.abc import Sequence
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess, Qt, QTimer
@@ -62,7 +63,7 @@ class Runner:
         self._label = ""
         self._elapsed = None
 
-    def start(self, program, args, label="", env_extra=None):
+    def start(self, program: str, args: Sequence[str], label: str = "", env_extra: dict[str, str] | None = None) -> bool:
         if self.proc is not None:
             return False
         self._label = label or program
@@ -141,7 +142,7 @@ def _now():
     return time.monotonic()
 
 
-def log_tail(path, lines=25):
+def log_tail(path: str | Path, lines: int = 25) -> str:
     """The last `lines` non-blank lines of a log file, where the failure is.
 
     Nothing at all for a count of zero or less: [-0:] is the whole file, and a
@@ -161,7 +162,7 @@ def log_tail(path, lines=25):
     return "\n".join(kept)
 
 
-def failure_message(label, code, ran_for, output, log_path=None):
+def failure_message(label: str, code: int, ran_for: float, output: str, log_path: str | Path | None = None) -> tuple[str, str]:
     """A message that says what happened, with the detail that explains it.
 
     The log matters more than the pipe. The wrapper prints progress to stdout
@@ -273,18 +274,18 @@ class LogViewer(QDialog):
 
         self.reload_list()
 
-    def log_files(self):
+    def log_files(self) -> list[Path]:
         """Newest first: the interesting one is almost always the last written.
 
         Each file is stat'ed once, inside the guard. Asking whether it exists
         and then stat'ing it left a race that a log rotated while the dialog
         opened would lose, raising out of the constructor.
         """
-        out = []
+        out: list[tuple[float, Path]] = []
         try:
             entries = list(env.log_dir.iterdir())
         except OSError:
-            return out
+            return []
         for p in entries:
             try:
                 if p.is_file():
@@ -294,7 +295,7 @@ class LogViewer(QDialog):
         out.sort(key=lambda item: item[0], reverse=True)
         return [p for _mtime, p in out]
 
-    def reload_list(self):
+    def reload_list(self) -> None:
         current = self.picker.currentData()
         self.picker.blockSignals(True)
         self.picker.clear()
@@ -315,7 +316,7 @@ class LogViewer(QDialog):
             self.view.setPlainText("No logs have been written yet.")
             self.path_label.setText(str(env.log_dir))
 
-    def load(self, _i=None):
+    def load(self, _i: int | None = None) -> None:
         path = self.picker.currentData()
         if not path:
             return
