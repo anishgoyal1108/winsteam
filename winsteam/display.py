@@ -36,6 +36,7 @@ gives the brightness range but leaves the colour primaries at sRGB, which is
 why this sets both by default.
 """
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 import os
 import re
@@ -105,15 +106,15 @@ class Output:
     name: str
     connected: bool = False
     hdr_capable: bool = False
-    eotf: tuple = ()
+    eotf: tuple[str, ...] = ()
     hdr_enabled: bool | None = None
     wcg_enabled: bool | None = None
     source: str = ""
 
 
-def drm_outputs():
+def drm_outputs() -> list[dict]:
     """Every connector the kernel knows about. Works with no compositor."""
-    out = []
+    out: list[dict] = []
     try:
         entries = sorted(DRM.glob("card*-*"))
     except OSError:
@@ -147,7 +148,7 @@ def drm_outputs():
 # ---------------------------------------------------------------------------
 # which compositor, if any
 # ---------------------------------------------------------------------------
-def backend():
+def backend() -> str:
     desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " "
             + os.environ.get("XDG_SESSION_DESKTOP", "")).lower()
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
@@ -244,13 +245,13 @@ def _sway_state():
     } for o in outs if o.get("name")}
 
 
-def outputs():
+def outputs() -> list[Output]:
     """Connectors with capability from EDID and live state from the compositor.
 
     EDID is the authority on what the panel can do; the compositor is the
     authority on what is currently on. Neither alone is enough.
     """
-    base = {}
+    base: dict[str, dict] = {}
     for o in drm_outputs():
         # Two cards can expose the same connector name (a render GPU and a
         # scanout GPU both showing DP-1). The connected one is the display
@@ -275,7 +276,7 @@ def outputs():
 # ---------------------------------------------------------------------------
 # turning it on
 # ---------------------------------------------------------------------------
-def set_hdr(names, enable=True, wcg=True):
+def set_hdr(names: str | Sequence[str], enable: bool = True, wcg: bool = True) -> list[tuple[str, bool, str]]:
     """Switch HDR for one or more outputs. Returns [(name, ok, detail)].
 
     Several outputs are handled in one call because a multi-monitor setup wants
@@ -337,7 +338,7 @@ def set_hdr(names, enable=True, wcg=True):
     return results
 
 
-def describe():
+def describe() -> str:
     b = backend()
     lines = [f"compositor backend: {b}"]
     for o in outputs():
@@ -365,7 +366,7 @@ NVIDIA_HDR_NATIVE = (595, 58, 3)
 NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
 
 
-def nvidia_driver_version():
+def nvidia_driver_version() -> tuple[int, int, int] | None:
     """(major, minor, patch) or None when no NVIDIA driver is loaded."""
     p = NVIDIA_VERSION
     try:
@@ -383,7 +384,7 @@ def nvidia_driver_version():
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
 
 
-def nvidia_needs_hdr_layer():
+def nvidia_needs_hdr_layer() -> bool:
     """True when an NVIDIA driver is present and predates native HDR WSI."""
     v = nvidia_driver_version()
     if v is None:
@@ -391,7 +392,7 @@ def nvidia_needs_hdr_layer():
     return v < NVIDIA_HDR_NATIVE
 
 
-def hdr_layer_installed():
+def hdr_layer_installed() -> bool:
     """Whether a layer that ENABLE_HDR_WSI actually switches on is present.
 
     Matched by what the layer manifest says rather than by package or file
