@@ -325,6 +325,33 @@ class MarkerContentIdTests(LibraryTestCase):
         self.assertEqual(self.field(self.marker_text(self.host_library),
                                     "label"), "")
 
+    def test_a_marker_without_a_contentid_is_left_alone(self):
+        (self.host_library / "libraryfolder.vdf").write_text(
+            '"libraryfolder"\n{\n\t"label"\t\t"Someone Else"\n}\n')
+
+        cid, created = library.marker_contentid(self.host_library)
+
+        self.assertIsNone(cid)
+        self.assertFalse(created)
+
+    def test_a_marker_that_cannot_be_read_is_not_guessed_at(self):
+        marker = self.host_library / "libraryfolder.vdf"
+        marker.write_text("whatever")
+        with patch.object(library.Path, "read_text",
+                          side_effect=OSError(13, "denied")):
+            cid, created = library.marker_contentid(self.host_library)
+
+        self.assertIsNone(cid)
+        self.assertFalse(created)
+
+    def test_a_marker_that_cannot_be_written_reports_no_id(self):
+        with patch.object(library.Path, "write_text",
+                          side_effect=OSError(28, "no space")):
+            cid, created = library.marker_contentid(self.host_library)
+
+        self.assertIsNone(cid)
+        self.assertFalse(created)
+
 
 class AddTests(LibraryTestCase):
     def marker_id(self, host):
