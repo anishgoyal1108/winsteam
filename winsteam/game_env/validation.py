@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import math
 import re
 from typing import Literal, Sequence
-from collections.abc import Container
+from collections.abc import Callable, Container
 
 from pathlib import Path
 
@@ -191,58 +191,72 @@ class _IssueCollector:
             self.add(entry, CONFLICT, category, reason)
 
 
+@dataclass(frozen=True)
+class _PolicyRule:
+    """One fixed-message policy check keyed on an entry's name and value."""
+
+    applies: "Callable[[EnvEntry], bool]"
+    title: str
+    message: str
+
+
+def _named(*names: str) -> "Callable[[EnvEntry], bool]":
+    keys = frozenset(names)
+    return lambda entry: entry.key in keys
+
+
+def _enabled(*names: str) -> "Callable[[EnvEntry], bool]":
+    keys = frozenset(names)
+    return lambda entry: entry.key in keys and _is_enabled(entry.value)
+
+
+# Per-key message tables report the reason recorded for the offending name.
+_POLICY_MESSAGE_TABLES = (
+    (RETIRED, "Unsupported option"),
+    (APP_MANAGED_NAMES, "Duplicate setting"),
+)
+
+_POLICY_RULES = (
+    _PolicyRule(
+        _named(*MANAGED_GPU_NAMES),
+        "GPU selection conflict",
+        "WinSteam already selects the game GPU with the GPU profile above. A copy in ENV can select a second device or be overwritten when the Steam session starts. Remove it and use the GPU profile selector.",
+    ),
+    _PolicyRule(
+        _enabled("WINE_DISABLE_VULKAN_OPWR"),
+        "Window rendering conflict",
+        "This disables other-process window rendering, which Wineland needs to keep launchers and the Steam interface visible. Remove this variable.",
+    ),
+    _PolicyRule(
+        _enabled("PROTON_USE_SDL", "PROTON_PREFER_SDL"),
+        "Controller input conflict",
+        "This selects Wine's SDL2 controller path and disables hidraw. The configured Steam Controller needs the hidraw and Steam virtual gamepad path, so this can remove controller features.",
+    ),
+    _PolicyRule(
+        lambda entry: entry.key == "PROTON_ENABLE_HIDRAW" and entry.value.strip() == "1",
+        "Controller input conflict",
+        "A value of 1 enables raw HID for every device. Choose the controller in global Settings so WinSteam writes a scoped vendor and product ID instead.",
+    ),
+    _PolicyRule(
+        _enabled("NODEVICE_SELECT"),
+        "GPU selection conflict",
+        "This turns off the Mesa device selection layer, which is how the GPU profile above picks the game GPU. Remove it and use the GPU profile selector.",
+    ),
+    _PolicyRule(
+        _named("VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH"),
+        "Vulkan layer conflict",
+        "Proton appends its own bundled layer directories to this variable. Replacing it here can hide the Reflex, low latency and vkBasalt layers that the switches above turn on.",
+    ),
+)
+
+
 def _validate_policy_rules(entry: EnvEntry, collector: _IssueCollector) -> None:
-    if entry.key in RETIRED:
-        collector.add(entry, CONFLICT, "Unsupported option", RETIRED[entry.key])
-    if entry.key in MANAGED_GPU_NAMES:
-        collector.add(
-            entry,
-            CONFLICT,
-            "GPU selection conflict",
-            "WinSteam already selects the game GPU with the GPU profile above. A copy in ENV can select a second device or be overwritten when the Steam session starts. Remove it and use the GPU profile selector.",
-        )
-    if entry.key == "WINE_DISABLE_VULKAN_OPWR" and _is_enabled(entry.value):
-        collector.add(
-            entry,
-            CONFLICT,
-            "Window rendering conflict",
-            "This disables other-process window rendering, which Wineland needs to keep launchers and the Steam interface visible. Remove this variable.",
-        )
-    if entry.key in {"PROTON_USE_SDL", "PROTON_PREFER_SDL"} and _is_enabled(entry.value):
-        collector.add(
-            entry,
-            CONFLICT,
-            "Controller input conflict",
-            "This selects Wine's SDL2 controller path and disables hidraw. The configured Steam Controller needs the hidraw and Steam virtual gamepad path, so this can remove controller features.",
-        )
-    if entry.key == "PROTON_ENABLE_HIDRAW" and entry.value.strip() == "1":
-        collector.add(
-            entry,
-            CONFLICT,
-            "Controller input conflict",
-            "A value of 1 enables raw HID for every device. Choose the controller in global Settings so WinSteam writes a scoped vendor and product ID instead.",
-        )
-    if entry.key in APP_MANAGED_NAMES:
-        collector.add(
-            entry,
-            CONFLICT,
-            "Duplicate setting",
-            APP_MANAGED_NAMES[entry.key],
-        )
-    if entry.key == "NODEVICE_SELECT" and _is_enabled(entry.value):
-        collector.add(
-            entry,
-            CONFLICT,
-            "GPU selection conflict",
-            "This turns off the Mesa device selection layer, which is how the GPU profile above picks the game GPU. Remove it and use the GPU profile selector.",
-        )
-    if entry.key in {"VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH"}:
-        collector.add(
-            entry,
-            CONFLICT,
-            "Vulkan layer conflict",
-            "Proton appends its own bundled layer directories to this variable. Replacing it here can hide the Reflex, low latency and vkBasalt layers that the switches above turn on.",
-        )
+    for table, title in _POLICY_MESSAGE_TABLES:
+        if entry.key in table:
+            collector.add(entry, CONFLICT, title, table[entry.key])
+    for rule in _POLICY_RULES:
+        if rule.applies(entry):
+            collector.add(entry, CONFLICT, rule.title, rule.message)
 
 
 def _validate_renderer_family(
@@ -278,6 +292,50 @@ def _validate_renderer_family(
             collector.add(entry, CONFLICT, "Renderer mismatch", reason)
 
 
+@dataclass(frozen=True)
+class _RendererSpecialRule:
+    """A renderer-scoped variable and the renderers that actually read it."""
+
+    matches: "Callable[[str], bool]"
+    allowed: "frozenset[str]"
+    title: str
+    reason: "Callable[[str, str], str]"
+
+
+_RENDERER_SPECIAL_RULES = (
+    _RendererSpecialRule(
+        lambda key: key.startswith("DXVK_NVAPI_") and key != "DXVK_NVAPI_VKREFLEX",
+        frozenset({"d3d9", "dxvk", "vkd3d"}),
+        "Renderer mismatch",
+        lambda key, target: f"{key} is part of DXVK-NVAPI for DirectX games, but this game is set to {target}.",
+    ),
+    _RendererSpecialRule(
+        lambda key: key == "DXVK_NVAPI_VKREFLEX",
+        frozenset({"d3d9", "dxvk", "vkd3d", "vulkan"}),
+        "Renderer mismatch",
+        lambda key, target: f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.",
+    ),
+    _RendererSpecialRule(
+        lambda key: key in SMOOTH_MOTION_KEYS,
+        SMOOTH_MOTION_RENDERERS,
+        "Smooth Motion renderer requirement",
+        lambda key, target: f"{key} supports 64-bit DirectX 11, DirectX 12, and Vulkan games. This game is set to {target}.",
+    ),
+    _RendererSpecialRule(
+        lambda key: key == "PROTON_FRAME_RATE",
+        frozenset({"d3d9", "dxvk", "vkd3d"}),
+        "Renderer mismatch",
+        lambda key, target: f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.",
+    ),
+    _RendererSpecialRule(
+        lambda key: key in SAREK_ONLY,
+        frozenset({"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}),
+        "Sarek renderer mismatch",
+        lambda key, target: f"{key} is implemented only by DXVK Sarek, but this game is set to {target}.",
+    ),
+)
+
+
 def _validate_renderer_special(
     entry: EnvEntry,
     renderer: Renderer,
@@ -295,33 +353,13 @@ def _validate_renderer_special(
             "Duplicate setting",
             f"The renderer selector already sets {key} for a {managed[1]} game, and WinSteam appends its copy after this one when the game starts, so the value here is discarded. Remove it and use the renderer above.",
         )
-    managed = RENDERER_MANAGED_NAMES.get(key)
-    if managed and renderer == managed[0]:
-        collector.add(
-            entry,
-            CONFLICT,
-            "Duplicate setting",
-            f"The renderer selector already sets {key} for a {managed[1]} game, and WinSteam appends its copy after this one when the game starts, so the value here is discarded. Remove it and use the renderer above.",
-        )
     if key.startswith("LOW_LATENCY_LAYER"):
         if renderer != "vulkan" and _is_enabled(entry.value):
             collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
         return
-    if key.startswith("DXVK_NVAPI_") and key != "DXVK_NVAPI_VKREFLEX" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
-        collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is part of DXVK-NVAPI for DirectX games, but this game is set to {target}.")
-    if key == "DXVK_NVAPI_VKREFLEX" and renderer not in {"d3d9", "dxvk", "vkd3d", "vulkan"}:
-        collector.add(entry, CONFLICT, "Renderer mismatch", f"DXVK_NVAPI_VKREFLEX provides the NVIDIA Vulkan Reflex layer, but this game is set to {target}.")
-    if key in SMOOTH_MOTION_KEYS and renderer not in SMOOTH_MOTION_RENDERERS:
-        collector.add(
-            entry,
-            CONFLICT,
-            "Smooth Motion renderer requirement",
-            f"{key} supports 64-bit DirectX 11, DirectX 12, and Vulkan games. This game is set to {target}.",
-        )
-    if key == "PROTON_FRAME_RATE" and renderer not in {"d3d9", "dxvk", "vkd3d"}:
-        collector.add(entry, CONFLICT, "Renderer mismatch", f"PROTON_FRAME_RATE is converted into a DirectX frame cap by protonfixes, but this game is set to {target}.")
-    if key in SAREK_ONLY and renderer not in {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}:
-        collector.add(entry, CONFLICT, "Sarek renderer mismatch", f"{key} is implemented only by DXVK Sarek, but this game is set to {target}.")
+    for rule in _RENDERER_SPECIAL_RULES:
+        if rule.matches(key) and renderer not in rule.allowed:
+            collector.add(entry, CONFLICT, rule.title, rule.reason(key, target))
     # The D7VK ddraw build is a narrower fork than DXVK and carries its own
     # logging names. SHARED_DXGI members are left out because the DXGI rule
     # above already says the same thing about them.
