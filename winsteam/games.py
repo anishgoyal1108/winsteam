@@ -19,12 +19,18 @@ from winsteam.pinned_archive import atomic_write
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
         "PRELAUNCH", "POSTLAUNCH")
 
+# appid -> (display name, install directory); the install directory is "" for
+# an owned game that is not installed.
+GameMap = dict[str, tuple[str, str]]
+# appid -> cached fields (name is str, release_date is int).
+MetadataMap = dict[str, dict[str, object]]
+
 
 # --------------------------------------------------------------------------
 # config file: parsed line-wise so comments survive a save
 # --------------------------------------------------------------------------
 class GamesConf:
-    def __init__(self, path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.lines = []
         self.unreadable = ""
@@ -37,14 +43,16 @@ class GamesConf:
             except OSError as e:
                 self.unreadable = e.strerror or str(e)
 
-    def sections(self):
+    def sections(self) -> dict[str, tuple[int, int]]:
         """appid -> (start_index, end_index_exclusive)
 
         The first block wins when an appid appears twice, which is the one
         winsteam-game.sh reads. Taking the last meant the window edited one
         block and the launch script obeyed another.
         """
-        out, cur, start = {}, None, None
+        out: dict[str, tuple[int, int]] = {}
+        cur: str | None = None
+        start = 0
         for i, ln in enumerate(self.lines):
             m = re.match(r"^\[(\d+)\]\s*$", ln)
             if m:
@@ -58,18 +66,18 @@ class GamesConf:
             out.setdefault(cur, (start, len(self.lines)))
         return out
 
-    def get(self, appid):
+    def get(self, appid: str) -> dict[str, str] | None:
         sec = self.sections().get(appid)
         if not sec:
             return None
-        vals = {}
+        vals: dict[str, str] = {}
         for ln in self.lines[sec[0] + 1:sec[1]]:
             m = re.match(r"^([A-Z]+)=(.*)$", ln)
             if m and m.group(1) in KEYS:
                 vals.setdefault(m.group(1), m.group(2))
         return vals
 
-    def put(self, appid, vals):
+    def put(self, appid: str, vals: dict[str, str]) -> None:
         sec = self.sections().get(appid)
         if sec is None:
             block = [""] + [f"[{appid}]"] + [f"{k}={vals.get(k, '')}" for k in KEYS
@@ -130,7 +138,7 @@ SORT_LABELS = {
 }
 
 
-def installed_games():
+def installed_games() -> GameMap:
     games = {}
     for lib in env.libraries:
         for f in lib.glob("appmanifest_*.acf"):
@@ -155,7 +163,7 @@ def installed_games():
     return games
 
 
-def steam_client_roots():
+def steam_client_roots() -> tuple[Path, ...]:
     """Steam installations that can contribute local library metadata."""
     roots = [env.steam_dir]
     if env.steam_root:
@@ -163,9 +171,9 @@ def steam_client_roots():
     return tuple(dict.fromkeys(roots))
 
 
-def steam_game_metadata():
+def steam_game_metadata() -> MetadataMap:
     """Cached names and release dates from every available Steam client."""
-    merged = {}
+    merged: MetadataMap = {}
     try:
         from winsteam.appinfo import load_appinfo
         for root in steam_client_roots():
@@ -183,7 +191,7 @@ def steam_game_metadata():
     return merged
 
 
-def owned_games(metadata=None):
+def owned_games(metadata: MetadataMap | None = None) -> dict[str, str]:
     """{appid: name} for the whole signed-in library, installed or not.
 
     Read from the Steam client's own appcache/appinfo.vdf, which it maintains
@@ -193,12 +201,12 @@ def owned_games(metadata=None):
     """
     metadata = steam_game_metadata() if metadata is None else metadata
     return {
-        appid: values["name"] for appid, values in metadata.items()
+        appid: str(values["name"]) for appid, values in metadata.items()
         if values.get("name")
     }
 
 
-def all_games(metadata=None):
+def all_games(metadata: MetadataMap | None = None) -> GameMap:
     """Installed games merged with the rest of the library.
 
     Installed entries win: their manifest carries the install directory, which
@@ -212,9 +220,9 @@ def all_games(metadata=None):
     return games
 
 
-def _localconfig_last_played(path):
+def _localconfig_last_played(path: Path) -> dict[str, int]:
     """Read app timestamps from Steam's text VDF without changing it."""
-    played = {}
+    played: dict[str, int] = {}
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
@@ -249,9 +257,9 @@ def _localconfig_last_played(path):
     return played
 
 
-def steam_last_played():
+def steam_last_played() -> dict[str, int]:
     """Newest local LastPlayed timestamp for each app across Steam clients."""
-    played = {}
+    played: dict[str, int] = {}
     for root in steam_client_roots():
         for path in root.glob("userdata/*/config/localconfig.vdf"):
             for appid, timestamp in _localconfig_last_played(path).items():
@@ -260,12 +268,12 @@ def steam_last_played():
 
 
 def sorted_game_items(
-    games,
-    mode="alphabetical",
-    descending=False,
-    metadata=None,
-    last_played=None,
-):
+    games: GameMap,
+    mode: str = "alphabetical",
+    descending: bool = False,
+    metadata: MetadataMap | None = None,
+    last_played: dict[str, int] | None = None,
+) -> list[tuple[str, tuple[str, str]]]:
     """Sort games while keeping entries with missing dates at the bottom."""
     items = list(games.items())
     if mode == "alphabetical":
@@ -419,11 +427,11 @@ def session_appid():
         return ""
 
 
-_RENDERER_CACHE = {}
-_GAME_BITNESS_CACHE = {}
+_RENDERER_CACHE: dict[str, str] = {}
+_GAME_BITNESS_CACHE: dict[str, int | None] = {}
 
 
-def detect_renderer(appid):
+def detect_renderer(appid: str) -> str:
     """The detected engine for a game, or "".
 
     Same detector the launch path uses (PE import tables, Source 2 rendersystem
@@ -440,7 +448,7 @@ def detect_renderer(appid):
     return eng
 
 
-def detect_game_bitness(appid):
+def detect_game_bitness(appid: str) -> int | None:
     """Return the detected game executable's PE bitness, or None."""
     if appid in _GAME_BITNESS_CACHE:
         return _GAME_BITNESS_CACHE[appid]
