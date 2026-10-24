@@ -86,7 +86,7 @@ def candidate_exes(root: Path) -> list[Path]:
         try:
             sz = p.stat().st_size
         except OSError:
-            continue
+            continue  # a file we cannot stat is one we cannot rank
         stem = re.sub(r"[^a-z0-9]", "", p.stem.lower())
         # 0 = name matches the install dir, 1 = otherwise; then bigger first
         rank = 0 if stem and (stem in key or key in stem) else 1
@@ -130,7 +130,7 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     try:
         return json.loads(cf.read_text())
     except (OSError, ValueError):
-        pass
+        pass  # no usable cache; fall through and query the wiki
     params = {
         "action": "cargoquery", "format": "json",
         "tables": "Infobox_game,API",
@@ -155,7 +155,7 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     try:
         cf.write_text(json.dumps(out))
     except OSError:
-        pass
+        pass  # an uncacheable answer is still a usable one
     return out
 
 
@@ -346,7 +346,7 @@ def _runtime_dlls(root):
         try:
             sz = p.stat().st_size
         except OSError:
-            continue
+            continue  # a file we cannot stat is one we cannot weigh
         if sz > 2 << 20:              # engine runtimes are large
             out.append((sz, p))
     out.sort(reverse=True)
