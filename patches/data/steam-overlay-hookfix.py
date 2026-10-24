@@ -96,7 +96,7 @@ DXGI_FACTORY_TYPE = b'N4dxvk11DxgiFactoryE\0'
 CREATE_SWAPCHAIN_FOR_HWND_SLOT = 15
 
 
-def build_patch(orig):
+def build_patch(orig: bytes) -> bytes | None:
     """Return the 20 replacement bytes for a matching original window, or None."""
     if len(orig) < ORIG_LEN or not orig.startswith(PROLOGUE):
         return None
@@ -159,7 +159,7 @@ def _factory_vtable_offsets(pe, data, image_base):
         yield from _occurrences(data, typeinfo_pointer)
 
 
-def find_factory_hwnd_entry(pe, data):
+def find_factory_hwnd_entry(pe, data: bytearray) -> int | None:
     """Find DxgiFactory's IDXGIFactory2 slot through MinGW RTTI metadata."""
     image_base = pe.OPTIONAL_HEADER.ImageBase
     image_end = image_base + pe.OPTIONAL_HEADER.SizeOfImage
@@ -187,7 +187,7 @@ def hookable_prologue(window):
     return any(window.startswith(prologue) for prologue in HOOKABLE_PROLOGUES)
 
 
-def patch_overlay_dll(path, check_only):
+def patch_overlay_dll(path: str, check_only: bool) -> bool:
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(
         directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXCEPTION']])
@@ -272,7 +272,7 @@ def patch_overlay_dll(path, check_only):
     return False
 
 
-def main():
+def main() -> int:
     if pefile is None:
         print("need pefile: pip install --user pefile", file=sys.stderr)
         return 2
