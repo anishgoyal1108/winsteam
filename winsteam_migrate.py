@@ -98,6 +98,37 @@ def accounts(root: Path):
 # ---------------------------------------------------------------------------
 
 
+class _AppsWalker:
+    """Track which app block a localconfig.vdf line sits inside.
+
+    An app entry holds nested blocks of its own ("cloud" and friends, which
+    sort before "LaunchOptions"), so leaving the app's own block ends it while
+    clearing on every closing brace would drop the value.
+    """
+
+    def __init__(self):
+        self.depth = 0
+        self.in_apps = False
+        self.apps_depth = None
+        self.appid = None
+
+    def feed(self, text):
+        if text == "{":
+            self.depth += 1
+        elif text == "}":
+            self.depth -= 1
+            if self.apps_depth is not None and self.depth <= self.apps_depth:
+                self.appid = None
+            if self.in_apps and self.apps_depth is not None and self.depth < self.apps_depth:
+                self.in_apps = False
+        else:
+            name = re.match(r'^"([^"]+)"$', text)
+            if name and name.group(1).lower() == "apps":
+                self.in_apps, self.apps_depth = True, self.depth + 1
+            elif name and self.in_apps and name.group(1).isdigit():
+                self.appid = name.group(1)
+
+
 def vdf_apps_launchopts(path: Path):
     """{appid: launch options} from a localconfig.vdf."""
     out = {}
@@ -105,37 +136,15 @@ def vdf_apps_launchopts(path: Path):
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
         return out
-    depth = 0
-    in_apps = False
-    apps_depth = None
-    cur = None
+    walker = _AppsWalker()
     for line in lines:
-        s = line.strip()
-        if s == "{":
-            depth += 1
-            continue
-        if s == "}":
-            depth -= 1
-            # An app entry holds nested blocks of its own ("cloud" and friends,
-            # which sort before "LaunchOptions"). Only leaving the app's own
-            # block ends it; clearing on every brace drops the value.
-            if apps_depth is not None and depth <= apps_depth:
-                cur = None
-            if in_apps and apps_depth is not None and depth < apps_depth:
-                in_apps = False
-            continue
-        m = re.match(r'^"([^"]+)"$', s)
-        if m:
-            if m.group(1).lower() == "apps":
-                in_apps, apps_depth = True, depth + 1
-            elif in_apps and m.group(1).isdigit():
-                cur = m.group(1)
-            continue
-        m = re.match(r'^"LaunchOptions"\s+"(.*)"$', s)
-        if m and cur:
-            v = vdf_unescape(m.group(1))
-            if v.strip():
-                out[cur] = v
+        text = line.strip()
+        walker.feed(text)
+        opts = re.match(r'^"LaunchOptions"\s+"(.*)"$', text)
+        if opts and walker.appid:
+            value = vdf_unescape(opts.group(1))
+            if value.strip():
+                out[walker.appid] = value
     return out
 
 
@@ -209,12 +218,8 @@ def one_row_per_app(rows):
 
 
 # ---------------------------------------------------------------------------
-def migrate_launchopts(apply_):
-    root = linux_root()
-    if root is None:
-        print("no Linux Steam install to migrate from "
-              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
-        return 1
+def _gather_launchopts_rows(root):
+    """One row per (account, app) carrying the split launch options."""
     rows = []
     for acc in sorted(accounts(root), key=lambda a: a.name):
         lc = acc / "config" / "localconfig.vdf"
@@ -227,12 +232,10 @@ def migrate_launchopts(apply_):
             rows.append({"appid": appid, "raw": opts, "trailing": trail,
                          "env": envs, "unrepresentable": other,
                          "account": acc.name})
-    if not rows:
-        print("no launch options found on the Linux side")
-        return 0
+    return rows
 
-    chosen, disagreements = one_row_per_app(rows)
 
+def _report_launchopts(rows, disagreements):
     print(f"{len(rows)} game(s) have launch options:\n")
     for r in rows:
         print(f"  app {r['appid']}  (account {r['account']})")
@@ -243,7 +246,6 @@ def migrate_launchopts(apply_):
         if r["unrepresentable"]:
             print(f"    !! needs attention (no %command% in Windows Steam): "
                   f"{' '.join(r['unrepresentable'])}")
-
     # Multi-account is a first-class case here, and one appid can carry
     # different options under each. There is one place to write them, so the
     # disagreement is named rather than resolved by whichever came last.
@@ -255,9 +257,9 @@ def migrate_launchopts(apply_):
               f"     writing the {kept['account']} one; set the other by hand "
               "if it is the one you want.", file=sys.stderr)
 
-    if not apply_:
-        print("\n(dry run, pass --apply to write)")
-        return 0
+
+def _launchopts_write_blocked():
+    """A return code when the Windows client cannot be written to yet, else None."""
     # LaunchOptions live in the Windows client's own localconfig.vdf, which it
     # only writes after a successful login. Migrating before that has nowhere
     # to write to, and reporting "wrote 0" makes it look like there was
@@ -272,22 +274,49 @@ def migrate_launchopts(apply_):
         print("\nsteam.exe is running; it rewrites localconfig.vdf on exit. "
               "Stop it first.", file=sys.stderr)
         return 1
+    return None
 
+
+def _write_launchopts(chosen):
     tool = env.home / "winsteam_launchopts.py"
     ok = failed = 0
     for r in chosen:
         if not r["trailing"]:
             continue
-        p = subprocess.run(["python3", str(tool), "set", r["appid"], r["trailing"]],
-                           capture_output=True, text=True)
-        if p.returncode == 0:
+        result = subprocess.run(
+            ["python3", str(tool), "set", r["appid"], r["trailing"]],
+            capture_output=True, text=True)
+        if result.returncode == 0:
             ok += 1
         else:
             failed += 1
-            print(f"  app {r['appid']}: {p.stderr.strip()}", file=sys.stderr)
+            print(f"  app {r['appid']}: {result.stderr.strip()}", file=sys.stderr)
     print(f"\nwrote LaunchOptions for {ok} game(s)")
     print("ENV= values are reported above; set them per game in the launcher.")
     return 1 if failed else 0
+
+
+def migrate_launchopts(apply_):
+    root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
+    rows = _gather_launchopts_rows(root)
+    if not rows:
+        print("no launch options found on the Linux side")
+        return 0
+
+    chosen, disagreements = one_row_per_app(rows)
+    _report_launchopts(rows, disagreements)
+
+    if not apply_:
+        print("\n(dry run, pass --apply to write)")
+        return 0
+    blocked = _launchopts_write_blocked()
+    if blocked is not None:
+        return blocked
+    return _write_launchopts(chosen)
 
 
 # ---------------------------------------------------------------------------
@@ -324,28 +353,8 @@ def walk_files(base: Path):
         yield rel, p
 
 
-def migrate_saves(apply_, only_appid=None):
-    root = linux_root()
-    if root is None:
-        print("no Linux Steam install to migrate from "
-              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
-        return 1
-    compat = root / "steamapps" / "compatdata"
-    dest_user = steamuser_dir(env.prefix)
-    if dest_user is None:
-        print(f"no users/ directory in the target prefix {env.prefix}, create "
-              "the prefix first", file=sys.stderr)
-        return 1
-
-    try:
-        apps = sorted([d for d in compat.iterdir() if d.is_dir()],
-                      key=lambda d: d.name)
-    except OSError:
-        print(f"no compatdata at {compat}")
-        return 0
-    if only_appid:
-        apps = [d for d in apps if d.name == str(only_appid)]
-
+def _gather_save_plan(apps, dest_user):
+    """Size each prefix's save tree and note files that already differ."""
     total_files = total_bytes = 0
     conflicts = []
     plan = []
@@ -370,6 +379,32 @@ def migrate_saves(apply_, only_appid=None):
         plan.append((app.name, src_user, files, n, b))
         total_files += n
         total_bytes += b
+    return plan, conflicts, total_files, total_bytes
+
+
+def migrate_saves(apply_, only_appid=None):
+    root = linux_root()
+    if root is None:
+        print("no Linux Steam install to migrate from "
+              "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
+        return 1
+    compat = root / "steamapps" / "compatdata"
+    dest_user = steamuser_dir(env.prefix)
+    if dest_user is None:
+        print(f"no users/ directory in the target prefix {env.prefix}, create "
+              "the prefix first", file=sys.stderr)
+        return 1
+
+    try:
+        apps = sorted([d for d in compat.iterdir() if d.is_dir()],
+                      key=lambda d: d.name)
+    except OSError:
+        print(f"no compatdata at {compat}")
+        return 0
+    if only_appid:
+        apps = [d for d in apps if d.name == str(only_appid)]
+
+    plan, conflicts, total_files, total_bytes = _gather_save_plan(apps, dest_user)
 
     print(f"{len(plan)} game prefix(es) hold data, {total_files} files, "
           f"{total_bytes/1e9:.2f} GB")
@@ -386,36 +421,41 @@ def migrate_saves(apply_, only_appid=None):
         print("\n(dry run, pass --apply to copy)")
         return 0
 
-    copied = skipped = already = failed = 0
-    for appid, src_user, files, _, _ in plan:
-        for rel, p in files:
-            d = dest_user / rel
-            try:
-                d.parent.mkdir(parents=True, exist_ok=True)
-                if d.exists():
-                    # An earlier run already brought this file across; copying
-                    # it again beside itself would just grow the prefix.
-                    if same_file(p, d):
-                        already += 1
-                        continue
-                    # Never clobber: the shared prefix may already hold a newer
-                    # save written by the Windows client.
-                    alt = d.with_name(d.name + f".from-{appid}")
-                    if not alt.exists():
-                        shutil.copy2(p, alt)
-                    skipped += 1
-                else:
-                    shutil.copy2(p, d)
-                    copied += 1
-            except OSError as e:
-                failed += 1
-                print(f"  {appid}/{rel}: {e.strerror}", file=sys.stderr)
+    copied, skipped, already, failed = _copy_save_plan(plan, dest_user)
     print(f"copied {copied} file(s); {skipped} kept aside as .from-<appid>")
     if already:
         print(f"{already} file(s) were already migrated")
     if failed:
         print(f"{failed} file(s) could not be copied", file=sys.stderr)
     return 1 if failed else 0
+
+
+def _copy_save_plan(plan, dest_user):
+    """Copy each planned save file, keeping any the client already wrote."""
+    copied = skipped = already = failed = 0
+    for appid, _src_user, files, _n, _b in plan:
+        for rel, p in files:
+            d = dest_user / rel
+            try:
+                d.parent.mkdir(parents=True, exist_ok=True)
+                if not d.exists():
+                    shutil.copy2(p, d)
+                    copied += 1
+                elif same_file(p, d):
+                    # An earlier run already brought this file across; copying
+                    # it again beside itself would just grow the prefix.
+                    already += 1
+                else:
+                    # Never clobber: the shared prefix may already hold a newer
+                    # save written by the Windows client.
+                    alt = d.with_name(d.name + f".from-{appid}")
+                    if not alt.exists():
+                        shutil.copy2(p, alt)
+                    skipped += 1
+            except OSError as e:
+                failed += 1
+                print(f"  {appid}/{rel}: {e.strerror}", file=sys.stderr)
+    return copied, skipped, already, failed
 
 
 # ---------------------------------------------------------------------------
@@ -446,12 +486,21 @@ def migrate_controllers(apply_):
     if not apply_:
         print("\n(dry run, pass --apply to copy)")
         return 0
+    copied, kept, failed = _copy_pairs_keeping_existing(pairs)
+    print(f"copied {copied} controller file(s); {kept} left as they were")
+    if failed:
+        print(f"{failed} file(s) could not be copied", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _copy_pairs_keeping_existing(pairs):
+    """Copy every file under each (src, dst) root, never overwriting."""
     copied = kept = failed = 0
-    for s, d in pairs:
-        for src in s.rglob("*"):
+    for src_root, dst_root in pairs:
+        for src in src_root.rglob("*"):
             if src.is_dir():
                 continue
-            dst = d / src.relative_to(s)
+            dst = dst_root / src.relative_to(src_root)
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if dst.exists():
@@ -462,10 +511,7 @@ def migrate_controllers(apply_):
             except OSError as e:
                 failed += 1
                 print(f"  {src.name}: {e.strerror}", file=sys.stderr)
-    print(f"copied {copied} controller file(s); {kept} left as they were")
-    if failed:
-        print(f"{failed} file(s) could not be copied", file=sys.stderr)
-    return 1 if failed else 0
+    return copied, kept, failed
 
 
 # ---------------------------------------------------------------------------
@@ -529,44 +575,55 @@ def report_all():
     return rc
 
 
+def _appid_arg(argv):
+    """The value after --appid, or None; raises ValueError when it is missing."""
+    if "--appid" not in argv:
+        return None
+    i = argv.index("--appid")
+    if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
+        raise ValueError("--appid needs an app id")
+    return argv[i + 1]
+
+
+def _migrate_all(apply_):
+    rc = 0
+    for fn in (lambda: migrate_launchopts(apply_), lambda: migrate_saves(apply_),
+               lambda: migrate_controllers(apply_), lambda: migrate_nonsteam(apply_)):
+        rc |= fn()
+        print()
+    return rc
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
     cmd = sys.argv[1]
     apply_ = "--apply" in sys.argv
-    appid = None
-    if "--appid" in sys.argv:
-        i = sys.argv.index("--appid")
-        if i + 1 >= len(sys.argv) or sys.argv[i + 1].startswith("-"):
-            print("--appid needs an app id", file=sys.stderr)
-            return 2
-        appid = sys.argv[i + 1]
+    try:
+        appid = _appid_arg(sys.argv)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
 
     if linux_root() is None:
         print("no Linux Steam install to migrate from "
               "(set WINSTEAM_MIGRATE_FROM)", file=sys.stderr)
         return 1
 
-    if cmd == "report":
-        return report_all()
-    if cmd == "launchopts":
-        return migrate_launchopts(apply_)
-    if cmd == "saves":
-        return migrate_saves(apply_, appid)
-    if cmd == "controllers":
-        return migrate_controllers(apply_)
-    if cmd == "nonsteam":
-        return migrate_nonsteam(apply_)
-    if cmd == "all":
-        rc = 0
-        for fn in (lambda: migrate_launchopts(apply_), lambda: migrate_saves(apply_),
-                   lambda: migrate_controllers(apply_), lambda: migrate_nonsteam(apply_)):
-            rc |= fn()
-            print()
-        return rc
-    print(__doc__)
-    return 2
+    commands = {
+        "report": report_all,
+        "launchopts": lambda: migrate_launchopts(apply_),
+        "saves": lambda: migrate_saves(apply_, appid),
+        "controllers": lambda: migrate_controllers(apply_),
+        "nonsteam": lambda: migrate_nonsteam(apply_),
+        "all": lambda: _migrate_all(apply_),
+    }
+    handler = commands.get(cmd)
+    if handler is None:
+        print(__doc__)
+        return 2
+    return handler()
 
 
 if __name__ == "__main__":
