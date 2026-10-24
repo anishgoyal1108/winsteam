@@ -471,7 +471,7 @@ class _SystemThemeWatcher(QObject):
 
 
 def apply_app_theme(app, config: dict | None = None, *,
-                    capture_system: bool = False) -> None:
+                    capture_system: bool = False) -> Theme:
     """Resolve and apply a theme to widgets, popup windows, and themed SVGs."""
     global _active_theme, _system_palette, _theme_config
     if _system_palette is None or capture_system:

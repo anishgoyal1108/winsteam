@@ -24,11 +24,11 @@ def _icons_dir():
     return Path(env.home) / "icons"
 
 
-_ICON_CACHE = {}
-_SYSTEM_ICON_CACHE = {}
+_ICON_CACHE: dict[tuple[str, int, str | None], QIcon] = {}
+_SYSTEM_ICON_CACHE: dict[str, QIcon] = {}
 
 
-def system_icon(name):
+def system_icon(name: str) -> QIcon:
     """Load an icon from the desktop theme with installed-pack fallbacks."""
     if name in _SYSTEM_ICON_CACHE:
         return _SYSTEM_ICON_CACHE[name]
@@ -68,7 +68,7 @@ def _rasterize(renderer, width, height):
     return pixmap
 
 
-def svg_icon(name, size=16, colour=None, *, role="text"):
+def svg_icon(name: str, size: int = 16, colour: str | None = None, *, role: str = "text") -> QIcon:
     """A QIcon from icons/<name>.svg, tinted.
 
     Every icon is drawn with stroke="currentColor", so one file serves every
@@ -132,7 +132,7 @@ def _themed_svg_text(path):
     return data
 
 
-def themed_svg_pixmap(path, *, height=None, width=None):
+def themed_svg_pixmap(path: str | Path, *, height: int | None = None, width: int | None = None) -> QPixmap | None:
     """Rasterize a tokenized SVG using the active palette."""
     try:
         from PyQt6.QtSvg import QSvgRenderer
@@ -143,8 +143,10 @@ def themed_svg_pixmap(path, *, height=None, width=None):
         if height is None and width is None:
             height, width = natural.height(), natural.width()
         elif width is None:
+            assert height is not None
             width = round(height * natural.width() / natural.height())
         elif height is None:
+            assert width is not None
             height = round(width * natural.height() / natural.width())
         return _rasterize(renderer, width, height)
     except (OSError, ValueError):
@@ -166,7 +168,7 @@ def themed_svg_icon(path, size=256):
     return QIcon(pixmap) if pixmap is not None else QIcon()
 
 
-def refresh_themed_assets(root):
+def refresh_themed_assets(root: QWidget) -> None:
     """Repaint registered icons and logos after a live palette change."""
     _ICON_CACHE.clear()
     widgets = (root.allWidgets() if isinstance(root, QApplication)
@@ -196,7 +198,7 @@ def refresh_themed_assets(root):
             root.setWindowIcon(themed_svg_icon(app_icon_path))
 
 
-def icon_label(name, text, colour=None):
+def icon_label(name: str, text: str, colour: str | None = None) -> QWidget:
     """A form-row label: icon then text, as one widget.
 
     QFormLayout takes a string or a widget for the label; a widget is the only
