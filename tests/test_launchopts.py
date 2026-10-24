@@ -70,7 +70,7 @@ class ConfigPathTests(LaunchOptsCase):
         self.assertEqual(launchopts.config_path(), path)
 
     def test_no_config_at_all_is_a_clear_refusal_rather_than_a_traceback(self):
-        with self.assertRaises(SystemExit) as raised:
+        with self.assertRaises(launchopts.LaunchOptsError) as raised:
             launchopts.config_path()
 
         self.assertIn("no localconfig.vdf", str(raised.exception))
@@ -169,7 +169,7 @@ class GetTests(LaunchOptsCase):
     def test_a_file_with_no_apps_block_is_a_clear_refusal(self):
         self.write_config(text='"UserLocalConfigStore"\n{\n}\n')
 
-        with self.assertRaises(SystemExit) as raised:
+        with self.assertRaises(launchopts.LaunchOptsError) as raised:
             launchopts.get("620")
 
         self.assertIn("apps", str(raised.exception))
@@ -307,7 +307,7 @@ class SetTests(LaunchOptsCase):
         before = path.read_bytes()
 
         with patch.object(launchopts, "steam_client_running", return_value=True):
-            with self.assertRaises(SystemExit) as raised:
+            with self.assertRaises(launchopts.LaunchOptsError) as raised:
                 launchopts.set_("620", "-lost")
 
         self.assertIn("steam.exe is running", str(raised.exception))
@@ -492,7 +492,7 @@ class EscapeRoundTripTests(LaunchOptsCase):
         path = self.write_config()
         before = path.read_text()
         with patch("sys.stdout", io.StringIO()):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(launchopts.LaunchOptsError):
                 launchopts.set_("620", 'x"\n\t"999"')
         self.assertEqual(path.read_text(), before)
 
@@ -500,7 +500,7 @@ class EscapeRoundTripTests(LaunchOptsCase):
         path = self.write_config()
         before = path.read_text()
         with patch("sys.stdout", io.StringIO()):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(launchopts.LaunchOptsError):
                 launchopts.set_("620", "a\rb")
         self.assertEqual(path.read_text(), before)
 

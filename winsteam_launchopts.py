@@ -41,6 +41,10 @@ from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
 STEAM = env.steam_dir
 
 
+class LaunchOptsError(Exception):
+    """A launch-options operation that cannot proceed, reported by main()."""
+
+
 def _read_lines(path):
     """The file as lines, splitting on line feeds and nothing else.
 
@@ -82,7 +86,7 @@ def config_path():
     """
     hits = sorted(STEAM.glob("userdata/*/config/localconfig.vdf"))
     if not hits:
-        sys.exit(f"no localconfig.vdf under {STEAM}/userdata")
+        raise LaunchOptsError(f"no localconfig.vdf under {STEAM}/userdata")
     if len(hits) == 1:
         return hits[0]
     active = _active_account_id()
@@ -99,7 +103,7 @@ def config_path():
 def apps_block(lines):
     b = find_block(lines, 0, "apps")
     if b is None:
-        sys.exit('no "apps" block in localconfig.vdf')
+        raise LaunchOptsError('no "apps" block in localconfig.vdf')
     return b
 
 
@@ -132,11 +136,11 @@ def get(appid):
 
 def set_(appid, value):
     if steam_client_running():
-        sys.exit("steam.exe is running: it rewrites localconfig.vdf on exit, so "
-                 "this edit would be lost. Stop the client first.")
+        raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
+                              "this edit would be lost. Stop the client first.")
     if any(ch in value for ch in "\n\r"):
-        sys.exit("launch options cannot contain a line break: the config is "
-                 "line oriented and writing one would corrupt it.")
+        raise LaunchOptsError("launch options cannot contain a line break: the config is "
+                              "line oriented and writing one would corrupt it.")
     path = config_path()
     lines = _read_lines(path)
     _, o, c = apps_block(lines)
@@ -198,27 +202,35 @@ def list_all():
 
 
 def main():
-    if len(sys.argv) < 2:
+    try:
+        return _dispatch(sys.argv[1:])
+    except LaunchOptsError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def _dispatch(argv):
+    if not argv:
         print(__doc__)
         return 2
-    cmd = sys.argv[1]
+    cmd = argv[0]
     if cmd == "list":
         list_all()
         return 0
-    if len(sys.argv) < 3:
+    if len(argv) < 2:
         print(__doc__)
         return 2
-    appid = sys.argv[2]
+    appid = argv[1]
     if cmd == "get":
         v = get(appid)
         print("(no app block)" if v is None else v)
         return 0
     if cmd == "set":
-        if len(sys.argv) < 4:
+        if len(argv) < 3:
             print("set needs the launch options to write. To empty them, pass "
                   "--clear.", file=sys.stderr)
             return 2
-        set_(appid, "" if sys.argv[3] == "--clear" else sys.argv[3])
+        set_(appid, "" if argv[2] == "--clear" else argv[2])
         return 0
     print(__doc__)
     return 2
