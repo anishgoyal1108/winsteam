@@ -138,12 +138,12 @@ def describe(root: Path, kind: str):
     try:
         accounts = [d.name for d in ud.iterdir() if d.is_dir() and d.name.isdigit()]
     except OSError:
-        pass
+        pass  # an unreadable userdata dir reports no accounts
     manifests = []
     try:
         manifests = [f.name for f in sa.glob("appmanifest_*.acf")]
     except OSError:
-        pass
+        pass  # an unreadable steamapps dir reports no manifests
     return {
         "path": str(root),
         "kind": kind,
@@ -173,7 +173,7 @@ def detect():
                 continue
             real = path.resolve()
         except OSError:
-            continue
+            continue  # a path we cannot resolve is not a candidate root
         hits, _ = score(path)
         if hits < 1:
             continue
