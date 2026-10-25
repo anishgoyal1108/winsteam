@@ -101,6 +101,25 @@ class AppInfo:
         if best is None or depth < best[0]:
             found[tail] = (depth, value)
 
+    @staticmethod
+    def _skip_widestring(b, i, end):
+        # UTF-16, so the terminator is a NUL pair an even number of bytes from
+        # the start of the value. Searching for any NUL pair finds the one
+        # straddling the last character's high byte and the terminator, which
+        # misaligns every type tag after it and costs the whole app.
+        j = i
+        while j + 2 <= end and b[j:j + 2] != b"\x00\x00":
+            j += 2
+        if j + 2 > end:
+            raise ValueError("widestring is not terminated in its record")
+        return j + 2
+
+    @staticmethod
+    def _number(b, i, end, fmt, size):
+        if i + size > end:
+            raise ValueError("value runs past the end of the record")
+        return struct.unpack_from(fmt, b, i)[0]
+
     def _walk(self, b, i, end, want, path=()):
         """Collect the values named in `want`, given as tuples of keys.
 
@@ -131,30 +150,16 @@ class AppInfo:
                 if tail in want:
                     self._keep(found, tail, len(here), val)
             elif t == BIN_WIDESTRING:
-                # UTF-16, so the terminator is a NUL pair an even number of
-                # bytes from the start of the value. Searching for any NUL
-                # pair finds the one straddling the last character's high byte
-                # and the terminator, which misaligns every type tag after it
-                # and costs the whole app.
-                j = i
-                while j + 2 <= end and b[j:j + 2] != b"\x00\x00":
-                    j += 2
-                if j + 2 > end:
-                    raise ValueError("widestring is not terminated in its record")
-                i = j + 2
+                i = self._skip_widestring(b, i, end)
             elif t in (BIN_INT32, BIN_FLOAT32, BIN_POINTER, BIN_COLOR):
-                if i + 4 > end:
-                    raise ValueError("value runs past the end of the record")
                 if tail in want:
                     self._keep(found, tail, len(here),
-                               struct.unpack_from("<i", b, i)[0])
+                               self._number(b, i, end, "<i", 4))
                 i += 4
             elif t in (BIN_UINT64, BIN_INT64):
-                if i + 8 > end:
-                    raise ValueError("value runs past the end of the record")
                 if tail in want:
                     self._keep(found, tail, len(here),
-                               struct.unpack_from("<q", b, i)[0])
+                               self._number(b, i, end, "<q", 8))
                 i += 8
             else:
                 # Unknown node type: the rest of this app cannot be trusted,
@@ -182,23 +187,7 @@ class AppInfo:
             raise ValueError(f"unsupported appinfo magic 0x{self.magic:08x}")
         i = 8
         if self.magic == MAGIC_V29:
-            table_off = struct.unpack_from("<q", b, i)[0]
-            i += 8
-            # The offset is signed on the wire, and a negative one would be
-            # read from the end of the buffer instead of raising.
-            if not 16 <= table_off <= len(b) - 4:
-                raise ValueError("string table offset outside the file")
-            count = struct.unpack_from("<I", b, table_off)[0]
-            pos = table_off + 4
-            # One byte per string is the floor, so a count larger than the
-            # bytes that remain cannot be honest. Without this a declared
-            # count of 2^32-1 allocates until it runs out.
-            if count > len(b) - pos:
-                raise ValueError("string table count exceeds the file")
-            self.strings = []
-            for _ in range(count):
-                sv, pos = self._cstr(b, pos)
-                self.strings.append(sv)
+            i = self._read_string_table(b, i)
 
         want = {
             ("common", "name"),
@@ -221,33 +210,61 @@ class AppInfo:
             try:
                 walked, _ = self._walk(b, off, end, want)
                 found = {k: v[1] for k, v in walked.items()}
-                nm = found.get(("common", "name"))
-                # Only text is a name. A number here is the file saying
-                # something this reader does not understand, and storing it
-                # verbatim handed the launcher an appid mapped to an int.
-                if isinstance(nm, str) and nm:
-                    release_date = (
-                        found.get(("common", "original_release_date"))
-                        or found.get(("common", "steam_release_date"))
-                        or 0
-                    )
-                    try:
-                        release_date = int(release_date)
-                    except (TypeError, ValueError):
-                        release_date = 0
-                    kind = found.get(("common", "type"))
-                    self.apps[str(appid)] = {
-                        "name": nm,
-                        # Anything but text is no type at all. Calling .lower()
-                        # on it raised, and the blanket handler below then lost
-                        # the whole app over one odd field.
-                        "type": kind.lower() if isinstance(kind, str) else "",
-                        "release_date": release_date,
-                    }
+                meta = self._app_metadata(found)
+                if meta is not None:
+                    self.apps[str(appid)] = meta
             except Exception:
                 pass                      # one bad app must not lose the rest
             i = end
         return self
+
+    def _read_string_table(self, b, i):
+        table_off = struct.unpack_from("<q", b, i)[0]
+        i += 8
+        # The offset is signed on the wire, and a negative one would be read
+        # from the end of the buffer instead of raising.
+        if not 16 <= table_off <= len(b) - 4:
+            raise ValueError("string table offset outside the file")
+        count = struct.unpack_from("<I", b, table_off)[0]
+        pos = table_off + 4
+        # One byte per string is the floor, so a count larger than the bytes
+        # that remain cannot be honest. Without this a declared count of
+        # 2^32-1 allocates until it runs out.
+        if count > len(b) - pos:
+            raise ValueError("string table count exceeds the file")
+        self.strings = []
+        for _ in range(count):
+            sv, pos = self._cstr(b, pos)
+            self.strings.append(sv)
+        return i
+
+    @staticmethod
+    def _app_metadata(found):
+        """The stored fields for one app, or None when it has no text name."""
+        nm = found.get(("common", "name"))
+        # Only text is a name. A number here is the file saying something this
+        # reader does not understand, and storing it verbatim handed the
+        # launcher an appid mapped to an int.
+        if not (isinstance(nm, str) and nm):
+            return None
+        release_date = (
+            found.get(("common", "original_release_date"))
+            or found.get(("common", "steam_release_date"))
+            or 0
+        )
+        try:
+            release_date = int(release_date)
+        except (TypeError, ValueError):
+            release_date = 0
+        kind = found.get(("common", "type"))
+        return {
+            "name": nm,
+            # Anything but text is no type at all. Calling .lower() on it
+            # raised, and the blanket handler below then lost the whole app
+            # over one odd field.
+            "type": kind.lower() if isinstance(kind, str) else "",
+            "release_date": release_date,
+        }
 
     # -- convenience --------------------------------------------------------
     def names(self, types=("game",)):
