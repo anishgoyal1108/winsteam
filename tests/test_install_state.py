@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -82,6 +82,8 @@ class InstallStateTests(unittest.TestCase):
             _install_states={},
             _art_icons={},
         )
+        window._game_list_item = MethodType(
+            launcher.Launcher._game_list_item, window)
         with (
             patch.object(launcher, "install_state", return_value="needs-update"),
             patch.object(launcher, "art_icon", return_value=None),

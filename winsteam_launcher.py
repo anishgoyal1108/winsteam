@@ -809,39 +809,44 @@ class Launcher(QMainWindow):
             # has to act on, so hiding it would bury the problem.
             if self.installed_only.isChecked() and state == "missing":
                 continue
-            needs = state == "needs-update"
-            gone = state == "missing"
-            # Three states, three looks. Needs-update stands out in orange
-            # because the user has to act on it; not-installed recedes because
-            # there is nothing wrong with it, it is simply not here yet.
-            it = QListWidgetItem("   " + name)
-            it.setData(Qt.ItemDataRole.UserRole, appid)
-            art = self._art_icons
-            art_key = (appid, gone, needs)
-            if art_key not in art:
-                art[art_key] = art_icon(appid, dim=gone, warning=needs)
-            ic = art[art_key]
-            if ic:
-                it.setIcon(ic)
-            elif needs:
-                it.setIcon(svg_icon("warning", 18, role="warning"))
-            if needs:
-                it.setForeground(QBrush(QColor(color("warning"))))
-                it.setToolTip(f"appid {appid}\nThis game still has its Linux "
-                              "files. Steam has to update it before it can run "
-                              "here.")
-            elif gone:
-                it.setForeground(QBrush(QColor(color("disabled"))))
-                it.setToolTip(f"appid {appid}\nNot installed. Install it in "
-                              "Windows Steam, then press Refresh.")
-            else:
-                it.setToolTip(f"appid {appid}")
+            it = self._game_list_item(appid, name, state)
             self.list.addItem(it)
             if appid == selected_appid:
                 self.list.setCurrentItem(it)
             shown += 1
         self.list.blockSignals(False)
         self.count_lbl.setText(f"{shown} of {len(self.games)} games")
+
+    def _game_list_item(self, appid, name, state):
+        """One library row, coloured for its install state."""
+        needs = state == "needs-update"
+        gone = state == "missing"
+        # Three states, three looks. Needs-update stands out in orange because
+        # the user has to act on it; not-installed recedes because there is
+        # nothing wrong with it, it is simply not here yet.
+        it = QListWidgetItem("   " + name)
+        it.setData(Qt.ItemDataRole.UserRole, appid)
+        art = self._art_icons
+        art_key = (appid, gone, needs)
+        if art_key not in art:
+            art[art_key] = art_icon(appid, dim=gone, warning=needs)
+        ic = art[art_key]
+        if ic:
+            it.setIcon(ic)
+        elif needs:
+            it.setIcon(svg_icon("warning", 18, role="warning"))
+        if needs:
+            it.setForeground(QBrush(QColor(color("warning"))))
+            it.setToolTip(f"appid {appid}\nThis game still has its Linux "
+                          "files. Steam has to update it before it can run "
+                          "here.")
+        elif gone:
+            it.setForeground(QBrush(QColor(color("disabled"))))
+            it.setToolTip(f"appid {appid}\nNot installed. Install it in "
+                          "Windows Steam, then press Refresh.")
+        else:
+            it.setToolTip(f"appid {appid}")
+        return it
 
     def select(self, item, _prev=None):
         if item is None:
@@ -872,18 +877,7 @@ class Launcher(QMainWindow):
         self.prelaunch.setText(vals.get("PRELAUNCH", ""))
         self.postlaunch.setText(vals.get("POSTLAUNCH", ""))
         self.gamemode.setChecked(vals.get("GAMEMODE", "0") == "1")
-        # Legacy values ("amd", "nvidia", "auto", or nothing at all) are mapped
-        # onto a real card so an old config still selects something sensible
-        # rather than silently landing on whichever entry happens to be first.
-        stored_gpu = (vals.get("GPU", "") or "").strip()
-        idx = self.gpu.findData(stored_gpu)
-        if idx < 0 and stored_gpu and stored_gpu != "auto":
-            g = gpumod.resolve(stored_gpu)
-            if g:
-                idx = self.gpu.findData(g.card)
-        if idx < 0:
-            idx = self.gpu.findData(self._default_gpu)
-        self.gpu.setCurrentIndex(max(0, idx))
+        self._select_stored_gpu(vals.get("GPU", ""))
 
         det = detect_renderer(appid)
         self._no_windows_build = (det == "no-windows-build")
@@ -900,6 +894,29 @@ class Launcher(QMainWindow):
         self.uimode.setCurrentIndex(
             max(0, self.uimode.findData(vals.get("UIMODE", "") or "desktop")))
         want = [x.strip() for x in vals.get("HDR", "").split(",") if x.strip()]
+        self._check_hdr_outputs(want)
+
+        self.env_panel.load(self._environment_context(), vals.get("ENV", ""))
+        self.validate_environment_rows()
+        self._load_renderer_compatibility(reset=True)
+        self.check_warnings(appid, installdir, want)
+
+    def _select_stored_gpu(self, stored):
+        """Select the saved GPU, mapping legacy amd/nvidia/auto onto a card."""
+        # An old config value that names no real card still selects something
+        # sensible rather than silently landing on whichever entry is first.
+        stored = (stored or "").strip()
+        idx = self.gpu.findData(stored)
+        if idx < 0 and stored and stored != "auto":
+            g = gpumod.resolve(stored)
+            if g:
+                idx = self.gpu.findData(g.card)
+        if idx < 0:
+            idx = self.gpu.findData(self._default_gpu)
+        self.gpu.setCurrentIndex(max(0, idx))
+
+    def _check_hdr_outputs(self, want):
+        """Check the wanted outputs, keeping any that are not detected now."""
         have = {self.hdr.item(i).data(Qt.ItemDataRole.UserRole): i
                 for i in range(self.hdr.count())}
         # Keep a configured output that is not currently detected, rather than
@@ -917,11 +934,6 @@ class Launcher(QMainWindow):
             nm = self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
             self.hdr.item(i).setCheckState(
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
-
-        self.env_panel.load(self._environment_context(), vals.get("ENV", ""))
-        self.validate_environment_rows()
-        self._load_renderer_compatibility(reset=True)
-        self.check_warnings(appid, installdir, want)
 
     # ---- first-run gate ----------------------------------------------------
     def build_welcome(self):
@@ -1211,11 +1223,18 @@ class Launcher(QMainWindow):
             QMessageBox.warning(self, "Cannot open the game folder", message)
 
     def check_warnings(self, appid, installdir, hdr_output):
-        msgs = []
         # One walk of the install tree, three questions asked of the answer.
         state = install_state(installdir)
         self._needs_update = state == "needs-update"
         self._not_installed = state == "missing"
+        msgs = self._warning_messages(hdr_output)
+        self.warn.setText("\n".join(msgs) if msgs else "")
+        self.warn_box.setVisible(bool(msgs))
+        self._style_warning_box()
+
+    def _warning_messages(self, hdr_output):
+        """The install-state and HDR warnings for the current game."""
+        msgs = []
         if self._not_installed:
             msgs.append("This game is not installed. Install it in Windows "
                         "Steam and press Refresh. Its settings are kept here "
@@ -1244,8 +1263,10 @@ class Launcher(QMainWindow):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "
                         "display settings before launching.")
-        self.warn.setText("\n".join(msgs) if msgs else "")
-        self.warn_box.setVisible(bool(msgs))
+        return msgs
+
+    def _style_warning_box(self):
+        """Weight the warning banner and buttons for the current game state."""
         # Two weights of warning. The blocking one gets a filled orange bar
         # because it stops the game starting; an advisory like a stale HDR
         # output is worth saying but must not shout on every game.
@@ -1555,6 +1576,45 @@ class Launcher(QMainWindow):
     def _set_env(self, key, value):
         self.env_panel.set_assignment(key, value)
 
+    def _advise_nvidia_hdr_layer(self, envs):
+        """Advise on the vk-hdr-layer an old NVIDIA driver needs.
+
+        Returns False if the user cancelled, None otherwise.
+        """
+        v = display.nvidia_driver_version()
+        ver = ".".join(str(x) for x in v) if v else "unknown"
+        native = ".".join(str(x) for x in display.NVIDIA_HDR_NATIVE)
+        preamble = (
+            f"Your NVIDIA driver is {ver}, which is older than {native} "
+            "and does not support HDR presentation on its own."
+        )
+        if not display.hdr_layer_installed():
+            # Offering to set the variable here would hand the user a setting
+            # that switches on a layer the loader cannot find.
+            QMessageBox.warning(
+                self, "The HDR layer is not installed",
+                f"{preamble}\n\n"
+                "The layer ENABLE_HDR_WSI switches on is not installed "
+                "anywhere the Vulkan loader looks. Install vk-hdr-layer "
+                "(vk-hdr-layer-kwin6 on KDE), or turn HDR off for this "
+                "game, otherwise HDR will not reach it.")
+            return None
+        if envs.get("ENABLE_HDR_WSI") != "1":
+            r = QMessageBox.question(
+                self, "NVIDIA driver needs the HDR layer",
+                f"{preamble}\n\n"
+                "The HDR layer is installed, but this game does not ask "
+                "for it, so HDR will not reach the game.\n\n"
+                "Add ENABLE_HDR_WSI=1 now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel)
+            if r == QMessageBox.StandardButton.Cancel:
+                return False
+            if r == QMessageBox.StandardButton.Yes:
+                self._set_env("ENABLE_HDR_WSI", "1")
+                envs["ENABLE_HDR_WSI"] = "1"
+        return None
+
     def hdr_advice(self):
         """Warn about the combinations that produce washed-out or SDR output.
 
@@ -1575,37 +1635,8 @@ class Launcher(QMainWindow):
         # NVIDIA before native HDR WSI needs the layer, or the swapchain has
         # nowhere to go regardless of what else is set.
         if hdr_on and display.nvidia_needs_hdr_layer():
-            v = display.nvidia_driver_version()
-            ver = ".".join(str(x) for x in v) if v else "unknown"
-            native = ".".join(str(x) for x in display.NVIDIA_HDR_NATIVE)
-            preamble = (
-                f"Your NVIDIA driver is {ver}, which is older than {native} "
-                "and does not support HDR presentation on its own."
-            )
-            if not display.hdr_layer_installed():
-                # Offering to set the variable here would hand the user a
-                # setting that switches on a layer the loader cannot find.
-                QMessageBox.warning(
-                    self, "The HDR layer is not installed",
-                    f"{preamble}\n\n"
-                    "The layer ENABLE_HDR_WSI switches on is not installed "
-                    "anywhere the Vulkan loader looks. Install vk-hdr-layer "
-                    "(vk-hdr-layer-kwin6 on KDE), or turn HDR off for this "
-                    "game, otherwise HDR will not reach it.")
-            elif envs.get("ENABLE_HDR_WSI") != "1":
-                r = QMessageBox.question(
-                    self, "NVIDIA driver needs the HDR layer",
-                    f"{preamble}\n\n"
-                    "The HDR layer is installed, but this game does not ask "
-                    "for it, so HDR will not reach the game.\n\n"
-                    "Add ENABLE_HDR_WSI=1 now?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                    | QMessageBox.StandardButton.Cancel)
-                if r == QMessageBox.StandardButton.Cancel:
-                    return False
-                if r == QMessageBox.StandardButton.Yes:
-                    self._set_env("ENABLE_HDR_WSI", "1")
-                    envs["ENABLE_HDR_WSI"] = "1"
+            if self._advise_nvidia_hdr_layer(envs) is False:
+                return False
 
         if hdr_on and envs.get("DXVK_HDR") != "1" and is_dx:
             r = QMessageBox.question(

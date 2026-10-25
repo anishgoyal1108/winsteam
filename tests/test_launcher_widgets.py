@@ -239,7 +239,7 @@ class LibraryListTests(LauncherWidgetTest):
             _art_icons={},
         )
         window.installed_only.setChecked(installed_only)
-        return window
+        return bind(window, "_game_list_item")
 
     def refill(self, window, states=None):
         states = states or {}
@@ -619,7 +619,7 @@ class RefreshReloadsTests(LauncherWidgetTest):
 
 class WarningBannerTests(LauncherWidgetTest):
     def make_window(self, outputs=(), backend="kde"):
-        return SimpleNamespace(
+        return bind(SimpleNamespace(
             outputs=list(outputs),
             hdr_backend=backend,
             warn=QLabel(),
@@ -627,7 +627,7 @@ class WarningBannerTests(LauncherWidgetTest):
             warn_icon=QLabel(),
             launch_btn=QPushButton(),
             folder_btn=QPushButton(),
-        )
+        ), "_warning_messages", "_style_warning_box")
 
     def check(self, window, installdir, hdr, state="ready"):
         with patch.object(launcher, "install_state", return_value=state):
@@ -1073,7 +1073,8 @@ class GameLoadTests(LauncherWidgetTest):
         )
         window.uimode.addItem("Desktop", "desktop")
         window.uimode.addItem("Big Picture", "bigpicture")
-        return bind(window, "_environment_context")
+        return bind(window, "_environment_context", "_select_stored_gpu",
+                    "_check_hdr_outputs")
 
     def load(self, window, detected="dxvk", config=None):
         with (
@@ -2243,7 +2244,7 @@ class HdrAdviceTests(LauncherWidgetTest):
         renderer = renderer_combo()
         renderer.setCurrentIndex(renderer.findData(engine))
         panel = FakeEnvPanel()
-        return SimpleNamespace(
+        return bind(SimpleNamespace(
             hdr=hdr_list([(name, name in checked)
                           for name in ("DP-1", "HDMI-A-1")]),
             renderer=renderer,
@@ -2251,7 +2252,7 @@ class HdrAdviceTests(LauncherWidgetTest):
             env_panel=panel,
             _effective_env_pairs=lambda: dict(envs),
             _set_env=lambda key, value: panel.set_assignment(key, value),
-        )
+        ), "_advise_nvidia_hdr_layer")
 
     def advise(self, window, answer=None, needs_layer=False,
                layer_installed=True):
@@ -2803,7 +2804,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
     """
 
     def probe(self, state):
-        window = SimpleNamespace(
+        window = bind(SimpleNamespace(
             launch_btn=QPushButton(),
             folder_btn=QPushButton(),
             warn=QLabel(),
@@ -2811,7 +2812,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
             warn_icon=QLabel(),
             outputs=[],
             hdr_backend="kde",
-        )
+        ), "_warning_messages", "_style_warning_box")
         with (
             patch.object(launcher, "install_state", return_value=state),
             patch.object(launcher, "set_tone"),
