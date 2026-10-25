@@ -104,7 +104,7 @@ def steam_roots():
         try:
             rp = r.resolve()
         except OSError:
-            continue
+            continue  # an unresolvable root is not a library to search
         if rp not in seen and (r / "appcache" / "librarycache").is_dir():
             seen.add(rp)
             out.append(r)
@@ -141,7 +141,7 @@ def art_path(appid, kind="header"):
                     _MISS.pop(key, None)
                     return p
             except OSError:
-                pass
+                pass  # unreadable candidate; fall through to the search below
         for name in wanted:
             try:
                 # Sorted: a hashed layout can hold the same filename more than
@@ -151,7 +151,7 @@ def art_path(appid, kind="header"):
                         _MISS.pop(key, None)
                         return hit
             except OSError:
-                continue
+                continue  # an unwalkable folder holds no art to find
     if len(_MISS) >= _MISS_LIMIT:
         _MISS.clear()
     _MISS[key] = stamp
