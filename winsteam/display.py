@@ -124,7 +124,7 @@ def drm_outputs() -> list[dict]:
     try:
         entries = sorted(DRM.glob("card*-*"))
     except OSError:
-        return out
+        return out  # no readable DRM tree means no connectors to list
     for c in entries:
         name = _connector_name(c.name)
         if name.lower().startswith("writeback"):
@@ -132,7 +132,7 @@ def drm_outputs() -> list[dict]:
         try:
             status = (c / "status").read_text().strip()
         except OSError:
-            continue
+            continue  # a connector with no status is one we cannot report
         edid = b""
         try:
             edid = (c / "edid").read_bytes()
