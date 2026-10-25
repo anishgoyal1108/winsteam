@@ -511,7 +511,7 @@ class SettingsActions(QDialog):
             self._relabel_libraries()
             self._update_lib_note()
         except Exception:
-            pass
+            pass  # a half-built dialog cannot relabel yet; the next edit will
 
     def _pending_prefix_root(self):
         """The prefix the letters are predicted against: the one being typed,
@@ -786,7 +786,7 @@ class SettingsActions(QDialog):
                     if len(parts) > 1:
                         out.add(parts[1])
         except OSError:
-            pass
+            pass  # an unreadable compat dir lists no installed tags
         return out
 
     def browse_prefix(self):
