@@ -233,15 +233,110 @@ def _validate_value(option: RendererOption, value: str) -> str:
             return "Choose one of: " + ", ".join(option.choices) + "."
         return ""
     if option.kind in {"int", "float"}:
-        try:
-            number = int(value) if option.kind == "int" else float(value)
-        except ValueError:
-            return "Enter a whole number." if option.kind == "int" else "Enter a number."
-        if option.minimum is not None and number < option.minimum:
-            return f"The minimum value is {option.minimum:g}."
-        if option.maximum is not None and number > option.maximum:
-            return f"The maximum value is {option.maximum:g}."
+        return _validate_number(option, value)
     return ""
+
+
+def _validate_number(option: RendererOption, value: str) -> str:
+    try:
+        number = int(value) if option.kind == "int" else float(value)
+    except ValueError:
+        return "Enter a whole number." if option.kind == "int" else "Enter a number."
+    if option.minimum is not None and number < option.minimum:
+        return f"The minimum value is {option.minimum:g}."
+    if option.maximum is not None and number > option.maximum:
+        return f"The maximum value is {option.maximum:g}."
+    return ""
+
+
+def _option_issues(
+    key: str,
+    value: str,
+    renderer: str,
+    sarek: bool,
+    environment: Mapping[str, str] | None,
+) -> list[ConfigIssue]:
+    """Every problem a single renderer-config assignment carries."""
+    option = OPTION_BY_KEY.get(key)
+    if option is None:
+        return [ConfigIssue(
+            UNKNOWN,
+            "Unknown renderer option",
+            key,
+            f"{key} is not read by the installed renderer sources. It will be preserved but WinSteam cannot verify it.",
+        )]
+    if renderer not in option.renderers:
+        return [ConfigIssue(
+            CONFLICT,
+            "Renderer mismatch",
+            key,
+            f"{key} belongs to {', '.join(sorted(option.renderers))}, not {renderer}.",
+        )]
+    issues: list[ConfigIssue] = []
+    if sarek and not option_supported_by_sarek(option):
+        issues.append(ConfigIssue(
+            CONFLICT,
+            "Sarek limitation",
+            key,
+            f"{key} depends on functionality that the Sarek D7VK backend does not implement.",
+        ))
+    if not sarek and option.sarek_only:
+        issues.append(ConfigIssue(
+            CONFLICT,
+            "Sarek-only option",
+            key,
+            f"{key} is only implemented by DXVK Sarek and is not read by the selected standard renderer.",
+        ))
+    if not option_supported_by_environment(option, environment, sarek):
+        issues.append(ConfigIssue(
+            CONFLICT, "Renderer build mismatch", key,
+            _environment_mismatch_reason(option, key),
+        ))
+    invalid = _validate_value(option, value)
+    if invalid:
+        issues.append(ConfigIssue(
+            CONFLICT, "Invalid renderer value", key, invalid
+        ))
+    issues.extend(_frame_pace_issues(key, value, sarek))
+    return issues
+
+
+def _environment_mismatch_reason(option: RendererOption, key: str) -> str:
+    requirements = sorted(option.requires_any_environment)
+    if requirements:
+        return (
+            f"{key} is only read when one of these environment "
+            f"switches is enabled: {', '.join(requirements)}."
+        )
+    blockers = ", ".join(sorted(option.blocked_by_environment))
+    return (
+        f"{key} is not implemented by the renderer build "
+        f"selected through {blockers}."
+    )
+
+
+def _frame_pace_issues(key: str, value: str, sarek: bool) -> list[ConfigIssue]:
+    if key != "dxvk.framePace":
+        return []
+    issues: list[ConfigIssue] = []
+    if not re.fullmatch(
+        r"(?:max-frame-latency|min-latency|low-latency|low-latency-vrr-[1-9][0-9]*)",
+        value,
+    ):
+        issues.append(ConfigIssue(
+            CONFLICT,
+            "Invalid renderer value",
+            key,
+            "Use max-frame-latency, min-latency, low-latency, or low-latency-vrr followed by the refresh rate.",
+        ))
+    if sarek and value.startswith("low-latency-vrr-"):
+        issues.append(ConfigIssue(
+            CONFLICT,
+            "Sarek limitation",
+            key,
+            "DXVK Sarek does not implement the VRR-aware frame pacing mode. Use max-frame-latency, min-latency, or low-latency.",
+        ))
+    return issues
 
 
 def validate_renderer_config(
@@ -252,79 +347,9 @@ def validate_renderer_config(
 ) -> list[ConfigIssue]:
     issues = []
     for key, value in values.items():
-        option = OPTION_BY_KEY.get(key)
-        if option is None:
-            issues.append(ConfigIssue(
-                UNKNOWN,
-                "Unknown renderer option",
-                key,
-                f"{key} is not read by the installed renderer sources. It will be preserved but WinSteam cannot verify it.",
-            ))
-            continue
-        if renderer not in option.renderers:
-            issues.append(ConfigIssue(
-                CONFLICT,
-                "Renderer mismatch",
-                key,
-                f"{key} belongs to {', '.join(sorted(option.renderers))}, not {renderer}.",
-            ))
-            continue
-        if sarek and not option_supported_by_sarek(option):
-            issues.append(ConfigIssue(
-                CONFLICT,
-                "Sarek limitation",
-                key,
-                f"{key} depends on functionality that the Sarek D7VK backend does not implement.",
-            ))
-        if not sarek and option.sarek_only:
-            issues.append(ConfigIssue(
-                CONFLICT,
-                "Sarek-only option",
-                key,
-                f"{key} is only implemented by DXVK Sarek and is not read by the selected standard renderer.",
-            ))
-        if not option_supported_by_environment(option, environment, sarek):
-            requirements = sorted(option.requires_any_environment)
-            if requirements:
-                reason = (
-                    f"{key} is only read when one of these environment "
-                    f"switches is enabled: {', '.join(requirements)}."
-                )
-            else:
-                blockers = ", ".join(sorted(
-                    option.blocked_by_environment
-                ))
-                reason = (
-                    f"{key} is not implemented by the renderer build "
-                    f"selected through {blockers}."
-                )
-            issues.append(ConfigIssue(
-                CONFLICT, "Renderer build mismatch", key, reason
-            ))
-        invalid = _validate_value(option, value)
-        if invalid:
-            issues.append(ConfigIssue(
-                CONFLICT, "Invalid renderer value", key, invalid
-            ))
-        if key == "dxvk.framePace" and not re.fullmatch(
-            r"(?:max-frame-latency|min-latency|low-latency|low-latency-vrr-[1-9][0-9]*)",
-            value,
-        ):
-            issues.append(ConfigIssue(
-                CONFLICT,
-                "Invalid renderer value",
-                key,
-                "Use max-frame-latency, min-latency, low-latency, or low-latency-vrr followed by the refresh rate.",
-            ))
-        if sarek and key == "dxvk.framePace" and value.startswith(
-            "low-latency-vrr-"
-        ):
-            issues.append(ConfigIssue(
-                CONFLICT,
-                "Sarek limitation",
-                key,
-                "DXVK Sarek does not implement the VRR-aware frame pacing mode. Use max-frame-latency, min-latency, or low-latency.",
-            ))
+        issues.extend(
+            _option_issues(key, value, renderer, sarek, environment)
+        )
     if renderer == "dxwrapper":
         issues.extend(_validate_dxwrapper_combinations(values))
     issues.extend(_validate_shared_renderer_combinations(values))
@@ -755,6 +780,40 @@ def _discard_stale(path: Path) -> None:
         pass
 
 
+def _route_config_adapter(
+    key, value, option,
+    dxvk_lines, vkd3d_flags, wined3d_values, hud_elements,
+    hud_settings, vkbasalt_lines, vksumi_lines, optiscaler_parts,
+):
+    """Append one supported option to the line list its adapter owns."""
+    if option.adapter == "dxvk":
+        dxvk_lines.append(f"{key} = {value}")
+    elif option.adapter == "vkd3d_flag" and _enabled(value):
+        vkd3d_flags.append(key.removeprefix("vkd3d."))
+    elif option.adapter == "wined3d":
+        name = key.removeprefix("wined3d.")
+        if option.kind == "bool":
+            adapted = "0x1" if _enabled(value) else "0x0"
+        else:
+            adapted = value
+        wined3d_values.append(f"{name}={adapted}")
+    elif option.adapter == "dxvk_hud":
+        name = key.removeprefix("dxvk.hud.")
+        if option.kind != "bool":
+            hud_settings.append(f"{name}={value}")
+        elif _enabled(value):
+            hud_elements.append(name)
+    elif option.adapter == "vkbasalt":
+        name = key.removeprefix("vkbasalt.")
+        vkbasalt_lines.append(f"{name} = {_bool_word(option, value)}")
+    elif option.adapter == "vksumi":
+        name = key.removeprefix("vksumi.")
+        vksumi_lines.append(f"{name} = {_bool_word(option, value)}")
+    elif option.adapter == "optiscaler":
+        name = key.removeprefix("optiscaler.")
+        optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
+
+
 def activation_environment(
     appid: str | int,
     renderer: str,
@@ -776,15 +835,15 @@ def activation_environment(
         sarek,
         selected_environment,
     )
-    environment = {}
-    dxvk_lines = []
-    vkd3d_flags = []
-    wined3d_values = []
-    vkbasalt_lines = []
-    vksumi_lines = []
-    optiscaler_parts = []
-    hud_elements = []
-    hud_settings = []
+    environment: dict[str, str] = {}
+    dxvk_lines: list[str] = []
+    vkd3d_flags: list[str] = []
+    wined3d_values: list[str] = []
+    vkbasalt_lines: list[str] = []
+    vksumi_lines: list[str] = []
+    optiscaler_parts: list[str] = []
+    hud_elements: list[str] = []
+    hud_settings: list[str] = []
 
     external = Path(game_root) / "dxvk.conf" if game_root else None
     if renderer in {
@@ -793,34 +852,11 @@ def activation_environment(
         dxvk_lines.extend(read_config_text(external).splitlines())
 
     for key, value in supported.items():
-        option = OPTION_BY_KEY[key]
-        if option.adapter == "dxvk":
-            dxvk_lines.append(f"{key} = {value}")
-        elif option.adapter == "vkd3d_flag" and _enabled(value):
-            vkd3d_flags.append(key.removeprefix("vkd3d."))
-        elif option.adapter == "wined3d":
-            name = key.removeprefix("wined3d.")
-            if option.kind == "bool":
-                adapted = "0x1" if _enabled(value) else "0x0"
-            else:
-                adapted = value
-            wined3d_values.append(f"{name}={adapted}")
-        elif option.adapter == "dxvk_hud":
-            name = key.removeprefix("dxvk.hud.")
-            if option.kind != "bool":
-                hud_settings.append(f"{name}={value}")
-            elif _enabled(value):
-                hud_elements.append(name)
-        elif option.adapter == "vkbasalt":
-            name = key.removeprefix("vkbasalt.")
-            adapted = _bool_word(option, value)
-            vkbasalt_lines.append(f"{name} = {adapted}")
-        elif option.adapter == "vksumi":
-            name = key.removeprefix("vksumi.")
-            vksumi_lines.append(f"{name} = {_bool_word(option, value)}")
-        elif option.adapter == "optiscaler":
-            name = key.removeprefix("optiscaler.")
-            optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
+        _route_config_adapter(
+            key, value, OPTION_BY_KEY[key],
+            dxvk_lines, vkd3d_flags, wined3d_values, hud_elements,
+            hud_settings, vkbasalt_lines, vksumi_lines, optiscaler_parts,
+        )
 
     if hud_elements or hud_settings:
         # DXVK reads DXVK_HUD in place of any dxvk.hud line, and the two use
