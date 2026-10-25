@@ -18,6 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from winsteam.pinned_archive import atomic_write
+
 # Sizes a desktop actually asks for: panel and menu at the small end, dock and
 # alt-tab in the middle, settings dialogs and Wayland toplevel icons at 256.
 SIZES = [16, 22, 24, 32, 48, 64, 128, 256]
@@ -160,7 +162,7 @@ def install(verbose=True):
     if themed is not None:
         try:
             scalable.mkdir(parents=True, exist_ok=True)
-            installed_svg.write_text(themed)
+            atomic_write(installed_svg, themed.encode())
             svg_ok = True
             if verbose:
                 print(f"  installed {installed_svg}")
@@ -176,7 +178,7 @@ def install(verbose=True):
             artwork = installed_svg
         elif themed is not None:
             artwork = Path(staging) / f"{ICON_NAME}.svg"
-            artwork.write_text(themed)
+            atomic_write(artwork, themed.encode())
         else:
             artwork = None
         for size in SIZES if artwork is not None else []:
