@@ -89,7 +89,7 @@ def gpus() -> list[Gpu]:
         try:
             pci = os.path.basename(os.path.realpath(dev))
         except OSError:
-            pass
+            pass  # no pci slot resolved; the card is still listed without one
         vend = VENDORS.get(vendor.lower(), vendor.lower().replace("0x", ""))
         # boot_vga holds 0 or 1; it marks the GPU the firmware booted on, which
         # is not the same as integrated. An earlier version tested whether the
@@ -121,7 +121,7 @@ def display_gpu() -> Gpu | None:
                 if g.card == card:
                     return g
     except OSError:
-        pass
+        pass  # an unreadable DRM tree falls back to the first enumerated GPU
     rows = gpus()
     return rows[0] if rows else None
 
