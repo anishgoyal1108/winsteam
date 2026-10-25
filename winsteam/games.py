@@ -187,7 +187,7 @@ def steam_game_metadata() -> MetadataMap:
                 elif not current.get("release_date") and values.get("release_date"):
                     current["release_date"] = values["release_date"]
     except (OSError, ValueError, KeyError):
-        pass
+        pass  # an unreadable or malformed appcache yields no metadata
     return merged
 
 
@@ -414,7 +414,7 @@ def winsteam_session_running():
                     continue
                 environ = Path(process.path, "environ").read_bytes()
             except OSError:
-                continue
+                continue  # a process that exited or is not ours is not the game
             if markers.intersection(environ.split(b"\0")):
                 return True
     return False
