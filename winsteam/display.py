@@ -53,23 +53,16 @@ TIMEOUT = 8          # every compositor call is bounded; none of them may hang
 # ---------------------------------------------------------------------------
 # EDID: what the monitor itself claims
 # ---------------------------------------------------------------------------
-def _edid_hdr(edid: bytes):
-    """(hdr_capable, [eotf names]) from the CTA-861 HDR static metadata block.
-
-    Extended tag 0x06 inside a data block of type 7. Its first payload byte is
-    a bitmask of supported electro-optical transfer functions; PQ or HLG is
-    what "this monitor does HDR" actually means.
-    """
-    if len(edid) < 128:
-        return False, []
+def _edid_eotf(edid: bytes):
+    """The CTA-861 HDR static-metadata EOTF bitmask, or None if not present."""
     eotf = None
     for off in range(128, len(edid), 128):
         blk = edid[off:off + 128]
         if len(blk) < 4 or blk[0] != 0x02:
             continue
-        # A monitor can report a truncated block, or one whose declared
-        # length runs past its end. Reading past it would take out the whole
-        # display listing for one bad EDID.
+        # A monitor can report a truncated block, or one whose declared length
+        # runs past its end. Reading past it would take out the whole display
+        # listing for one bad EDID.
         end = min(blk[2], len(blk))
         i = 4
         while i < end:
@@ -80,6 +73,19 @@ def _edid_hdr(edid: bytes):
             if tag == 7 and ln >= 2 and blk[i + 1] == 0x06:
                 eotf = blk[i + 2]
             i += ln + 1
+    return eotf
+
+
+def _edid_hdr(edid: bytes):
+    """(hdr_capable, [eotf names]) from the CTA-861 HDR static metadata block.
+
+    Extended tag 0x06 inside a data block of type 7. Its first payload byte is
+    a bitmask of supported electro-optical transfer functions; PQ or HLG is
+    what "this monitor does HDR" actually means.
+    """
+    if len(edid) < 128:
+        return False, []
+    eotf = _edid_eotf(edid)
     if eotf is None:
         return False, []
     names = []
@@ -287,55 +293,62 @@ def set_hdr(names: str | Sequence[str], enable: bool = True, wcg: bool = True) -
     names = [n for n in names if n]
     if not names:
         return []
-    b = backend()
+    handler = {
+        "kde": _set_hdr_kde,
+        "hyprland": _set_hdr_hyprland,
+        "sway": _set_hdr_sway,
+        "gnome": _set_hdr_gnome,
+    }.get(backend(), _set_hdr_unsupported)
+    return handler(names, enable, wcg)
+
+
+def _set_hdr_kde(names, enable, wcg):
+    # One invocation so the compositor applies them as a single change;
+    # kscreen-doctor exits 0 for an unknown output, so the caller checks the
+    # name against the enumeration rather than trusting the exit code.
     verb = "enable" if enable else "disable"
-    results = []
-
-    if b == "kde":
-        # One invocation so the compositor applies them as a single change;
-        # kscreen-doctor exits 0 for an unknown output, so the caller checks
-        # the name against the enumeration rather than trusting the exit code.
-        args = []
-        for n in names:
-            args.append(f"output.{n}.hdr.{verb}")
-            if wcg:
-                args.append(f"output.{n}.wcg.{verb}")
-        r = _run(["kscreen-doctor"] + args, timeout=20)
-        ok = bool(r) and r.returncode == 0
-        detail = (r.stderr or r.stdout or "").strip()[-200:] if r else "no output"
-        for n in names:
-            results.append((n, ok, detail))
-        return results
-
-    if b == "hyprland":
-        for n in names:
-            r = _run(["hyprctl", "keyword", "monitor",
-                      f"{n},preferred,auto,1,bitdepth,10,cm,"
-                      + ("hdr" if enable else "srgb")], timeout=20)
-            results.append((n, bool(r) and r.returncode == 0,
-                            (r.stdout or "").strip()[-200:] if r else ""))
-        return results
-
-    if b == "sway":
-        for n in names:
-            r = _run(["swaymsg", "output", n, "hdr", "on" if enable else "off"],
-                     timeout=20)
-            results.append((n, bool(r) and r.returncode == 0,
-                            (r.stderr or r.stdout or "").strip()[-200:] if r else ""))
-        return results
-
-    if b == "gnome":
-        for n in names:
-            results.append((n, False,
-                            "GNOME has no supported command line for HDR. "
-                            "Turn it on in Settings > Displays."))
-        return results
-
+    args = []
     for n in names:
-        results.append((n, False,
-                        "No supported way to switch HDR was found for this "
-                        "desktop."))
+        args.append(f"output.{n}.hdr.{verb}")
+        if wcg:
+            args.append(f"output.{n}.wcg.{verb}")
+    r = _run(["kscreen-doctor"] + args, timeout=20)
+    ok = bool(r) and r.returncode == 0
+    detail = (r.stderr or r.stdout or "").strip()[-200:] if r else "no output"
+    return [(n, ok, detail) for n in names]
+
+
+def _set_hdr_hyprland(names, enable, wcg):
+    results = []
+    for n in names:
+        r = _run(["hyprctl", "keyword", "monitor",
+                  f"{n},preferred,auto,1,bitdepth,10,cm,"
+                  + ("hdr" if enable else "srgb")], timeout=20)
+        results.append((n, bool(r) and r.returncode == 0,
+                        (r.stdout or "").strip()[-200:] if r else ""))
     return results
+
+
+def _set_hdr_sway(names, enable, wcg):
+    results = []
+    for n in names:
+        r = _run(["swaymsg", "output", n, "hdr", "on" if enable else "off"],
+                 timeout=20)
+        results.append((n, bool(r) and r.returncode == 0,
+                        (r.stderr or r.stdout or "").strip()[-200:] if r else ""))
+    return results
+
+
+def _set_hdr_gnome(names, enable, wcg):
+    return [(n, False,
+             "GNOME has no supported command line for HDR. "
+             "Turn it on in Settings > Displays.") for n in names]
+
+
+def _set_hdr_unsupported(names, enable, wcg):
+    return [(n, False,
+             "No supported way to switch HDR was found for this "
+             "desktop.") for n in names]
 
 
 def describe() -> str:
