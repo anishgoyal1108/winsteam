@@ -55,23 +55,8 @@ def read_config() -> dict[str, str]:
     return values
 
 
-def write_config(updates: Mapping[str, str]) -> None:
-    """Rewrite only the keys given; every comment and unrelated key survives.
-
-    Raises ValueError for a value the file cannot represent and OSError when
-    the existing config cannot be read, rather than writing a config that
-    silently loses what was already there.
-    """
-    for key, value in updates.items():
-        if "\n" in str(value) or "\r" in str(value):
-            raise ValueError(f"{key} cannot hold a line break")
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    if CONFIG.exists():
-        # surrogateescape so unrelated lines survive a round trip byte for
-        # byte, whatever encoding they happen to be in.
-        lines = CONFIG.read_text(errors="surrogateescape").splitlines()
-    else:
-        lines = ["# winsteam config, written by the settings panel."]
+def _rewrite_config_lines(lines, updates):
+    """Replace updated keys in place, appending any the file did not have."""
     seen = set()
     out = []
     for line in lines:
@@ -90,6 +75,27 @@ def write_config(updates: Mapping[str, str]) -> None:
     for k, v in updates.items():
         if k not in seen:
             out.append(f"{k}={v}")
+    return out
+
+
+def write_config(updates: Mapping[str, str]) -> None:
+    """Rewrite only the keys given; every comment and unrelated key survives.
+
+    Raises ValueError for a value the file cannot represent and OSError when
+    the existing config cannot be read, rather than writing a config that
+    silently loses what was already there.
+    """
+    for key, value in updates.items():
+        if "\n" in str(value) or "\r" in str(value):
+            raise ValueError(f"{key} cannot hold a line break")
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    if CONFIG.exists():
+        # surrogateescape so unrelated lines survive a round trip byte for
+        # byte, whatever encoding they happen to be in.
+        lines = CONFIG.read_text(errors="surrogateescape").splitlines()
+    else:
+        lines = ["# winsteam config, written by the settings panel."]
+    out = _rewrite_config_lines(lines, updates)
     body = "\n".join(out).rstrip("\n") + "\n"
     atomic_write(CONFIG, body.encode("utf-8", "surrogateescape"))
     # The refresh has one owner: whoever changed the config. Callers no longer
@@ -137,46 +143,25 @@ def prefix_registered() -> bool:
         return False
 
 
-def normalize_prefix_root(path):
-    """Map whatever the user picked in the file dialog onto the prefix root.
-
-    People reasonably point at any of three levels, so accept all of them:
-        <root>                              (contains pfx/)
-        <root>/pfx                          (contains drive_c/)
-        <root>/pfx/drive_c/Program Files (x86)/Steam
-    Returns (root: Path, warning: str|None), or (None, reason) if it is not a
-    wine prefix at all.
-    """
-    if not str(path).strip():
-        return None, "no path given"
-    p = Path(path).expanduser().resolve()
-    if not p.is_dir():
-        return None, "that path is not a directory"
-
-    root = None
+def _prefix_root_of(p):
+    """The prefix root implied by a pick at any of the three accepted levels."""
     if (p / "pfx" / "drive_c").is_dir():
-        root = p
-    elif p.name == "pfx" and (p / "drive_c").is_dir():
-        root = p.parent
-    else:
-        # Walk up from a deeper pick until the pfx/drive_c pair appears.
-        for anc in p.parents:
-            if anc.name == "pfx" and (anc / "drive_c").is_dir():
-                root = anc.parent
-                break
-    if root is None:
-        if (p / "drive_c").is_dir():
-            return None, (
-                "that is a wine prefix, but this tool expects it to "
-                "sit in a directory as 'pfx' (i.e. <root>/pfx/drive_c). "
-                "Pick or create the parent directory instead."
-            )
-        return None, "no wine prefix found there (expected pfx/drive_c inside)"
+        return p
+    if p.name == "pfx" and (p / "drive_c").is_dir():
+        return p.parent
+    # Walk up from a deeper pick until the pfx/drive_c pair appears.
+    for anc in p.parents:
+        if anc.name == "pfx" and (anc / "drive_c").is_dir():
+            return anc.parent
+    return None
 
+
+def _prefix_root_warnings(root):
+    """Non-fatal things worth saying about an otherwise usable prefix root."""
+    warnings = []
     # protonfixes parses an app id out of the prefix path and raises IndexError
     # when there are no digits in it, which surfaces as an opaque crash at
     # launch. Cheap to catch here, miserable to diagnose later.
-    warnings = []
     if not any(c.isdigit() for c in root.name):
         warnings.append(
             f"the directory name {root.name!r} has no digits in it. "
@@ -193,7 +178,35 @@ def normalize_prefix_root(path):
             "client inside it yet. You can still register it and run the "
             "setup's client stage."
         )
-    return root, ("\n\n".join(warnings) or None)
+    return warnings
+
+
+def normalize_prefix_root(path):
+    """Map whatever the user picked in the file dialog onto the prefix root.
+
+    People reasonably point at any of three levels, so accept all of them:
+        <root>                              (contains pfx/)
+        <root>/pfx                          (contains drive_c/)
+        <root>/pfx/drive_c/Program Files (x86)/Steam
+    Returns (root: Path, warning: str|None), or (None, reason) if it is not a
+    wine prefix at all.
+    """
+    if not str(path).strip():
+        return None, "no path given"
+    p = Path(path).expanduser().resolve()
+    if not p.is_dir():
+        return None, "that path is not a directory"
+
+    root = _prefix_root_of(p)
+    if root is None:
+        if (p / "drive_c").is_dir():
+            return None, (
+                "that is a wine prefix, but this tool expects it to "
+                "sit in a directory as 'pfx' (i.e. <root>/pfx/drive_c). "
+                "Pick or create the parent directory instead."
+            )
+        return None, "no wine prefix found there (expected pfx/drive_c inside)"
+    return root, ("\n\n".join(_prefix_root_warnings(root)) or None)
 
 
 def register_prefix(root) -> None:
@@ -626,20 +639,8 @@ class SettingsActions(QDialog):
             )
         )
 
-    def review_critical_changes(self, updates):
-        """Show the review dialog when something risky changed.
-
-        Returns True to continue saving. The environment handed to the checker
-        describes the settings as they WOULD be, because verifying the ones
-        already on disk would answer a question nobody asked.
-        """
-        from winsteam.review import (
-            ChangeReview,
-            proton_change_note,
-            vet_library,
-            vet_prefix,
-        )
-
+    def _critical_changes(self, updates, vet_prefix, vet_library, proton_change_note):
+        """Gather the (label, old, new) rows and their notes for a save."""
         old_prefix = str(env.prefix_root or "")
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
         old_libs = [str(p) for p in (env.extra_libraries or [])]
@@ -686,6 +687,25 @@ class SettingsActions(QDialog):
                         "the Windows client until it is added back.",
                     )
                 )
+        return changes, notes, _PendingEnv(new_prefix, new_libs)
+
+    def review_critical_changes(self, updates):
+        """Show the review dialog when something risky changed.
+
+        Returns True to continue saving. The environment handed to the checker
+        describes the settings as they WOULD be, because verifying the ones
+        already on disk would answer a question nobody asked.
+        """
+        from winsteam.review import (
+            ChangeReview,
+            proton_change_note,
+            vet_library,
+            vet_prefix,
+        )
+
+        changes, notes, after = self._critical_changes(
+            updates, vet_prefix, vet_library, proton_change_note
+        )
         if not changes:
             return True
 
@@ -698,7 +718,6 @@ class SettingsActions(QDialog):
             )
             return False
 
-        after = _PendingEnv(new_prefix, new_libs)
         dlg = ChangeReview(self, changes, notes, after, bool(env.flatpak))
         return dlg.exec() == QDialog.DialogCode.Accepted
 
