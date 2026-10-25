@@ -19,6 +19,7 @@ So a change to any of them is reviewed rather than applied silently:
 The Flatpak part is the only difference between backends. A native install has
 nothing to grant, so it gets the explanation and the folder vetting alone.
 """
+from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 
@@ -36,7 +37,7 @@ from winsteam.ui import CommandRow
 # ---------------------------------------------------------------------------
 # vetting a prefix folder
 # ---------------------------------------------------------------------------
-def vet_prefix(path):
+def vet_prefix(path: str | Path) -> tuple[str, str]:
     """(level, message) for a folder someone has named as a wine prefix.
 
     level is one of:
@@ -98,7 +99,7 @@ def vet_prefix(path):
                       "holds a wine prefix.")
 
 
-def vet_library(path):
+def vet_library(path: str | Path) -> tuple[str, str]:
     """(level, message) for a folder named as a Steam library."""
     if not str(path).strip():
         return "invalid", "No location given."
@@ -126,7 +127,7 @@ def vet_library(path):
     return "ok", f"A Steam library with {n} game folder(s)."
 
 
-def proton_change_note(old_tag, new_tag, releases):
+def proton_change_note(old_tag: str, new_tag: str, releases: Sequence[str]) -> tuple[str, str] | None:
     """(level, message) for switching Proton build.
 
     Going forward is routine; Proton upgrades a prefix in place. Going back is
