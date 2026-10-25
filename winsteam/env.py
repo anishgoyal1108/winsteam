@@ -313,9 +313,9 @@ def assign_drive_letters(
             try:
                 existing[str(link.resolve())] = letter
             except OSError:
-                continue
+                continue  # a broken drive link maps to no real target
     except OSError:
-        pass
+        pass  # no readable dosdevices means no existing mappings
 
     out = []
     # s: and t: are left out on purpose. Proton owns them: setup_dir_drive()
