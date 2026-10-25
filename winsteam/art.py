@@ -81,7 +81,7 @@ def _stamp(roots, appid):
     return tuple(out)
 
 
-def steam_roots():
+def steam_roots() -> list[Path]:
     """Every Steam installation whose cache might hold artwork, richest first.
 
     The client inside the wine prefix has art for the whole signed-in library,
@@ -111,7 +111,7 @@ def steam_roots():
     return out
 
 
-def art_path(appid, kind="header"):
+def art_path(appid: str | int, kind: str = "header") -> Path | None:
     """Local path to this game's artwork, or None. Never raises and never
     downloads: a missing picture is a placeholder, not an error."""
     appid = _safe_appid(appid)
