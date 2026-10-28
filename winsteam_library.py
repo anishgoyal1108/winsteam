@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env, steam_client_running
+from winsteam.pinned_archive import atomic_write
 from winsteam.steamfiles import vdf_escape, vdf_unescape
 
 VDF = env.steam_dir / "steamapps" / "libraryfolders.vdf"
@@ -144,10 +145,10 @@ def marker_contentid(host_dir: Path, label=""):
         # Derive from the path so a re-run produces the same id.
         cid = str(int(hashlib.sha256(str(host_dir).encode()).hexdigest()[:15], 16))
     try:
-        f.write_text('"libraryfolder"\n{\n'
-                     f'\t"contentid"\t\t"{cid}"\n'
-                     f'\t"label"\t\t"{label}"\n'
-                     "}\n")
+        atomic_write(f, ('"libraryfolder"\n{\n'
+                         f'\t"contentid"\t\t"{cid}"\n'
+                         f'\t"label"\t\t"{label}"\n'
+                         "}\n").encode())
     except OSError as e:
         # Reporting success here would write a libraryfolders.vdf entry whose
         # contentid has no marker to reconcile against.
@@ -316,7 +317,7 @@ def add(path):
         except OSError as e:
             print(f"note: could not back up ({e.strerror}); continuing",
                   file=sys.stderr)
-    VDF.write_text("".join(lines))
+    atomic_write(VDF, "".join(lines).encode())
     print(f"registered as index {nxt}: {path}")
     return 0
 

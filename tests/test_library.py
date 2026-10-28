@@ -345,7 +345,7 @@ class MarkerContentIdTests(LibraryTestCase):
         self.assertFalse(created)
 
     def test_a_marker_that_cannot_be_written_reports_no_id(self):
-        with patch.object(library.Path, "write_text",
+        with patch.object(library, "atomic_write",
                           side_effect=OSError(28, "no space")):
             cid, created = library.marker_contentid(self.host_library)
 
