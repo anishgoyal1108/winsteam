@@ -138,44 +138,8 @@ def _sample_file(directory, limit=400):
 def requirements(env):
     """Everything WinSteam needs from the sandbox, for this configuration."""
     reqs = []
-
-    # The Steam installation, for the runtime that launches Proton.
-    if getattr(env, "steam_root", None):
-        eps = _runtime_entry_points(env.steam_root)
-        if eps:
-            for ep in eps:
-                reqs.append(Requirement(
-                    f"Steam Linux Runtime ({ep.parent.name})", ep, "exec",
-                    grant_path=env.steam_root,
-                    why="the sandbox executes this to start Proton"))
-        else:
-            reqs.append(Requirement(
-                "Steam installation", Path(env.steam_root), "read",
-                why="holds the Steam Linux Runtime"))
-
-    # The Proton build. compatibilitytools.d is its own setting and need not
-    # live under the Steam install, so it is checked in its own right.
-    tool_dir = getattr(env, "tool_dir", None)
-    if tool_dir:
-        tool_dir = Path(tool_dir)
-        grant = getattr(env, "compat_dir", None) or tool_dir
-        proton = tool_dir / "proton"
-        if proton.is_file():
-            reqs.append(Requirement(
-                f"Proton build ({tool_dir.name})", proton, "exec",
-                grant_path=grant,
-                why="the sandbox executes this script"))
-            dist = tool_dir / "files"
-            probe = _sample_file(dist) if dist.is_dir() else None
-            if probe is not None:
-                reqs.append(Requirement(
-                    "Proton runtime files", probe, "read", grant_path=grant,
-                    why="wine and the DLLs are loaded from here"))
-        else:
-            reqs.append(Requirement(
-                "Proton build", tool_dir, "read", grant_path=grant,
-                why="not installed yet"))
-
+    reqs += _runtime_requirements(env)
+    reqs += _proton_requirements(env)
     # The wine prefix: written, not merely read. This is the one target the
     # check is allowed to create, because a first install has not made it yet
     # and the override the user is offered names that exact path.
@@ -183,8 +147,57 @@ def requirements(env):
         reqs.append(Requirement(
             "Wine prefix", Path(env.prefix_root), "write", create=True,
             why="Proton creates and writes the prefix here"))
+    reqs += _library_requirements(env)
+    return _deduplicated(reqs)
 
-    # Every library folder, each verified against a real file inside it.
+
+def _runtime_requirements(env):
+    """The Steam installation, for the runtime that launches Proton."""
+    if not getattr(env, "steam_root", None):
+        return []
+    eps = _runtime_entry_points(env.steam_root)
+    if not eps:
+        return [Requirement(
+            "Steam installation", Path(env.steam_root), "read",
+            why="holds the Steam Linux Runtime")]
+    return [Requirement(
+        f"Steam Linux Runtime ({ep.parent.name})", ep, "exec",
+        grant_path=env.steam_root,
+        why="the sandbox executes this to start Proton") for ep in eps]
+
+
+def _proton_requirements(env):
+    """The Proton build.
+
+    compatibilitytools.d is its own setting and need not live under the Steam
+    install, so it is checked in its own right.
+    """
+    tool_dir = getattr(env, "tool_dir", None)
+    if not tool_dir:
+        return []
+    tool_dir = Path(tool_dir)
+    grant = getattr(env, "compat_dir", None) or tool_dir
+    proton = tool_dir / "proton"
+    if not proton.is_file():
+        return [Requirement(
+            "Proton build", tool_dir, "read", grant_path=grant,
+            why="not installed yet")]
+    reqs = [Requirement(
+        f"Proton build ({tool_dir.name})", proton, "exec",
+        grant_path=grant,
+        why="the sandbox executes this script")]
+    dist = tool_dir / "files"
+    probe = _sample_file(dist) if dist.is_dir() else None
+    if probe is not None:
+        reqs.append(Requirement(
+            "Proton runtime files", probe, "read", grant_path=grant,
+            why="wine and the DLLs are loaded from here"))
+    return reqs
+
+
+def _library_requirements(env):
+    """Every library folder, each verified against a real file inside it."""
+    reqs = []
     for lib in getattr(env, "library_roots", None) or []:
         lib = Path(lib)
         apps = lib / "steamapps"
@@ -197,7 +210,7 @@ def requirements(env):
             f"Steam library writable ({lib.name})",
             apps if apps.is_dir() else lib, "write", grant_path=lib,
             why="Steam writes app manifests and downloads here"))
-    return _deduplicated(reqs)
+    return reqs
 
 
 def _deduplicated(reqs):
@@ -350,17 +363,7 @@ def check(env, app=None):
         return _check_native(reqs)
     app = app or _flatpak_app(env)
 
-    # The prefix may not exist during a first install. Creating it makes the
-    # test exact, and the path tested is then the same one the override names.
-    # Nothing else is created: this is a query, and a library root missing
-    # because its drive is not mounted must not gain a directory over the
-    # mount point.
-    for r in reqs:
-        if r.mode == "write" and r.create:
-            try:
-                r.target.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass  # unmakeable path fails the write probe below instead
+    _create_write_targets(reqs)
 
     token = "winsteam-probe-" + uuid.uuid4().hex[:12]
     try:
@@ -378,56 +381,79 @@ def check(env, app=None):
     complaint = (proc.stderr or "").strip().splitlines()
     complaint = complaint[-1].strip() if complaint else ""
 
+    answers = _parse_answers(proc.stdout or "")
+    for i, r in enumerate(reqs):
+        _apply_sandbox_answer(r, i, answers.get(i), token, complaint)
+    return reqs
+
+
+def _create_write_targets(reqs):
+    """Make the one target the check may create, so its probe is exact.
+
+    The prefix may not exist during a first install. Nothing else is created:
+    this is a query, and a library root missing because its drive is not
+    mounted must not gain a directory over the mount point.
+    """
+    for r in reqs:
+        if r.mode == "write" and r.create:
+            try:
+                r.target.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass  # unmakeable path fails the write probe below instead
+
+
+def _parse_answers(stdout):
     answers = {}
-    for line in (proc.stdout or "").splitlines():
+    for line in stdout.splitlines():
         parts = line.strip().split()
         if len(parts) >= 2 and parts[0].isdigit():
             answers[int(parts[0])] = parts[1:]
-    for i, r in enumerate(reqs):
-        a = answers.get(i)
-        if a is None:
-            r.detail = ("could not ask the sandbox (" + complaint + ")"
-                        if complaint else "no answer from the sandbox")
-            continue
-        kind = a[0]
-        if kind == "N":
-            r.ok = False
-            r.detail = f"cannot {r.mode} {r.target}"
-        elif kind == "L":
-            # A directory, compared by what it holds. An empty or unreadable
-            # one on the host cannot be told apart from the sandbox's private
-            # stand-in, so it stays unknown rather than becoming a denial the
-            # user cannot clear with any override.
-            host = _host_listing(r.target)
-            if not host:
-                r.detail = (f"cannot tell whether the sandbox sees the host's "
-                            f"{r.target}")
-            else:
-                r.ok = (a[1] if len(a) > 1 else "") == host
-                r.detail = "" if r.ok else (
-                    f"reads a different folder than the host at {r.target}")
-        elif kind == "D":
-            # Identity, not readability: the sandbox must have read the same
-            # bytes the host sees, not a same-named file in its private home.
-            sandbox_digest = a[1] if len(a) > 1 else ""
-            host = _host_digest(r.target)
-            r.ok = bool(host) and sandbox_digest == host
-            r.detail = "" if r.ok else (
-                f"reads a different file than the host at {r.target}")
-        elif kind == "W":
-            # The sandbox says it wrote; only the host can confirm it landed in
-            # the real directory.
-            probe = r.target / f".{token}-{i}"
-            r.ok = probe.exists()
-            r.detail = "" if r.ok else (
-                f"writes went to the sandbox private home, not {r.target}")
-            try:
-                probe.unlink()
-            except OSError:
-                pass  # a probe left behind is harmless
+    return answers
+
+
+def _apply_sandbox_answer(r, i, a, token, complaint):
+    """Set one requirement's ok/detail from the sandbox's probe answer."""
+    if a is None:
+        r.detail = ("could not ask the sandbox (" + complaint + ")"
+                    if complaint else "no answer from the sandbox")
+        return
+    kind = a[0]
+    if kind == "N":
+        r.ok = False
+        r.detail = f"cannot {r.mode} {r.target}"
+    elif kind == "L":
+        # A directory, compared by what it holds. An empty or unreadable one on
+        # the host cannot be told apart from the sandbox's private stand-in, so
+        # it stays unknown rather than becoming a denial no override can clear.
+        host = _host_listing(r.target)
+        if not host:
+            r.detail = (f"cannot tell whether the sandbox sees the host's "
+                        f"{r.target}")
         else:
-            r.detail = "unrecognised answer from the sandbox"
-    return reqs
+            r.ok = (a[1] if len(a) > 1 else "") == host
+            r.detail = "" if r.ok else (
+                f"reads a different folder than the host at {r.target}")
+    elif kind == "D":
+        # Identity, not readability: the sandbox must have read the same bytes
+        # the host sees, not a same-named file in its private home.
+        sandbox_digest = a[1] if len(a) > 1 else ""
+        host = _host_digest(r.target)
+        r.ok = bool(host) and sandbox_digest == host
+        r.detail = "" if r.ok else (
+            f"reads a different file than the host at {r.target}")
+    elif kind == "W":
+        # The sandbox says it wrote; only the host can confirm it landed in the
+        # real directory.
+        probe = r.target / f".{token}-{i}"
+        r.ok = probe.exists()
+        r.detail = "" if r.ok else (
+            f"writes went to the sandbox private home, not {r.target}")
+        try:
+            probe.unlink()
+        except OSError:
+            pass  # a probe left behind is harmless
+    else:
+        r.detail = "unrecognised answer from the sandbox"
 
 
 def failures(env, app=None):
