@@ -1,15 +1,37 @@
 From: Anish Goyal <anishgoyal1108@gmail.com>
 Subject: [PATCH] ddraw: make the D3D9 backend hookable by overlays
 
-Build DDraw against a shared D3D9 library instead of linking D3D9 into
-ddraw.dll. This gives overlays a normal Direct3DCreate9 entry point and keeps
-the legacy frontend and backend on the same D7VK ABI.
+Build the D3D9 backend as its own shared library again and have DDraw import
+it, instead of linking a static copy of D3D9 into ddraw.dll. This gives
+overlays a normal Direct3DCreate9 entry point to hook, and keeps the legacy
+frontend and the backend on the same D7VK build.
 
+d3d8.dll already imported d3d9.dll on Windows while nothing built that DLL, so
+this also gives the existing D3D8 frontend a backend to resolve against. The
+static D3D9 target now has no consumers and is dropped; it was also the target
+whose so_version kwarg made native configure fail.
+
+With D3D9 in its own module the two libraries no longer share a log file, so
+the backend gets its own name back.
+
+diff --git a/src/d3d9/d3d9_main.cpp b/src/d3d9/d3d9_main.cpp
+index cb42e3497..3fe778a3f 100644
+--- a/src/d3d9/d3d9_main.cpp
++++ b/src/d3d9/d3d9_main.cpp
+@@ -9,7 +9,7 @@ class D3DFE_PROCESSVERTICES;
+ using PSGPERRORID = UINT;
+ 
+ namespace dxvk {
+-  Logger Logger::s_instance("ddraw.log");
++  Logger Logger::s_instance("d3d9.log");
+   D3D9GlobalAnnotationList D3D9GlobalAnnotationList::s_instance;
+ 
+   HRESULT CreateD3D9(
 diff --git a/src/d3d9/meson.build b/src/d3d9/meson.build
-index fee0a251f..0d7283e2f 100644
+index fee0a251f..6fe4a15d4 100644
 --- a/src/d3d9/meson.build
 +++ b/src/d3d9/meson.build
-@@ -62,15 +62,15 @@ if platform != 'windows'
+@@ -62,28 +62,20 @@ if platform != 'windows'
    d3d9_link_depends += files('d3d9.sym')
  endif
  
@@ -22,18 +44,29 @@ index fee0a251f..0d7283e2f 100644
 -#  link_depends        : [ d3d9_link_depends ],
 -#  kwargs              : dxvk_so_version,
 -#)
+-
+-d3d9_static = static_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
 +d3d9_dll = shared_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
-+  dependencies        : [ dxbc_spirv_dep, dxvk_dep ],
-+  include_directories : dxvk_include_path,
+   dependencies        : [ dxbc_spirv_dep, dxvk_dep ],
+   include_directories : dxvk_include_path,
 +  install             : true,
 +  vs_module_defs      : 'd3d9'+def_spec_ext,
-+  link_args           : d3d9_ld_args,
-+  link_depends        : [ d3d9_link_depends ],
-+  kwargs              : dxvk_so_version,
+   link_args           : d3d9_ld_args,
+   link_depends        : [ d3d9_link_depends ],
+   kwargs              : dxvk_so_version,
+ )
+ 
+-#d3d9_dep = declare_dependency(
+-#  link_with           : [ d3d9_dll ],
+-#  include_directories : [ dxvk_include_path ],
+-#)
++d3d9_dep = declare_dependency(
++  link_with           : [ d3d9_dll ],
++  include_directories : [ dxvk_include_path ],
 +)
  
- d3d9_static = static_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
-   dependencies        : [ dxbc_spirv_dep, dxvk_dep ],
+ if platform != 'windows'
+   pkg.generate(d3d9_dll,
 diff --git a/src/ddraw/ddraw_main.cpp b/src/ddraw/ddraw_main.cpp
 index 3277f7c52..6fa10e403 100644
 --- a/src/ddraw/ddraw_main.cpp
@@ -48,19 +81,18 @@ index 3277f7c52..6fa10e403 100644
    HMODULE GetProxiedDDrawModule() {
      static HMODULE hDDraw = nullptr;
 diff --git a/src/ddraw/meson.build b/src/ddraw/meson.build
-index dc435fbf8..bdd62b134 100644
+index dc435fbf8..5f24dbf79 100644
 --- a/src/ddraw/meson.build
 +++ b/src/ddraw/meson.build
-@@ -52,7 +52,7 @@ ddraw_link_depends  = []
- ddraw_extra_dep     = []
+@@ -60,14 +60,13 @@ else
+ endif
  
- if platform == 'windows'
--  ddraw_extra_dep     += [ cpp.find_library('version') ]
-+  ddraw_extra_dep     += [ cpp.find_library('version'), cpp.find_library('d3d9') ]
- else
-   lib_d3d9 = d3d9_dep
-   ddraw_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'ddraw.sym') ]
-@@ -67,7 +67,6 @@ ddraw_dll = shared_library(dxvk_name_prefix+'ddraw', ddraw_src, ddraw_res,
+ ddraw_dll = shared_library(dxvk_name_prefix+'ddraw', ddraw_src, ddraw_res,
+-  dependencies        : [ util_dep, dxvk_dep, ddraw_extra_dep ],
++  dependencies        : [ lib_d3d9, util_dep, dxvk_dep, ddraw_extra_dep ],
+   include_directories : dxvk_include_path,
+   install             : true,
+   vs_module_defs      : 'ddraw'+def_spec_ext,
    link_args           : ddraw_ld_args,
    link_depends        : [ ddraw_link_depends ],
    kwargs              : dxvk_so_version,
