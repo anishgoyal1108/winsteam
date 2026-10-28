@@ -7,7 +7,7 @@ from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from winsteam.env import env
-from winsteam_gpu import display_gpu, gpus
+from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, CONFIG, SettingsActions as SettingsActionsBase,
     hid_devices, read_config, write_config,

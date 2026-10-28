@@ -9,9 +9,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QDialog
 
-import winsteam_gpu as gpu
+import winsteam.gpu as gpu
 from winsteam.game_env.validation import EnvEntry
-from winsteam_gpu import Gpu
+from winsteam.gpu import Gpu
 
 
 import winsteam_launcher as launcher

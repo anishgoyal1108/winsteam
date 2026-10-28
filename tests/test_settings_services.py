@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
-import winsteam_perms
+import winsteam.perms as winsteam_perms
 import winsteam.review
 import winsteam.settings.services as services
 from winsteam.settings.services import (

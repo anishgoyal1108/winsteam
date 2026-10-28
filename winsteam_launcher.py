@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
 from winsteam.env import env
 from winsteam.files import open_directory
 import winsteam.flatpak
-import winsteam_gpu as gpumod
+import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
     _GAME_BITNESS_CACHE,

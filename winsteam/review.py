@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
                              QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
                              QWidget)
 
-import winsteam_perms as perms
+import winsteam.perms as perms
 from winsteam.theme import color, set_tone
 from winsteam.ui import CommandRow
 

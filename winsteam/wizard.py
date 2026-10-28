@@ -45,7 +45,7 @@ from winsteam.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import write_config
 from winsteam.ui import CommandRow
-import winsteam_perms as perms
+import winsteam.perms as perms
 import winsteam.wizard_ui as ui
 
 

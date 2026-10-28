@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam_perms as perms
+import winsteam.perms as perms
 
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0

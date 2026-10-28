@@ -19,7 +19,7 @@ from winsteam.env import env
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.theme import THEME_DEFAULTS, theme_preferences
 from winsteam.ui import SettingsSection
-from winsteam_gpu import Gpu
+from winsteam.gpu import Gpu
 
 
 RETIRED_ACCENT = "palette"

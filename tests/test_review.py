@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit
 
-import winsteam_perms as perms
+import winsteam.perms as perms
 import winsteam.review as review
 
 

@@ -19,7 +19,7 @@ from winsteam.settings.ui import (
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
-from winsteam_gpu import Gpu
+from winsteam.gpu import Gpu
 from winsteam.theme import (
     ACCENT_CHOICES, PALETTE_CHOICES, THEME_DEFAULTS, THEME_MODES,
     theme_preferences,

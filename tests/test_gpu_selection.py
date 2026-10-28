@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import winsteam_gpu as gpu
+import winsteam.gpu as gpu
 
 
 DEVICES = [

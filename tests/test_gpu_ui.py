@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication
 
 from winsteam.settings.ui import GpuAccelerationSection
 from winsteam.ui import choose_gpu_alignment
-from winsteam_gpu import Gpu
+from winsteam.gpu import Gpu
 
 
 DEVICES = [
