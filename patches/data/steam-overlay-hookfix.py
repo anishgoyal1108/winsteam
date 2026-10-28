@@ -187,18 +187,8 @@ def hookable_prologue(window):
     return any(window.startswith(prologue) for prologue in HOOKABLE_PROLOGUES)
 
 
-def patch_overlay_dll(path: str, check_only: bool) -> bool:
-    pe = pefile.PE(path, fast_load=True)
-    pe.parse_data_directories(
-        directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXCEPTION']])
-    data = bytearray(pe.__data__)
-    funcs = getattr(pe, 'DIRECTORY_ENTRY_EXCEPTION', [])
-    factory_rva = find_factory_hwnd_entry(pe, data)
-    candidates = (
-        [item for item in funcs if item.struct.BeginAddress == factory_rva]
-        if factory_rva is not None else funcs
-    )
-
+def _classify_candidates(pe, data, candidates, factory_rva):
+    """Sort candidate functions into (patchable, already-done, unhandled)."""
     targets, already, unhandled = [], [], []
     for f in candidates:
         rva = f.struct.BeginAddress
@@ -218,6 +208,23 @@ def patch_overlay_dll(path: str, check_only: bool) -> bool:
             unhandled.append((rva, win.hex(' ')))
         else:
             targets.append((rva, off, win, patch, f.struct.UnwindData))
+    return targets, already, unhandled
+
+
+def patch_overlay_dll(path: str, check_only: bool) -> bool:
+    pe = pefile.PE(path, fast_load=True)
+    pe.parse_data_directories(
+        directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXCEPTION']])
+    data = bytearray(pe.__data__)
+    funcs = getattr(pe, 'DIRECTORY_ENTRY_EXCEPTION', [])
+    factory_rva = find_factory_hwnd_entry(pe, data)
+    candidates = (
+        [item for item in funcs if item.struct.BeginAddress == factory_rva]
+        if factory_rva is not None else funcs
+    )
+
+    targets, already, unhandled = _classify_candidates(
+        pe, data, candidates, factory_rva)
 
     print(f"\n{path}")
     print(f"  functions: {len(funcs)}   already patched: {len(already)}   "
