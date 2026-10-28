@@ -386,6 +386,39 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
     }
 
 
+def _prepare_d3d8(apply):
+    """Restore the DXVK D3D8 frontend and D3D9 backend, and switch it on."""
+    if apply:
+        try:
+            installed = ensure_d3d8_backend(
+                DxvkSelection(
+                    WINELAND,
+                    sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
+                    low_latency=effective_option_enabled(
+                        "PROTON_DXVK_LOWLATENCY"
+                    ),
+                ),
+                env.prefix,
+            )
+            if installed:
+                log("  renderer: restored missing DXVK D3D8 and D3D9 DLLs")
+        except OSError as error:
+            log(f"  WARNING: the DXVK D3D8 backend is incomplete: {error}")
+    log("  renderer: enabling DXVK's D3D8 frontend and D3D9 backend")
+    return {"PROTON_DXVK_D3D8": "1"}
+
+
+def _log_dxgi_overlay_state():
+    st = dxgi_overlay_ready()
+    if st is False:
+        log("  WARNING: the DXVK dxgi.dll overlay hookfix is NOT applied: the "
+            "overlay will not render. Run ./reapply-wineland-patches.sh")
+    elif st is None:
+        log("  renderer: could not check the DXVK dxgi.dll hookfix")
+    else:
+        log("  renderer: dxgi.dll overlay hookfix present")
+
+
 def prepare(appid, engine=None, apply=True):
     """Set an engine up and return the environment to export.
 
@@ -419,34 +452,10 @@ def prepare(appid, engine=None, apply=True):
         return prepare_dxwrapper_renderer(appid, config_environment, apply)
 
     if engine == "d3d8":
-        if apply:
-            try:
-                installed = ensure_d3d8_backend(
-                    DxvkSelection(
-                        WINELAND,
-                        sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
-                        low_latency=effective_option_enabled(
-                            "PROTON_DXVK_LOWLATENCY"
-                        ),
-                    ),
-                    env.prefix,
-                )
-                if installed:
-                    log("  renderer: restored missing DXVK D3D8 and D3D9 DLLs")
-            except OSError as error:
-                log(f"  WARNING: the DXVK D3D8 backend is incomplete: {error}")
-        log("  renderer: enabling DXVK's D3D8 frontend and D3D9 backend")
-        return config_environment | {"PROTON_DXVK_D3D8": "1"}
+        return config_environment | _prepare_d3d8(apply)
 
     if engine in ("dxvk", "vkd3d"):
-        st = dxgi_overlay_ready()
-        if st is False:
-            log("  WARNING: the DXVK dxgi.dll overlay hookfix is NOT applied: the "
-                "overlay will not render. Run ./reapply-wineland-patches.sh")
-        elif st is None:
-            log("  renderer: could not check the DXVK dxgi.dll hookfix")
-        else:
-            log("  renderer: dxgi.dll overlay hookfix present")
+        _log_dxgi_overlay_state()
         return config_environment
 
     if engine == "d3d9":
@@ -536,28 +545,47 @@ def main():
         log(f"unknown engine '{engine}' (want: {', '.join(ENGINES)}, auto)")
         return 2
 
-    if cmd == "detect":
-        eng, exe = detect(appid)
-        print(eng or "unknown")
-        if exe:
-            log(f"  from {exe}")
-        return 0
-    if cmd == "bitness":
-        executable = detected_game_executable(appid)
-        bits = pe_bitness(executable) if executable is not None else None
-        print(bits if bits is not None else "unknown")
-        return 0
-    if cmd == "prepare":
-        for k, v in prepare(appid, engine, apply=True).items():
-            print(f"{k}={v}")
-        return 0
-    if cmd == "status":
-        prepare(appid, engine, apply=False)
-        return 0
-    if cmd == "revert":
-        return 0 if revert(appid) is not None else 1
-    log(f"unknown command '{cmd}'")
-    return 2
+    handler = {
+        "detect": _cmd_detect,
+        "bitness": _cmd_bitness,
+        "prepare": _cmd_prepare,
+        "status": _cmd_status,
+        "revert": _cmd_revert,
+    }.get(cmd)
+    if handler is None:
+        log(f"unknown command '{cmd}'")
+        return 2
+    return handler(appid, engine)
+
+
+def _cmd_detect(appid, engine):
+    eng, exe = detect(appid)
+    print(eng or "unknown")
+    if exe:
+        log(f"  from {exe}")
+    return 0
+
+
+def _cmd_bitness(appid, engine):
+    executable = detected_game_executable(appid)
+    bits = pe_bitness(executable) if executable is not None else None
+    print(bits if bits is not None else "unknown")
+    return 0
+
+
+def _cmd_prepare(appid, engine):
+    for k, v in prepare(appid, engine, apply=True).items():
+        print(f"{k}={v}")
+    return 0
+
+
+def _cmd_status(appid, engine):
+    prepare(appid, engine, apply=False)
+    return 0
+
+
+def _cmd_revert(appid, engine):
+    return 0 if revert(appid) is not None else 1
 
 
 if __name__ == "__main__":
