@@ -265,7 +265,7 @@ class _PendingEnv:
 class SettingsActions(QDialog):
     """Operational settings slots used by the composed dialog.
 
-    The presentation lives in winsteam_settings_dialog.py; this class keeps
+    The presentation lives in winsteam/settings/dialog.py; this class keeps
     the established prefix, library, update, review, and reset behavior.
     The composing dialog must assign the widgets declared below before its
     slots can fire.
@@ -618,7 +618,7 @@ class SettingsActions(QDialog):
         self._relabel_libraries()
         self._update_lib_note()
 
-    def del_library(self):
+    def remove_library(self):
         for it in self.lib_list.selectedItems():
             if not it.data(Qt.ItemDataRole.UserRole):
                 continue  # the detected install is not removable

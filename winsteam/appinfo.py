@@ -54,11 +54,11 @@ BIN_END_ALT = 0x0B
 
 
 class AppInfo:
-    def __init__(self, path):
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
-        self.magic = None
-        self.strings = []
-        self.apps = {}
+        self.magic: int | None = None
+        self.strings: list[str] = []
+        self.apps: dict[str, dict] = {}
 
     # -- primitives ---------------------------------------------------------
     @staticmethod
@@ -168,7 +168,7 @@ class AppInfo:
         return found, i
 
     # -- the container ------------------------------------------------------
-    def load(self):
+    def load(self) -> "AppInfo":
         """Parse the file. OSError if it cannot be read, ValueError if it can
         be read but is not an appinfo.vdf this understands.
 
@@ -213,7 +213,7 @@ class AppInfo:
                 meta = self._app_metadata(found)
                 if meta is not None:
                     self.apps[str(appid)] = meta
-            except Exception:
+            except (ValueError, KeyError, IndexError, struct.error):
                 pass                      # one bad app must not lose the rest
             i = end
         return self
@@ -267,14 +267,14 @@ class AppInfo:
         }
 
     # -- convenience --------------------------------------------------------
-    def names(self, types=("game",)):
+    def names(self, types: tuple[str, ...] = ("game",)) -> dict[str, str]:
         """{appid: name} filtered by app type. Steam marks DLC, demos, tools,
         soundtracks and videos distinctly, and a games list should not be
         padded with them."""
         return {a: v["name"] for a, v in self.apps.items()
                 if not types or v["type"] in types}
 
-    def metadata(self, types=("game",)):
+    def metadata(self, types: tuple[str, ...] = ("game",)) -> dict[str, dict]:
         """Return the cached fields used to present and sort the library."""
         return {
             appid: dict(values) for appid, values in self.apps.items()
@@ -282,7 +282,7 @@ class AppInfo:
         }
 
 
-def load_appinfo(steam_root):
+def load_appinfo(steam_root: str | Path) -> "AppInfo | None":
     """Parse the appinfo.vdf under a Steam installation, or None."""
     p = Path(steam_root) / "appcache" / "appinfo.vdf"
     if not p.is_file():

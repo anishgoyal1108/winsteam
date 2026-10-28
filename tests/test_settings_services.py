@@ -939,7 +939,7 @@ class LibraryListTests(ServiceTestCase):
         item = self.add_row(self.disk2 / "Games")
         item.setSelected(True)
 
-        self.dialog.del_library()
+        self.dialog.remove_library()
 
         self.assertEqual(self.row_paths(), [""])
         self.assertIn("1 folder(s)", self.dialog.lib_note.text())
@@ -948,7 +948,7 @@ class LibraryListTests(ServiceTestCase):
         self.dialog.load_libraries()
         self.dialog.lib_list.item(0).setSelected(True)
 
-        self.dialog.del_library()
+        self.dialog.remove_library()
 
         self.assertEqual(self.row_paths(), [""])
 
@@ -959,7 +959,7 @@ class LibraryListTests(ServiceTestCase):
         item = self.add_row("")
         item.setSelected(True)
 
-        self.dialog.del_library()
+        self.dialog.remove_library()
 
         self.assertEqual(self.dialog.lib_list.count(), 2)
 
@@ -967,7 +967,7 @@ class LibraryListTests(ServiceTestCase):
         self.dialog.load_libraries()
         self.add_row(self.disk2 / "Games")
 
-        self.dialog.del_library()
+        self.dialog.remove_library()
 
         self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
 
@@ -977,7 +977,7 @@ class LibraryListTests(ServiceTestCase):
         drop = self.add_row(self.disk2 / "Drop")
         drop.setSelected(True)
 
-        self.dialog.del_library()
+        self.dialog.remove_library()
 
         self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Keep")])
         self.assertIn(str(self.disk2 / "Keep"), keep.text())

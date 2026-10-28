@@ -742,7 +742,7 @@ class LibraryTests(SettingsDialogTestCase):
         with mock.patch.object(env, "steam_root", detected):
             dialog = self.build()
             dialog.lib_list.item(0).setSelected(True)
-            dialog.del_library()
+            dialog.remove_library()
             self.assertEqual(dialog.lib_list.count(), 1)
 
     def test_the_note_counts_the_folders_that_will_be_mounted(self):

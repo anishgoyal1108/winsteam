@@ -1,4 +1,4 @@
-"""Composable presentation components for :mod:`winsteam_settings`.
+"""Composable presentation components for :mod:`winsteam.settings`.
 
 Each class owns one coherent settings section.  The dialog remains responsible
 for application services (configuration, downloads, permission review), while

@@ -28,8 +28,6 @@ class SettingsDialog(SettingsActionsBase):
     """Application settings assembled from independent presentation sections."""
 
     def __init__(self, parent=None):
-        # Initialize the QDialog base, then compose the shared window shell and
-        # independent settings sections below.
         QDialog.__init__(self, parent)
         setup_settings_window(self)
         self.setWindowTitle("WinSteam Settings")
@@ -72,7 +70,7 @@ class SettingsDialog(SettingsActionsBase):
         self.lib_list = self.library_section.list
         self.lib_note = self.library_section.note
         self.library_section.addRequested.connect(self.add_library)
-        self.library_section.removeRequested.connect(self.del_library)
+        self.library_section.removeRequested.connect(self.remove_library)
         self.content_layout.addWidget(self.library_section)
         self.load_libraries()
         self._start_proton_build_load()
