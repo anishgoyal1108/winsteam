@@ -426,7 +426,7 @@ def is_curated(key: str, pair: str) -> bool:
     return pair in OPTION_BY_PAIR or key in VALUED_KEYS
 
 
-def options_for_renderer(
+def env_options_for_renderer(
     renderer: str,
     vendor: str = "",
     show_unsupported: bool = False,

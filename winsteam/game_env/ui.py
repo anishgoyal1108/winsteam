@@ -31,7 +31,7 @@ from winsteam.game_env.options import (
     EnvOption,
     is_curated,
     option_supported,
-    options_for_renderer,
+    env_options_for_renderer,
 )
 from winsteam.game_env.validation import (
     CONFLICT,
@@ -342,7 +342,7 @@ class GameEnvironmentPanel(QWidget):
         ]
 
         self._clear_options()
-        visible_options = options_for_renderer(
+        visible_options = env_options_for_renderer(
             self.renderer, self.vendor, show_unsupported
         )
         visible_pairs = {option.pair for option in visible_options}

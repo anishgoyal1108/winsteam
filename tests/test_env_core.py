@@ -51,7 +51,7 @@ from winsteam.game_env.options import (
     VALUED_KEYS,
     is_curated,
     option_supported,
-    options_for_renderer,
+    env_options_for_renderer,
 )
 from winsteam.game_env.issues import group_environment_issues
 from winsteam.game_env.validation import (
@@ -643,7 +643,7 @@ class EnvironmentOptionTableTests(unittest.TestCase):
             for vendor in ("", "nvidia", "amd", "NVIDIA", "intel"):
                 with self.subTest(renderer=renderer, vendor=vendor):
                     self.assertEqual(
-                        options_for_renderer(renderer, vendor),
+                        env_options_for_renderer(renderer, vendor),
                         tuple(
                             option for option in ENV_OPTIONS
                             if option_supported(option, renderer, vendor)
@@ -651,21 +651,21 @@ class EnvironmentOptionTableTests(unittest.TestCase):
                     )
 
     def test_an_unset_renderer_offers_every_vendor_neutral_switch(self):
-        offered = options_for_renderer("")
+        offered = env_options_for_renderer("")
 
         self.assertEqual(
             offered,
             tuple(option for option in ENV_OPTIONS if not option.vendors),
         )
-        self.assertEqual(options_for_renderer(None), offered)
+        self.assertEqual(env_options_for_renderer(None), offered)
 
     def test_showing_unsupported_switches_hides_nothing(self):
         self.assertEqual(
-            options_for_renderer("d3d9", "", show_unsupported=True),
+            env_options_for_renderer("d3d9", "", show_unsupported=True),
             ENV_OPTIONS,
         )
         self.assertEqual(
-            options_for_renderer("nonsense", "nonsense", show_unsupported=True),
+            env_options_for_renderer("nonsense", "nonsense", show_unsupported=True),
             ENV_OPTIONS,
         )
 
@@ -675,10 +675,10 @@ class EnvironmentOptionTableTests(unittest.TestCase):
         self.assertTrue(option_supported(reflex, "dxvk", "NVIDIA"))
         self.assertTrue(option_supported(reflex, "dxvk", "nvidia"))
         self.assertFalse(option_supported(reflex, "dxvk", "amd"))
-        self.assertIn(reflex, options_for_renderer("dxvk", "NvIdIa"))
+        self.assertIn(reflex, env_options_for_renderer("dxvk", "NvIdIa"))
 
     def test_an_unknown_renderer_offers_nothing(self):
-        self.assertEqual(options_for_renderer("glide"), ())
+        self.assertEqual(env_options_for_renderer("glide"), ())
 
 
 class EnvironmentCatalogTests(unittest.TestCase):
