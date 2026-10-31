@@ -70,7 +70,7 @@ def gpus() -> list[Gpu]:
     Reads sysfs rather than shelling out to lspci so it works in a minimal
     container and needs no extra package.
     """
-    out = []
+    out: list[Gpu] = []
     try:
         cards = sorted(DRM.glob("card[0-9]*"),
                        key=lambda p: int(re.sub(r"\D", "", p.name) or 0))
@@ -234,7 +234,7 @@ def env_for(selector: str | int | None) -> dict[str, str]:
     return {"DRI_PRIME": "1"}
 
 
-def profile_script():
+def profile_script() -> str:
     """An external profile helper, if the user configured one.
 
     Flatpak needs overrides that outlive this process, so a machine using the
@@ -256,7 +256,7 @@ COMMANDS = """\
 """
 
 
-def current_profile():
+def current_profile() -> str:
     """What the Flatpak override currently points at, as a vendor name.
 
     Only meaningful under Flatpak; a native install has no persistent override
@@ -281,7 +281,7 @@ def current_profile():
     return "auto"
 
 
-def confirm_alignment(interface_selector, game_selector):
+def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     """Show the shared GPU warning and report whether alignment was accepted."""
     interface_gpu = resolve(interface_selector)
     game_gpu = resolve(game_selector)
@@ -305,7 +305,7 @@ def confirm_alignment(interface_selector, game_selector):
     return 0 if choice == "use_interface_for_game" else 1
 
 
-def main():
+def main() -> int:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
     if cmd == "list":
         print(describe())

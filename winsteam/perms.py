@@ -40,14 +40,14 @@ from pathlib import Path
 TIMEOUT = 60
 
 
-def _flatpak_app(env=None):
+def _flatpak_app(env=None) -> str:
     app = getattr(env, "flatpak_app", None)
     if app:
         return app
     return os.environ.get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
 
 
-def is_flatpak_backend(env=None):
+def is_flatpak_backend(env=None) -> bool:
     """Whether checks should go through the sandbox.
 
     Read off the env object the caller is asking about, so a checker handed a
@@ -68,8 +68,8 @@ class Requirement:
     useful test is whether a file can be created inside it.
     """
 
-    def __init__(self, label, target, mode, grant_path=None, why="",
-                 create=False):
+    def __init__(self, label: str, target, mode: str, grant_path=None, why: str = "",
+                 create: bool = False) -> None:
         self.label = label
         self.target = Path(target)
         self.mode = mode                      # read | exec | write
@@ -83,11 +83,11 @@ class Requirement:
         self.ok = None                        # None means "could not ask"
         self.detail = ""
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<{self.label} {self.mode} {self.target}>"
 
 
-def _runtime_entry_points(steam_root):
+def _runtime_entry_points(steam_root) -> list[Path]:
     """Every Steam Linux Runtime entry point present.
 
     Proton is launched through one of these, and which one depends on the
@@ -105,7 +105,7 @@ def _runtime_entry_points(steam_root):
     return out
 
 
-def _sample_file(directory, limit=400):
+def _sample_file(directory, limit: int = 400) -> Path | None:
     """A real, non-empty file inside a directory, for proving readability.
 
     Bounded by the number of files looked at: a Steam library can hold hundreds
@@ -134,7 +134,7 @@ def _sample_file(directory, limit=400):
     return None
 
 
-def requirements(env):
+def requirements(env) -> list["Requirement"]:
     """Everything WinSteam needs from the sandbox, for this configuration."""
     reqs = []
     reqs += _runtime_requirements(env)
@@ -150,7 +150,7 @@ def requirements(env):
     return _deduplicated(reqs)
 
 
-def _runtime_requirements(env):
+def _runtime_requirements(env) -> list["Requirement"]:
     """The Steam installation, for the runtime that launches Proton."""
     if not getattr(env, "steam_root", None):
         return []
@@ -165,7 +165,7 @@ def _runtime_requirements(env):
         why="the sandbox executes this to start Proton") for ep in eps]
 
 
-def _proton_requirements(env):
+def _proton_requirements(env) -> list["Requirement"]:
     """The Proton build.
 
     compatibilitytools.d is its own setting and need not live under the Steam
@@ -194,7 +194,7 @@ def _proton_requirements(env):
     return reqs
 
 
-def _library_requirements(env):
+def _library_requirements(env) -> list["Requirement"]:
     """Every library folder, each verified against a real file inside it."""
     reqs = []
     for lib in getattr(env, "library_roots", None) or []:
@@ -212,7 +212,7 @@ def _library_requirements(env):
     return reqs
 
 
-def _deduplicated(reqs):
+def _deduplicated(reqs) -> list["Requirement"]:
     """One requirement per distinct operation.
 
     Listing the Steam root again in WINSTEAM_LIBRARIES is an easy thing to do
@@ -231,7 +231,7 @@ def _deduplicated(reqs):
 SAMPLE_BYTES = 4096
 
 
-def _host_digest(path):
+def _host_digest(path) -> str:
     """Checksum of the first bytes of a file, as the host sees it."""
     import hashlib
     try:
@@ -241,7 +241,7 @@ def _host_digest(path):
         return ""
 
 
-def _host_listing(path):
+def _host_listing(path) -> str:
     """Checksum of a directory's entry names, as the host sees them.
 
     A directory has no bytes to compare, so this is how its identity is proved
@@ -265,7 +265,7 @@ def _host_listing(path):
     return hashlib.md5(blob).hexdigest()
 
 
-def _build_script(reqs, token):
+def _build_script(reqs, token: str) -> str:
     """One shell program performing every check inside the sandbox.
 
     Reads report a checksum rather than a yes/no, and writes create a file the
@@ -305,7 +305,7 @@ def _build_script(reqs, token):
     return "\n".join(lines)
 
 
-def _check_native(reqs):
+def _check_native(reqs) -> list["Requirement"]:
     """Verify the requirements as the current user, with no sandbox involved.
 
     Needed because the sandbox probe gives wrong answers on a native install:
@@ -345,7 +345,7 @@ def _check_native(reqs):
     return reqs
 
 
-def check(env, app=None):
+def check(env, app=None) -> list["Requirement"]:
     """Verify every requirement against the backend actually in use.
 
     A failure to ask at all leaves ok as None rather than False: an unreachable
@@ -377,8 +377,8 @@ def check(env, app=None):
 
     # flatpak's own complaint is the useful part when the run itself failed,
     # and dropping it leaves every requirement saying "no answer".
-    complaint = (proc.stderr or "").strip().splitlines()
-    complaint = complaint[-1].strip() if complaint else ""
+    complaint_lines = (proc.stderr or "").strip().splitlines()
+    complaint = complaint_lines[-1].strip() if complaint_lines else ""
 
     answers = _parse_answers(proc.stdout or "")
     for i, r in enumerate(reqs):
@@ -386,7 +386,7 @@ def check(env, app=None):
     return reqs
 
 
-def _create_write_targets(reqs):
+def _create_write_targets(reqs) -> None:
     """Make the one target the check may create, so its probe is exact.
 
     The prefix may not exist during a first install. Nothing else is created:
@@ -401,7 +401,7 @@ def _create_write_targets(reqs):
                 pass  # unmakeable path fails the write probe below instead
 
 
-def _parse_answers(stdout):
+def _parse_answers(stdout: str) -> dict[int, list[str]]:
     answers = {}
     for line in stdout.splitlines():
         parts = line.strip().split()
@@ -410,7 +410,7 @@ def _parse_answers(stdout):
     return answers
 
 
-def _apply_sandbox_answer(r, i, a, token, complaint):
+def _apply_sandbox_answer(r, i: int, a, token: str, complaint: str) -> None:
     """Set one requirement's ok/detail from the sandbox's probe answer."""
     if a is None:
         r.detail = ("could not ask the sandbox (" + complaint + ")"
@@ -455,12 +455,12 @@ def _apply_sandbox_answer(r, i, a, token, complaint):
         r.detail = "unrecognised answer from the sandbox"
 
 
-def failures(env, app=None):
+def failures(env, app=None) -> list["Requirement"]:
     """Requirements that were asked and came back denied."""
     return [r for r in check(env, app) if r.ok is False]
 
 
-def override_commands(failed, app=None, env=None):
+def override_commands(failed, app=None, env=None) -> list[str]:
     """One command per distinct folder that needs sharing.
 
     Deduplicated on the grant path: several requirements can live under one
@@ -506,7 +506,7 @@ class ProbeUnavailable(RuntimeError):
     """
 
 
-def missing_capabilities(app=None, env=None):
+def missing_capabilities(app=None, env=None) -> list[tuple[str, str]]:
     """Capabilities the sandbox is missing. Empty on a native install, where
     there is no sandbox for them to describe.
 
@@ -535,7 +535,7 @@ def missing_capabilities(app=None, env=None):
             if verdict == "N"]
 
 
-def report(env, app=None):
+def report(env, app=None) -> tuple[str, list["Requirement"]]:
     reqs = check(env, app)
     lines = []
     for r in reqs:
