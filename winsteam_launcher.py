@@ -1414,7 +1414,7 @@ class Launcher(QMainWindow):
         self._env_issues = issues
         return issues
 
-    def collect(self):
+    def collect_game_values(self):
         vals = {}
         if self.name.text().strip():
             vals["NAME"] = self.name.text().strip()
@@ -1435,7 +1435,7 @@ class Launcher(QMainWindow):
     def save(self):
         if not self.current:
             return False
-        self.conf.put(self.current, self.collect())
+        self.conf.put(self.current, self.collect_game_values())
         try:
             self.conf.save()
             self.compatibility.save()

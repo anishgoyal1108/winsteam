@@ -93,6 +93,26 @@ class Env:
     everything and the next access re-resolves, which is the reload protocol
     the settings surfaces already use."""
 
+    # Resolved by _resolve() on first access. Declared so the 28 importers see
+    # the shape, in particular that steam_root can be absent.
+    cfg: dict
+    home: Path
+    state: Path
+    log_dir: Path
+    cache: Path
+    steam_root: Path | None
+    flatpak_app: str
+    flatpak: bool
+    compat_dir: Path
+    tool: str
+    tool_dir: Path
+    appid: str
+    prefix_root: Path
+    extra_libraries: list[Path]
+    repo: str
+    prefix: Path
+    steam_dir: Path
+
     def __init__(self):
         self.__dict__.clear()
         self.__dict__["_resolved"] = False

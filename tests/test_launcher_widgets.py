@@ -1243,7 +1243,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
             toast=FakeToast(),
         )
         window.uimode.setCurrentIndex(1)
-        return bind(window, "collect")
+        return bind(window, "collect_game_values")
 
     def test_the_editor_contents_become_the_stored_values(self):
         window = self.make_window(
@@ -1252,7 +1252,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         )
         window.gamemode.setChecked(True)
 
-        vals = launcher.Launcher.collect(window)
+        vals = launcher.Launcher.collect_game_values(window)
 
         self.assertEqual(vals["NAME"], "My Label")
         self.assertEqual(vals["ARGS"], "-novid")
@@ -1267,18 +1267,18 @@ class CollectAndSaveTests(LauncherWidgetTest):
     def test_only_the_ticked_outputs_are_stored_and_in_list_order(self):
         window = self.make_window()
 
-        self.assertEqual(launcher.Launcher.collect(window)["HDR"], "DP-1,DP-2")
+        self.assertEqual(launcher.Launcher.collect_game_values(window)["HDR"], "DP-1,DP-2")
 
     def test_a_blank_label_is_not_stored_at_all(self):
         window = self.make_window()
         window.name.setText("   ")
 
-        self.assertNotIn("NAME", launcher.Launcher.collect(window))
+        self.assertNotIn("NAME", launcher.Launcher.collect_game_values(window))
 
     def test_gamemode_is_stored_as_an_explicit_off_rather_than_omitted(self):
         window = self.make_window()
 
-        self.assertEqual(launcher.Launcher.collect(window)["GAMEMODE"], "0")
+        self.assertEqual(launcher.Launcher.collect_game_values(window)["GAMEMODE"], "0")
 
     def test_saving_then_reloading_returns_the_same_settings(self):
         path = self.dir / "games.conf"
@@ -1292,7 +1292,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
             self.assertTrue(launcher.Launcher.save(window))
 
         stored = launcher.GamesConf(path).get("220")
-        collected = launcher.Launcher.collect(window)
+        collected = launcher.Launcher.collect_game_values(window)
         for key, value in collected.items():
             if value == "":
                 continue
