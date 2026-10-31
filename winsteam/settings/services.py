@@ -104,17 +104,12 @@ def write_config(updates: Mapping[str, str]) -> None:
 
 
 def hid_devices():
-    """Ask winsteam_hid.py what is plugged in. Never fatal: an empty list just
-    means the picker falls back to free text."""
+    """The HID devices plugged in. Never fatal: an empty list just means the
+    picker falls back to free text."""
     try:
-        r = subprocess.run(
-            ["python3", str(env.home / "winsteam_hid.py"), "--json"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        return json.loads(r.stdout) if r.returncode == 0 else []
-    except (OSError, ValueError, subprocess.SubprocessError):
+        from winsteam.hid import devices
+        return devices()
+    except OSError:
         return []
 
 

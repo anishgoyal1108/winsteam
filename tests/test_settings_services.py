@@ -532,57 +532,18 @@ class HelperProcessTests(ServiceTestCase):
         return calls
 
     # ---- hid_devices ----
-    def test_hid_devices_returns_the_helpers_parsed_json(self):
+    def test_hid_devices_returns_what_the_scanner_found(self):
         self.make_env()
-        self.run_with(completed(stdout='[{"name": "Pad", "path": "/dev/hidraw0"}]'))
+        with patch("winsteam.hid.devices",
+                   return_value=[{"name": "Pad", "vidpid": "0x28DE/0x1205"}]):
+            self.assertEqual(
+                hid_devices(),
+                [{"name": "Pad", "vidpid": "0x28DE/0x1205"}])
 
-        self.assertEqual(
-            hid_devices(), [{"name": "Pad", "path": "/dev/hidraw0"}]
-        )
-
-    def test_hid_devices_asks_the_helper_beside_the_tool_for_json(self):
-        fake = self.make_env()
-        calls = self.run_with(completed(stdout="[]"))
-
-        hid_devices()
-
-        argv, kwargs = calls[0]
-        self.assertEqual(argv[0], "python3")
-        self.assertEqual(argv[1], str(fake.home / "winsteam_hid.py"))
-        self.assertIn("--json", argv)
-        self.assertTrue(kwargs["capture_output"])
-        self.assertTrue(kwargs["text"])
-        self.assertGreater(kwargs["timeout"], 0)
-
-    def test_hid_devices_ignores_output_from_a_failed_helper(self):
+    def test_hid_devices_is_never_fatal(self):
         self.make_env()
-        self.run_with(completed(stdout='[{"name": "Pad"}]', returncode=1))
-
-        self.assertEqual(hid_devices(), [])
-
-    def test_hid_devices_survives_output_that_is_not_json(self):
-        self.make_env()
-        self.run_with(completed(stdout="Traceback (most recent call last):"))
-
-        self.assertEqual(hid_devices(), [])
-
-    def test_hid_devices_survives_truncated_json(self):
-        self.make_env()
-        self.run_with(completed(stdout='[{"name": "Pa'))
-
-        self.assertEqual(hid_devices(), [])
-
-    def test_hid_devices_survives_a_helper_that_never_returns(self):
-        self.make_env()
-        self.run_with(subprocess.TimeoutExpired("python3", 10))
-
-        self.assertEqual(hid_devices(), [])
-
-    def test_hid_devices_survives_a_missing_helper(self):
-        self.make_env()
-        self.run_with(FileNotFoundError(2, "No such file or directory"))
-
-        self.assertEqual(hid_devices(), [])
+        with patch("winsteam.hid.devices", side_effect=OSError):
+            self.assertEqual(hid_devices(), [])
 
     # ---- wineland_releases ----
     def test_release_tags_are_returned_in_the_order_the_updater_printed_them(self):

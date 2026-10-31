@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import winsteam_hid as hid
+import winsteam.hid as hid
 
 
 # Report descriptors start with a Usage Page item followed by a Usage item.
