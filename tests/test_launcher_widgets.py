@@ -1498,7 +1498,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         with (
             patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "linux_steam_running", return_value=linux),
-            patch.object(launcher, "winsteam_running", return_value=winsteam),
+            patch.object(launcher, "steam_client_running", return_value=winsteam),
             patch.object(launcher, "session_appid", return_value=session),
             patch.object(launcher, "GAME_SH", self.dir / "winsteam-game.sh"),
             patch.object(launcher.QMessageBox, "warning") as warning,
@@ -1627,7 +1627,7 @@ class ClientLaunchTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher, "winsteam_running", return_value=True),
+            patch.object(launcher, "steam_client_running", return_value=True),
             patch.object(launcher.QMessageBox, "information") as information,
             patch.object(launcher, "Runner") as runner,
         ):
@@ -1645,7 +1645,7 @@ class ClientLaunchTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher, "winsteam_running", return_value=False),
+            patch.object(launcher, "steam_client_running", return_value=False),
             patch.object(launcher, "Runner", runner),
         ):
             launcher.Launcher.launch_client(window)
@@ -1664,7 +1664,7 @@ class ClientLaunchTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher, "winsteam_running", return_value=False),
+            patch.object(launcher, "steam_client_running", return_value=False),
             patch.object(launcher, "Runner", runner),
         ):
             launcher.Launcher.launch_client(window)

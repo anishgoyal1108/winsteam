@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam.env import env
+from winsteam.env import env, steam_client_running
 from winsteam.files import open_directory
 import winsteam.flatpak
 import winsteam.gpu as gpumod
@@ -55,7 +55,6 @@ from winsteam.games import (
     sorted_game_items,
     steam_game_metadata,
     steam_last_played,
-    winsteam_running,
     winsteam_session_running,
 )
 from winsteam.icons import (
@@ -1544,7 +1543,7 @@ class Launcher(QMainWindow):
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
-        if winsteam_running():
+        if steam_client_running():
             QMessageBox.information(self, "Already running",
                                     "The Windows Steam client is already running.")
             return
@@ -1710,7 +1709,7 @@ class Launcher(QMainWindow):
         alignment = choose_gpu_alignment(self, interface_label, game_label)
         if alignment == "use_game_for_interface":
             write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
-            self._restart_for_gpu_alignment = winsteam_running()
+            self._restart_for_gpu_alignment = steam_client_running()
             return True
         if alignment != "use_interface_for_game":
             return False
@@ -1783,7 +1782,7 @@ class Launcher(QMainWindow):
             return
         force = "1" if self._restart_for_gpu_alignment else ""
         self._restart_for_gpu_alignment = False
-        if winsteam_running() and not force:
+        if steam_client_running() and not force:
             sid = session_appid()
             if sid and sid != appid:
                 nm = self.games.get(sid, ("another game", ""))[0]

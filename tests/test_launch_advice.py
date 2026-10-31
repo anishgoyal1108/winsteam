@@ -212,7 +212,7 @@ class LaunchAdviceTests(unittest.TestCase):
                 "choose_gpu_alignment",
                 return_value="use_game_for_interface",
             ),
-            patch.object(launcher, "winsteam_running", return_value=True),
+            patch.object(launcher, "steam_client_running", return_value=True),
             patch.object(gpu, "gpus", return_value=DEVICES),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))

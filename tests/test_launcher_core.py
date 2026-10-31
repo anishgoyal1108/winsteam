@@ -781,7 +781,7 @@ class SessionProbeTests(unittest.TestCase):
 
         with patch.object(launcher.subprocess, "run",
                           return_value=missing) as run:
-            self.assertFalse(launcher.winsteam_running())
+            self.assertFalse(launcher.steam_client_running())
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
 
     def test_the_session_appid_is_read_from_the_state_file(self):

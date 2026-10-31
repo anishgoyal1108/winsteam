@@ -390,10 +390,6 @@ def linux_steam_running():
     return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
 
 
-def winsteam_running():
-    return steam_client_running()
-
-
 def winsteam_session_running():
     """Whether a process belongs to the configured WinSteam Wine prefix."""
     root = str(env.prefix_root).rstrip("/")
