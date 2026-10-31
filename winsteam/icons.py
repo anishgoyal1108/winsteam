@@ -120,7 +120,7 @@ def set_themed_pixmap(label, name, size=16, role="text"):
     return label
 
 
-def _themed_svg_text(path):
+def themed_svg_text(path):
     """Substitute every role the active theme defines.
 
     A fixed subset silently left unknown tokens in the markup, where the
@@ -136,7 +136,7 @@ def themed_svg_pixmap(path: str | Path, *, height: int | None = None, width: int
     """Rasterize a tokenized SVG using the active palette."""
     try:
         from PyQt6.QtSvg import QSvgRenderer
-        renderer = QSvgRenderer(QByteArray(_themed_svg_text(path).encode()))
+        renderer = QSvgRenderer(QByteArray(themed_svg_text(path).encode()))
         if not renderer.isValid():
             return None
         natural = renderer.defaultSize()

@@ -295,7 +295,7 @@ class ThemedWidgetPropertyTests(IconTestCase):
 class SvgTemplateTests(IconTestCase):
     def test_role_tokens_are_replaced_with_the_active_colours(self):
         path = self.temp_file("wide.svg", WIDE_TEMPLATE)
-        rendered = winsteam.icons._themed_svg_text(path)
+        rendered = winsteam.icons.themed_svg_text(path)
         self.assertIn(self.theme["accent"], rendered)
         self.assertIn(self.theme["surface"], rendered)
         self.assertNotIn("{{accent}}", rendered)
@@ -303,9 +303,9 @@ class SvgTemplateTests(IconTestCase):
 
     def test_the_same_template_follows_the_theme(self):
         path = self.temp_file("wide.svg", WIDE_TEMPLATE)
-        dark = winsteam.icons._themed_svg_text(path)
+        dark = winsteam.icons.themed_svg_text(path)
         self.use_theme("winsteam", "light")
-        self.assertNotEqual(winsteam.icons._themed_svg_text(path), dark)
+        self.assertNotEqual(winsteam.icons.themed_svg_text(path), dark)
 
     def test_a_token_that_names_nothing_is_left_untouched(self):
         # A typo in a logo must not be silently swallowed or crash startup.
@@ -314,17 +314,17 @@ class SvgTemplateTests(IconTestCase):
             '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
             '<rect width="4" height="4" fill="{{not_a_role}}"/></svg>',
         )
-        self.assertIn("{{not_a_role}}", winsteam.icons._themed_svg_text(path))
+        self.assertIn("{{not_a_role}}", winsteam.icons.themed_svg_text(path))
 
     def test_a_template_without_tokens_is_passed_through_unchanged(self):
         body = ('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
                 '<rect width="4" height="4" fill="#123456"/></svg>')
         path = self.temp_file("plain.svg", body)
-        self.assertEqual(winsteam.icons._themed_svg_text(path), body)
+        self.assertEqual(winsteam.icons.themed_svg_text(path), body)
 
     def test_a_missing_template_is_reported_as_a_read_error(self):
         with self.assertRaises(OSError):
-            winsteam.icons._themed_svg_text(
+            winsteam.icons.themed_svg_text(
                 Path(tempfile.gettempdir()) / "winsteam-absent-template.svg"
             )
 

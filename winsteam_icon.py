@@ -153,8 +153,8 @@ def install(verbose=True):
     installed_svg = scalable / f"{ICON_NAME}.svg"
     themed = None
     try:
-        from winsteam.icons import _themed_svg_text
-        themed = _themed_svg_text(svg)
+        from winsteam.icons import themed_svg_text
+        themed = themed_svg_text(svg)
     except (ImportError, OSError) as e:
         errors.append(f"could not prepare the SVG: {e}")
 

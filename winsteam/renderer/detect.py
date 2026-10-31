@@ -200,6 +200,43 @@ def engine_from_apis(apis: dict[str, str] | None) -> str | None:
 NO_WINDOWS_BUILD = "no-windows-build"
 
 
+def _classify_backend(
+    found: "set[str]", *, trust_vulkan: bool, dxvk_before_vkd3d: bool
+) -> str | None:
+    """Map the DLL names a binary imports to a renderer, most specific first.
+
+    The two call sites share this ladder and differ only in two documented
+    ways. An engine runtime lists every backend it can compile against, so its
+    mention of Vulkan proves nothing (trust_vulkan=False) and D3D11 is the
+    default that Unity/UE runtime builds actually use (dxvk_before_vkd3d=True);
+    a game executable naming vulkan-1.dll is strong evidence and vkd3d wins
+    there. The distinction is cosmetic anyway: dxvk and vkd3d share the dxgi.dll
+    hookfix, so prepare() treats them identically.
+    """
+    if trust_vulkan and "vulkan-1.dll" in found:
+        return "vulkan"
+    dxvk = "dxgi.dll" in found or "d3d11.dll" in found
+    vkd3d = "d3d12.dll" in found
+    for engine, present in (
+        ("dxvk", dxvk) if dxvk_before_vkd3d else ("vkd3d", vkd3d),
+        ("vkd3d", vkd3d) if dxvk_before_vkd3d else ("dxvk", dxvk),
+    ):
+        if present:
+            return engine
+    if "d3d8.dll" in found:
+        return "d3d8"
+    if "ddraw.dll" in found:
+        return "d7vk"
+    if "d3d9.dll" in found:
+        return "d3d9"
+    # OpenGL last: Source 1 and its contemporaries ship a GL path but default
+    # to D3D9 on Windows and import both, so a game reaches this only when it
+    # imports opengl32 and no Direct3D at all.
+    if "opengl32.dll" in found:
+        return "opengl"
+    return None
+
+
 def detect(appid: str) -> tuple[str | None, Path | None]:
     root = install_dir(appid)
     if root is None:
@@ -266,27 +303,12 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
         if not found:
             continue
         # A game exe that references vulkan-1.dll itself is a native Vulkan
-        # renderer. DXVK/vkd3d titles never do -- the translation layer links
-        # Vulkan, the game does not. NMS also pulls in dxgi for output
-        # enumeration, so vulkan-1 has to win over dxgi here.
-        if "vulkan-1.dll" in found:
-            return "vulkan", exe
-        if "d3d12.dll" in found:
-            return "vkd3d", exe
-        if "dxgi.dll" in found or "d3d11.dll" in found:
-            return "dxvk", exe
-        if "d3d8.dll" in found:
-            return "d3d8", exe
-        if "ddraw.dll" in found:
-            return "d7vk", exe
-        if "d3d9.dll" in found:
-            return "d3d9", exe
-        # OpenGL last among the exe imports. Source 1 and other titles of that
-        # era ship a GL path but default to D3D9 on Windows and import both, so
-        # ranking opengl32 above d3d9 would mislabel every one of them. A game
-        # that imports opengl32 and no Direct3D really is a GL title.
-        if "opengl32.dll" in found:
-            return "opengl", exe
+        # renderer, and vkd3d(d3d12) is trusted over dxvk(dxgi) here: DXVK/vkd3d
+        # titles never link Vulkan themselves, and NMS pulls in dxgi for output
+        # enumeration, so vulkan-1 must win over dxgi.
+        engine = _classify_backend(found, trust_vulkan=True, dxvk_before_vkd3d=False)
+        if engine is not None:
+            return engine, exe
 
     # Some legacy launchers load DirectDraw dynamically and therefore do not
     # name it in the executable. A bundled ddraw.dll beside game files is still
@@ -308,18 +330,9 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # costs nothing. Declare RENDERER= if the label matters to you.
     for dll in _runtime_dlls(root):
         found = exe_imports(dll, names)
-        if "dxgi.dll" in found or "d3d11.dll" in found:
-            return "dxvk", dll
-        if "d3d12.dll" in found:
-            return "vkd3d", dll
-        if "d3d8.dll" in found:
-            return "d3d8", dll
-        if "ddraw.dll" in found:
-            return "d7vk", dll
-        if "d3d9.dll" in found:
-            return "d3d9", dll
-        if "opengl32.dll" in found:
-            return "opengl", dll
+        engine = _classify_backend(found, trust_vulkan=False, dxvk_before_vkd3d=True)
+        if engine is not None:
+            return engine, dll
 
     # Nothing conclusive on disk: ask the wiki before giving up.
     eng = engine_from_apis(pcgw_apis(appid))

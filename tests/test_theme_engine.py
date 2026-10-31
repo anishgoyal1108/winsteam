@@ -1169,13 +1169,13 @@ class PaletteCoverageTests(ThemeStateTestCase):
                         self._contrast(theme["text"], theme["background"]), 7)
 
     def test_logo_templates_use_only_semantic_colors(self):
-        from winsteam.icons import _themed_svg_text
+        from winsteam.icons import themed_svg_text
 
         root = Path(__file__).resolve().parents[1]
         for filename in ("winsteam-logo.svg", "winsteam-mark.svg"):
             with self.subTest(filename=filename):
                 source = (root / filename).read_text()
                 self.assertIn("#badge", source)
-                rendered = _themed_svg_text(root / filename)
+                rendered = themed_svg_text(root / filename)
                 self.assertNotIn("{{", rendered)
                 self.assertNotIn("}}", rendered)
