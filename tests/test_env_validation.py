@@ -34,6 +34,7 @@ from winsteam.game_env.ui import (
 from winsteam.game_env.options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
 
+import winsteam.games as games_mod
 import winsteam_launcher as launcher
 
 
@@ -75,7 +76,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(effective_environment_values(entries), {"DXVK_HDR": "0"})
 
     def test_launcher_detects_and_caches_game_bitness(self):
-        launcher._GAME_BITNESS_CACHE.clear()
+        games_mod._GAME_BITNESS_CACHE.clear()
         exe = Path("game.exe")
 
         with (

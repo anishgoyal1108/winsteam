@@ -41,11 +41,10 @@ import winsteam.flatpak
 import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
-    _GAME_BITNESS_CACHE,
-    _RENDERER_CACHE,
     SORT_LABELS,
     GamesConf,
     all_games,
+    clear_detection_caches,
     detect_game_bitness,
     detect_renderer,
     game_install_root,
@@ -605,8 +604,7 @@ class Launcher(QMainWindow):
         """
         keep = self.current
         self.reload_game_data()
-        _RENDERER_CACHE.clear()
-        _GAME_BITNESS_CACHE.clear()
+        clear_detection_caches()
         # Overrides change outside this window too, and Flatseal is exactly
         # the kind of thing someone reaches for while the launcher is open.
         self._sandbox = None
@@ -1031,8 +1029,7 @@ class Launcher(QMainWindow):
         self.reload_game_data()
         # Detection is keyed by appid but answered from the libraries, which
         # just moved with the environment.
-        _RENDERER_CACHE.clear()
-        _GAME_BITNESS_CACHE.clear()
+        clear_detection_caches()
         self.refill()
         self._restore_current_game(keep)
         if self.show_gate() and note:

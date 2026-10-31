@@ -2148,10 +2148,12 @@ class PrefixGateTests(LauncherWidgetTest):
 
 class LibraryRefreshTests(LauncherWidgetTest):
     def test_a_refresh_rebuilds_the_library_and_drops_stale_detections(self):
-        launcher._RENDERER_CACHE["220"] = "dxvk"
-        launcher._GAME_BITNESS_CACHE["220"] = 64
-        self.addCleanup(launcher._RENDERER_CACHE.clear)
-        self.addCleanup(launcher._GAME_BITNESS_CACHE.clear)
+        import winsteam.games as games_module
+
+        games_module._RENDERER_CACHE["220"] = "dxvk"
+        games_module._GAME_BITNESS_CACHE["220"] = 64
+        self.addCleanup(games_module._RENDERER_CACHE.clear)
+        self.addCleanup(games_module._GAME_BITNESS_CACHE.clear)
         window = SimpleNamespace(
             current="220",
             games={"220": ("Half-Life 2", "Half-Life 2")},
@@ -2166,8 +2168,8 @@ class LibraryRefreshTests(LauncherWidgetTest):
         window.reload_game_data.assert_called_once_with()
         window.refill.assert_called_once_with()
         window._restore_current_game.assert_called_once_with("220")
-        self.assertEqual(launcher._RENDERER_CACHE, {})
-        self.assertEqual(launcher._GAME_BITNESS_CACHE, {})
+        self.assertEqual(games_module._RENDERER_CACHE, {})
+        self.assertEqual(games_module._GAME_BITNESS_CACHE, {})
         self.assertIn("1 games", window.toast.messages[0][0])
 
     def test_reloading_game_data_takes_names_dates_and_play_times_together(self):

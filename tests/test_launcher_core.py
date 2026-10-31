@@ -696,10 +696,10 @@ class SortOrderTests(unittest.TestCase):
 
 class RendererDetectionTests(unittest.TestCase):
     def setUp(self):
-        launcher._RENDERER_CACHE.clear()
-        launcher._GAME_BITNESS_CACHE.clear()
-        self.addCleanup(launcher._RENDERER_CACHE.clear)
-        self.addCleanup(launcher._GAME_BITNESS_CACHE.clear)
+        games_module._RENDERER_CACHE.clear()
+        games_module._GAME_BITNESS_CACHE.clear()
+        self.addCleanup(games_module._RENDERER_CACHE.clear)
+        self.addCleanup(games_module._GAME_BITNESS_CACHE.clear)
 
     def test_the_detected_engine_is_used(self):
         with patch.object(launcher.renderer_detect, "detect",

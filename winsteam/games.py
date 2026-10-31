@@ -459,3 +459,9 @@ def detect_game_bitness(appid: str) -> int | None:
         bits = None
     _GAME_BITNESS_CACHE[appid] = bits
     return bits
+
+
+def clear_detection_caches() -> None:
+    """Forget cached renderer and bitness results; the library changed on disk."""
+    _RENDERER_CACHE.clear()
+    _GAME_BITNESS_CACHE.clear()
