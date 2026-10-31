@@ -18,6 +18,7 @@ from winsteam.env import env
 from winsteam.flatpak import SandboxEnvironment
 from winsteam.game_env.options import ALL_RENDERERS, OPTION_BY_KEY
 from winsteam.renderer.options import Renderer as RendererName
+from winsteam.severity import CONFLICT, UNKNOWN, Severity, VALID_SEVERITIES
 from winsteam.game_env.catalog import (
     AMD_ONLY,
     APP_MANAGED_NAMES,
@@ -41,16 +42,12 @@ from winsteam.game_env.catalog import (
 )
 
 
-CONFLICT: Literal["conflict"] = "conflict"
-UNKNOWN: Literal["unknown"] = "unknown"
-Severity = Literal["conflict", "unknown"]
 EnvSource = Literal["global", "game", "sandbox"]
 # Validation also accepts "no renderer selected", which the shared
 # vocabulary deliberately does not contain.
 Renderer = RendererName | Literal[""]
 VALID_RENDERERS = ALL_RENDERERS | {""}
 VALID_SOURCES = frozenset({"global", "game", "sandbox"})
-VALID_SEVERITIES = frozenset({CONFLICT, UNKNOWN})
 SMOOTH_MOTION_KEYS = frozenset({
     "NVPRESENT_ENABLE_SMOOTH_MOTION", "NVPRESENT_QUEUE_FAMILY",
 })

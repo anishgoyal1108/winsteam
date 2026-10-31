@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 
 from winsteam.env import config_path
-from winsteam.game_env.validation import CONFLICT, UNKNOWN, Severity
+from winsteam.severity import CONFLICT, UNKNOWN, Severity
 from winsteam.pinned_archive import atomic_write
 from winsteam.renderer.dxwrapper import (
     FALSE_VALUES,

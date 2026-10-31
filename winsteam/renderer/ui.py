@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam.game_env.validation import CONFLICT
+from winsteam.severity import CONFLICT
 from winsteam.renderer.config import (
     ConfigIssue,
     read_renderer_config,

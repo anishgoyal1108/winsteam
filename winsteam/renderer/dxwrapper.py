@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sys
 
-from winsteam.game_env.validation import CONFLICT, UNKNOWN, Severity
+from winsteam.severity import CONFLICT, UNKNOWN, Severity
 from winsteam.pinned_archive import atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
