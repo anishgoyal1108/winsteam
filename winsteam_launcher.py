@@ -403,7 +403,7 @@ class Launcher(QMainWindow):
 
 
     def build_game_editor(self):
-        """The right pane: the per-game editor stack."""
+        """The right pane: the per-game editor stack of three sub-panes."""
         right = QWidget()
         right.setObjectName("pane")
         rv = QVBoxLayout(right)
@@ -413,6 +413,18 @@ class Launcher(QMainWindow):
         self.editor_split = QSplitter(Qt.Orientation.Vertical)
         self.editor_split.setChildrenCollapsible(False)
         self.editor_split.setHandleWidth(6)
+        self.editor_split.addWidget(self._build_editor_upper())
+        self.editor_split.addWidget(self._build_editor_configuration())
+        self.editor_split.addWidget(self._build_editor_runlog())
+        self.editor_split.setStretchFactor(0, 2)
+        self.editor_split.setStretchFactor(1, 2)
+        self.editor_split.setStretchFactor(2, 1)
+        self.editor_split.setSizes([360, 300, 130])
+        rv.addWidget(self.editor_split, 1)
+        return right
+
+    def _build_editor_upper(self):
+        """The scrolling per-game form: banner, title, warnings and fields."""
         upper = QWidget()
         upper_layout = QVBoxLayout(upper)
         upper_layout.setContentsMargins(0, 0, 0, 0)
@@ -523,8 +535,10 @@ class Launcher(QMainWindow):
         upper_scroll.setWidgetResizable(True)
         upper_scroll.setFrameShape(QFrame.Shape.NoFrame)
         upper_scroll.setMinimumHeight(180)
-        self.editor_split.addWidget(upper_scroll)
+        return upper_scroll
 
+    def _build_editor_configuration(self):
+        """The environment tabs and the revert/save/launch button row."""
         configuration = QWidget()
         configuration_layout = QVBoxLayout(configuration)
         configuration_layout.setContentsMargins(0, 0, 0, 0)
@@ -574,8 +588,10 @@ class Launcher(QMainWindow):
         configuration_layout.addWidget(self.env_tabs)
         configuration_layout.addLayout(row)
         configuration.setMinimumHeight(180)
-        self.editor_split.addWidget(configuration)
+        return configuration
 
+    def _build_editor_runlog(self):
+        """The launch-output pane at the bottom of the editor stack."""
         run_log = QWidget()
         run_log_layout = QVBoxLayout(run_log)
         run_log_layout.setContentsMargins(0, 0, 0, 0)
@@ -587,14 +603,7 @@ class Launcher(QMainWindow):
         self.out.setMinimumHeight(70)
         self.out.setPlaceholderText("Launch output appears here...")
         run_log_layout.addWidget(self.out)
-        self.editor_split.addWidget(run_log)
-
-        self.editor_split.setStretchFactor(0, 2)
-        self.editor_split.setStretchFactor(1, 2)
-        self.editor_split.setStretchFactor(2, 1)
-        self.editor_split.setSizes([360, 300, 130])
-        rv.addWidget(self.editor_split, 1)
-        return right
+        return run_log
 
     def refresh_library(self):
         """Re-read the libraries and re-evaluate every game's state.
