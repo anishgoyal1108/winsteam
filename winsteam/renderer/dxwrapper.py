@@ -1,7 +1,7 @@
 """Install and stage dxwrapper without overwriting game-owned files."""
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import hashlib
 import json
@@ -90,28 +90,14 @@ def _config_key(section: str, name: str) -> str:
     return f"dxwrapper.{section}.{name}"
 
 
-def parse_ini(text: str) -> dict[str, str]:
-    values: dict[str, str] = {}
-    section = ""
-    for line in (text or "").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith((";", "#")):
-            continue
-        if stripped.startswith("[") and stripped.endswith("]"):
-            section = stripped[1:-1].strip()
-            continue
-        name, separator, value = line.partition("=")
-        if separator and section:
-            name = name.strip()
-            if section == "Compatibility" and name in MANAGED_COMPATIBILITY_KEYS:
-                continue
-            values[_config_key(section, name)] = value.strip()
-    return values
+def _ini_lines(
+    text: str,
+) -> "Iterator[tuple[int, str, str | None, str]]":
+    """Walk the INI once, yielding (line, section, name, value) per setting.
 
-
-def parse_ini_issues(text: str) -> list[IniIssue]:
-    seen: dict[str, tuple[str, int]] = {}
-    issues: list[IniIssue] = []
+    name is None for a line that is not a key=value setting inside a section,
+    which is what parse_ini skips and parse_ini_issues reports.
+    """
     section = ""
     for line_number, line in enumerate((text or "").splitlines(), 1):
         stripped = line.strip()
@@ -121,7 +107,28 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
             section = stripped[1:-1].strip()
             continue
         name, separator, value = line.partition("=")
-        if not separator or not section:
+        if separator and section:
+            yield line_number, section, name.strip(), value.strip()
+        else:
+            yield line_number, section, None, ""
+
+
+def parse_ini(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for _line_number, section, name, value in _ini_lines(text):
+        if name is None:
+            continue
+        if section == "Compatibility" and name in MANAGED_COMPATIBILITY_KEYS:
+            continue
+        values[_config_key(section, name)] = value
+    return values
+
+
+def parse_ini_issues(text: str) -> list[IniIssue]:
+    seen: dict[str, tuple[str, int]] = {}
+    issues: list[IniIssue] = []
+    for line_number, section, name, value in _ini_lines(text):
+        if name is None:
             issues.append(IniIssue(
                 UNKNOWN,
                 "Unrecognized dxwrapper line",
@@ -129,16 +136,16 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
                 f"Line {line_number} is not inside an INI section with a key=value setting.",
             ))
             continue
-        key = _config_key(section, name.strip())
+        key = _config_key(section, name)
         if key in seen:
             previous_value, previous_line = seen[key]
             issues.append(IniIssue(
                 CONFLICT,
                 "Repeated dxwrapper setting",
                 key,
-                f"{key} is set on lines {previous_line} and {line_number} with values {previous_value!r} and {value.strip()!r}.",
+                f"{key} is set on lines {previous_line} and {line_number} with values {previous_value!r} and {value!r}.",
             ))
-        seen[key] = (value.strip(), line_number)
+        seen[key] = (value, line_number)
     return issues
 
 
