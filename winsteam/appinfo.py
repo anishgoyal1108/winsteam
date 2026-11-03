@@ -35,6 +35,13 @@ of each app's tree would cost time for data nothing here uses.
 """
 import struct
 from pathlib import Path
+from typing import TypedDict
+
+
+class AppMeta(TypedDict):
+    name: str
+    type: str
+    release_date: int
 
 MAGIC_V27 = 0x07564427
 MAGIC_V28 = 0x07564428
@@ -58,7 +65,7 @@ class AppInfo:
         self.path = Path(path)
         self.magic: int | None = None
         self.strings: list[str] = []
-        self.apps: dict[str, dict] = {}
+        self.apps: dict[str, AppMeta] = {}
 
     # -- primitives ---------------------------------------------------------
     @staticmethod
@@ -239,7 +246,7 @@ class AppInfo:
         return i
 
     @staticmethod
-    def _app_metadata(found):
+    def _app_metadata(found) -> "AppMeta | None":
         """The stored fields for one app, or None when it has no text name."""
         nm = found.get(("common", "name"))
         # Only text is a name. A number here is the file saying something this
@@ -274,10 +281,10 @@ class AppInfo:
         return {a: v["name"] for a, v in self.apps.items()
                 if not types or v["type"] in types}
 
-    def metadata(self, types: tuple[str, ...] = ("game",)) -> dict[str, dict]:
+    def metadata(self, types: tuple[str, ...] = ("game",)) -> dict[str, AppMeta]:
         """Return the cached fields used to present and sort the library."""
         return {
-            appid: dict(values) for appid, values in self.apps.items()
+            appid: values.copy() for appid, values in self.apps.items()
             if not types or values["type"] in types
         }
 

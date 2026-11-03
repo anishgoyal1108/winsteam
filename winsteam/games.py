@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import winsteam.renderer.detect as renderer_detect
+from winsteam.appinfo import AppMeta
 from winsteam.env import env, steam_client_running
 from winsteam.steamfiles import manifest_appid, read_manifest
 from winsteam.pinned_archive import atomic_write
@@ -22,8 +23,7 @@ KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
 # appid -> (display name, install directory); the install directory is "" for
 # an owned game that is not installed.
 GameMap = dict[str, tuple[str, str]]
-# appid -> cached fields (name is str, release_date is int).
-MetadataMap = dict[str, dict[str, object]]
+MetadataMap = dict[str, AppMeta]
 
 
 # --------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def steam_game_metadata() -> MetadataMap:
             for appid, values in appinfo.metadata().items():
                 current = merged.get(appid)
                 if current is None:
-                    merged[appid] = dict(values)
+                    merged[appid] = values.copy()
                 elif not current.get("release_date") and values.get("release_date"):
                     current["release_date"] = values["release_date"]
     except (OSError, ValueError, KeyError):
@@ -201,7 +201,7 @@ def owned_games(metadata: MetadataMap | None = None) -> dict[str, str]:
     """
     metadata = steam_game_metadata() if metadata is None else metadata
     return {
-        appid: str(values["name"]) for appid, values in metadata.items()
+        appid: values["name"] for appid, values in metadata.items()
         if values.get("name")
     }
 
