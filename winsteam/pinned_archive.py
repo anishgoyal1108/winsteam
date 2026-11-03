@@ -5,6 +5,7 @@ checks and the durability guarantee are written once.
 """
 
 import hashlib
+from dataclasses import dataclass, replace
 import os
 import tempfile
 import urllib.parse
@@ -41,45 +42,44 @@ def atomic_write(path: Path, data: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def fetch_pinned(
-    url: str,
-    host: str,
-    sha256: str,
-    max_size: int,
-    label: str,
-    user_agent: str,
-) -> bytes:
+@dataclass(frozen=True)
+class PinnedSource:
+    """A pinned download: where it is, how big it may be, and its checksum."""
+
+    url: str
+    host: str
+    sha256: str
+    max_size: int
+    label: str
+    user_agent: str
+
+
+def fetch_pinned(source: PinnedSource) -> bytes:
     """Fetch a pinned file over HTTPS and verify its size and checksum."""
-    parsed_url = urllib.parse.urlsplit(url)
-    if parsed_url.scheme != "https" or parsed_url.hostname != host:
-        raise ValueError(f"{label} must use {host} over HTTPS")
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    parsed_url = urllib.parse.urlsplit(source.url)
+    if parsed_url.scheme != "https" or parsed_url.hostname != source.host:
+        raise ValueError(f"{source.label} must use {source.host} over HTTPS")
+    request = urllib.request.Request(
+        source.url, headers={"User-Agent": source.user_agent})
     with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-        payload = response.read(max_size + 1)
-    if len(payload) > max_size:
+        payload = response.read(source.max_size + 1)
+    if len(payload) > source.max_size:
         raise ValueError(
-            f"{label} exceeds the {max_size >> 20} MiB size limit"
+            f"{source.label} exceeds the {source.max_size >> 20} MiB size limit"
         )
     digest = hashlib.sha256(payload).hexdigest()
-    if digest != sha256:
-        raise ValueError(f"{label} checksum mismatch: {digest}")
+    if digest != source.sha256:
+        raise ValueError(f"{source.label} checksum mismatch: {digest}")
     return payload
 
 
 def install_pinned_archive(
-    url: str,
-    host: str,
-    sha256: str,
-    max_size: int,
+    source: PinnedSource,
     members: dict[str, str],
     base: Path,
-    label: str,
-    user_agent: str,
 ) -> Path:
     """Fetch a pinned zip over HTTPS, verify its checksum, unpack members."""
-    archive = fetch_pinned(
-        url, host, sha256, max_size, f"{label} archive", user_agent
-    )
+    archive = fetch_pinned(replace(source, label=f"{source.label} archive"))
     with zipfile.ZipFile(BytesIO(archive)) as bundle:
         for member, destination in members.items():
             try:
@@ -87,6 +87,7 @@ def install_pinned_archive(
             except KeyError as error:
                 # Every other thing wrong with an archive is a ValueError; a
                 # valid zip that is not this one should not be the exception.
-                raise ValueError(f"{label} archive has no {member}") from error
+                raise ValueError(
+                    f"{source.label} archive has no {member}") from error
             atomic_write(base / destination, payload)
     return base

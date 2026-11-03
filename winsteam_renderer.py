@@ -484,7 +484,7 @@ def prepare_renderer_config(appid, engine, apply=True):
     if engine not in set(ENGINES):
         return {}
     try:
-        from winsteam.renderer.config import activation_environment
+        from winsteam.renderer.config import ConfigRoots, activation_environment
 
         root = install_dir(appid)
         if not apply:
@@ -494,7 +494,7 @@ def prepare_renderer_config(appid, engine, apply=True):
         environment = activation_environment(
             appid,
             engine,
-            root,
+            ConfigRoots(game=root),
             sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
             selected_environment=effective_environment_options(),
         )

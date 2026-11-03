@@ -15,6 +15,7 @@ import winsteam.renderer.config as c
 from winsteam.renderer.config import (
     renderer_config_path,
     supported_renderer_values,
+    ConfigRoots,
     activation_environment,
     read_renderer_config,
     validate_renderer_config,
@@ -306,7 +307,7 @@ class RendererConfigTests(unittest.TestCase):
             }, config_root)
 
             environment = activation_environment(
-                "6310", "d7vk", game_root, config_root
+                "6310", "d7vk", ConfigRoots(game=game_root, source=config_root)
             )
             active = Path(environment["DXVK_CONFIG_FILE"])
 
@@ -323,11 +324,11 @@ class RendererConfigTests(unittest.TestCase):
             }, directory)
 
             self.assertEqual(
-                activation_environment("1", "vkd3d", root=directory),
+                activation_environment("1", "vkd3d", ConfigRoots(source=directory)),
                 {"VKD3D_CONFIG": "single_queue"},
             )
             self.assertEqual(
-                activation_environment("2", "opengl", root=directory),
+                activation_environment("2", "opengl", ConfigRoots(source=directory)),
                 {"WINE_D3D_CONFIG": "csmt=0x1"},
             )
 
@@ -557,7 +558,7 @@ class RendererConfigTests(unittest.TestCase):
             environment = activation_environment(
                 "1",
                 "dxvk",
-                root=directory,
+                ConfigRoots(source=directory),
                 selected_environment={"PROTON_DXVK_LOWLATENCY": "1"},
             )
 
@@ -579,7 +580,7 @@ class RendererConfigTests(unittest.TestCase):
                 "dxvk.deviceFilter": "RADV",
             })
             environment = activation_environment(
-                "1", "dxwrapper", root=directory
+                "1", "dxwrapper", ConfigRoots(source=directory)
             )
             active = Path(environment["DXVK_CONFIG_FILE"])
             self.assertIn("dxvk.deviceFilter = RADV", active.read_text())
@@ -724,7 +725,7 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
             self.config,
         )
 
-        without = activation_environment("9", "dxvk", root=self.config)
+        without = activation_environment("9", "dxvk", ConfigRoots(source=self.config))
         text = Path(without["DXVK_CONFIG_FILE"]).read_text()
 
         self.assertIn("dxvk.deviceFilter = RADV", text)
@@ -735,12 +736,12 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
             "9", "vulkan", {"vkbasalt.casSharpness": "0.4"}, self.config,
         )
 
-        without = activation_environment("9", "vulkan", root=self.config)
+        without = activation_environment("9", "vulkan", ConfigRoots(source=self.config))
 
         self.assertEqual(without, {})
 
         with_layer = activation_environment(
-            "9", "vulkan", root=self.config,
+            "9", "vulkan", ConfigRoots(source=self.config),
             selected_environment={"ENABLE_VKBASALT": "1"},
         )
 
@@ -757,13 +758,13 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
             "9", "vulkan", {"vkbasalt.effects": "cas"}, self.config,
         )
         first = activation_environment(
-            "9", "vulkan", root=self.config,
+            "9", "vulkan", ConfigRoots(source=self.config),
             selected_environment={"ENABLE_VKBASALT": "1"},
         )
         active = Path(first["VKBASALT_CONFIG_FILE"])
         self.assertTrue(active.is_file())
 
-        again = activation_environment("9", "vulkan", root=self.config)
+        again = activation_environment("9", "vulkan", ConfigRoots(source=self.config))
 
         self.assertEqual(again, {})
         self.assertFalse(active.exists())
@@ -792,7 +793,7 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
             self.config,
         )
 
-        environment = activation_environment("9", "dxvk", root=self.config)
+        environment = activation_environment("9", "dxvk", ConfigRoots(source=self.config))
         text = Path(environment["DXVK_CONFIG_FILE"]).read_text()
 
         self.assertNotIn("leftover", text)
@@ -818,7 +819,8 @@ class DxvkHudTests(unittest.TestCase):
     def _activate(self, appid, values, environment=ON):
         write_renderer_config(appid, "dxvk", values, self.config)
         return activation_environment(
-            appid, "dxvk", root=self.config, selected_environment=environment,
+            appid, "dxvk", ConfigRoots(source=self.config),
+            selected_environment=environment,
         )
 
     def test_the_switch_is_offered_in_the_environment_section(self):
@@ -975,7 +977,7 @@ class LegacyHudStringTests(unittest.TestCase):
         self._saved("5", "devinfo,fps")
 
         environment = activation_environment(
-            "5", "dxvk", root=self.config,
+            "5", "dxvk", ConfigRoots(source=self.config),
             selected_environment={"DXVK_HUD": "1"},
         )
 
@@ -1021,7 +1023,7 @@ class ActiveConfigReachabilityTests(unittest.TestCase):
         """A caller asking for a self-contained tree gets one."""
         with tempfile.TemporaryDirectory() as tmp:
             c.write_renderer_config("7", "dxvk", {"dxgi.syncInterval": "1"}, tmp)
-            env = c.activation_environment("7", "dxvk", None, tmp)
+            env = c.activation_environment("7", "dxvk", c.ConfigRoots(source=tmp))
 
             self.assertTrue(
                 env["DXVK_CONFIG_FILE"].startswith(tmp), env["DXVK_CONFIG_FILE"]
@@ -1036,7 +1038,7 @@ class ActiveConfigReachabilityTests(unittest.TestCase):
             c.write_renderer_config("7", "dxvk", {"dxgi.syncInterval": "1"}, saved)
 
             c.activation_environment(
-                "7", "dxvk", None, saved, active_root=active
+                "7", "dxvk", c.ConfigRoots(source=saved, active=active)
             )
 
             self.assertFalse(stale.exists())

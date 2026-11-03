@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from winsteam.pinned_archive import atomic_write, install_pinned_archive
+from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
 
 
 VERSION = "1.3.296.0"
@@ -55,11 +55,11 @@ def install_runtime(root: str | Path | None = None) -> Path:
     base = runtime_root(root)
     if runtime_ready(root):
         return base
-    return install_pinned_archive(
+    source = PinnedSource(
         ARCHIVE_URL, "sdk.lunarg.com", ARCHIVE_SHA256, MAX_ARCHIVE_SIZE,
-        ARCHIVE_MEMBERS, base, label="Vulkan runtime",
-        user_agent="WinSteam Vulkan overlay installer",
+        "Vulkan runtime", "WinSteam Vulkan overlay installer",
     )
+    return install_pinned_archive(source, ARCHIVE_MEMBERS, base)
 
 
 def ensure_loader(bits: int, root: str | Path | None = None) -> Path:

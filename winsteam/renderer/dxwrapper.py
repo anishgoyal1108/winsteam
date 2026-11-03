@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from winsteam.severity import CONFLICT, UNKNOWN, Severity
-from winsteam.pinned_archive import atomic_write, install_pinned_archive
+from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
 ARCHIVE_URL = (
@@ -79,11 +79,11 @@ def install_runtime(root: str | Path | None = None) -> Path:
     base = runtime_root(root)
     if runtime_ready(root):
         return base
-    return install_pinned_archive(
+    source = PinnedSource(
         ARCHIVE_URL, "github.com", ARCHIVE_SHA256, MAX_ARCHIVE_SIZE,
-        ARCHIVE_MEMBERS, base, label="dxwrapper",
-        user_agent="WinSteam dxwrapper installer",
+        "dxwrapper", "WinSteam dxwrapper installer",
     )
+    return install_pinned_archive(source, ARCHIVE_MEMBERS, base)
 
 
 def _config_key(section: str, name: str) -> str:

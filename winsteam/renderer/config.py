@@ -824,21 +824,36 @@ def _route_config_adapter(key, value, option, out: "_AdapterOutput") -> None:
         out.optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
 
 
+@dataclass(frozen=True)
+class ConfigRoots:
+    """Where activation reads from and writes to.
+
+    game    the game's install dir, for its own bundled dxvk.conf
+    source  where the saved per-game config lives (default: config_root)
+    active  where the materialized active files go (default: source, or the
+            sandbox-readable active_config_root)
+    """
+
+    game: str | Path | None = None
+    source: str | Path | None = None
+    active: str | Path | None = None
+
+
 def activation_environment(
     appid: str | int,
     renderer: str,
-    game_root: str | Path | None = None,
-    root: str | Path | None = None,
+    roots: ConfigRoots = ConfigRoots(),
     sarek: bool = False,
     selected_environment: Mapping[str, str] | None = None,
-    active_root: str | Path | None = None,
 ) -> dict[str, str]:
     """Materialize the selected config and return renderer environment values."""
-    if active_root is None:
-        # An explicit root means "keep everything under here", which is what a
-        # caller wanting a self-contained tree asks for. Only the default case
-        # goes looking for somewhere the sandbox can read.
-        active_root = root if root is not None else active_config_root()
+    game_root = roots.game
+    root = roots.source
+    # An explicit source means "keep everything under here", which is what a
+    # caller wanting a self-contained tree asks for. Only the default case
+    # goes looking for somewhere the sandbox can read.
+    active_root = roots.active if roots.active is not None else (
+        root if root is not None else active_config_root())
     supported = supported_renderer_values(
         read_renderer_config(appid, renderer, root),
         renderer,

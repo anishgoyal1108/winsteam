@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from winsteam.pinned_archive import atomic_write, fetch_pinned
+from winsteam.pinned_archive import PinnedSource, atomic_write, fetch_pinned
 
 
 EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
@@ -135,14 +135,14 @@ def native_manifest_path(root: str | Path | None = None) -> Path:
 
 
 def _fetch(name: str, digest: str) -> bytes:
-    return fetch_pinned(
+    return fetch_pinned(PinnedSource(
         BASE_URL + name,
         "github.com",
         digest,
         MAX_BUNDLE_SIZE,
         name,
         "WinSteam vkSumi installer",
-    )
+    ))
 
 
 def extract_layer(package: bytes) -> bytes:
