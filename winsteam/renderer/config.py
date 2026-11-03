@@ -1,6 +1,6 @@
 """Read, validate, and activate per-game renderer compatibility files."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
@@ -780,38 +780,48 @@ def _discard_stale(path: Path) -> None:
         pass
 
 
-def _route_config_adapter(
-    key, value, option,
-    dxvk_lines, vkd3d_flags, wined3d_values, hud_elements,
-    hud_settings, vkbasalt_lines, vksumi_lines, optiscaler_parts,
-):
+@dataclass
+class _AdapterOutput:
+    """The per-adapter line lists an activation run accumulates."""
+
+    dxvk_lines: list[str] = field(default_factory=list)
+    vkd3d_flags: list[str] = field(default_factory=list)
+    wined3d_values: list[str] = field(default_factory=list)
+    hud_elements: list[str] = field(default_factory=list)
+    hud_settings: list[str] = field(default_factory=list)
+    vkbasalt_lines: list[str] = field(default_factory=list)
+    vksumi_lines: list[str] = field(default_factory=list)
+    optiscaler_parts: list[str] = field(default_factory=list)
+
+
+def _route_config_adapter(key, value, option, out: "_AdapterOutput") -> None:
     """Append one supported option to the line list its adapter owns."""
     if option.adapter == "dxvk":
-        dxvk_lines.append(f"{key} = {value}")
+        out.dxvk_lines.append(f"{key} = {value}")
     elif option.adapter == "vkd3d_flag" and _enabled(value):
-        vkd3d_flags.append(key.removeprefix("vkd3d."))
+        out.vkd3d_flags.append(key.removeprefix("vkd3d."))
     elif option.adapter == "wined3d":
         name = key.removeprefix("wined3d.")
         if option.kind == "bool":
             adapted = "0x1" if _enabled(value) else "0x0"
         else:
             adapted = value
-        wined3d_values.append(f"{name}={adapted}")
+        out.wined3d_values.append(f"{name}={adapted}")
     elif option.adapter == "dxvk_hud":
         name = key.removeprefix("dxvk.hud.")
         if option.kind != "bool":
-            hud_settings.append(f"{name}={value}")
+            out.hud_settings.append(f"{name}={value}")
         elif _enabled(value):
-            hud_elements.append(name)
+            out.hud_elements.append(name)
     elif option.adapter == "vkbasalt":
         name = key.removeprefix("vkbasalt.")
-        vkbasalt_lines.append(f"{name} = {_bool_word(option, value)}")
+        out.vkbasalt_lines.append(f"{name} = {_bool_word(option, value)}")
     elif option.adapter == "vksumi":
         name = key.removeprefix("vksumi.")
-        vksumi_lines.append(f"{name} = {_bool_word(option, value)}")
+        out.vksumi_lines.append(f"{name} = {_bool_word(option, value)}")
     elif option.adapter == "optiscaler":
         name = key.removeprefix("optiscaler.")
-        optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
+        out.optiscaler_parts.append(f"{name}={_bool_word(option, value)}")
 
 
 def activation_environment(
@@ -836,29 +846,18 @@ def activation_environment(
         selected_environment,
     )
     environment: dict[str, str] = {}
-    dxvk_lines: list[str] = []
-    vkd3d_flags: list[str] = []
-    wined3d_values: list[str] = []
-    vkbasalt_lines: list[str] = []
-    vksumi_lines: list[str] = []
-    optiscaler_parts: list[str] = []
-    hud_elements: list[str] = []
-    hud_settings: list[str] = []
+    out = _AdapterOutput()
 
     external = Path(game_root) / "dxvk.conf" if game_root else None
     if renderer in {
         "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"
     } and external and external.is_file():
-        dxvk_lines.extend(read_config_text(external).splitlines())
+        out.dxvk_lines.extend(read_config_text(external).splitlines())
 
     for key, value in supported.items():
-        _route_config_adapter(
-            key, value, OPTION_BY_KEY[key],
-            dxvk_lines, vkd3d_flags, wined3d_values, hud_elements,
-            hud_settings, vkbasalt_lines, vksumi_lines, optiscaler_parts,
-        )
+        _route_config_adapter(key, value, OPTION_BY_KEY[key], out)
 
-    if hud_elements or hud_settings:
+    if out.hud_elements or out.hud_settings:
         # DXVK reads DXVK_HUD in place of any dxvk.hud line, and the two use
         # the same syntax, so the chosen elements are written straight into the
         # variable. WinSteam appends this after the game's own environment, so
@@ -868,7 +867,7 @@ def activation_environment(
         # scale or opacity with no elements would draw an empty overlay, so
         # DXVK's own "1" shorthand stands in for the default pair.
         environment["DXVK_HUD"] = ",".join(
-            (hud_elements or ["1"]) + hud_settings
+            (out.hud_elements or ["1"]) + out.hud_settings
         )
 
     # Earlier versions wrote these beside the saved settings, where the game
@@ -889,15 +888,15 @@ def activation_environment(
         else:
             _discard_stale(active)
 
-    materialize("active-dxvk", dxvk_lines, "DXVK_CONFIG_FILE")
-    if vkd3d_flags:
-        environment["VKD3D_CONFIG"] = ",".join(vkd3d_flags)
-    if wined3d_values:
-        environment["WINE_D3D_CONFIG"] = ",".join(wined3d_values)
-    materialize("active-vkbasalt", vkbasalt_lines, "VKBASALT_CONFIG_FILE")
-    materialize("active-vksumi", vksumi_lines, "VKSUMI_CONFIG_FILE")
-    if optiscaler_parts:
+    materialize("active-dxvk", out.dxvk_lines, "DXVK_CONFIG_FILE")
+    if out.vkd3d_flags:
+        environment["VKD3D_CONFIG"] = ",".join(out.vkd3d_flags)
+    if out.wined3d_values:
+        environment["WINE_D3D_CONFIG"] = ",".join(out.wined3d_values)
+    materialize("active-vkbasalt", out.vkbasalt_lines, "VKBASALT_CONFIG_FILE")
+    materialize("active-vksumi", out.vksumi_lines, "VKSUMI_CONFIG_FILE")
+    if out.optiscaler_parts:
         # protonfixes edits OptiScaler.ini inside the prefix from this string,
         # and ignores any option the shipped ini does not already have.
-        environment["PROTON_OPTISCALER_CONFIG"] = ";".join(optiscaler_parts)
+        environment["PROTON_OPTISCALER_CONFIG"] = ";".join(out.optiscaler_parts)
     return environment
