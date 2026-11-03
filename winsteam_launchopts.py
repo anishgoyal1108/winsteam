@@ -121,7 +121,7 @@ def app_indent(lines, open_brace, close_brace):
     return "\t" * 5
 
 
-def get(appid):
+def launch_options(appid):
     lines = _read_lines(config_path())
     _, o, c = apps_block(lines)
     app = find_block(lines, o, appid)
@@ -134,7 +134,7 @@ def get(appid):
     return ""
 
 
-def set_(appid, value):
+def set_launch_options(appid, value):
     if steam_client_running():
         raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
                               "this edit would be lost. Stop the client first.")
@@ -222,7 +222,7 @@ def _dispatch(argv):
         return 2
     appid = argv[1]
     if cmd == "get":
-        v = get(appid)
+        v = launch_options(appid)
         print("(no app block)" if v is None else v)
         return 0
     if cmd == "set":
@@ -230,7 +230,7 @@ def _dispatch(argv):
             print("set needs the launch options to write. To empty them, pass "
                   "--clear.", file=sys.stderr)
             return 2
-        set_(appid, "" if argv[2] == "--clear" else argv[2])
+        set_launch_options(appid, "" if argv[2] == "--clear" else argv[2])
         return 0
     print(__doc__)
     return 2

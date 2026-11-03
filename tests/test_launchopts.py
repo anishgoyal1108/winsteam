@@ -141,36 +141,36 @@ class GetTests(LaunchOptsCase):
     def test_a_stored_value_comes_back_as_written(self):
         self.write_config()
 
-        self.assertEqual(launchopts.get("620"), "-novid")
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
 
     def test_an_app_with_no_launch_options_key_reads_as_empty(self):
         self.write_config()
 
         # Distinct from "no app block": the app is configured, the box is not.
-        self.assertEqual(launchopts.get("440"), "")
+        self.assertEqual(launchopts.launch_options("440"), "")
 
     def test_an_empty_launch_options_value_reads_as_empty(self):
         self.write_config()
 
-        self.assertEqual(launchopts.get("1091500"), "")
+        self.assertEqual(launchopts.launch_options("1091500"), "")
 
     def test_an_app_that_was_never_configured_reads_as_nothing(self):
         self.write_config()
 
-        self.assertIsNone(launchopts.get("999999"))
+        self.assertIsNone(launchopts.launch_options("999999"))
 
     def test_an_appid_appearing_outside_the_apps_block_is_not_picked_up(self):
         text = config_text([("620", [("LaunchOptions", "-novid")])])
         text += '"AnotherSection"\n{\n\t"999"\n\t{\n\t\t"LaunchOptions"\t\t"-bad"\n\t}\n}\n'
         self.write_config(text=text)
 
-        self.assertIsNone(launchopts.get("999"))
+        self.assertIsNone(launchopts.launch_options("999"))
 
     def test_a_file_with_no_apps_block_is_a_clear_refusal(self):
         self.write_config(text='"UserLocalConfigStore"\n{\n}\n')
 
         with self.assertRaises(launchopts.LaunchOptsError) as raised:
-            launchopts.get("620")
+            launchopts.launch_options("620")
 
         self.assertIn("apps", str(raised.exception))
 
@@ -179,7 +179,7 @@ class GetTests(LaunchOptsCase):
         path.write_bytes(config_text(DEFAULT_APPS).encode()
                          .replace(b"-novid", b"-novid \xff\xfe"))
 
-        self.assertTrue(launchopts.get("620").startswith("-novid"))
+        self.assertTrue(launchopts.launch_options("620").startswith("-novid"))
 
 
 class SetTests(LaunchOptsCase):
@@ -195,9 +195,9 @@ class SetTests(LaunchOptsCase):
         path = self.write_config()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-novid -w 1920 -h 1080")
+            launchopts.set_launch_options("620", "-novid -w 1920 -h 1080")
 
-        self.assertEqual(launchopts.get("620"), "-novid -w 1920 -h 1080")
+        self.assertEqual(launchopts.launch_options("620"), "-novid -w 1920 -h 1080")
         self.assertIn('"cloud"', path.read_text())
 
     def test_a_value_survives_the_round_trip_unchanged(self):
@@ -221,16 +221,16 @@ class SetTests(LaunchOptsCase):
         for value in values:
             with self.subTest(value=value):
                 with patch("sys.stdout", io.StringIO()):
-                    launchopts.set_("620", value)
-                self.assertEqual(launchopts.get("620"), value)
+                    launchopts.set_launch_options("620", value)
+                self.assertEqual(launchopts.launch_options("620"), value)
 
     def test_writing_the_same_value_twice_changes_nothing_the_second_time(self):
         path = self.write_config()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-novid -fullscreen")
+            launchopts.set_launch_options("620", "-novid -fullscreen")
             once = path.read_text()
-            launchopts.set_("620", "-novid -fullscreen")
+            launchopts.set_launch_options("620", "-novid -fullscreen")
 
         self.assertEqual(path.read_text(), once)
 
@@ -239,29 +239,29 @@ class SetTests(LaunchOptsCase):
         before = self.other_lines(path, "620")
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-changed")
+            launchopts.set_launch_options("620", "-changed")
 
         self.assertEqual(self.other_lines(path, "620"), before)
-        self.assertEqual(launchopts.get("440"), "")
-        self.assertEqual(launchopts.get("1091500"), "")
+        self.assertEqual(launchopts.launch_options("440"), "")
+        self.assertEqual(launchopts.launch_options("1091500"), "")
 
     def test_an_app_with_no_launch_options_key_gains_one(self):
         self.write_config()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("440", "-console")
+            launchopts.set_launch_options("440", "-console")
 
-        self.assertEqual(launchopts.get("440"), "-console")
-        self.assertEqual(launchopts.get("620"), "-novid")
+        self.assertEqual(launchopts.launch_options("440"), "-console")
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
 
     def test_an_unconfigured_app_gets_a_new_block(self):
         self.write_config()
         stdout = io.StringIO()
 
         with patch("sys.stdout", stdout):
-            launchopts.set_("70", "-oldschool")
+            launchopts.set_launch_options("70", "-oldschool")
 
-        self.assertEqual(launchopts.get("70"), "-oldschool")
+        self.assertEqual(launchopts.launch_options("70"), "-oldschool")
         self.assertIn("created app block", stdout.getvalue())
 
     def test_a_block_created_for_one_app_is_visible_to_the_listing(self):
@@ -269,7 +269,7 @@ class SetTests(LaunchOptsCase):
         stdout = io.StringIO()
 
         with patch("sys.stdout", stdout):
-            launchopts.set_("70", "-oldschool")
+            launchopts.set_launch_options("70", "-oldschool")
             stdout.truncate(0)
             stdout.seek(0)
             launchopts.list_all()
@@ -280,17 +280,17 @@ class SetTests(LaunchOptsCase):
         self.write_config()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "")
+            launchopts.set_launch_options("620", "")
 
-        self.assertEqual(launchopts.get("620"), "")
+        self.assertEqual(launchopts.launch_options("620"), "")
 
     def test_the_file_stays_parseable_after_a_write(self):
         path = self.write_config()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-a")
-            launchopts.set_("70", "-b")
-            launchopts.set_("440", "-c")
+            launchopts.set_launch_options("620", "-a")
+            launchopts.set_launch_options("70", "-b")
+            launchopts.set_launch_options("440", "-c")
 
         lines = path.read_text().splitlines()
         self.assertIsNotNone(launchopts.find_block(lines, 0, "apps"))
@@ -298,7 +298,7 @@ class SetTests(LaunchOptsCase):
             path.read_text().count("{"), path.read_text().count("}")
         )
         for appid, expected in (("620", "-a"), ("70", "-b"), ("440", "-c")):
-            self.assertEqual(launchopts.get(appid), expected)
+            self.assertEqual(launchopts.launch_options(appid), expected)
 
     def test_a_running_client_blocks_the_edit_and_the_file_is_untouched(self):
         # The client rewrites this file on exit, so an edit made now would be
@@ -308,7 +308,7 @@ class SetTests(LaunchOptsCase):
 
         with patch.object(launchopts, "steam_client_running", return_value=True):
             with self.assertRaises(launchopts.LaunchOptsError) as raised:
-                launchopts.set_("620", "-lost")
+                launchopts.set_launch_options("620", "-lost")
 
         self.assertIn("steam.exe is running", str(raised.exception))
         self.assertEqual(path.read_bytes(), before)
@@ -319,7 +319,7 @@ class SetTests(LaunchOptsCase):
         before = path.read_text()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-changed")
+            launchopts.set_launch_options("620", "-changed")
 
         backup = Path(str(path) + ".bak")
         self.assertTrue(backup.is_file())
@@ -336,9 +336,9 @@ class SetTests(LaunchOptsCase):
             patch("sys.stdout", io.StringIO()),
             patch.object(launchopts.sys, "stderr", stderr),
         ):
-            launchopts.set_("620", "-still-written")
+            launchopts.set_launch_options("620", "-still-written")
 
-        self.assertEqual(launchopts.get("620"), "-still-written")
+        self.assertEqual(launchopts.launch_options("620"), "-still-written")
         self.assertIn("could not write backup", stderr.getvalue())
 
 
@@ -430,7 +430,7 @@ class MainTests(LaunchOptsCase):
         code, _output = self.run_main(["set", "620", "-w 800"])
 
         self.assertEqual(code, 0)
-        self.assertEqual(launchopts.get("620"), "-w 800")
+        self.assertEqual(launchopts.launch_options("620"), "-w 800")
 
     def test_list_needs_no_appid(self):
         self.write_config()
@@ -473,8 +473,8 @@ class EscapeRoundTripTests(LaunchOptsCase):
         for value in values:
             with self.subTest(value=value):
                 with patch("sys.stdout", io.StringIO()):
-                    launchopts.set_("620", value)
-                self.assertEqual(launchopts.get("620"), value)
+                    launchopts.set_launch_options("620", value)
+                self.assertEqual(launchopts.launch_options("620"), value)
 
     def test_repeated_writes_do_not_accumulate_escaping(self):
         # winsteam-game.sh writes on every launch, so a value that grows a
@@ -483,17 +483,17 @@ class EscapeRoundTripTests(LaunchOptsCase):
         value = r"-path C:\\games"
         for _ in range(5):
             with patch("sys.stdout", io.StringIO()):
-                launchopts.set_(
-                    "620", launchopts.get("620") if _ else value
+                launchopts.set_launch_options(
+                    "620", launchopts.launch_options("620") if _ else value
                 )
-        self.assertEqual(launchopts.get("620"), value)
+        self.assertEqual(launchopts.launch_options("620"), value)
 
     def test_a_line_break_is_refused_rather_than_written(self):
         path = self.write_config()
         before = path.read_text()
         with patch("sys.stdout", io.StringIO()):
             with self.assertRaises(launchopts.LaunchOptsError):
-                launchopts.set_("620", 'x"\n\t"999"')
+                launchopts.set_launch_options("620", 'x"\n\t"999"')
         self.assertEqual(path.read_text(), before)
 
     def test_a_carriage_return_is_refused_too(self):
@@ -501,7 +501,7 @@ class EscapeRoundTripTests(LaunchOptsCase):
         before = path.read_text()
         with patch("sys.stdout", io.StringIO()):
             with self.assertRaises(launchopts.LaunchOptsError):
-                launchopts.set_("620", "a\rb")
+                launchopts.set_launch_options("620", "a\rb")
         self.assertEqual(path.read_text(), before)
 
 
@@ -579,7 +579,7 @@ class IndentationTests(LaunchOptsCase):
             [("620", [("LaunchOptions", "-novid")])], indent="\t\t\t\t"))
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("70", "-oldschool")
+            launchopts.set_launch_options("70", "-oldschool")
 
         lines = path.read_text().split("\n")
         indents = [re.match(r"^(\t*)", line).group(1)
@@ -592,7 +592,7 @@ class IndentationTests(LaunchOptsCase):
         stdout = io.StringIO()
 
         with patch("sys.stdout", stdout):
-            launchopts.set_("70", "-oldschool")
+            launchopts.set_launch_options("70", "-oldschool")
             stdout.truncate(0)
             stdout.seek(0)
             launchopts.list_all()
@@ -608,19 +608,19 @@ class UntouchedBytesTests(LaunchOptsCase):
         before = path.read_bytes()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-w 800")
+            launchopts.set_launch_options("620", "-w 800")
 
         after = path.read_bytes()
         self.assertEqual(after.count(b"\r\n"), before.count(b"\r\n"))
         self.assertIn(b'"LaunchOptions"\t\t"-w 800"\r\n', after)
-        self.assertEqual(launchopts.get("620"), "-w 800")
+        self.assertEqual(launchopts.launch_options("620"), "-w 800")
 
     def test_no_stray_newline_is_added_to_a_file_that_had_none(self):
         path = self.write_config()
         path.write_bytes(config_text(DEFAULT_APPS).encode("utf-8").rstrip(b"\n"))
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-w 800")
+            launchopts.set_launch_options("620", "-w 800")
 
         self.assertFalse(path.read_bytes().endswith(b"\n\n"))
         self.assertFalse(path.read_bytes().endswith(b"\n"))
@@ -631,7 +631,7 @@ class UntouchedBytesTests(LaunchOptsCase):
                          .replace(b'"440"', b'"440\xff"'))
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-w 800")
+            launchopts.set_launch_options("620", "-w 800")
 
         self.assertIn(b'"440\xff"', path.read_bytes())
 
@@ -642,8 +642,8 @@ class BackupTests(LaunchOptsCase):
         original = path.read_bytes()
 
         with patch("sys.stdout", io.StringIO()):
-            launchopts.set_("620", "-first")
-            launchopts.set_("620", "-second")
+            launchopts.set_launch_options("620", "-first")
+            launchopts.set_launch_options("620", "-second")
 
         self.assertEqual(path.with_name(path.name + ".bak").read_bytes(),
                          original)
@@ -665,7 +665,7 @@ class ClearingTests(LaunchOptsCase):
         code, output = self.run_main(["set", "620"])
 
         self.assertEqual(code, 2)
-        self.assertEqual(launchopts.get("620"), "-novid")
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
         self.assertIn("--clear", output)
 
     def test_clearing_is_still_possible_when_asked_for_plainly(self):
@@ -674,8 +674,8 @@ class ClearingTests(LaunchOptsCase):
         for argv in (["set", "620", "--clear"], ["set", "440", ""]):
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_main(argv)[0], 0)
-        self.assertEqual(launchopts.get("620"), "")
-        self.assertEqual(launchopts.get("440"), "")
+        self.assertEqual(launchopts.launch_options("620"), "")
+        self.assertEqual(launchopts.launch_options("440"), "")
 
 
 if __name__ == "__main__":
