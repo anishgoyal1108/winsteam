@@ -168,7 +168,7 @@ def themed_svg_icon(path, size=256):
     return QIcon(pixmap) if pixmap is not None else QIcon()
 
 
-def refresh_themed_assets(root: QWidget) -> None:
+def refresh_themed_assets(root: "QApplication | QWidget") -> None:
     """Repaint registered icons and logos after a live palette change."""
     _ICON_CACHE.clear()
     widgets = (root.allWidgets() if isinstance(root, QApplication)

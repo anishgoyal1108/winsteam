@@ -9,11 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from PyQt6.QtCore import QObject
 from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import QApplication
 
 
 THEME_DEFAULTS = {
@@ -162,15 +163,15 @@ _theme_config = dict(THEME_DEFAULTS)
 
 # Callbacks run after a theme is applied. Registration keeps the dependency
 # pointing downward: winsteam_icons subscribes instead of being imported here.
-_theme_listeners: list = []
+_theme_listeners: list[Callable[[QApplication], None]] = []
 
 
-def on_theme_applied(callback) -> None:
+def on_theme_applied(callback: Callable[[QApplication], None]) -> None:
     """Run callback(app) after every apply_app_theme."""
     _theme_listeners.append(callback)
 
 
-def theme_preferences(config: dict | None = None) -> dict[str, str]:
+def theme_preferences(config: Mapping[str, str] | None = None) -> dict[str, str]:
     """The appearance settings, with anything unrecognised replaced.
 
     Every value is checked, not just the accent. The settings combos fall back
@@ -291,7 +292,7 @@ def _mix(left, right, amount: float) -> str:
     ).name()
 
 
-def resolve_theme(config: dict | None = None,
+def resolve_theme(config: Mapping[str, str] | None = None,
                   system_palette: QPalette | None = None) -> Theme:
     preferences = theme_preferences(config)
     palette = QPalette(system_palette or _system_palette or QPalette())
@@ -470,12 +471,18 @@ class _SystemThemeWatcher(QObject):
             apply_app_theme(self.app, _theme_config, capture_system=True)
 
 
-def apply_app_theme(app, config: dict | None = None, *,
+def apply_app_theme(app: QApplication, config: Mapping[str, str] | None = None, *,
                     capture_system: bool = False) -> Theme:
     """Resolve and apply a theme to widgets, popup windows, and themed SVGs."""
     global _active_theme, _system_palette, _theme_config
     if _system_palette is None or capture_system:
-        _system_palette = QPalette(app.style().standardPalette() if capture_system else app.palette())
+        if capture_system:
+            style = app.style()
+            assert style is not None
+            base = style.standardPalette()
+        else:
+            base = app.palette()
+        _system_palette = QPalette(base)
     if config is None:
         config = saved_theme_preferences()
     _theme_config = theme_preferences(config)
@@ -487,7 +494,7 @@ def apply_app_theme(app, config: dict | None = None, *,
     if not hasattr(app, "_winsteam_theme_watcher"):
         watcher = _SystemThemeWatcher(app)
         hints = app.styleHints()
-        if hasattr(hints, "colorSchemeChanged"):
+        if hints is not None and hasattr(hints, "colorSchemeChanged"):
             hints.colorSchemeChanged.connect(watcher.refresh)
-        app._winsteam_theme_watcher = watcher
+        setattr(app, "_winsteam_theme_watcher", watcher)
     return _active_theme
