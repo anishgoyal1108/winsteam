@@ -30,7 +30,7 @@ with patch.object(winsteam.env, "env", PLACEHOLDER_ENV):
     library = importlib.util.module_from_spec(SPEC)
     SPEC.loader.exec_module(library)
 
-IMPORTED_VDF = library.VDF
+IMPORTED_VDF = library._vdf()
 
 
 SAMPLE = ('"libraryfolders"\n'
@@ -77,10 +77,9 @@ class LibraryTestCase(unittest.TestCase):
 
         self.vdf = self.client_dir / "steamapps" / "libraryfolders.vdf"
         self.env = SimpleNamespace(prefix=self.prefix, steam_dir=self.client_dir)
-        for attribute, value in (("env", self.env), ("VDF", self.vdf)):
-            patcher = patch.object(library, attribute, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch.object(library, "env", self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def call(self, function, *args):
         """Run one of the command functions, capturing what it printed."""

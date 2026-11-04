@@ -44,7 +44,10 @@ from winsteam.env import env, steam_client_running
 from winsteam.pinned_archive import atomic_write
 from winsteam.steamfiles import vdf_escape, vdf_unescape
 
-VDF = env.steam_dir / "steamapps" / "libraryfolders.vdf"
+def _vdf() -> Path:
+    """The client's libraryfolders.vdf, read live rather than snapshotted at
+    import."""
+    return env.steam_dir / "steamapps" / "libraryfolders.vdf"
 
 EMPTY = '"libraryfolders"\n{\n}\n'
 
@@ -161,7 +164,7 @@ def marker_contentid(host_dir: Path, label=""):
 
 def read():
     try:
-        return VDF.read_text(errors="replace")
+        return _vdf().read_text(errors="replace")
     except OSError:
         return EMPTY
 
@@ -310,14 +313,15 @@ def add(path):
     blocks.append(block)
     lines.insert(insert_at, "".join(blocks))
 
-    VDF.parent.mkdir(parents=True, exist_ok=True)
-    if VDF.exists():
+    vdf = _vdf()
+    vdf.parent.mkdir(parents=True, exist_ok=True)
+    if vdf.exists():
         try:
-            shutil.copy2(VDF, str(VDF) + ".bak")
+            shutil.copy2(vdf, str(vdf) + ".bak")
         except OSError as e:
             print(f"note: could not back up ({e.strerror}); continuing",
                   file=sys.stderr)
-    atomic_write(VDF, "".join(lines).encode())
+    atomic_write(vdf, "".join(lines).encode())
     print(f"registered as index {nxt}: {path}")
     return 0
 

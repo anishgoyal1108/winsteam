@@ -93,19 +93,36 @@ from winsteam.renderer.detect import (
 )
 from winsteam.vulkan_runtime import copy_loader, ensure_loader, loader_path
 
-DIR = env.home
-PFX_STEAM = env.steam_dir
-HOOKFIX = DIR / "patches" / "data" / "steam-overlay-hookfix.py"
-WINELAND = env.tool_dir
+def _pfx_steam() -> Path:
+    """The Windows Steam directory, read live rather than snapshotted at
+    import."""
+    return env.steam_dir
+
+
+def _wineland() -> Path:
+    """The compat tool directory, read live rather than snapshotted at
+    import."""
+    return env.tool_dir
+
+
+def _hookfix() -> Path:
+    return env.home / "patches" / "data" / "steam-overlay-hookfix.py"
+
+
+def _steam_khronos_loader() -> dict[int, Path]:
+    """CEF Vulkan loaders shipped with Steam, keyed by bitness.
+
+    Steam currently ships only the 64-bit CEF loader. The legacy 32-bit path
+    is kept as a fast local source for installations that still have it.
+    """
+    steam = _pfx_steam()
+    return {
+        64: steam / "bin" / "cef" / "cef.win64" / "vulkan-1.dll",
+        32: steam / "bin" / "cef" / "cef.win7" / "vulkan-1.dll",
+    }
+
 
 ENGINES = get_args(Renderer)
-
-# Steam currently ships only the 64-bit CEF loader. Keep the legacy 32-bit path
-# as a fast local source for installations that still have it.
-STEAM_KHRONOS_LOADER = {
-    64: PFX_STEAM / "bin" / "cef" / "cef.win64" / "vulkan-1.dll",
-    32: PFX_STEAM / "bin" / "cef" / "cef.win7" / "vulkan-1.dll",
-}
 
 # Marker so revert only ever removes a file we put there.
 MARKER = ".winsteam-overlay-loader"
@@ -125,12 +142,12 @@ def dxgi_overlay_ready():
         if effective_option_enabled("PROTON_DXVK_SAREK")
         else "dxvk"
     )
-    dll = WINELAND / f"files/lib/wine/{build}/x86_64-windows/dxgi.dll"
+    dll = _wineland() / f"files/lib/wine/{build}/x86_64-windows/dxgi.dll"
     if not dll.exists():
         return None
     try:
         result = subprocess.run(
-            [sys.executable, str(HOOKFIX), "--check", str(dll)],
+            [sys.executable, str(_hookfix()), "--check", str(dll)],
             capture_output=True,
             text=True,
             timeout=15,
@@ -193,14 +210,14 @@ def d7vk_components_present():
         if effective_option_enabled("PROTON_DXVK_SAREK")
         else "d7vk"
     )
-    ddraw = WINELAND / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
-    d3d9 = WINELAND / f"files/lib/wine/{build}/i386-windows/d3d9.dll"
-    overlay = PFX_STEAM / "GameOverlayRenderer.dll"
+    ddraw = _wineland() / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
+    d3d9 = _wineland() / f"files/lib/wine/{build}/i386-windows/d3d9.dll"
+    overlay = _pfx_steam() / "GameOverlayRenderer.dll"
     return ddraw.exists() and d3d9.exists() and overlay.exists()
 
 
 def _khronos_loader(bits, apply):
-    steam_loader = STEAM_KHRONOS_LOADER.get(bits)
+    steam_loader = _steam_khronos_loader().get(bits)
     if steam_loader is not None and steam_loader.is_file():
         return steam_loader
     cached_loader = loader_path(bits)
@@ -368,7 +385,7 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
             target,
             read_renderer_config(appid, "dxwrapper"),
             DxvkSelection(
-                WINELAND,
+                _wineland(),
                 sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
                 low_latency=effective_option_enabled("PROTON_DXVK_LOWLATENCY"),
             ),
@@ -392,7 +409,7 @@ def _prepare_d3d8(apply):
         try:
             installed = ensure_d3d8_backend(
                 DxvkSelection(
-                    WINELAND,
+                    _wineland(),
                     sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
                     low_latency=effective_option_enabled(
                         "PROTON_DXVK_LOWLATENCY"

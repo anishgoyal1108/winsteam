@@ -49,7 +49,8 @@ class LaunchOptsCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.steam = Path(self._tmp.name) / "Steam"
-        self.enterContext(patch.object(launchopts, "STEAM", self.steam))
+        self.enterContext(patch.object(launchopts, "_steam",
+                                        lambda: self.steam))
         # Nothing in these tests may look for, or wait on, a real client.
         self.enterContext(patch.object(launchopts, "steam_client_running",
                                        return_value=False))

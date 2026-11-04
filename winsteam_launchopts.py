@@ -34,11 +34,15 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from winsteam.env import env, steam_client_running
 from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
 
-STEAM = env.steam_dir
+
+def _steam() -> Path:
+    """The Steam directory, read live rather than snapshotted at import."""
+    return env.steam_dir
 
 
 class LaunchOptsError(Exception):
@@ -84,9 +88,9 @@ def config_path():
     Picking the lexicographically first user id wrote a real edit into a real
     file that the signed-in account never reads, and reported success.
     """
-    hits = sorted(STEAM.glob("userdata/*/config/localconfig.vdf"))
+    hits = sorted(_steam().glob("userdata/*/config/localconfig.vdf"))
     if not hits:
-        raise LaunchOptsError(f"no localconfig.vdf under {STEAM}/userdata")
+        raise LaunchOptsError(f"no localconfig.vdf under {_steam()}/userdata")
     if len(hits) == 1:
         return hits[0]
     active = _active_account_id()

@@ -771,7 +771,7 @@ class OverlayHookfixTests(RendererTestCase):
         self.stage_dxgi("dxvk")
         completed = subprocess.CompletedProcess([], 0, "sites to patch: 0\n", "")
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
                 patch.object(renderer.subprocess, "run",
                              return_value=completed):
             self.assertTrue(renderer.dxgi_overlay_ready())
@@ -780,7 +780,7 @@ class OverlayHookfixTests(RendererTestCase):
         self.stage_dxgi("dxvk")
         completed = subprocess.CompletedProcess([], 0, "sites to patch: 3\n", "")
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
                 patch.object(renderer.subprocess, "run",
                              return_value=completed):
             self.assertFalse(renderer.dxgi_overlay_ready())
@@ -790,7 +790,7 @@ class OverlayHookfixTests(RendererTestCase):
         self.set_environment(WINSTEAM_GLOBAL_ENV="PROTON_DXVK_SAREK=1")
         completed = subprocess.CompletedProcess([], 0, "sites to patch: 0\n", "")
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
                 patch.object(renderer.subprocess, "run",
                              return_value=completed) as run:
             self.assertTrue(renderer.dxgi_overlay_ready())
@@ -798,16 +798,16 @@ class OverlayHookfixTests(RendererTestCase):
         self.assertIn("dxvk-sarek", run.call_args.args[0][-1])
 
     def test_a_missing_library_or_a_failed_check_is_inconclusive(self):
-        with patch.object(renderer, "WINELAND", self.root / "wineland"):
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"):
             self.assertIsNone(renderer.dxgi_overlay_ready())
 
         self.stage_dxgi("dxvk")
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
                 patch.object(renderer.subprocess, "run",
                              side_effect=OSError("no interpreter")):
             self.assertIsNone(renderer.dxgi_overlay_ready())
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
                 patch.object(
                     renderer.subprocess, "run",
                     side_effect=subprocess.TimeoutExpired("hookfix", 15)):
@@ -836,30 +836,30 @@ class D7vkComponentTests(RendererTestCase):
                 self.addCleanup(workspace.cleanup)
                 previous, self.root = self.root, Path(workspace.name)
                 steam = self.stage("d7vk", **{missing: False})
-                with patch.object(renderer, "WINELAND",
-                                  self.root / "wineland"), \
-                        patch.object(renderer, "PFX_STEAM", steam):
+                with patch.object(renderer, "_wineland",
+                                  lambda: self.root / "wineland"), \
+                        patch.object(renderer, "_pfx_steam", lambda: steam):
                     self.assertFalse(renderer.d7vk_components_present())
                 self.root = previous
 
     def test_a_complete_installation_is_reported_as_present(self):
         steam = self.stage("d7vk")
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
-                patch.object(renderer, "PFX_STEAM", steam):
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
+                patch.object(renderer, "_pfx_steam", lambda: steam):
             self.assertTrue(renderer.d7vk_components_present())
 
     def test_sarek_supplies_the_legacy_libraries_from_its_own_build(self):
         steam = self.stage("dxvk-sarek")
         self.set_environment(WINSTEAM_GLOBAL_ENV="PROTON_DXVK_SAREK=1")
 
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
-                patch.object(renderer, "PFX_STEAM", steam):
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
+                patch.object(renderer, "_pfx_steam", lambda: steam):
             self.assertTrue(renderer.d7vk_components_present())
 
         self.set_environment(WINSTEAM_GLOBAL_ENV="")
-        with patch.object(renderer, "WINELAND", self.root / "wineland"), \
-                patch.object(renderer, "PFX_STEAM", steam):
+        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
+                patch.object(renderer, "_pfx_steam", lambda: steam):
             self.assertFalse(renderer.d7vk_components_present())
 
 
@@ -869,7 +869,7 @@ class KhronosLoaderTests(RendererTestCase):
         shipped.parent.mkdir(parents=True)
         shipped.write_bytes(b"khronos")
 
-        with patch.object(renderer, "STEAM_KHRONOS_LOADER", {64: shipped}), \
+        with patch.object(renderer, "_steam_khronos_loader", lambda: {64: shipped}), \
                 patch.object(renderer, "ensure_loader") as download:
             self.assertEqual(renderer._khronos_loader(64, apply=True), shipped)
 
@@ -880,7 +880,7 @@ class KhronosLoaderTests(RendererTestCase):
         cached.parent.mkdir(parents=True)
         cached.write_bytes(b"khronos")
 
-        with patch.object(renderer, "STEAM_KHRONOS_LOADER", {}), \
+        with patch.object(renderer, "_steam_khronos_loader", lambda: {}), \
                 patch.object(renderer, "loader_path", return_value=cached), \
                 patch.object(renderer, "ensure_loader") as download:
             self.assertEqual(renderer._khronos_loader(32, apply=True), cached)
@@ -890,7 +890,7 @@ class KhronosLoaderTests(RendererTestCase):
     def test_a_dry_run_never_downloads_a_loader(self):
         missing = self.root / "runtime" / "vulkan-1.dll"
 
-        with patch.object(renderer, "STEAM_KHRONOS_LOADER", {}), \
+        with patch.object(renderer, "_steam_khronos_loader", lambda: {}), \
                 patch.object(renderer, "loader_path", return_value=missing), \
                 patch.object(renderer, "ensure_loader") as download:
             self.assertEqual(renderer._khronos_loader(64, apply=False), missing)
@@ -901,7 +901,7 @@ class KhronosLoaderTests(RendererTestCase):
         missing = self.root / "runtime" / "vulkan-1.dll"
         fetched = self.root / "fetched.dll"
 
-        with patch.object(renderer, "STEAM_KHRONOS_LOADER", {}), \
+        with patch.object(renderer, "_steam_khronos_loader", lambda: {}), \
                 patch.object(renderer, "loader_path", return_value=missing), \
                 patch.object(renderer, "ensure_loader",
                              return_value=fetched) as download:
