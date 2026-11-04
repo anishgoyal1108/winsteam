@@ -98,5 +98,76 @@ class SessionOwnerTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "OWNER")
 
 
+def _extract_function(name):
+    """The single-line body of a `name() { ... }` helper from winsteam-game.sh.
+
+    Sourced in isolation so the composition helpers can be exercised without
+    running the launch spine around them, the way SessionOwnerTests does.
+    """
+    source = (ROOT / "winsteam-game.sh").read_text()
+    # A one-line `name() { ...; }` or a block that closes with `}` alone on a
+    # line. Try the single-line form first so it is not swallowed by the greedy
+    # block form.
+    single = re.search(rf'^{name}\(\) \{{.*\}}$', source, re.M)
+    if single:
+        return single.group(0)
+    block = re.search(rf'^{name}\(\) \{{\n.*?\n\}}$', source, re.M | re.S)
+    assert block, f"the {name} helper moved or changed shape"
+    return block.group(0)
+
+
+class ConfFieldTests(unittest.TestCase):
+    """conf_field reads one value out of a game's config section."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.FUNC = _extract_function("conf_field")
+
+    def field(self, key, section):
+        script = f'{self.FUNC}\nconf_field {key} "$1"'
+        return subprocess.run(["sh", "-c", script, "sh", section],
+                              capture_output=True, text=True,
+                              timeout=10).stdout
+
+    def test_a_present_key_yields_its_value_verbatim(self):
+        section = "ENV=DXVK_HDR=1 MANGOHUD=1\nNAME=Half-Life 2"
+        self.assertEqual(self.field("ENV", section), "DXVK_HDR=1 MANGOHUD=1\n")
+
+    def test_a_missing_key_yields_nothing(self):
+        self.assertEqual(self.field("GPU", "ENV=x\nNAME=y"), "")
+
+    def test_only_the_first_assignment_of_a_key_is_taken(self):
+        # GamesConf takes the last write, but the section handed here is already
+        # deduplicated; a stray second line must not shadow the first.
+        self.assertEqual(self.field("HDR", "HDR=DP-1\nHDR=DP-2"), "DP-1\n")
+
+    def test_a_value_is_not_matched_mid_line(self):
+        # The anchor is the start of a line, so ENV= inside another value is
+        # not mistaken for the ENV key.
+        self.assertEqual(self.field("ENV", "NAME=game with ENV=trap"), "")
+
+
+class GamemodePreloadTests(unittest.TestCase):
+    """gamemode_preload builds the LD_PRELOAD that registers a game."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.FUNC = _extract_function("gamemode_preload")
+
+    def preload(self, current):
+        script = f'{self.FUNC}\ngamemode_preload "$1"'
+        return subprocess.run(["sh", "-c", script, "sh", current],
+                              capture_output=True, text=True,
+                              timeout=10).stdout
+
+    def test_with_nothing_preloaded_it_sets_the_library_alone(self):
+        self.assertEqual(self.preload(""), "LD_PRELOAD=libgamemodeauto.so.0")
+
+    def test_an_existing_preload_is_kept_and_appended_to(self):
+        self.assertEqual(
+            self.preload("/opt/thing.so"),
+            "LD_PRELOAD=/opt/thing.so:libgamemodeauto.so.0")
+
+
 if __name__ == "__main__":
     unittest.main()

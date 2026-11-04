@@ -44,6 +44,21 @@ PREFIX_STEAM="$WINSTEAM_STEAM_DIR"
 
 log() { printf '%s [game] %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 
+# First value of KEY= in a config section, or empty. Only the first wins, the
+# same rule GamesConf applies, so a duplicated key cannot shadow the one above.
+conf_field() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -1; }
+
+# The LD_PRELOAD assignment that registers a game with GameMode. Appends to a
+# preload already in effect rather than replacing it, so an existing shim is
+# not dropped when gamemode is switched on.
+gamemode_preload() {
+    if [ -n "$1" ]; then
+        printf 'LD_PRELOAD=%s:libgamemodeauto.so.0' "$1"
+    else
+        printf 'LD_PRELOAD=libgamemodeauto.so.0'
+    fi
+}
+
 # --- parse the [appid] section ---
 # Same rules as GamesConf in winsteam_games.py: a trailing-space header still
 # counts, and only the FIRST block for an appid is read.
@@ -68,16 +83,16 @@ GAME_UIMODE=""
 if [ -z "$sect" ]; then
     echo "No config for appid $APPID in $CONF, launching with defaults." >&2
 else
-    GAME_ENV=$(printf '%s\n' "$sect"      | sed -n 's/^ENV=//p'      | head -1)
-    GAME_HDR=$(printf '%s\n' "$sect"      | sed -n 's/^HDR=//p'      | head -1)
-    GAME_GAMEMODE=$(printf '%s\n' "$sect" | sed -n 's/^GAMEMODE=//p' | head -1)
-    GAME_ARGS=$(printf '%s\n' "$sect"     | sed -n 's/^ARGS=//p'     | head -1)
-    GAME_NAME=$(printf '%s\n' "$sect"     | sed -n 's/^NAME=//p'     | head -1)
-    GAME_GPU=$(printf '%s\n' "$sect"      | sed -n 's/^GPU=//p'      | head -1)
-    GAME_RENDERER=$(printf '%s\n' "$sect" | sed -n 's/^RENDERER=//p' | head -1)
-    GAME_POSTLAUNCH=$(printf '%s\n' "$sect" | sed -n 's/^POSTLAUNCH=//p' | head -1)
-    GAME_PRELAUNCH=$(printf '%s\n' "$sect"  | sed -n 's/^PRELAUNCH=//p'  | head -1)
-    GAME_UIMODE=$(printf '%s\n' "$sect"     | sed -n 's/^UIMODE=//p'     | head -1)
+    GAME_ENV=$(conf_field ENV "$sect")
+    GAME_HDR=$(conf_field HDR "$sect")
+    GAME_GAMEMODE=$(conf_field GAMEMODE "$sect")
+    GAME_ARGS=$(conf_field ARGS "$sect")
+    GAME_NAME=$(conf_field NAME "$sect")
+    GAME_GPU=$(conf_field GPU "$sect")
+    GAME_RENDERER=$(conf_field RENDERER "$sect")
+    GAME_POSTLAUNCH=$(conf_field POSTLAUNCH "$sect")
+    GAME_PRELAUNCH=$(conf_field PRELAUNCH "$sect")
+    GAME_UIMODE=$(conf_field UIMODE "$sect")
 fi
 : "${GAME_GAMEMODE:=0}"
 : "${GAME_NAME:=appid $APPID}"
@@ -214,11 +229,7 @@ if [ "$GAME_GAMEMODE" = "1" ]; then
        [ -e /usr/lib/libgamemodeauto.so.0 ] || \
        [ -e /usr/lib/x86_64-linux-gnu/libgamemodeauto.so.0 ]; then
         # Append rather than assign: something else may already be preloaded.
-        if [ -n "${LD_PRELOAD:-}" ]; then
-            GAME_ENV="$GAME_ENV LD_PRELOAD=$LD_PRELOAD:libgamemodeauto.so.0"
-        else
-            GAME_ENV="$GAME_ENV LD_PRELOAD=libgamemodeauto.so.0"
-        fi
+        GAME_ENV="$GAME_ENV $(gamemode_preload "${LD_PRELOAD:-}")"
         echo "  gamemode: game will register itself (libgamemodeauto preloaded)"
         log "gamemode via LD_PRELOAD=libgamemodeauto.so.0"
     else
