@@ -488,8 +488,8 @@ class LibraryPageTests(WizardCase):
         return path
 
     def detect(self, payload):
-        return patch.object(wizard.subprocess, "run",
-                            return_value=completed(json.dumps(payload)))
+        return patch.object(wizard.detect_module, "detect",
+                            return_value=payload)
 
     def test_a_detected_install_is_named_and_kept_out_of_the_extras(self):
         found = self.make_library("Steam")
@@ -533,7 +533,8 @@ class LibraryPageTests(WizardCase):
         self.assertIn("steamapps", self.wiz.src_hint.text())
 
     def test_a_detection_that_fails_outright_still_leaves_a_usable_wizard(self):
-        with patch.object(wizard.subprocess, "run", side_effect=OSError("boom")):
+        with patch.object(wizard.detect_module, "detect",
+                          side_effect=OSError("boom")):
             self.wiz.detect_steam_install()
         self.assertEqual(self.wiz.migrate_from, "")
         self.assertEqual(self.wiz.extra_list.count(), 1)
@@ -652,8 +653,8 @@ class LibraryPageTests(WizardCase):
     def test_a_folder_the_checker_rejects_is_not_adopted(self):
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
                           return_value=str(self.root)), \
-                patch.object(wizard.subprocess, "run", return_value=completed(
-                    json.dumps({"ok": False, "message": "no steamapps"}))), \
+                patch.object(wizard.detect_module, "check",
+                             return_value=(False, "no steamapps", {})), \
                 patch.object(wizard.QMessageBox, "warning") as warned:
             self.wiz._pick_source()
         self.assertEqual(self.wiz.migrate_from, "")
@@ -662,7 +663,8 @@ class LibraryPageTests(WizardCase):
     def test_a_checker_that_cannot_answer_is_treated_as_a_refusal(self):
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
                           return_value=str(self.root)), \
-                patch.object(wizard.subprocess, "run", return_value=completed("")), \
+                patch.object(wizard.detect_module, "check",
+                             side_effect=OSError("cannot read")), \
                 patch.object(wizard.QMessageBox, "warning") as warned:
             self.wiz._pick_source()
         self.assertEqual(self.wiz.migrate_from, "")
@@ -670,12 +672,11 @@ class LibraryPageTests(WizardCase):
 
     def test_an_accepted_folder_becomes_the_source(self):
         found = self.make_library("Steam")
-        payload = {"ok": True, "message": "22 games",
-                   "info": {"path": str(found)}}
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
                           return_value=str(found)), \
-                patch.object(wizard.subprocess, "run",
-                             return_value=completed(json.dumps(payload))):
+                patch.object(wizard.detect_module, "check",
+                             return_value=(True, "22 games",
+                                           {"path": str(found)})):
             self.wiz._pick_source()
         self.assertEqual(self.wiz.migrate_from, str(found))
         self.assertIn("22 games", self.wiz.src_label.text())
@@ -684,7 +685,7 @@ class LibraryPageTests(WizardCase):
     def test_choosing_a_source_can_be_cancelled(self):
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
                           return_value=""), \
-                patch.object(wizard.subprocess, "run") as ran:
+                patch.object(wizard.detect_module, "check") as ran:
             self.wiz._pick_source()
         self.assertFalse(ran.called)
         self.assertEqual(self.wiz.migrate_from, "")
@@ -1326,8 +1327,8 @@ class SignInTests(WizardCase):
         self.output = self.enterContext(patch.object(wizard, "OutputDialog"))
 
     def status(self, payload):
-        return patch.object(wizard.subprocess, "run",
-                            return_value=completed(json.dumps(payload)))
+        return patch.object(wizard.login_module, "status",
+                            return_value=payload)
 
     def test_opening_the_client_runs_the_wrapper_and_keeps_its_output(self):
         self.wiz._open_client()
@@ -1362,7 +1363,8 @@ class SignInTests(WizardCase):
         self.assertEqual(self.queued(), [])
 
     def test_a_login_check_that_fails_is_not_read_as_a_login(self):
-        with patch.object(wizard.subprocess, "run", side_effect=OSError("gone")):
+        with patch.object(wizard.login_module, "status",
+                          side_effect=OSError("gone")):
             self.assertEqual(self.wiz.login_status(), {})
             self.wiz.confirm_login()
         self.assertTrue(self.wiz.signed_btn.isEnabled())

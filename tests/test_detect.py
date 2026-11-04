@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-import winsteam_detect as detect
+import winsteam.detect as detect
 
 
 FLATPAK_REL = ".var/app/com.valvesoftware.Steam/.local/share/Steam"
