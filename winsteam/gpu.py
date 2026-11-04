@@ -262,8 +262,9 @@ def current_profile() -> str:
     Only meaningful under Flatpak; a native install has no persistent override
     to read back, so it reports "auto".
     """
+    from winsteam import perms
     app = os.environ.get("WINSTEAM_FLATPAK_APP", "")
-    if not app or os.environ.get("WINSTEAM_FLATPAK", "0") != "1":
+    if not app or not perms.is_flatpak_backend():
         return "auto"
     try:
         r = subprocess.run(["flatpak", "override", "--user", "--show", app],

@@ -1584,7 +1584,7 @@ class Launcher(QMainWindow):
     def _advise_nvidia_hdr_layer(self, envs):
         """Advise on the vk-hdr-layer an old NVIDIA driver needs.
 
-        Returns False if the user cancelled, None otherwise.
+        Returns True to continue, False if the user cancelled.
         """
         v = display.nvidia_driver_version()
         ver = ".".join(str(x) for x in v) if v else "unknown"
@@ -1603,7 +1603,7 @@ class Launcher(QMainWindow):
                 "anywhere the Vulkan loader looks. Install vk-hdr-layer "
                 "(vk-hdr-layer-kwin6 on KDE), or turn HDR off for this "
                 "game, otherwise HDR will not reach it.")
-            return None
+            return True
         if envs.get("ENABLE_HDR_WSI") != "1":
             r = QMessageBox.question(
                 self, "NVIDIA driver needs the HDR layer",
@@ -1618,7 +1618,7 @@ class Launcher(QMainWindow):
             if r == QMessageBox.StandardButton.Yes:
                 self._set_env("ENABLE_HDR_WSI", "1")
                 envs["ENABLE_HDR_WSI"] = "1"
-        return None
+        return True
 
     def hdr_advice(self):
         """Warn about the combinations that produce washed-out or SDR output.
@@ -1640,7 +1640,7 @@ class Launcher(QMainWindow):
         # NVIDIA before native HDR WSI needs the layer, or the swapchain has
         # nowhere to go regardless of what else is set.
         if hdr_on and display.nvidia_needs_hdr_layer():
-            if self._advise_nvidia_hdr_layer(envs) is False:
+            if not self._advise_nvidia_hdr_layer(envs):
                 return False
 
         if hdr_on and envs.get("DXVK_HDR") != "1" and is_dx:

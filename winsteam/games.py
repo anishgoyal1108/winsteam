@@ -306,7 +306,7 @@ def sorted_game_items(
     return [item for _value, item in known] + missing
 
 
-def install_state(installdir):
+def install_state(installdir: str) -> str:
     """'ready' | 'needs-update' | 'missing'.
 
     The interesting case is 'needs-update'. This library was adopted from a
@@ -333,7 +333,7 @@ def install_state(installdir):
     return "needs-update" if found_install else "missing"
 
 
-def _manifest_install_state(library, installdir):
+def _manifest_install_state(library: Path, installdir: str) -> str | None:
     """Return Steam's explicit state for one installed tree when available."""
     for manifest in library.glob("appmanifest_*.acf"):
         fields = read_manifest(manifest)
@@ -349,7 +349,7 @@ def _manifest_install_state(library, installdir):
     return None
 
 
-def has_windows_exe(installdir):
+def has_windows_exe(installdir: str) -> bool:
     """True if ANY library holds a tree for this game containing an .exe.
 
     Some installs are Linux-native ELF builds with no Windows executable, so
@@ -365,7 +365,7 @@ def has_windows_exe(installdir):
     return any(_tree_has_windows_exe(root) for root in roots)
 
 
-def game_install_root(installdir):
+def game_install_root(installdir: str) -> Path | None:
     """Return the installed tree WinSteam will use for per-game files."""
     roots = [lib / "common" / installdir for lib in env.libraries]
     existing = [root for root in roots if root.is_dir()]
@@ -375,7 +375,7 @@ def game_install_root(installdir):
     )
 
 
-def _tree_has_windows_exe(root):
+def _tree_has_windows_exe(root: Path) -> bool:
     base = str(root).count(os.sep)
     for cur, dirs, files in os.walk(root):
         if any(filename.lower().endswith(".exe") for filename in files):
@@ -386,11 +386,11 @@ def _tree_has_windows_exe(root):
 
 
 
-def linux_steam_running():
+def linux_steam_running() -> bool:
     return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
 
 
-def winsteam_session_running():
+def winsteam_session_running() -> bool:
     """Whether a process belongs to the configured WinSteam Wine prefix."""
     root = str(env.prefix_root).rstrip("/")
     prefix = str(env.prefix).rstrip("/")
@@ -416,7 +416,7 @@ def winsteam_session_running():
     return False
 
 
-def session_appid():
+def session_appid() -> str:
     try:
         return (env.state / "session-appid").read_text().strip()
     except OSError:

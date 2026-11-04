@@ -747,7 +747,7 @@ class SettingsActions(QDialog):
                 text=True,
                 timeout=1800,
             )
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Install failed", str(e))
             return

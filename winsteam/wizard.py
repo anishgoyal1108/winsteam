@@ -25,6 +25,7 @@ thing that actually needs those paths to be reachable.
 Every choice is written to the same config file the Settings window reads, so
 what the user picks here is what they see afterwards.
 """
+import json
 import os
 import re
 import subprocess
@@ -290,7 +291,7 @@ class SetupWizard(QDialog):
                 ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
                 capture_output=True, text=True, timeout=30)
             tags = [x.strip() for x in r.stdout.splitlines() if x.strip()]
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             tags = []
         if not tags:
             # Nothing to choose from, so offer the one thing that still works:
@@ -437,12 +438,12 @@ class SetupWizard(QDialog):
     def detect_steam_install(self):
         self.migrate_from = ""
         try:
-            import json
             r = subprocess.run(
                 ["python3", str(env.home / "winsteam_detect.py"), "--json"],
                 capture_output=True, text=True, timeout=30)
             found = json.loads(r.stdout) if r.stdout.strip() else []
-        except Exception:
+        except (OSError, subprocess.SubprocessError,
+                json.JSONDecodeError, ValueError):
             found = []
         # Every field is defaulted rather than indexed. A payload missing one
         # is a detection that did not work, and a KeyError raised here escapes
@@ -478,13 +479,13 @@ class SetupWizard(QDialog):
         if not d:
             return
         try:
-            import json
             r = subprocess.run(
                 ["python3", str(env.home / "winsteam_detect.py"),
                  "--check", d, "--json"],
                 capture_output=True, text=True, timeout=30)
             res = json.loads(r.stdout)
-        except Exception:
+        except (OSError, subprocess.SubprocessError,
+                json.JSONDecodeError, ValueError):
             res = {"ok": False, "message": "could not check that folder"}
         if not res.get("ok"):
             QMessageBox.warning(self, "That doesn't look like Steam",
@@ -985,12 +986,12 @@ class SetupWizard(QDialog):
 
     def login_status(self):
         try:
-            import json
             r = subprocess.run(
                 ["python3", str(env.home / "winsteam_login.py"), "--json"],
                 capture_output=True, text=True, timeout=30)
             return json.loads(r.stdout) if r.stdout.strip() else {}
-        except Exception:
+        except (OSError, subprocess.SubprocessError,
+                json.JSONDecodeError, ValueError):
             return {}
 
     def confirm_login(self):
