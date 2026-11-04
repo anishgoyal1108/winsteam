@@ -137,8 +137,10 @@ class SettingsDialogTestCase(unittest.TestCase):
             "XDG_STATE_HOME": str(self.root / "state"),
             "XDG_CACHE_HOME": str(self.root / "cache"),
         }))
-        self.enter(mock.patch.object(services, "CONFIG", self.config_path))
-        self.enter(mock.patch.object(dialog_module, "CONFIG", self.config_path))
+        self.enter(mock.patch.object(
+            services, "config_path", lambda: self.config_path))
+        self.enter(mock.patch.object(
+            dialog_module, "config_path", lambda: self.config_path))
 
         for name, value in (
             ("home", self.tools),

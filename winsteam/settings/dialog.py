@@ -6,10 +6,10 @@ assembles small section components and owns the current save workflow.
 from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from winsteam.env import env
+from winsteam.env import config_path, env
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
-    GLOBAL_ENV_CHOICES, CONFIG, SettingsActions as SettingsActionsBase,
+    GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
     hid_devices, read_config, write_config,
 )
 from winsteam.settings.ui import (
@@ -286,7 +286,7 @@ class SettingsDialog(SettingsActionsBase):
             self,
             "Settings Saved",
             "Settings were written to\n"
-            + str(CONFIG)
+            + str(config_path())
             + "\n\nThey apply to the next Steam session.",
         )
         self.accept()

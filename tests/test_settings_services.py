@@ -58,7 +58,7 @@ class ServiceTestCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.tmp = Path(directory.name)
         self.config = self.tmp / "config" / "winsteam" / "config"
-        patcher = patch.object(services, "CONFIG", self.config)
+        patcher = patch.object(services, "config_path", lambda: self.config)
         patcher.start()
         self.addCleanup(patcher.stop)
         # No test may put a modal box on screen; one that does would wait for a
@@ -1909,39 +1909,39 @@ class GlobalEnvChoicesTests(unittest.TestCase):
 
 class ConfigRoundTripTests(ServiceTestCase):
     def test_a_duplicated_key_is_left_with_one_value(self):
-        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        services.CONFIG.write_text("K=a\nOTHER=keep\nK=b\n")
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text("K=a\nOTHER=keep\nK=b\n")
         write_config({"K": "new"})
         # read_config takes the last assignment, so a leftover duplicate would
         # win over what was just written.
         self.assertEqual(read_config()["K"], "new")
         self.assertEqual(read_config()["OTHER"], "keep")
-        self.assertEqual(services.CONFIG.read_text().count("K="), 1)
+        self.assertEqual(self.config.read_text().count("K="), 1)
 
     def test_saving_twice_is_stable(self):
         write_config({"A": "1"})
         write_config({"A": "1"})
-        self.assertEqual(services.CONFIG.read_text().count("A=1"), 1)
+        self.assertEqual(self.config.read_text().count("A=1"), 1)
 
     def test_comments_and_unrelated_keys_survive(self):
-        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        services.CONFIG.write_text("# a note\nKEEP=yes\n")
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text("# a note\nKEEP=yes\n")
         write_config({"NEW": "1"})
-        text = services.CONFIG.read_text()
+        text = self.config.read_text()
         self.assertIn("# a note", text)
         self.assertIn("KEEP=yes", text)
         self.assertIn("NEW=1", text)
 
     def test_a_config_that_is_not_utf8_still_reads(self):
-        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        services.CONFIG.write_bytes(b"\xff\xfeA=1\nB=2\n")
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(b"\xff\xfeA=1\nB=2\n")
         self.assertEqual(read_config().get("B"), "2")
 
     def test_a_config_that_is_not_utf8_survives_a_write(self):
-        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        services.CONFIG.write_bytes(b"# \xff\xfe note\nKEEP=yes\n")
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(b"# \xff\xfe note\nKEEP=yes\n")
         write_config({"NEW": "1"})
-        raw = services.CONFIG.read_bytes()
+        raw = self.config.read_bytes()
         self.assertIn(b"\xff\xfe", raw)
         self.assertIn(b"KEEP=yes", raw)
 
@@ -1951,26 +1951,26 @@ class ConfigRoundTripTests(ServiceTestCase):
 
     def test_nothing_is_written_when_a_value_is_refused(self):
         write_config({"GOOD": "1"})
-        before = services.CONFIG.read_text()
+        before = self.config.read_text()
         with self.assertRaises(ValueError):
             write_config({"K": "a\nb"})
-        self.assertEqual(services.CONFIG.read_text(), before)
+        self.assertEqual(self.config.read_text(), before)
 
     def test_an_unreadable_config_is_not_replaced(self):
-        services.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        services.CONFIG.write_text("KEEP=yes\n")
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text("KEEP=yes\n")
         with patch.object(
             services.Path, "read_text", side_effect=OSError(5, "io error")
         ):
             with self.assertRaises(OSError):
                 write_config({"NEW": "1"})
-        self.assertEqual(services.CONFIG.read_text(), "KEEP=yes\n")
+        self.assertEqual(self.config.read_text(), "KEEP=yes\n")
 
     def test_no_stray_temporary_file_is_left_behind(self):
         write_config({"A": "1"})
         self.assertEqual(
-            sorted(p.name for p in services.CONFIG.parent.iterdir()),
-            [services.CONFIG.name],
+            sorted(p.name for p in self.config.parent.iterdir()),
+            [self.config.name],
         )
 
 

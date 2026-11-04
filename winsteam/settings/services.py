@@ -27,8 +27,6 @@ from winsteam.pinned_archive import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.theme import set_tone
 
-CONFIG = config_path()
-
 # Application-wide environment offered as checkboxes. Anything not listed can
 # still be typed into the free-form box; these are just the common ones.
 GLOBAL_ENV_CHOICES = [
@@ -46,7 +44,7 @@ def read_config() -> dict[str, str]:
     to know them: "unmanaged" was the opt-in accelerated mode and "auto" the
     old default.
     """
-    values = load_config(CONFIG, only_winsteam=False)
+    values = load_config(config_path(), only_winsteam=False)
     mode = values.get("WINSTEAM_CEF_MODE")
     if mode == "unmanaged":
         values["WINSTEAM_CEF_MODE"] = "gpu"
@@ -88,16 +86,17 @@ def write_config(updates: Mapping[str, str]) -> None:
     for key, value in updates.items():
         if "\n" in str(value) or "\r" in str(value):
             raise ValueError(f"{key} cannot hold a line break")
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    if CONFIG.exists():
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
         # surrogateescape so unrelated lines survive a round trip byte for
         # byte, whatever encoding they happen to be in.
-        lines = CONFIG.read_text(errors="surrogateescape").splitlines()
+        lines = path.read_text(errors="surrogateescape").splitlines()
     else:
         lines = ["# winsteam config, written by the settings panel."]
     out = _rewrite_config_lines(lines, updates)
     body = "\n".join(out).rstrip("\n") + "\n"
-    atomic_write(CONFIG, body.encode("utf-8", "surrogateescape"))
+    atomic_write(path, body.encode("utf-8", "surrogateescape"))
     # The refresh has one owner: whoever changed the config. Callers no longer
     # re-construct the singleton by convention.
     env.reload()
@@ -452,7 +451,7 @@ class SettingsActions(QDialog):
 
         rm(env.cache)
         rm(env.state / "session-appid")
-        rm(CONFIG)
+        rm(config_path())
         # env.games_conf is the per-game file the launcher reads; the home copy is
         # the legacy location and may still be there.
         rm(env.games_conf)

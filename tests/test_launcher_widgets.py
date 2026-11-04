@@ -1288,7 +1288,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         )
         window.name.setText('Grüße "quoted"')
 
-        with patch.object(launcher, "GAMES_CONF", path):
+        with patch.object(launcher, "_games_conf", lambda: path):
             self.assertTrue(launcher.Launcher.save(window))
 
         stored = launcher.GamesConf(path).get("220")
@@ -1307,7 +1307,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         window = self.make_window(conf=launcher.GamesConf(path))
 
         with (
-            patch.object(launcher, "GAMES_CONF", existing),
+            patch.object(launcher, "_games_conf", lambda: existing),
             patch.object(launcher.shutil, "copy2", side_effect=OSError),
         ):
             self.assertTrue(launcher.Launcher.save(window))
@@ -1330,7 +1330,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         window = self.make_window(conf=launcher.GamesConf(path))
 
         with (
-            patch.object(launcher, "GAMES_CONF", path),
+            patch.object(launcher, "_games_conf", lambda: path),
             patch.object(launcher.QMessageBox, "warning") as warning,
         ):
             self.assertFalse(launcher.Launcher.save(window))
@@ -1345,7 +1345,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         window.compatibility.save.side_effect = OSError("read-only file system")
 
         with (
-            patch.object(launcher, "GAMES_CONF", path),
+            patch.object(launcher, "_games_conf", lambda: path),
             patch.object(launcher.QMessageBox, "warning") as warning,
         ):
             self.assertFalse(launcher.Launcher.save(window))
@@ -2881,7 +2881,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
         conf = self.dir / "games.conf"
         conf.write_text("[220]\nNAME=Half-Life 2\n")
         with (
-            patch.object(launcher, "GAMES_CONF", conf),
+            patch.object(launcher, "_games_conf", lambda: conf),
             patch.object(games_module, "steam_game_metadata",
                          return_value={}),
             patch.object(games_module, "steam_last_played", return_value={}),
