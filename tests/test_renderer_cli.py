@@ -1471,7 +1471,7 @@ class CommandLineTests(RendererTestCase):
     def run_main(self, *argv):
         with patch.object(renderer.sys, "argv", ["winsteam_renderer.py", *argv]), \
                 self.captured() as (out, err):
-            code = renderer.main()
+            code = renderer.main(["winsteam_renderer.py", *argv])
         return code, out.getvalue(), err.getvalue()
 
     def test_too_few_arguments_print_the_usage_text(self):

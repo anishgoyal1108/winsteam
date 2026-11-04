@@ -137,12 +137,12 @@ def scan():
     return out, unreadable
 
 
-def main():
+def main(argv: list[str]) -> int:
     devs, unreadable = scan()
     for d in unreadable:
         print(f"  warning: {d} could not be read, so it is not listed",
               file=sys.stderr)
-    if "--json" in sys.argv:
+    if "--json" in argv:
         json.dump(devs, sys.stdout, indent=1)
         print()
         # The same answer the human form gives: an empty bus is a machine with
@@ -160,4 +160,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

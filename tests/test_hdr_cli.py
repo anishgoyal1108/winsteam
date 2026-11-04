@@ -89,7 +89,7 @@ class HdrCliTestCase(unittest.TestCase):
                 patch.object(display.subprocess, "run", side_effect=run), \
                 patch.object(sys, "argv", ["winsteam_hdr.py", *args]), \
                 contextlib.redirect_stdout(buffer):
-            code = hdr.main()
+            code = hdr.main(["winsteam_hdr.py", *args])
         return code, buffer.getvalue()
 
     @property
@@ -334,7 +334,7 @@ class SwayBackendTests(HdrCliTestCase):
                 patch.object(display.subprocess, "run", side_effect=run), \
                 patch.object(sys, "argv", ["winsteam_hdr.py", *args]), \
                 contextlib.redirect_stdout(buffer):
-            code = hdr.main()
+            code = hdr.main(["winsteam_hdr.py", *args])
         return code, buffer.getvalue()
 
     def test_the_same_script_drives_a_wlroots_compositor(self):

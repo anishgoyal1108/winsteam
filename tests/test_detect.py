@@ -504,9 +504,8 @@ class CheckTests(DetectCase):
 class MainTests(DetectCase):
     def run_main(self, argv):
         stdout = io.StringIO()
-        with patch.object(detect.sys, "argv", ["winsteam_detect.py"] + argv):
-            with patch.object(detect.sys, "stdout", stdout):
-                code = detect.main()
+        with patch.object(detect.sys, "stdout", stdout):
+            code = detect.main(["winsteam_detect.py"] + argv)
         return code, stdout.getvalue()
 
     def test_finding_nothing_fails_and_says_where_to_look(self):

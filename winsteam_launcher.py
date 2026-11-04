@@ -1880,7 +1880,7 @@ class Launcher(QMainWindow):
 
 
 
-def main():
+def main(argv: list[str]) -> int:
     # PyQt calls qFatal() -- an immediate abort() -- when a Python exception
     # escapes a slot and sys.excepthook is still the default one. For a config
     # editor that means one bad slot takes the whole window down mid-edit and
@@ -1891,7 +1891,7 @@ def main():
         traceback.print_exception(exc_type, exc, tb)
     sys.excepthook = hook
 
-    app = QApplication(sys.argv)
+    app = QApplication(argv)
     app.setApplicationName("WinSteam")
     apply_app_theme(app, read_config())
 
@@ -1914,8 +1914,8 @@ def main():
         app.setWindowIcon(icon)
     w = Launcher()
     w.show()
-    sys.exit(app.exec())
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv))

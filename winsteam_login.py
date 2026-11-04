@@ -133,9 +133,9 @@ def status():
     }
 
 
-def main():
+def main(argv: list[str]) -> int:
     st = status()
-    if "--json" in sys.argv:
+    if "--json" in argv:
         json.dump(st, sys.stdout, indent=1)
         print()
         # The same three answers the human form gives, so that a caller can
@@ -163,4 +163,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

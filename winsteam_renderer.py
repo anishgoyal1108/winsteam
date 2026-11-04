@@ -552,12 +552,12 @@ def revert(appid):
     return n
 
 
-def main():
-    if len(sys.argv) < 3:
+def main(argv: list[str]) -> int:
+    if len(argv) < 3:
         print(__doc__)
         return 2
-    cmd, appid = sys.argv[1], sys.argv[2]
-    engine = sys.argv[3] if len(sys.argv) > 3 else None
+    cmd, appid = argv[1], argv[2]
+    engine = argv[3] if len(argv) > 3 else None
     if engine and engine not in ENGINES and engine != "auto":
         log(f"unknown engine '{engine}' (want: {', '.join(ENGINES)}, auto)")
         return 2
@@ -606,4 +606,4 @@ def _cmd_revert(appid, engine):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

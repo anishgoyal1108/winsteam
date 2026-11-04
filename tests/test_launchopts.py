@@ -408,9 +408,8 @@ class ClientRunningTests(unittest.TestCase):
 class MainTests(LaunchOptsCase):
     def run_main(self, argv):
         stdout = io.StringIO()
-        with patch.object(launchopts.sys, "argv", ["winsteam_launchopts.py"] + argv):
-            with patch("sys.stdout", stdout):
-                code = launchopts.main()
+        with patch("sys.stdout", stdout):
+            code = launchopts.main(["winsteam_launchopts.py"] + argv)
         return code, stdout.getvalue()
 
     def test_get_prints_the_value(self):
@@ -653,11 +652,9 @@ class BackupTests(LaunchOptsCase):
 class ClearingTests(LaunchOptsCase):
     def run_main(self, argv):
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.object(launchopts.sys, "argv",
-                          ["winsteam_launchopts.py"] + argv), \
-                patch.object(launchopts.sys, "stderr", stderr), \
+        with patch.object(launchopts.sys, "stderr", stderr), \
                 patch("sys.stdout", stdout):
-            code = launchopts.main()
+            code = launchopts.main(["winsteam_launchopts.py"] + argv)
         return code, stdout.getvalue() + stderr.getvalue()
 
     def test_set_with_no_value_at_all_does_not_quietly_empty_the_options(self):

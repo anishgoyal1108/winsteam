@@ -594,14 +594,14 @@ def _migrate_all(apply_):
     return rc
 
 
-def main():
-    if len(sys.argv) < 2:
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
         print(__doc__)
         return 2
-    cmd = sys.argv[1]
-    apply_ = "--apply" in sys.argv
+    cmd = argv[1]
+    apply_ = "--apply" in argv
     try:
-        appid = _appid_arg(sys.argv)
+        appid = _appid_arg(argv)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
@@ -627,4 +627,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

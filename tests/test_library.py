@@ -513,8 +513,7 @@ class AddTests(LibraryTestCase):
 
 class CommandTests(LibraryTestCase):
     def run_main(self, *argv):
-        with patch.object(sys, "argv", ["winsteam_library.py", *argv]):
-            return self.call(library.main)
+        return self.call(library.main, ["winsteam_library.py", *argv])
 
     def test_no_arguments_prints_the_usage(self):
         code, out, _ = self.run_main()

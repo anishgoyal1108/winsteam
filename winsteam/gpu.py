@@ -306,8 +306,8 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     return 0 if choice == "use_interface_for_game" else 1
 
 
-def main() -> int:
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
     if cmd == "list":
         print(describe())
         return 0
@@ -315,24 +315,24 @@ def main() -> int:
         print(current_profile())
         return 0
     if cmd == "env":
-        if len(sys.argv) < 3:
+        if len(argv) < 3:
             return 2
-        environment = env_for(sys.argv[2])
+        environment = env_for(argv[2])
         if not environment:
             return 1
         print(" ".join(f"{k}={v}" for k, v in environment.items()))
         return 0
     if cmd == "same":
-        if len(sys.argv) < 4:
+        if len(argv) < 4:
             return 2
-        return 0 if same_device(sys.argv[2], sys.argv[3]) else 1
+        return 0 if same_device(argv[2], argv[3]) else 1
     if cmd == "confirm":
-        if len(sys.argv) < 4:
+        if len(argv) < 4:
             return 2
-        return confirm_alignment(sys.argv[2], sys.argv[3])
+        return confirm_alignment(argv[2], argv[3])
     print(COMMANDS)
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

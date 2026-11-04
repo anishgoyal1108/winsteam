@@ -1319,13 +1319,13 @@ class MainTests(MigrateTestCase):
     def run_main(self, *argv):
         with patch.object(migrate.sys, "argv", ["winsteam_migrate.py", *argv]):
             with captured() as (out, err):
-                rc = migrate.main()
+                rc = migrate.main(["winsteam_migrate.py", *argv])
         return rc, out.getvalue(), err.getvalue()
 
     def test_no_arguments_prints_usage_and_fails(self):
         with patch.object(migrate.sys, "argv", ["winsteam_migrate.py"]):
             with captured() as (out, _):
-                rc = migrate.main()
+                rc = migrate.main(["winsteam_migrate.py"])
         self.assertEqual(rc, 2)
         self.assertIn("winsteam_migrate.py report", out.getvalue())
 

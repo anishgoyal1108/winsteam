@@ -372,9 +372,8 @@ class StatusTests(LoginCase):
 class MainTests(LoginCase):
     def run_main(self, argv=()):
         stdout = io.StringIO()
-        with patch.object(login.sys, "argv", ["winsteam_login.py"] + list(argv)):
-            with patch.object(login.sys, "stdout", stdout):
-                code = login.main()
+        with patch.object(login.sys, "stdout", stdout):
+            code = login.main(["winsteam_login.py"] + list(argv))
         return code, stdout.getvalue()
 
     def test_a_signed_in_account_succeeds_and_is_named(self):

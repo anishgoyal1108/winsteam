@@ -99,7 +99,7 @@ class GpuCliTestCase(unittest.TestCase):
                 patch.object(cli.subprocess, "run", side_effect=run), \
                 patch.object(sys, "argv", ["winsteam_gpu.py", *args]), \
                 contextlib.redirect_stdout(buffer):
-            code = cli.main()
+            code = cli.main(["winsteam_gpu.py", *args])
         return code, buffer.getvalue()
 
     def profile(self):

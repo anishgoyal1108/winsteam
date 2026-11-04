@@ -443,7 +443,7 @@ class MainTests(unittest.TestCase):
         with patch.object(hid.sys, "argv", argv), \
                 contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
-            code = hid.main()
+            code = hid.main(argv)
         return code, out.getvalue(), err.getvalue()
 
     def test_the_json_form_reproduces_the_device_listing(self):
@@ -541,7 +541,7 @@ class UnreadableDeviceTests(unittest.TestCase):
                 with patch.object(hid.sys, "argv", ["winsteam_hid.py"]), \
                         patch("sys.stdout", io.StringIO()), \
                         patch("sys.stderr", io.StringIO()) as err:
-                    code = hid.main()
+                    code = hid.main(["winsteam_hid.py"])
             finally:
                 (hidden / "uevent").chmod(0o600)
 

@@ -430,7 +430,7 @@ class MainTests(unittest.TestCase):
         with patch.object(icon.sys, "argv", argv), \
                 contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
-            code = icon.main()
+            code = icon.main(argv)
         return code, out.getvalue(), err.getvalue()
 
     def test_a_successful_install_succeeds_quietly_on_stderr(self):
@@ -595,7 +595,7 @@ class ExitStatusTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(icon.sys, "argv", ["winsteam_icon.py", *argv]), \
                 patch("sys.stdout", out), patch("sys.stderr", err):
-            code = icon.main()
+            code = icon.main(["winsteam_icon.py", *argv])
         return code, out.getvalue() + err.getvalue()
 
     def test_an_svg_with_no_png_sizes_is_not_reported_as_success(self):

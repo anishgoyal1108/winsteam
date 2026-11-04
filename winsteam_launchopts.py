@@ -205,9 +205,9 @@ def list_all():
             print(f"  {cur}: {vdf_unescape(m.group(1))}")
 
 
-def main():
+def main(argv: list[str]) -> int:
     try:
-        return _dispatch(sys.argv[1:])
+        return _dispatch(argv[1:])
     except LaunchOptsError as error:
         print(error, file=sys.stderr)
         return 1
@@ -241,4 +241,4 @@ def _dispatch(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

@@ -5,4 +5,4 @@ import sys
 from winsteam.perms import main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

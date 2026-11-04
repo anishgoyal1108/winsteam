@@ -14,11 +14,11 @@ import sys
 import winsteam.display as display
 
 
-def main():
-    if len(sys.argv) < 2:
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
         print(__doc__)
         return 2
-    action = sys.argv[1]
+    action = argv[1]
     if action == "status":
         print(display.describe())
         return 0
@@ -26,7 +26,7 @@ def main():
         print(__doc__)
         return 2
 
-    names = [n.strip() for n in (sys.argv[2] if len(sys.argv) > 2 else "").split(",")
+    names = [n.strip() for n in (argv[2] if len(argv) > 2 else "").split(",")
              if n.strip()]
     if not names:
         print("no outputs given")
@@ -66,4 +66,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

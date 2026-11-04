@@ -212,8 +212,8 @@ def install(verbose=True):
     return svg_ok, made, errors
 
 
-def main():
-    verbose = "--quiet" not in sys.argv
+def main(argv: list[str]) -> int:
+    verbose = "--quiet" not in argv
     svg_ok, made, errors = install(verbose=verbose)
     for e in errors:
         print(f"  warning: {e}", file=sys.stderr)
@@ -231,4 +231,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

@@ -326,17 +326,17 @@ def add(path):
     return 0
 
 
-def main():
-    if len(sys.argv) < 2:
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
         print(__doc__)
         return 2
-    cmd = sys.argv[1]
+    cmd = argv[1]
     if cmd == "list":
         for i, p in entries(read()):
             print(f"  {i}: {p}")
         return 0
     if cmd == "add":
-        if len(sys.argv) < 3:
+        if len(argv) < 3:
             print(__doc__)
             return 2
         if steam_client_running():
@@ -344,10 +344,10 @@ def main():
                   "exit, so this edit would be lost. Stop the client first.",
                   file=sys.stderr)
             return 1
-        return add(sys.argv[2])
+        return add(argv[2])
     print(__doc__)
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

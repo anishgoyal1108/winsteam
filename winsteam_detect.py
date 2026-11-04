@@ -221,14 +221,14 @@ def check(path, _seen=None):
     return True, f"found {info['games']} game directories", info
 
 
-def main():
-    if "--check" in sys.argv:
-        i = sys.argv.index("--check")
-        if i + 1 >= len(sys.argv):
+def main(argv: list[str]) -> int:
+    if "--check" in argv:
+        i = argv.index("--check")
+        if i + 1 >= len(argv):
             print(HINT)
             return 2
-        ok, msg, info = check(sys.argv[i + 1])
-        if "--json" in sys.argv:
+        ok, msg, info = check(argv[i + 1])
+        if "--json" in argv:
             json.dump({"ok": ok, "message": msg, "info": info}, sys.stdout, indent=1)
             print()
         else:
@@ -236,7 +236,7 @@ def main():
         return 0 if ok else 1
 
     found = detect()
-    if "--json" in sys.argv:
+    if "--json" in argv:
         json.dump(found, sys.stdout, indent=1)
         print()
         return 0
@@ -256,4 +256,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))

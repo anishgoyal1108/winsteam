@@ -547,7 +547,7 @@ def report(env, app=None) -> tuple[str, list["Requirement"]]:
     return "\n".join(lines), [r for r in reqs if r.ok is False]
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     from winsteam.env import env
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")
@@ -573,4 +573,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     import sys
-    sys.exit(main())
+    raise SystemExit(main(sys.argv))
