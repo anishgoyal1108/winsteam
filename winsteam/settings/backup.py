@@ -6,19 +6,23 @@ or a Steam library, so a backup is the only way a user gets those choices back
 after a reset or a move to another machine.
 
 The format is one text file that carries both pieces verbatim, so a backup is
-also readable and hand-editable. Fence lines that cannot occur in either payload
-mark the sections:
+also readable. Each section fence declares how many lines its payload has, and
+the parser then consumes exactly that many lines:
 
     #!winsteam-backup 1
-    #!settings
-    <the WINSTEAM_* config file, byte for byte>
-    #!games
-    <the per-game [appid] config, byte for byte>
+    #!settings 3
+    <3 lines of the WINSTEAM_* config file>
+    #!games 5
+    <5 lines of the per-game [appid] config>
     #!end
 
+The line count, rather than a sentinel the parser scans for, is what makes the
+format safe: a config comment that happens to read "#!end" is consumed as data
+because it falls inside the declared span, so it cannot truncate the payload.
 Keeping each payload verbatim means comments, unknown keys and hand edits all
 survive a backup/restore round trip, which a key-by-key re-serialisation would
-quietly drop.
+quietly drop. A hand edit that leaves a count wrong fails as a BackupError
+rather than restoring a silently truncated configuration.
 """
 from __future__ import annotations
 
@@ -64,21 +68,53 @@ class Backup:
                 f"{games} game configuration{'' if games == 1 else 's'}")
 
 
+def _payload_lines(payload: str) -> list[str]:
+    """A payload split into the lines a fence counts. Empty text is no lines,
+    not one blank line, so an absent config round-trips as absent."""
+    stripped = payload.strip("\n")
+    return stripped.split("\n") if stripped else []
+
+
 def render_backup(settings: str, games: str, created: str = "") -> str:
     """Serialise the settings and per-game text into one backup document."""
     header = f"{MAGIC} {VERSION}"
     if created:
         header += f" {created}"
+    settings_lines = _payload_lines(settings)
+    games_lines = _payload_lines(games)
     parts = [
         header,
-        _FENCE_SETTINGS,
-        settings.rstrip("\n"),
-        _FENCE_GAMES,
-        games.rstrip("\n"),
+        f"{_FENCE_SETTINGS} {len(settings_lines)}",
+        *settings_lines,
+        f"{_FENCE_GAMES} {len(games_lines)}",
+        *games_lines,
         _FENCE_END,
         "",
     ]
     return "\n".join(parts)
+
+
+def _take_section(lines: list[str], index: int, fence: str) -> tuple[str, int]:
+    """Read a `<fence> <count>` line at index and the count lines after it.
+
+    Returns the joined payload and the index just past it. Raises BackupError
+    when the fence is missing or its count does not match what follows, so a
+    truncated or hand-mangled backup is refused rather than half-restored.
+    """
+    if index >= len(lines):
+        raise BackupError(f"the backup ends before its {fence} section")
+    head = lines[index].split()
+    if not head or head[0] != fence:
+        raise BackupError(f"expected {fence} but found {lines[index]!r}")
+    if len(head) < 2 or not head[1].isdigit():
+        raise BackupError(f"the {fence} section does not declare a line count")
+    count = int(head[1])
+    start = index + 1
+    end = start + count
+    if end > len(lines):
+        raise BackupError(f"the {fence} section claims more lines than the "
+                          "backup holds")
+    return "\n".join(lines[start:end]), end
 
 
 def parse_backup(text: str) -> Backup:
@@ -101,25 +137,10 @@ def parse_backup(text: str) -> Backup:
         raise BackupError("the backup does not name a version it was written at")
     created = header[2] if len(header) >= 3 else ""
 
-    sections: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in lines[1:]:
-        if line == _FENCE_SETTINGS:
-            current = "settings"
-            sections[current] = []
-        elif line == _FENCE_GAMES:
-            current = "games"
-            sections[current] = []
-        elif line == _FENCE_END:
-            current = None
-        elif current is not None:
-            sections[current].append(line)
-
-    if "settings" not in sections or "games" not in sections:
-        raise BackupError("the backup is missing its settings or games section")
-
-    settings = "\n".join(sections["settings"]).strip("\n")
-    games = "\n".join(sections["games"]).strip("\n")
+    settings, index = _take_section(lines, 1, _FENCE_SETTINGS)
+    games, index = _take_section(lines, index, _FENCE_GAMES)
+    if index >= len(lines) or lines[index] != _FENCE_END:
+        raise BackupError("the backup does not end where it should")
     return Backup(settings=settings, games=games, version=version,
                   created=created)
 

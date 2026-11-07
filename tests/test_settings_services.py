@@ -1339,6 +1339,8 @@ class DataPathTests(ServiceTestCase):
         self.assertIn(self.env.cache, paths)
         self.assertIn(self.config, paths)
         self.assertIn(self.env.games_conf, paths)
+        self.assertIn(self.env.home / "winsteam-games.conf", paths)
+        self.assertIn(self.env.state / "session-owner", paths)
 
 
 class FirstTimeSetupStateTests(ServiceTestCase):
@@ -1370,6 +1372,22 @@ class FirstTimeSetupStateTests(ServiceTestCase):
         mark_needs_setup()
         register_prefix(self.env.prefix_root)
         self.assertFalse(services._setup_marker().exists())
+
+    def test_naming_the_backup_and_the_stamp_are_single_tokens(self):
+        # parse_backup recovers the created stamp as one whitespace-delimited
+        # token, so the stamp must never contain a space.
+        self.assertNotIn(" ", services._backup_timestamp())
+        name = services._default_backup_name()
+        self.assertTrue(name.startswith("winsteam-backup-"))
+        self.assertTrue(name.endswith(".bak"))
+        self.assertNotIn(" ", name)
+
+    def test_a_marker_that_cannot_be_written_does_not_raise(self):
+        # Best-effort: a reset must finish even if the marker cannot be dropped.
+        self.make_prefix()
+        with patch.object(services.Path, "write_text",
+                          side_effect=OSError(13, "denied")):
+            mark_needs_setup()  # must not raise
 
 
 class BackupPayloadTests(ServiceTestCase):
@@ -1439,6 +1457,20 @@ class BackupDialogTests(ServiceTestCase):
                           return_value=("", "")):
             self.assertFalse(self.dialog.backup_winsteam())
 
+    def test_a_backup_that_cannot_be_written_reports_false_not_true(self):
+        # reset relies on this False to abort before deleting anything.
+        target = self.tmp / "out.bak"
+        with (
+            patch.object(services.QFileDialog, "getSaveFileName",
+                         return_value=(str(target), "")),
+            patch.object(backup_mod, "write_backup",
+                         side_effect=OSError(13, "denied")),
+            patch.object(services.QMessageBox, "warning") as warned,
+        ):
+            self.assertFalse(self.dialog.backup_winsteam())
+        self.assertTrue(warned.called)
+        self.assertFalse(target.exists())
+
     def test_restoring_replaces_the_settings_and_per_game_config(self):
         source = self.tmp / "in.bak"
         backup_mod.write_backup(source, "WINSTEAM_THEME=light\n",
@@ -1470,6 +1502,21 @@ class BackupDialogTests(ServiceTestCase):
             self.dialog.restore_winsteam()
         self.assertTrue(warned.called)
         self.assertIn("WINSTEAM_THEME=dark", self.config.read_text())
+
+    def test_a_restore_whose_write_fails_is_reported(self):
+        source = self.tmp / "in.bak"
+        backup_mod.write_backup(source, "WINSTEAM_THEME=light\n", "")
+        self.boxes["question"].return_value = QMessageBox.StandardButton.Yes
+        with (
+            patch.object(services.QFileDialog, "getOpenFileName",
+                         return_value=(str(source), "")),
+            patch.object(services, "restore_from_backup",
+                         side_effect=OSError(28, "no space")),
+            patch.object(services.QMessageBox, "warning") as warned,
+        ):
+            self.dialog.restore_winsteam()
+        self.assertTrue(warned.called)
+        self.assertIn("Restore failed", warned.call_args.args[1])
 
 
 class FirstTimeSetupHandoffTests(ServiceTestCase):

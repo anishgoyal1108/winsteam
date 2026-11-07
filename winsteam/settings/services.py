@@ -297,11 +297,14 @@ def restore_from_backup(backup) -> None:
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(settings_path,
                  backup.settings.encode("utf-8", "surrogateescape"))
+    # Reload before resolving the games path: a restored backup may itself set
+    # WINSTEAM_GAMES_CONF, and the per-game config belongs wherever the
+    # restored settings now say, not the pre-restore location.
+    clear_needs_setup()
+    env.reload()
     games_path = env.games_conf
     games_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(games_path, backup.games.encode("utf-8", "surrogateescape"))
-    clear_needs_setup()
-    env.reload()
 
 
 def wineland_releases(timeout=25):

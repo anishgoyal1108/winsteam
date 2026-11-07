@@ -59,6 +59,20 @@ class RenderParseTests(unittest.TestCase):
         self.assertEqual(parsed.settings, "")
         self.assertEqual(parsed.games, "")
 
+    def test_a_payload_line_that_looks_like_a_fence_is_kept_as_data(self):
+        # A per-game comment that reads exactly like a section fence must not
+        # truncate the payload: the line count, not the text, bounds a section.
+        games = "[220]\nNAME=Portal\n#!end\n#!games 0\nENV=X=1\n"
+        parsed = backup.parse_backup(backup.render_backup(SETTINGS, games))
+        self.assertEqual(parsed.games, games.rstrip("\n"))
+        self.assertEqual(parsed.settings, SETTINGS.rstrip("\n"))
+
+    def test_a_settings_line_that_looks_like_a_fence_is_kept_as_data(self):
+        settings = "WINSTEAM_THEME=dark\n#!games 99\nWINSTEAM_LIBRARIES=/a\n"
+        parsed = backup.parse_backup(backup.render_backup(settings, GAMES))
+        self.assertEqual(parsed.settings, settings.rstrip("\n"))
+        self.assertEqual(parsed.games, GAMES.strip("\n"))
+
 
 class CountTests(unittest.TestCase):
     def test_settings_are_counted_by_their_winsteam_keys(self):
@@ -96,7 +110,24 @@ class MalformedTests(unittest.TestCase):
 
     def test_a_header_with_no_version_is_rejected(self):
         with self.assertRaises(backup.BackupError):
-            backup.parse_backup(f"{backup.MAGIC}\n#!settings\n#!games\n#!end\n")
+            backup.parse_backup(f"{backup.MAGIC}\n#!settings 0\n#!games 0\n#!end")
+
+    def test_a_non_numeric_version_is_rejected(self):
+        with self.assertRaises(backup.BackupError):
+            backup.parse_backup(
+                f"{backup.MAGIC} abc\n#!settings 0\n#!games 0\n#!end")
+
+    def test_a_backup_missing_the_settings_fence_is_rejected(self):
+        with self.assertRaises(backup.BackupError):
+            backup.parse_backup(f"{backup.MAGIC} 1\n#!games 0\n#!end")
+
+    def test_a_section_claiming_more_lines_than_exist_is_rejected(self):
+        with self.assertRaises(backup.BackupError):
+            backup.parse_backup(f"{backup.MAGIC} 1\n#!settings 9\nX=1\n")
+
+    def test_a_missing_count_on_a_fence_is_rejected(self):
+        with self.assertRaises(backup.BackupError):
+            backup.parse_backup(f"{backup.MAGIC} 1\n#!settings\n#!games 0\n#!end")
 
 
 class FileTests(unittest.TestCase):
