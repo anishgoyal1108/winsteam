@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
-from winsteam.icons import system_icon
+from winsteam.ui.icons import system_icon
 from winsteam.ui import choose_close_action
 
 

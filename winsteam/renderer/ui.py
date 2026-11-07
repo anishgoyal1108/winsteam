@@ -34,7 +34,7 @@ from winsteam.renderer.options import (
     RendererOption,
     options_for_renderer,
 )
-from winsteam.theme import set_tone
+from winsteam.ui.theme import set_tone
 
 
 @dataclass(frozen=True)

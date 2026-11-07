@@ -20,7 +20,7 @@ from winsteam.settings.ui import (
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
 from winsteam.gpu import Gpu
-from winsteam.theme import (
+from winsteam.ui.theme import (
     ACCENT_CHOICES, PALETTE_CHOICES, THEME_DEFAULTS, THEME_MODES,
     theme_preferences,
 )

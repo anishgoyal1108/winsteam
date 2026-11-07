@@ -17,10 +17,10 @@ def _isolated_process_state():
     os.environ.clear()
     os.environ.update(saved_environ)
 
-    import winsteam.icons
-    import winsteam.theme
+    import winsteam.ui.icons
+    import winsteam.ui.theme
     import winsteam.games
 
     winsteam.games._RENDERER_CACHE.clear()
     winsteam.games._GAME_BITNESS_CACHE.clear()
-    winsteam.icons._ICON_CACHE.clear()
+    winsteam.ui.icons._ICON_CACHE.clear()

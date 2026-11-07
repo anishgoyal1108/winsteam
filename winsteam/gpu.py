@@ -290,7 +290,7 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
         return 2
 
     from PyQt6.QtWidgets import QApplication
-    from winsteam.theme import apply_app_theme
+    from winsteam.ui.theme import apply_app_theme
     from winsteam.ui import choose_gpu_alignment
 
     app = QApplication(sys.argv[:1])

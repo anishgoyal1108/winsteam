@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
                              QWidget)
 
 import winsteam.perms as perms
-from winsteam.theme import color, set_tone
+from winsteam.ui.theme import color, set_tone
 from winsteam.ui import CommandRow
 
 

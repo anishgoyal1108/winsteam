@@ -130,7 +130,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
                                       gpu.Gpu(card="card1", vendor="nvidia")]),
             patch.dict(sys.modules, {
                 "PyQt6.QtWidgets": _stub_module(QApplication=_App),
-                "winsteam.theme": _stub_module(apply_app_theme=lambda app: None),
+                "winsteam.ui.theme": _stub_module(apply_app_theme=lambda app: None),
                 "winsteam.ui": _stub_module(
                     choose_gpu_alignment=lambda *a: choice),
             }),

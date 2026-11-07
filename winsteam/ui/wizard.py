@@ -41,14 +41,14 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam.env import assign_drive_letters, env, windows_path_for
-from winsteam.icons import set_themed_svg, svg_icon
+from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import write_config
 from winsteam.ui import CommandRow
 import winsteam.detect as detect_module
 import winsteam.login as login_module
 import winsteam.perms as perms
-import winsteam.wizard_ui as ui
+import winsteam.ui.wizard_ui as ui
 
 
 STEP_TITLES = [

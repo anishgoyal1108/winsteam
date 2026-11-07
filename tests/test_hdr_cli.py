@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam.display as display
+import winsteam.ui.display as display
 
 
 import winsteam_hdr as hdr

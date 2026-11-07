@@ -16,11 +16,11 @@ from winsteam.game_env.options import (
     ENV_CATEGORY_ORDER, OPTION_BY_PAIR, VALUED_KEYS,
 )
 from winsteam.game_env.ui import EnvironmentTextEdit
-from winsteam.icons import set_themed_icon
+from winsteam.ui.icons import set_themed_icon
 from winsteam.ui import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
 )
-from winsteam.theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
+from winsteam.ui.theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
                             theme_preferences)
 
 

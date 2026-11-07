@@ -17,7 +17,7 @@ from winsteam.settings.ui import (
     GpuAccelerationSection, HidSection, InstallationSection, LibrarySection,
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
-from winsteam.theme import apply_app_theme, theme_preferences
+from winsteam.ui.theme import apply_app_theme, theme_preferences
 from winsteam.ui import (
     WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
     setup_settings_window,

@@ -11,7 +11,7 @@ sRGB, which looks washed out and is usually reported as "HDR did nothing".
 """
 import sys
 
-import winsteam.display as display
+import winsteam.ui.display as display
 
 
 def main(argv: list[str]) -> int:

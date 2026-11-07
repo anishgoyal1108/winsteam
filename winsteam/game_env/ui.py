@@ -42,8 +42,8 @@ from winsteam.game_env.validation import (
     parse_environment,
 )
 from winsteam.game_env.issues import EnvIssueGroup, group_environment_issues
-from winsteam.icons import svg_icon
-from winsteam.theme import color, set_tone
+from winsteam.ui.icons import svg_icon
+from winsteam.ui.theme import color, set_tone
 from winsteam.ui import WrappingLabel
 
 

@@ -1,6 +1,6 @@
 """Behavioural tests for the semantic theme engine.
 
-These exercise the parts of :mod:`winsteam.theme` that turn a resolved theme
+These exercise the parts of :mod:`winsteam.ui.theme` that turn a resolved theme
 into something Qt can consume -- the stylesheet builder and the QPalette
 mapping -- plus the module level state that the application mutates at
 startup and the appearance keys read straight off disk.
@@ -16,8 +16,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication, QLabel
 
-import winsteam.theme
-from winsteam.theme import (
+import winsteam.ui.theme
+from winsteam.ui.theme import (
     ACCENT_CHOICES,
     PALETTE_CHOICES,
     THEME_DEFAULTS,
@@ -91,17 +91,17 @@ class ThemeStateTestCase(unittest.TestCase):
 
     def setUp(self):
         saved = (
-            winsteam.theme._active_theme,
-            winsteam.theme._system_palette,
-            dict(winsteam.theme._theme_config),
+            winsteam.ui.theme._active_theme,
+            winsteam.ui.theme._system_palette,
+            dict(winsteam.ui.theme._theme_config),
         )
         self.addCleanup(self._restore_theme_globals, saved)
 
     def _restore_theme_globals(self, saved):
         active, system_palette, config = saved
-        winsteam.theme._active_theme = active
-        winsteam.theme._system_palette = system_palette
-        winsteam.theme._theme_config = config
+        winsteam.ui.theme._active_theme = active
+        winsteam.ui.theme._system_palette = system_palette
+        winsteam.ui.theme._theme_config = config
 
     def set_env(self, **values):
         for key, value in values.items():
@@ -168,21 +168,21 @@ class ThemeResolutionTests(ThemeStateTestCase):
         )
 
     def test_resolution_does_not_touch_module_state(self):
-        winsteam.theme._active_theme = None
-        winsteam.theme._system_palette = None
+        winsteam.ui.theme._active_theme = None
+        winsteam.ui.theme._system_palette = None
         resolve_theme({"WINSTEAM_THEME_PALETTE": "monochrome"}, DARK_SYSTEM)
 
-        self.assertIsNone(winsteam.theme._active_theme)
-        self.assertIsNone(winsteam.theme._system_palette)
+        self.assertIsNone(winsteam.ui.theme._active_theme)
+        self.assertIsNone(winsteam.ui.theme._system_palette)
 
     def test_resolution_does_not_edit_the_shipped_source_palettes(self):
         # resolve_theme adds derived roles such as hover and accent_text; if it
         # wrote them back into the source tables the second caller would see a
         # palette contaminated by the first caller's accent choice.
-        before = {key: dict(value) for key, value in winsteam.theme._SOURCES.items()}
+        before = {key: dict(value) for key, value in winsteam.ui.theme._SOURCES.items()}
         for _theme in self.every_theme():
             pass
-        self.assertEqual(before, winsteam.theme._SOURCES)
+        self.assertEqual(before, winsteam.ui.theme._SOURCES)
 
     def test_named_palettes_report_the_family_and_mode_they_resolved_to(self):
         for family in NAMED_PALETTES:
@@ -370,19 +370,19 @@ class ThemeResolutionTests(ThemeStateTestCase):
 
 class ColourMixingTests(ThemeStateTestCase):
     def test_mixing_is_anchored_at_both_ends(self):
-        self.assertEqual(winsteam.theme._mix("#123456", "#abcdef", 0.0), "#123456")
-        self.assertEqual(winsteam.theme._mix("#123456", "#abcdef", 1.0), "#abcdef")
+        self.assertEqual(winsteam.ui.theme._mix("#123456", "#abcdef", 0.0), "#123456")
+        self.assertEqual(winsteam.ui.theme._mix("#123456", "#abcdef", 1.0), "#abcdef")
 
     def test_mixing_moves_monotonically_towards_the_second_colour(self):
         steps = [
-            _relative_luminance(winsteam.theme._mix("#000000", "#ffffff", i / 8))
+            _relative_luminance(winsteam.ui.theme._mix("#000000", "#ffffff", i / 8))
             for i in range(9)
         ]
         self.assertEqual(steps, sorted(steps))
         self.assertLess(steps[0], steps[-1])
 
     def test_mixing_always_yields_a_usable_colour_string(self):
-        blended = winsteam.theme._mix("#ff0000", "#0000ff", 0.5)
+        blended = winsteam.ui.theme._mix("#ff0000", "#0000ff", 0.5)
         self.assertTrue(QColor(blended).isValid())
         self.assertRegex(blended, r"^#[0-9a-f]{6}$")
 
@@ -565,7 +565,7 @@ class SavedPreferenceFileTests(ThemeStateTestCase):
 
 class StylesheetBuilderTests(ThemeStateTestCase):
     def stylesheet(self, **config):
-        return winsteam.theme._qss(resolve_theme(config, LIGHT_SYSTEM))
+        return winsteam.ui.theme._qss(resolve_theme(config, LIGHT_SYSTEM))
 
     @staticmethod
     def declaration_blocks(sheet):
@@ -574,12 +574,12 @@ class StylesheetBuilderTests(ThemeStateTestCase):
     def test_the_stylesheet_builds_for_every_offered_combination(self):
         for theme in self.every_theme():
             with self.subTest(theme=theme.name, mode=theme.mode):
-                sheet = winsteam.theme._qss(theme)
+                sheet = winsteam.ui.theme._qss(theme)
                 self.assertGreater(len(sheet), 0)
 
     def test_no_template_placeholder_survives_into_the_stylesheet(self):
         for theme in self.every_theme():
-            sheet = winsteam.theme._qss(theme)
+            sheet = winsteam.ui.theme._qss(theme)
             with self.subTest(theme=theme.name, mode=theme.mode):
                 self.assertNotIn("{{", sheet)
                 self.assertNotIn("}}", sheet)
@@ -590,7 +590,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
         # A role that resolved to an empty string would produce "color: ;",
         # which Qt drops silently and which is invisible in a screenshot.
         for theme in self.every_theme(accents=("system", "green")):
-            sheet = winsteam.theme._qss(theme)
+            sheet = winsteam.ui.theme._qss(theme)
             for block in self.declaration_blocks(sheet):
                 for declaration in block.split(";"):
                     if not declaration.strip():
@@ -606,7 +606,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
         # Any literal that is not one of the resolved roles is a colour that
         # cannot follow the palette, mode, or accent the user chose.
         for theme in self.every_theme(accents=("system", "rose")):
-            sheet = winsteam.theme._qss(theme)
+            sheet = winsteam.ui.theme._qss(theme)
             allowed = {value.lower() for value in theme.colors.values()}
             used = {token.lower() for token in re.findall(r"#[0-9a-fA-F]{3,8}\b", sheet)}
             with self.subTest(theme=theme.name, mode=theme.mode):
@@ -658,7 +658,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
     def test_selection_colours_are_declared_for_editable_widgets(self):
         theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "winsteam",
                                "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM)
-        sheet = winsteam.theme._qss(theme)
+        sheet = winsteam.ui.theme._qss(theme)
         self.assertIn(f"selection-background-color: {theme['selection']}", sheet)
         self.assertIn(f"selection-color: {theme['selection_text']}", sheet)
 
@@ -666,7 +666,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
         # Qt reports a parse failure by refusing to store the sheet.
         widget = QLabel()
         for theme in self.every_theme(accents=("system",)):
-            sheet = winsteam.theme._qss(theme)
+            sheet = winsteam.ui.theme._qss(theme)
             widget.setStyleSheet(sheet)
             with self.subTest(theme=theme.name, mode=theme.mode):
                 self.assertEqual(widget.styleSheet(), sheet)
@@ -676,7 +676,7 @@ class QtPaletteMappingTests(ThemeStateTestCase):
     def test_the_palette_carries_the_theme_onto_every_painted_role(self):
         theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "catppuccin",
                                "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM)
-        palette = winsteam.theme._qt_palette(theme)
+        palette = winsteam.ui.theme._qt_palette(theme)
         role = QPalette.ColorRole
         expected = {
             role.Window: "background", role.WindowText: "text",
@@ -697,7 +697,7 @@ class QtPaletteMappingTests(ThemeStateTestCase):
             for mode in CONCRETE_MODES:
                 theme = resolve_theme({"WINSTEAM_THEME_PALETTE": family,
                                        "WINSTEAM_THEME_MODE": mode}, LIGHT_SYSTEM)
-                palette = winsteam.theme._qt_palette(theme)
+                palette = winsteam.ui.theme._qt_palette(theme)
                 group = QPalette.ColorGroup.Disabled
                 role = QPalette.ColorRole
                 disabled = palette.color(group, role.Text)
@@ -722,7 +722,7 @@ class QtPaletteMappingTests(ThemeStateTestCase):
                                        "WINSTEAM_THEME_MODE": mode}, LIGHT_SYSTEM)
                 derived = resolve_theme(
                     {"WINSTEAM_THEME_PALETTE": "system"},
-                    winsteam.theme._qt_palette(theme),
+                    winsteam.ui.theme._qt_palette(theme),
                 )
                 with self.subTest(palette=family, mode=mode):
                     self.assertEqual(derived["background"], theme["background"])
@@ -733,8 +733,8 @@ class QtPaletteMappingTests(ThemeStateTestCase):
     def test_the_palette_is_independent_of_the_theme_it_came_from(self):
         theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "monochrome",
                                "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM)
-        first = winsteam.theme._qt_palette(theme)
-        second = winsteam.theme._qt_palette(theme)
+        first = winsteam.ui.theme._qt_palette(theme)
+        second = winsteam.ui.theme._qt_palette(theme)
         self.assertIsNot(first, second)
         self.assertEqual(
             first.color(QPalette.ColorRole.Window).name(),
@@ -744,20 +744,20 @@ class QtPaletteMappingTests(ThemeStateTestCase):
 
 class ActiveThemeStateTests(ThemeStateTestCase):
     def test_the_active_theme_is_resolved_once_and_reused(self):
-        winsteam.theme._active_theme = None
+        winsteam.ui.theme._active_theme = None
         first = current_theme()
         self.assertIs(current_theme(), first)
 
     def test_role_lookups_read_from_the_active_theme(self):
         pinned = resolve_theme({"WINSTEAM_THEME_PALETTE": "monochrome",
                                 "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM)
-        winsteam.theme._active_theme = pinned
+        winsteam.ui.theme._active_theme = pinned
         self.assertEqual(color("accent"), pinned["accent"])
         self.assertEqual(qcolor("accent"), QColor(pinned["accent"]))
         self.assertTrue(qcolor("background").isValid())
 
     def test_an_unknown_role_is_reported_rather_than_painted_blank(self):
-        winsteam.theme._active_theme = resolve_theme({}, LIGHT_SYSTEM)
+        winsteam.ui.theme._active_theme = resolve_theme({}, LIGHT_SYSTEM)
         with self.assertRaises(KeyError):
             color("chartreuse")
 
@@ -802,7 +802,7 @@ class ApplicationThemeTests(ThemeStateTestCase):
             self.app.palette().color(QPalette.ColorRole.Window).name(),
             QColor(theme["background"]).name(),
         )
-        self.assertEqual(self.app.styleSheet(), winsteam.theme._qss(theme))
+        self.assertEqual(self.app.styleSheet(), winsteam.ui.theme._qss(theme))
 
     def test_applying_a_theme_publishes_it_as_the_active_theme(self):
         theme = apply_app_theme(self.app, {
@@ -817,9 +817,9 @@ class ApplicationThemeTests(ThemeStateTestCase):
             "WINSTEAM_THEME_PALETTE": "rose-pine",
             "WINSTEAM_THEME_ACCENT": "chartreuse",
         })
-        self.assertEqual(set(winsteam.theme._theme_config), set(THEME_DEFAULTS))
+        self.assertEqual(set(winsteam.ui.theme._theme_config), set(THEME_DEFAULTS))
         self.assertEqual(
-            winsteam.theme._theme_config["WINSTEAM_THEME_ACCENT"], "system"
+            winsteam.ui.theme._theme_config["WINSTEAM_THEME_ACCENT"], "system"
         )
 
     def test_switching_palettes_repaints_rather_than_accumulating(self):
@@ -830,7 +830,7 @@ class ApplicationThemeTests(ThemeStateTestCase):
             "WINSTEAM_THEME_PALETTE": "winsteam", "WINSTEAM_THEME_MODE": "light",
         })
         self.assertNotEqual(first["background"], second["background"])
-        self.assertEqual(self.app.styleSheet(), winsteam.theme._qss(second))
+        self.assertEqual(self.app.styleSheet(), winsteam.ui.theme._qss(second))
         self.assertIs(current_theme(), second)
 
     def test_applying_the_same_theme_twice_is_stable(self):
@@ -843,19 +843,19 @@ class ApplicationThemeTests(ThemeStateTestCase):
         self.assertEqual(self.app.styleSheet(), sheet)
 
     def test_the_system_palette_is_captured_once_and_survives_theming(self):
-        winsteam.theme._system_palette = None
+        winsteam.ui.theme._system_palette = None
         apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "monochrome",
                                    "WINSTEAM_THEME_MODE": "dark"})
-        captured = QPalette(winsteam.theme._system_palette)
+        captured = QPalette(winsteam.ui.theme._system_palette)
         apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "monochrome",
                                    "WINSTEAM_THEME_MODE": "light"})
         self.assertEqual(
-            winsteam.theme._system_palette.color(QPalette.ColorRole.Window).name(),
+            winsteam.ui.theme._system_palette.color(QPalette.ColorRole.Window).name(),
             captured.color(QPalette.ColorRole.Window).name(),
         )
 
     def test_recapturing_the_system_palette_uses_the_untouched_style_palette(self):
-        winsteam.theme._system_palette = None
+        winsteam.ui.theme._system_palette = None
         apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "monochrome",
                                    "WINSTEAM_THEME_MODE": "dark"})
         apply_app_theme(
@@ -864,7 +864,7 @@ class ApplicationThemeTests(ThemeStateTestCase):
             capture_system=True,
         )
         self.assertEqual(
-            winsteam.theme._system_palette.color(QPalette.ColorRole.Window).name(),
+            winsteam.ui.theme._system_palette.color(QPalette.ColorRole.Window).name(),
             self.app.style().standardPalette().color(
                 QPalette.ColorRole.Window).name(),
         )
@@ -1045,25 +1045,25 @@ class ThemeResetTests(ThemeStateTestCase):
     def test_the_resolved_theme_can_be_thrown_away(self):
         apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "rose-pine",
                                    "WINSTEAM_THEME_MODE": "dark"})
-        self.assertIsNotNone(winsteam.theme._active_theme)
+        self.assertIsNotNone(winsteam.ui.theme._active_theme)
 
-        winsteam.theme.reset_theme()
+        winsteam.ui.theme.reset_theme()
 
-        self.assertIsNone(winsteam.theme._active_theme)
-        self.assertIsNone(winsteam.theme._system_palette)
-        self.assertEqual(winsteam.theme._theme_config, THEME_DEFAULTS)
+        self.assertIsNone(winsteam.ui.theme._active_theme)
+        self.assertIsNone(winsteam.ui.theme._system_palette)
+        self.assertEqual(winsteam.ui.theme._theme_config, THEME_DEFAULTS)
 
     def test_the_next_lookup_resolves_from_scratch(self):
         apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "rose-pine",
                                    "WINSTEAM_THEME_MODE": "dark"})
-        winsteam.theme.reset_theme()
+        winsteam.ui.theme.reset_theme()
 
         self.assertEqual(current_theme().name, "system")
 
 
 class StylesheetScopeTests(ThemeStateTestCase):
     def sheet(self):
-        return winsteam.theme._qss(resolve_theme(
+        return winsteam.ui.theme._qss(resolve_theme(
             {"WINSTEAM_THEME_PALETTE": "winsteam",
              "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM))
 
@@ -1169,7 +1169,7 @@ class PaletteCoverageTests(ThemeStateTestCase):
                         self._contrast(theme["text"], theme["background"]), 7)
 
     def test_logo_templates_use_only_semantic_colors(self):
-        from winsteam.icons import themed_svg_text
+        from winsteam.ui.icons import themed_svg_text
 
         root = Path(__file__).resolve().parents[1]
         for filename in ("winsteam-logo.svg", "winsteam-mark.svg"):

@@ -25,7 +25,7 @@ from winsteam.env import (
 )
 from winsteam.pinned_archive import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
-from winsteam.theme import set_tone
+from winsteam.ui.theme import set_tone
 
 # Application-wide environment offered as checkboxes. Anything not listed can
 # still be typed into the free-form box; these are just the common ones.

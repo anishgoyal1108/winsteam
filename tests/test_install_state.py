@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
 )
 
-from winsteam.theme import color
+from winsteam.ui.theme import color
 import winsteam.games as games_module
 
 

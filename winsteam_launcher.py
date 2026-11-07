@@ -58,13 +58,13 @@ from winsteam.games import (
     steam_last_played,
     winsteam_session_running,
 )
-from winsteam.icons import (
+from winsteam.ui.icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,
 )
 from winsteam.logs import (LogViewer, OutputDialog, Runner,
                            failure_message)
-from winsteam.theme import apply_app_theme, color, set_tone
+from winsteam.ui.theme import apply_app_theme, color, set_tone
 from winsteam.game_env.validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
@@ -73,13 +73,13 @@ from winsteam.game_env.validation import (
     serialize_environment_entries,
     validate_environment,
 )
-import winsteam.display as display
+import winsteam.ui.display as display
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.services import (
     normalize_prefix_root, prefix_registered, read_config, register_prefix,
     write_config,
 )
-from winsteam.wizard import SetupWizard
+from winsteam.ui.wizard import SetupWizard
 from winsteam.renderer.ui import (
     RendererContext,
     RendererCompatibilityPanel,
@@ -656,7 +656,7 @@ class Launcher(QMainWindow):
             self.banner.clear()
             return
         try:
-            from winsteam.art import art_path
+            from winsteam.ui.art import art_path
             p = art_path(appid, "header")
             if p:
                 pm = QPixmap(str(p))

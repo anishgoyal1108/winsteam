@@ -16,9 +16,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QColor, QIcon, QPalette
 from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
-import winsteam.icons
-import winsteam.theme
-from winsteam.icons import (
+import winsteam.ui.icons
+import winsteam.ui.theme
+from winsteam.ui.icons import (
     icon_label,
     refresh_themed_assets,
     set_themed_icon,
@@ -29,7 +29,7 @@ from winsteam.icons import (
     themed_svg_icon,
     themed_svg_pixmap,
 )
-from winsteam.theme import resolve_theme
+from winsteam.ui.theme import resolve_theme
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -69,24 +69,24 @@ class IconTestCase(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(self._restore_caches,
-                        dict(winsteam.icons._ICON_CACHE),
-                        dict(winsteam.icons._SYSTEM_ICON_CACHE))
-        winsteam.icons._ICON_CACHE.clear()
+                        dict(winsteam.ui.icons._ICON_CACHE),
+                        dict(winsteam.ui.icons._SYSTEM_ICON_CACHE))
+        winsteam.ui.icons._ICON_CACHE.clear()
         self.addCleanup(self._restore_env, "WINSTEAM_HOME",
                         os.environ.get("WINSTEAM_HOME"))
-        self.addCleanup(self._restore_active_theme, winsteam.theme._active_theme)
+        self.addCleanup(self._restore_active_theme, winsteam.ui.theme._active_theme)
         self.theme = self.use_theme("winsteam", "dark")
 
     @staticmethod
     def _restore_caches(icons, system_icons):
-        winsteam.icons._ICON_CACHE.clear()
-        winsteam.icons._ICON_CACHE.update(icons)
-        winsteam.icons._SYSTEM_ICON_CACHE.clear()
-        winsteam.icons._SYSTEM_ICON_CACHE.update(system_icons)
+        winsteam.ui.icons._ICON_CACHE.clear()
+        winsteam.ui.icons._ICON_CACHE.update(icons)
+        winsteam.ui.icons._SYSTEM_ICON_CACHE.clear()
+        winsteam.ui.icons._SYSTEM_ICON_CACHE.update(system_icons)
 
     @staticmethod
     def _restore_active_theme(theme):
-        winsteam.theme._active_theme = theme
+        winsteam.ui.theme._active_theme = theme
 
     @staticmethod
     def _restore_env(key, previous):
@@ -102,8 +102,8 @@ class IconTestCase(unittest.TestCase):
             "WINSTEAM_THEME_MODE": mode,
             "WINSTEAM_THEME_ACCENT": accent,
         }, QPalette())
-        winsteam.theme._active_theme = theme
-        winsteam.icons._ICON_CACHE.clear()
+        winsteam.ui.theme._active_theme = theme
+        winsteam.ui.icons._ICON_CACHE.clear()
         return theme
 
     def icon_home(self, **files):
@@ -114,7 +114,7 @@ class IconTestCase(unittest.TestCase):
         (root / "icons").mkdir()
         for name, body in files.items():
             (root / "icons" / f"{name}.svg").write_text(body)
-        patcher = patch.object(winsteam.icons.env, "home", root)
+        patcher = patch.object(winsteam.ui.icons.env, "home", root)
         patcher.start()
         self.addCleanup(patcher.stop)
         return root
@@ -130,17 +130,17 @@ class IconTestCase(unittest.TestCase):
 class IconDirectoryTests(IconTestCase):
     def test_the_icon_directory_follows_the_install_root(self):
         root = self.icon_home()
-        self.assertEqual(winsteam.icons._icons_dir(), root / "icons")
+        self.assertEqual(winsteam.ui.icons._icons_dir(), root / "icons")
 
     def test_without_an_install_root_the_shipped_icons_are_used(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("WINSTEAM_HOME", None)
-            winsteam.icons.env.reload()
+            winsteam.ui.icons.env.reload()
             try:
-                self.assertEqual(winsteam.icons._icons_dir(),
+                self.assertEqual(winsteam.ui.icons._icons_dir(),
                                  REPO_ROOT / "icons")
             finally:
-                winsteam.icons.env.reload()
+                winsteam.ui.icons.env.reload()
 
 
 class ShippedIconTests(IconTestCase):
@@ -231,7 +231,7 @@ class SvgIconTests(IconTestCase):
         self.assertTrue(svg_icon("rubbish", 8).isNull())
 
         (root / "icons" / "rubbish.svg").write_text(FILL_ICON)
-        winsteam.icons._ICON_CACHE.clear()
+        winsteam.ui.icons._ICON_CACHE.clear()
 
         self.assertFalse(svg_icon("rubbish", 8).isNull())
 
@@ -295,7 +295,7 @@ class ThemedWidgetPropertyTests(IconTestCase):
 class SvgTemplateTests(IconTestCase):
     def test_role_tokens_are_replaced_with_the_active_colours(self):
         path = self.temp_file("wide.svg", WIDE_TEMPLATE)
-        rendered = winsteam.icons.themed_svg_text(path)
+        rendered = winsteam.ui.icons.themed_svg_text(path)
         self.assertIn(self.theme["accent"], rendered)
         self.assertIn(self.theme["surface"], rendered)
         self.assertNotIn("{{accent}}", rendered)
@@ -303,9 +303,9 @@ class SvgTemplateTests(IconTestCase):
 
     def test_the_same_template_follows_the_theme(self):
         path = self.temp_file("wide.svg", WIDE_TEMPLATE)
-        dark = winsteam.icons.themed_svg_text(path)
+        dark = winsteam.ui.icons.themed_svg_text(path)
         self.use_theme("winsteam", "light")
-        self.assertNotEqual(winsteam.icons.themed_svg_text(path), dark)
+        self.assertNotEqual(winsteam.ui.icons.themed_svg_text(path), dark)
 
     def test_a_token_that_names_nothing_is_left_untouched(self):
         # A typo in a logo must not be silently swallowed or crash startup.
@@ -314,17 +314,17 @@ class SvgTemplateTests(IconTestCase):
             '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
             '<rect width="4" height="4" fill="{{not_a_role}}"/></svg>',
         )
-        self.assertIn("{{not_a_role}}", winsteam.icons.themed_svg_text(path))
+        self.assertIn("{{not_a_role}}", winsteam.ui.icons.themed_svg_text(path))
 
     def test_a_template_without_tokens_is_passed_through_unchanged(self):
         body = ('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
                 '<rect width="4" height="4" fill="#123456"/></svg>')
         path = self.temp_file("plain.svg", body)
-        self.assertEqual(winsteam.icons.themed_svg_text(path), body)
+        self.assertEqual(winsteam.ui.icons.themed_svg_text(path), body)
 
     def test_a_missing_template_is_reported_as_a_read_error(self):
         with self.assertRaises(OSError):
-            winsteam.icons.themed_svg_text(
+            winsteam.ui.icons.themed_svg_text(
                 Path(tempfile.gettempdir()) / "winsteam-absent-template.svg"
             )
 
@@ -451,9 +451,9 @@ class RefreshTests(IconTestCase):
     def test_a_repaint_empties_the_tint_cache(self):
         self.icon_home(cross=FILL_ICON)
         svg_icon("cross", 8, "#ff0000")
-        self.assertTrue(winsteam.icons._ICON_CACHE)
+        self.assertTrue(winsteam.ui.icons._ICON_CACHE)
         refresh_themed_assets(QWidget())
-        self.assertFalse(winsteam.icons._ICON_CACHE)
+        self.assertFalse(winsteam.ui.icons._ICON_CACHE)
 
     def test_a_repaint_leaves_unregistered_widgets_alone(self):
         self.icon_home(cross=FILL_ICON)
@@ -568,8 +568,8 @@ class ApplicationMarkTests(IconTestCase):
         self.assertIn("{{", self.LOGO.read_text())
 
     def test_the_baked_colours_are_the_brand_palette(self):
-        """Kept honest against winsteam.theme so the two cannot drift."""
-        from winsteam.theme import _SOURCES
+        """Kept honest against winsteam.ui.theme so the two cannot drift."""
+        from winsteam.ui.theme import _SOURCES
 
         brand = _SOURCES[("winsteam", "dark")]
         text = self.MARK.read_text()
@@ -638,7 +638,7 @@ class ApplicationMarkTests(IconTestCase):
         from PyQt6.QtCore import Qt
         from PyQt6.QtGui import QImage, QPainter
         from PyQt6.QtSvg import QSvgRenderer
-        from winsteam.theme import _SOURCES
+        from winsteam.ui.theme import _SOURCES
 
         accent = _SOURCES[("winsteam", "dark")]["accent"].lstrip("#").lower()
         renderer = QSvgRenderer(self.MARK.read_bytes())

@@ -16,7 +16,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PyQt6.QtWidgets import (QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                              QSizePolicy, QVBoxLayout, QWidget)
-from winsteam.theme import color as theme_color, set_tone
+from winsteam.ui.theme import color as theme_color, set_tone
 
 
 class Sheen(QWidget):

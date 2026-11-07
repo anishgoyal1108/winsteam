@@ -17,10 +17,10 @@ from PyQt6.QtWidgets import (
     QLabel, QMessageBox, QSizePolicy, QWidget,
 )
 
-import winsteam.theme
-import winsteam.ui as ui
+import winsteam.ui.theme
+import winsteam.ui.widgets as ui
 from winsteam.game_env.validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
-from winsteam.theme import resolve_theme
+from winsteam.ui.theme import resolve_theme
 from winsteam.game_env.ui import (
     EnvironmentWarningsPanel,
     confirm_environment_issues,
@@ -77,17 +77,17 @@ class WidgetTestCase(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.addCleanup(self._restore_theme, winsteam.theme._active_theme)
+        self.addCleanup(self._restore_theme, winsteam.ui.theme._active_theme)
         self.theme = resolve_theme({
             "WINSTEAM_THEME_PALETTE": "winsteam",
             "WINSTEAM_THEME_MODE": "dark",
             "WINSTEAM_THEME_ACCENT": "mauve",
         }, QPalette())
-        winsteam.theme._active_theme = self.theme
+        winsteam.ui.theme._active_theme = self.theme
 
     @staticmethod
     def _restore_theme(theme):
-        winsteam.theme._active_theme = theme
+        winsteam.ui.theme._active_theme = theme
 
     def answer_dialog(self, label, call, *, inspect=None):
         """Run a modal confirmation and press the button with this label."""

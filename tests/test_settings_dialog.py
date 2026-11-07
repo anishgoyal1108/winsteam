@@ -17,7 +17,7 @@ import winsteam.settings.dialog as dialog_module
 import winsteam.settings.services as services
 from winsteam.env import env
 from winsteam.settings.dialog import SettingsDialog
-from winsteam.theme import THEME_DEFAULTS, theme_preferences
+from winsteam.ui.theme import THEME_DEFAULTS, theme_preferences
 from winsteam.ui import SettingsSection
 from winsteam.gpu import Gpu
 
