@@ -9,6 +9,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -245,6 +246,30 @@ def needs_first_time_setup() -> bool:
     return _setup_marker().exists() or not prefix_registered()
 
 
+def _safe_to_remove(path: Path) -> bool:
+    """Whether a reset may delete this path.
+
+    Reset targets are resolved from the live config (env.cache, env.prefix_root
+    and friends), and a restored backup can steer those. This refuses to delete
+    the home directory, an ancestor of it, or a well-known user data folder, so
+    a poisoned WINSTEAM_CACHE=~/Pictures cannot turn a reset into data loss well
+    outside WinSteam.
+    """
+    try:
+        resolved = path.resolve()
+        home = Path.home().resolve()
+    except OSError:
+        return False
+    if resolved == Path(resolved.anchor) or resolved == home \
+            or resolved in home.parents:
+        return False
+    protected = {home / name for name in (
+        "Documents", "Pictures", "Downloads", "Desktop", "Music", "Videos",
+        "Public", "Templates", ".config", ".local", ".cache", ".ssh",
+        ".gnupg", ".mozilla", ".steam")}
+    return resolved not in protected
+
+
 def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
     """Every path holding WinSteam's own cache, settings and per-game data.
 
@@ -276,11 +301,36 @@ def backup_payload() -> tuple[str, str]:
     config, each read verbatim so comments and hand edits survive."""
     def read(path: Path) -> str:
         try:
-            return path.read_text(errors="surrogateescape")
+            return path.read_text(encoding="utf-8", errors="surrogateescape")
         except OSError:
             return ""
 
     return read(config_path()), read(env.games_conf)
+
+
+# A config key WinSteam and winsteam-env.sh will actually honour. Anything
+# else in a restored settings file is dropped rather than written back: the
+# shell reader evaluates keys, so a line like WINSTEAM_x:-}"$(cmd)" in an
+# untrusted backup must never reach config_path().
+_SETTING_KEY = re.compile(r"^WINSTEAM_[A-Z0-9_]+$")
+
+
+def _sanitize_settings(text: str) -> str:
+    """Keep comments and well-formed WINSTEAM_ assignments; drop the rest.
+
+    A backup of a user's own config only ever holds those, so this is lossless
+    for a real backup and defuses a hand-crafted one.
+    """
+    kept = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            kept.append(line)
+            continue
+        key = line.partition("=")[0].strip()
+        if "=" in line and _SETTING_KEY.match(key):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _backup_timestamp() -> str:
@@ -292,19 +342,23 @@ def _default_backup_name() -> str:
 
 
 def restore_from_backup(backup) -> None:
-    """Write a parsed backup's settings and per-game config back to disk."""
+    """Write a parsed backup's settings and per-game config back to disk.
+
+    The per-game config is written to the CURRENT games-conf path, resolved
+    before the restored settings take effect: a backup must not be able to
+    redirect the write (via a WINSTEAM_GAMES_CONF in its settings) to a file
+    outside WinSteam's own storage. The launcher reloads the environment once
+    the dialog closes, so the restored settings still take effect.
+    """
+    games_path = env.games_conf
     settings_path = config_path()
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(settings_path,
-                 backup.settings.encode("utf-8", "surrogateescape"))
-    # Reload before resolving the games path: a restored backup may itself set
-    # WINSTEAM_GAMES_CONF, and the per-game config belongs wherever the
-    # restored settings now say, not the pre-restore location.
-    clear_needs_setup()
-    env.reload()
-    games_path = env.games_conf
+                 _sanitize_settings(backup.settings).encode("utf-8",
+                                                            "surrogateescape"))
     games_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(games_path, backup.games.encode("utf-8", "surrogateescape"))
+    clear_needs_setup()
 
 
 def wineland_releases(timeout=25):
@@ -485,13 +539,24 @@ class SettingsActions(QDialog):
         from winsteam.settings import backup as backup_mod
 
         default = str(Path.home() / _default_backup_name())
-        path, _ = QFileDialog.getSaveFileName(
+        chosen, _ = QFileDialog.getSaveFileName(
             self, "Back up WinSteam", default,
             "WinSteam backup (*.bak);;All files (*)")
-        if not path:
+        if not chosen:
             return False
-        if not path.endswith(backup_mod.SUFFIX):
+        path = chosen
+        if not path.lower().endswith(backup_mod.SUFFIX):
             path += backup_mod.SUFFIX
+        # The dialog's own overwrite check only saw the name the user typed; if
+        # appending .bak now lands on an existing file, confirm before it is
+        # clobbered rather than silently overwriting a prior backup.
+        if path != chosen and Path(path).exists() and QMessageBox.question(
+                self, "Replace the existing backup?",
+                f"{path}\n\nalready exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return False
         settings, games = backup_payload()
         try:
             backup_mod.write_backup(Path(path), settings, games,
@@ -612,6 +677,11 @@ class SettingsActions(QDialog):
         def rm(path):
             path = Path(path)
             if not path.exists():
+                return
+            if not _safe_to_remove(path):
+                # A poisoned config could point a reset target at a user
+                # directory; refuse rather than delete outside WinSteam.
+                failed.append(f"{path}: refused (outside WinSteam's data)")
                 return
             try:
                 if path.is_dir():

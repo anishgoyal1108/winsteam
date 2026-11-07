@@ -98,6 +98,58 @@ class SessionOwnerTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "OWNER")
 
 
+class ConfigEvalSafetyTests(unittest.TestCase):
+    """winsteam-env.sh evaluates config keys to test "already set?"; a crafted
+    key from an untrusted (e.g. restored) config must not execute."""
+
+    def source_with_config(self, config_body):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            config = home / "config"
+            config.write_text(config_body)
+            sentinel = home / "pwned"
+            environment = dict(os.environ)
+            environment.update({
+                "HOME": str(home),
+                "WINSTEAM_HOME": str(ROOT),
+                "WINSTEAM_CONFIG": str(config),
+                "WINSTEAM_STATE": str(home / "state"),
+                "WINSTEAM_STEAM_ROOT": str(home / "steam"),
+                "SENTINEL": str(sentinel),
+            })
+            subprocess.run(
+                ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}"],
+                capture_output=True, text=True, env=environment, timeout=30)
+            return sentinel
+
+    def test_a_crafted_key_does_not_run_a_command(self):
+        sentinel = self.source_with_config(
+            'WINSTEAM_THEME=dark\n'
+            'WINSTEAM_x:-}"$(touch "$SENTINEL")"z=1\n')
+        self.assertFalse(sentinel.exists(),
+                         "a config key executed a shell command")
+
+    def test_ordinary_keys_still_apply(self):
+        # The guard must not break the normal path: a plain key is still read.
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            config = home / "config"
+            config.write_text("WINSTEAM_TOOL=my-proton\n")
+            environment = dict(os.environ)
+            environment.update({
+                "HOME": str(home),
+                "WINSTEAM_HOME": str(ROOT),
+                "WINSTEAM_CONFIG": str(config),
+                "WINSTEAM_STATE": str(home / "state"),
+                "WINSTEAM_STEAM_ROOT": str(home / "steam"),
+            })
+            result = subprocess.run(
+                ["sh", "-c",
+                 f". {ROOT / 'winsteam-env.sh'} && printf '%s' \"$WINSTEAM_TOOL\""],
+                capture_output=True, text=True, env=environment, timeout=30)
+            self.assertEqual(result.stdout, "my-proton")
+
+
 def _extract_function(name):
     """The single-line body of a `name() { ... }` helper from winsteam-game.sh.
 

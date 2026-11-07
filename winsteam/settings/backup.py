@@ -157,7 +157,7 @@ def write_backup(path: Path, settings: str, games: str,
 def read_backup(path: Path) -> Backup:
     """Read and validate a backup file. Raises BackupError, including on I/O."""
     try:
-        text = path.read_text(errors="surrogateescape")
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
     except OSError as error:
         raise BackupError(f"could not read {path}: {error.strerror}") from error
     return parse_backup(text)

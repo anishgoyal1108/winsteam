@@ -1541,6 +1541,85 @@ class FirstTimeSetupHandoffTests(ServiceTestCase):
         self.assertTrue(services._setup_marker().exists())
 
 
+class RestoreHardeningTests(ServiceTestCase):
+    """A restored backup is untrusted input; it must not steer WinSteam's own
+    file locations or smuggle shell-executable config keys."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.config.parent.mkdir(parents=True)
+        self.env.games_conf.parent.mkdir(parents=True, exist_ok=True)
+
+    def test_sanitising_keeps_comments_and_well_formed_keys(self):
+        kept = services._sanitize_settings(
+            "# a note\nWINSTEAM_THEME=dark\nWINSTEAM_LIBRARIES=/a:/b\n")
+        self.assertIn("# a note", kept)
+        self.assertIn("WINSTEAM_THEME=dark", kept)
+        self.assertIn("WINSTEAM_LIBRARIES=/a:/b", kept)
+
+    def test_sanitising_drops_a_shell_injection_key(self):
+        # winsteam-env.sh evaluates keys; a crafted key must never be written
+        # back to the config the shell then sources.
+        evil = 'WINSTEAM_x:-}"$(touch /tmp/pwned)"z=1'
+        kept = services._sanitize_settings(f"WINSTEAM_THEME=dark\n{evil}\n")
+        self.assertIn("WINSTEAM_THEME=dark", kept)
+        self.assertNotIn("pwned", kept)
+
+    def test_sanitising_drops_non_winsteam_keys(self):
+        kept = services._sanitize_settings("PATH=/evil\nWINSTEAM_THEME=dark\n")
+        self.assertNotIn("PATH=/evil", kept)
+
+    def test_restore_writes_games_to_the_trusted_path_not_a_redirected_one(self):
+        # A backup whose settings relocate WINSTEAM_GAMES_CONF must not make the
+        # games write land on an attacker-named file.
+        redirect = self.tmp / "outside" / "victim"
+        parsed = backup_mod.Backup(
+            settings=f"WINSTEAM_GAMES_CONF={redirect}\n",
+            games="[220]\nNAME=Half-Life 2\n")
+        restore_from_backup(parsed)
+        self.assertFalse(redirect.exists())
+        self.assertIn("NAME=Half-Life 2", self.env.games_conf.read_text())
+
+    def test_restore_strips_an_injection_key_before_writing_config(self):
+        parsed = backup_mod.Backup(
+            settings='WINSTEAM_THEME=dark\nWINSTEAM_x:-}"$(id)"z=1\n', games="")
+        restore_from_backup(parsed)
+        written = self.config.read_text()
+        self.assertIn("WINSTEAM_THEME=dark", written)
+        self.assertNotIn("$(id)", written)
+
+
+class SafeRemoveTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+
+    def test_the_home_directory_and_its_ancestors_are_never_removed(self):
+        self.assertFalse(services._safe_to_remove(Path.home()))
+        self.assertFalse(services._safe_to_remove(Path(Path.home().anchor)))
+
+    def test_well_known_user_folders_are_never_removed(self):
+        for name in ("Pictures", "Documents", ".config", ".cache", ".ssh"):
+            self.assertFalse(services._safe_to_remove(Path.home() / name))
+
+    def test_a_folder_inside_winsteams_own_storage_is_removable(self):
+        self.assertTrue(services._safe_to_remove(self.tmp / "cache"))
+        self.assertTrue(services._safe_to_remove(self.env.prefix_root))
+
+    def test_a_reset_refuses_a_cache_redirected_at_the_home_directory(self):
+        # A poisoned WINSTEAM_CACHE must not turn a reset into deleting HOME.
+        self.env.cache = Path.home()
+        self.env.state.mkdir(parents=True, exist_ok=True)
+        with patch.object(services.QMessageBox, "information") as info:
+            self.dialog = SettingsActions()
+            self.addCleanup(self.dialog.deleteLater)
+            self.dialog._perform_reset(False)
+        message = info.call_args.args[2]
+        self.assertTrue(Path.home().exists())
+        self.assertIn("refused", message)
+
+
 class ShortcutRegenerationTests(ServiceTestCase):
     def setUp(self):
         super().setUp()

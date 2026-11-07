@@ -29,7 +29,13 @@ if [ -r "$WINSTEAM_CONFIG" ]; then
     while IFS='=' read -r _k _v; do
         case "$_k" in
             ''|\#*) continue ;;
-            WINSTEAM_*) [ -z "$(eval "printf '%s' \"\${$_k:-}\"")" ] && export "$_k=$_v" ;;
+            WINSTEAM_*)
+                # The "already set?" test below evaluates the key, so a key
+                # with anything but [A-Za-z0-9_] (e.g. from a restored config
+                # carrying WINSTEAM_x:-}"$(cmd)") could run a command. Reject
+                # those keys rather than trust the file.
+                case "$_k" in *[!A-Za-z0-9_]*) continue ;; esac
+                [ -z "$(eval "printf '%s' \"\${$_k:-}\"")" ] && export "$_k=$_v" ;;
         esac
     done < "$WINSTEAM_CONFIG"
 fi
