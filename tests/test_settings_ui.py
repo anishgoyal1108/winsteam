@@ -658,7 +658,8 @@ class MaintenanceSectionTests(QtSectionTestCase):
         seen = []
         for name in (
             "logsRequested", "shortcutsRequested", "winelandUpdateRequested",
-            "winsteamUpdateRequested", "resetRequested",
+            "winsteamUpdateRequested", "resetRequested", "backupRequested",
+            "restoreRequested", "firstTimeSetupRequested",
         ):
             getattr(section, name).connect(
                 lambda name=name: seen.append(name)
@@ -668,6 +669,9 @@ class MaintenanceSectionTests(QtSectionTestCase):
             ("Regenerate desktop shortcuts", "shortcutsRequested"),
             ("Check for Wineland updates", "winelandUpdateRequested"),
             ("Check for WinSteam updates", "winsteamUpdateRequested"),
+            ("Run first-time setup…", "firstTimeSetupRequested"),
+            ("Back up WinSteam data…", "backupRequested"),
+            ("Restore from backup…", "restoreRequested"),
             ("Reset WinSteam…", "resetRequested"),
         ):
             del seen[:]

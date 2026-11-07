@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -2022,7 +2023,8 @@ class PrefixGateTests(LauncherWidgetTest):
     def test_a_registered_prefix_opens_straight_into_the_library(self):
         window = self.make_window()
 
-        with patch.object(launcher, "prefix_registered", return_value=True):
+        with patch.object(launcher, "needs_first_time_setup",
+                          return_value=False):
             self.assertTrue(launcher.Launcher.show_gate(window))
 
         self.assertEqual(window.stack.currentIndex(), 1)
@@ -2031,7 +2033,8 @@ class PrefixGateTests(LauncherWidgetTest):
         window = self.make_window()
 
         with (
-            patch.object(launcher, "prefix_registered", return_value=False),
+            patch.object(launcher, "needs_first_time_setup",
+                         return_value=True),
             patch.object(launcher.QTimer, "singleShot"),
             patch.object(launcher, "env",
                          SimpleNamespace(prefix_root=self.dir / "prefix-1")),
@@ -2499,11 +2502,72 @@ class GatePageTests(LauncherWidgetTest):
         window = SimpleNamespace(reload_env=Mock())
         wizard = Mock()
 
-        with patch.object(launcher, "SetupWizard", return_value=wizard):
+        with (
+            patch.object(launcher, "SetupWizard", return_value=wizard),
+            patch.object(launcher, "prefix_registered", return_value=False),
+        ):
             launcher.Launcher.open_setup(window)
 
         wizard.exec.assert_called_once_with()
         window.reload_env.assert_called_once_with()
+
+    def test_completing_setup_dismisses_the_forced_setup_gate(self):
+        window = SimpleNamespace(reload_env=Mock())
+
+        with (
+            patch.object(launcher, "SetupWizard", return_value=Mock()),
+            patch.object(launcher, "prefix_registered", return_value=True),
+            patch.object(launcher, "clear_needs_setup") as cleared,
+        ):
+            launcher.Launcher.open_setup(window)
+
+        cleared.assert_called_once_with()
+
+    def test_a_cancelled_setup_leaves_the_gate_forced(self):
+        window = SimpleNamespace(reload_env=Mock())
+
+        with (
+            patch.object(launcher, "SetupWizard", return_value=Mock()),
+            patch.object(launcher, "prefix_registered", return_value=False),
+            patch.object(launcher, "clear_needs_setup") as cleared,
+        ):
+            launcher.Launcher.open_setup(window)
+
+        cleared.assert_not_called()
+
+
+class SettingsHandoffTests(LauncherWidgetTest):
+    def make_window(self):
+        return SimpleNamespace(
+            reload_env=Mock(),
+            current=None,
+            _refresh_environment_panel=Mock(),
+            open_setup=Mock(),
+        )
+
+    def open_with(self, post_action, accepted=True):
+        window = self.make_window()
+        dialog = Mock()
+        dialog.exec.return_value = (QDialog.DialogCode.Accepted.value if accepted
+                                    else QDialog.DialogCode.Rejected.value)
+        dialog.post_action = post_action
+        with patch.object(launcher, "SettingsDialog", return_value=dialog):
+            launcher.Launcher.open_settings(window)
+        return window
+
+    def test_a_reset_reloads_which_drops_the_window_onto_the_gate(self):
+        window = self.open_with("first-time-setup")
+        window.reload_env.assert_called_once_with()
+        window.open_setup.assert_not_called()
+
+    def test_asking_to_run_setup_opens_the_wizard(self):
+        window = self.open_with("open-wizard")
+        window.open_setup.assert_called_once_with()
+
+    def test_an_ordinary_save_neither_resets_nor_opens_the_wizard(self):
+        window = self.open_with(None)
+        window.reload_env.assert_called_once_with()
+        window.open_setup.assert_not_called()
 
 
 class WinelandUpdateTests(LauncherWidgetTest):

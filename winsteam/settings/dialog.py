@@ -132,6 +132,10 @@ class SettingsDialog(SettingsActionsBase):
             self.check_winsteam
         )
         self.maintenance_section.resetRequested.connect(self.reset_winsteam)
+        self.maintenance_section.backupRequested.connect(self.backup_winsteam)
+        self.maintenance_section.restoreRequested.connect(self.restore_winsteam)
+        self.maintenance_section.firstTimeSetupRequested.connect(
+            self.run_first_time_setup)
         self.content_layout.addWidget(self.maintenance_section)
 
         self.content_layout.addWidget(WrappingLabel(

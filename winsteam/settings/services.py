@@ -7,6 +7,7 @@ operations shared by the composed settings dialog.
 
 import json
 from collections.abc import Mapping
+from datetime import datetime
 import os
 import shutil
 import subprocess
@@ -205,6 +206,102 @@ def normalize_prefix_root(path):
 
 def register_prefix(root) -> None:
     write_config({"WINSTEAM_PREFIX_ROOT": str(root)})
+    clear_needs_setup()
+
+
+# ---------------------------------------------------------------------------
+# first-time-setup state and data reset
+# ---------------------------------------------------------------------------
+def _setup_marker() -> Path:
+    """The flag a reset drops so the launcher offers first-time setup again.
+
+    A reset deletes the config that told WinSteam where its prefix and
+    libraries are, but it deliberately keeps the wine prefix, so steam.exe is
+    still on disk and prefix_registered() alone would send the user straight
+    back to a launcher that has forgotten everything. This marker forces the
+    setup gate until setup runs or a prefix is located again.
+    """
+    return env.state / "needs-first-time-setup"
+
+
+def mark_needs_setup() -> None:
+    try:
+        marker = _setup_marker()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("Delete this file to dismiss the setup gate.\n")
+    except OSError:
+        pass  # the gate still shows this session; persistence is best-effort
+
+
+def clear_needs_setup() -> None:
+    try:
+        _setup_marker().unlink()
+    except OSError:
+        pass  # already gone, or unwritable, either way nothing to dismiss
+
+
+def needs_first_time_setup() -> bool:
+    """Whether the launcher should show the setup gate rather than the games."""
+    return _setup_marker().exists() or not prefix_registered()
+
+
+def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
+    """Every path holding WinSteam's own cache, settings and per-game data.
+
+    Never the wine prefix unless include_prefix, and never a game's installed
+    tree, which lives in a Steam library rather than here. Reset uses this so
+    "reset data" cannot reach through to a game a user has spent hours
+    downloading.
+    """
+    # Logs are deliberately left alone: they are diagnostics, not settings or
+    # per-game data, and a reset is often the thing whose outcome the next log
+    # line explains.
+    paths = [
+        env.cache,
+        config_path(),
+        env.games_conf,
+        env.home / "winsteam-games.conf",   # legacy location
+        env.state / "session-appid",
+        env.state / "session-owner",
+    ]
+    if include_prefix:
+        # The prefix holds the Windows Steam install and anything on C:, which
+        # is why removing it is a separate, louder choice.
+        paths.append(env.prefix_root)
+    return paths
+
+
+def backup_payload() -> tuple[str, str]:
+    """The two texts a backup preserves: the settings file and the per-game
+    config, each read verbatim so comments and hand edits survive."""
+    def read(path: Path) -> str:
+        try:
+            return path.read_text(errors="surrogateescape")
+        except OSError:
+            return ""
+
+    return read(config_path()), read(env.games_conf)
+
+
+def _backup_timestamp() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _default_backup_name() -> str:
+    return "winsteam-backup-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".bak"
+
+
+def restore_from_backup(backup) -> None:
+    """Write a parsed backup's settings and per-game config back to disk."""
+    settings_path = config_path()
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(settings_path,
+                 backup.settings.encode("utf-8", "surrogateescape"))
+    games_path = env.games_conf
+    games_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(games_path, backup.games.encode("utf-8", "surrogateescape"))
+    clear_needs_setup()
+    env.reload()
 
 
 def wineland_releases(timeout=25):
@@ -375,61 +472,134 @@ class SettingsActions(QDialog):
                 (r.stderr or out or "unknown error").strip()[-800:],
             )
 
+    # ---- backup / restore -------------------------------------------------
+    def backup_winsteam(self) -> bool:
+        """Write the settings and per-game config to a .bak the user picks.
+
+        Returns True only when a file was actually written, so the reset flow
+        can tell a real backup from a cancelled dialog.
+        """
+        from winsteam.settings import backup as backup_mod
+
+        default = str(Path.home() / _default_backup_name())
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Back up WinSteam", default,
+            "WinSteam backup (*.bak);;All files (*)")
+        if not path:
+            return False
+        if not path.endswith(backup_mod.SUFFIX):
+            path += backup_mod.SUFFIX
+        settings, games = backup_payload()
+        try:
+            backup_mod.write_backup(Path(path), settings, games,
+                                    _backup_timestamp())
+        except OSError as error:
+            QMessageBox.warning(self, "Backup failed",
+                                f"Could not write the backup:\n{error}")
+            return False
+        parsed = backup_mod.Backup(settings=settings, games=games)
+        QMessageBox.information(
+            self, "Backup saved",
+            f"Saved {parsed.summary()} to:\n{path}")
+        return True
+
+    def restore_winsteam(self) -> None:
+        """Load settings and per-game config from a .bak the user picks."""
+        from winsteam.settings import backup as backup_mod
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Restore WinSteam from backup", str(Path.home()),
+            "WinSteam backup (*.bak);;All files (*)")
+        if not path:
+            return
+        try:
+            parsed = backup_mod.read_backup(Path(path))
+        except backup_mod.BackupError as error:
+            QMessageBox.warning(self, "Not a WinSteam backup", str(error))
+            return
+        if QMessageBox.question(
+                self, "Restore this backup?",
+                f"This will replace your current settings and per-game "
+                f"configuration with {parsed.summary()} from:\n{path}\n\n"
+                "Your wine prefix and installed games are not touched.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            restore_from_backup(parsed)
+        except OSError as error:
+            QMessageBox.warning(self, "Restore failed",
+                                f"Could not write the restored files:\n{error}")
+            return
+        QMessageBox.information(
+            self, "Backup restored",
+            f"Restored {parsed.summary()}. WinSteam will reload with them.")
+        self.accept()
+
+    def run_first_time_setup(self) -> None:
+        """Close settings and ask the launcher to open the setup wizard."""
+        self.post_action = "open-wizard"
+        self.accept()
+
+    # ---- reset ------------------------------------------------------------
     def reset_winsteam(self):
-        """Two questions, then a second confirmation, because the wider option
-        destroys a Steam install that can take hours to rebuild."""
+        """Pick a scope, offer a backup, confirm once, then wipe and hand the
+        user back to first-time setup."""
         box = QMessageBox(self)
         box.setWindowTitle("Reset WinSteam")
         box.setText("What would you like to reset?")
+        box.setInformativeText(
+            "Either choice keeps your installed games and, unless you pick "
+            "the second, your wine prefix.")
         b_data = box.addButton(
-            "Reset WinSteam data only", QMessageBox.ButtonRole.AcceptRole
-        )
+            "Reset settings && data", QMessageBox.ButtonRole.AcceptRole)
         b_all = box.addButton(
-            "Reset everything", QMessageBox.ButtonRole.DestructiveRole
-        )
+            "Reset everything (including the wine prefix)",
+            QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         clicked = box.clickedButton()
         if clicked is b_data:
             everything = False
-            first = (
-                "Are you sure? This will cached data and saved settings "
-                "for WinSteam! You will keep your proton prefix, and you "
-                "can set it back again during first-time setup."
-            )
+            warning = (
+                "This deletes WinSteam's cache, settings and per-game "
+                "configuration. Your wine prefix and installed games are "
+                "kept, and you can point WinSteam back at the prefix during "
+                "first-time setup.")
         elif clicked is b_all:
             everything = True
-            first = (
-                "are you sure? this will also remove your literal winsteam "
-                "installation in wine. if your games are on the c: drive "
-                "in the wineprefix, then you will also have to reinstall "
-                "your games. otherwise if they are outside the wineprefix "
-                "mounted as a drive, then you will have to remount it "
-                "during setup. Are you sure you want to proceed?"
-            )
+            warning = (
+                "This also deletes the wine prefix, which holds the Windows "
+                "Steam install and anything on its C: drive. Games installed "
+                "inside the prefix will need reinstalling; games on a mounted "
+                "drive stay put and are remounted during setup.")
         else:
             return
-        if (
-            QMessageBox.question(
-                self,
-                "Reset WinSteam",
-                first,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
+
+        # The per-game configuration and settings are about to go, and neither
+        # can be rebuilt from the prefix or a Steam library, so a backup is
+        # offered before anything is deleted.
+        answer = QMessageBox.question(
+            self, "Back up first?",
+            "Back up your WinSteam settings and per-game configuration "
+            "before resetting?\n\n" + warning,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes)
+        if answer == QMessageBox.StandardButton.Cancel:
             return
-        if (
-            QMessageBox.question(
-                self,
-                "Reset WinSteam",
-                "Are you sure that you're sure?",
+        if answer == QMessageBox.StandardButton.Yes and not self.backup_winsteam():
+            # A backup was asked for but not written (cancelled or failed);
+            # resetting now would lose exactly what the user tried to save.
+            return
+
+        if QMessageBox.question(
+                self, "Reset WinSteam",
+                "Are you sure? This cannot be undone.\n\n" + warning,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
+        ) != QMessageBox.StandardButton.Yes:
             return
         self._perform_reset(everything)
 
@@ -449,21 +619,17 @@ class SettingsActions(QDialog):
             except OSError as e:
                 failed.append(f"{path}: {e.strerror}")
 
-        rm(env.cache)
-        rm(env.state / "session-appid")
-        rm(config_path())
-        # env.games_conf is the per-game file the launcher reads; the home copy is
-        # the legacy location and may still be there.
-        rm(env.games_conf)
-        rm(env.home / "winsteam-games.conf")
-        if everything:
-            # The prefix holds the Windows Steam install and anything installed
-            # on C:, which is why this is behind two confirmations.
-            rm(env.prefix_root)
+        for path in winsteam_data_paths(include_prefix=everything):
+            rm(path)
+        # Written after the wipe so it survives it: the launcher reads this to
+        # show the setup gate even though a kept prefix still has steam.exe.
+        mark_needs_setup()
+        # The launcher checks this after the dialog closes and opens setup.
+        self.post_action = "first-time-setup"
         msg = f"Removed {len(removed)} item(s)."
         if failed:
             msg += "\n\nCould not remove:\n" + "\n".join(failed[:6])
-        msg += "\n\nRun first-time setup to start again."
+        msg += "\n\nWinSteam will return to first-time setup."
         QMessageBox.information(self, "Reset complete", msg)
         self.accept()
 

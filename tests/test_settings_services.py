@@ -24,15 +24,21 @@ from PyQt6.QtWidgets import (
 import winsteam.perms as winsteam_perms
 import winsteam.review
 import winsteam.settings.services as services
+from winsteam.settings import backup as backup_mod
 from winsteam.settings.services import (
     SettingsActions,
     _PendingEnv,
+    backup_payload,
     hid_devices,
+    mark_needs_setup,
+    needs_first_time_setup,
     normalize_prefix_root,
     prefix_registered,
     read_config,
     register_prefix,
+    restore_from_backup,
     wineland_releases,
+    winsteam_data_paths,
     write_config,
 )
 
@@ -1213,10 +1219,11 @@ class ResetConfirmationTests(ServiceTestCase):
         self.prefix = self.make_prefix()
         write_config({"WINSTEAM_PREFIX_ROOT": str(self.prefix)})
 
-    def choose(self, label, answers):
-        """Click the button whose text contains `label`, then answer each
-        confirmation in turn."""
+    def choose(self, label, answers, backup_ok=True):
+        """Click the scope button whose text contains `label`, then answer the
+        backup prompt and the confirmation in turn."""
         remaining = list(answers)
+        self.backup_calls = 0
 
         def fake_exec(box):
             return 0
@@ -1231,11 +1238,16 @@ class ResetConfirmationTests(ServiceTestCase):
         def question(*_args, **_kwargs):
             return remaining.pop(0)
 
+        def fake_backup():
+            self.backup_calls += 1
+            return backup_ok
+
         with (
             patch.object(services.QMessageBox, "exec", fake_exec),
             patch.object(services.QMessageBox, "clickedButton", clicked),
             patch.object(services.QMessageBox, "question", question),
             patch.object(services.QMessageBox, "information"),
+            patch.object(self.dialog, "backup_winsteam", fake_backup),
         ):
             self.dialog.reset_winsteam()
         return remaining
@@ -1252,37 +1264,234 @@ class ResetConfirmationTests(ServiceTestCase):
         self.assertTrue(self.config.exists())
         self.assertTrue(self.prefix.is_dir())
 
-    def test_backing_out_of_the_first_confirmation_destroys_nothing(self):
-        self.choose("data only", [QMessageBox.StandardButton.No])
+    def test_cancelling_the_backup_prompt_destroys_nothing(self):
+        self.choose("settings", [QMessageBox.StandardButton.Cancel])
 
         self.assertTrue(self.config.exists())
+        self.assertEqual(self.backup_calls, 0)
 
-    def test_backing_out_of_the_second_confirmation_destroys_nothing(self):
+    def test_backing_out_of_the_confirmation_destroys_nothing(self):
         self.choose(
-            "data only",
-            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No],
+            "settings",
+            [QMessageBox.StandardButton.No, QMessageBox.StandardButton.No],
         )
 
         self.assertTrue(self.config.exists())
 
-    def test_two_confirmations_are_required_before_anything_is_removed(self):
+    def test_declining_the_backup_then_confirming_resets(self):
         remaining = self.choose(
-            "data only",
-            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes],
+            "settings",
+            [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes],
         )
 
         self.assertEqual(remaining, [])
+        self.assertEqual(self.backup_calls, 0)
         self.assertFalse(self.config.exists())
         self.assertTrue(self.prefix.is_dir())
+
+    def test_a_requested_backup_runs_before_the_reset(self):
+        self.choose(
+            "settings",
+            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes],
+        )
+
+        self.assertEqual(self.backup_calls, 1)
+        self.assertFalse(self.config.exists())
+
+    def test_a_backup_that_is_not_written_stops_the_reset(self):
+        # Asking for a backup and then cancelling the save dialog must not go
+        # on to delete exactly what the user tried to preserve.
+        self.choose("settings", [QMessageBox.StandardButton.Yes],
+                    backup_ok=False)
+
+        self.assertEqual(self.backup_calls, 1)
+        self.assertTrue(self.config.exists())
 
     def test_the_wider_reset_removes_the_prefix_too(self):
         self.choose(
             "everything",
-            [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes],
+            [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes],
         )
 
         self.assertFalse(self.config.exists())
         self.assertFalse(self.prefix.exists())
+
+
+class DataPathTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+
+    def test_the_prefix_is_never_in_the_data_only_set(self):
+        self.assertNotIn(self.env.prefix_root, winsteam_data_paths())
+
+    def test_the_wider_set_adds_the_prefix_and_only_the_prefix(self):
+        data = winsteam_data_paths()
+        both = winsteam_data_paths(include_prefix=True)
+        self.assertEqual(set(both) - set(data), {self.env.prefix_root})
+
+    def test_logs_are_kept_out_of_the_reset_set(self):
+        # Logs are diagnostics, not settings or per-game data.
+        self.assertNotIn(self.env.state / "logs", winsteam_data_paths())
+
+    def test_the_cache_settings_and_per_game_config_are_all_covered(self):
+        paths = winsteam_data_paths()
+        self.assertIn(self.env.cache, paths)
+        self.assertIn(self.config, paths)
+        self.assertIn(self.env.games_conf, paths)
+
+
+class FirstTimeSetupStateTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.state.mkdir(parents=True)
+
+    def test_a_registered_prefix_and_no_marker_means_no_setup_needed(self):
+        self.make_prefix()
+        self.assertFalse(needs_first_time_setup())
+
+    def test_a_missing_prefix_means_setup_is_needed(self):
+        self.assertTrue(needs_first_time_setup())
+
+    def test_the_marker_forces_setup_even_with_a_working_prefix(self):
+        self.make_prefix()
+        mark_needs_setup()
+        self.assertTrue(needs_first_time_setup())
+
+    def test_clearing_the_marker_lets_a_working_prefix_through(self):
+        self.make_prefix()
+        mark_needs_setup()
+        services.clear_needs_setup()
+        self.assertFalse(needs_first_time_setup())
+
+    def test_registering_a_prefix_clears_the_marker(self):
+        self.make_prefix()
+        mark_needs_setup()
+        register_prefix(self.env.prefix_root)
+        self.assertFalse(services._setup_marker().exists())
+
+
+class BackupPayloadTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("WINSTEAM_THEME=dark\n")
+        self.env.games_conf.parent.mkdir(parents=True, exist_ok=True)
+        self.env.games_conf.write_text("[220]\nNAME=Half-Life 2\n")
+
+    def test_the_payload_reads_the_settings_and_per_game_files(self):
+        settings, games = backup_payload()
+        self.assertIn("WINSTEAM_THEME=dark", settings)
+        self.assertIn("NAME=Half-Life 2", games)
+
+    def test_missing_files_read_as_empty_rather_than_raising(self):
+        self.config.unlink()
+        self.env.games_conf.unlink()
+        self.assertEqual(backup_payload(), ("", ""))
+
+    def test_restoring_writes_both_files_back(self):
+        self.config.unlink()
+        self.env.games_conf.unlink()
+        parsed = backup_mod.Backup(settings="WINSTEAM_THEME=light\n",
+                                   games="[400]\nNAME=Portal\n")
+        restore_from_backup(parsed)
+        self.assertIn("WINSTEAM_THEME=light", self.config.read_text())
+        self.assertIn("NAME=Portal", self.env.games_conf.read_text())
+
+    def test_restoring_clears_a_pending_setup_marker(self):
+        self.env.state.mkdir(parents=True, exist_ok=True)
+        mark_needs_setup()
+        restore_from_backup(backup_mod.Backup(settings="", games=""))
+        self.assertFalse(services._setup_marker().exists())
+
+
+class BackupDialogTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("WINSTEAM_THEME=dark\nWINSTEAM_LIBRARIES=/a\n")
+        self.env.games_conf.parent.mkdir(parents=True, exist_ok=True)
+        self.env.games_conf.write_text("[220]\nNAME=Half-Life 2\n")
+
+    def test_a_backup_writes_a_readable_file_at_the_chosen_path(self):
+        target = self.tmp / "my-backup.bak"
+        with patch.object(services.QFileDialog, "getSaveFileName",
+                          return_value=(str(target), "")):
+            self.assertTrue(self.dialog.backup_winsteam())
+        parsed = backup_mod.read_backup(target)
+        self.assertIn("WINSTEAM_THEME=dark", parsed.settings)
+        self.assertIn("NAME=Half-Life 2", parsed.games)
+
+    def test_the_bak_suffix_is_added_when_the_user_leaves_it_off(self):
+        chosen = self.tmp / "plain"
+        with patch.object(services.QFileDialog, "getSaveFileName",
+                          return_value=(str(chosen), "")):
+            self.dialog.backup_winsteam()
+        self.assertTrue((self.tmp / "plain.bak").is_file())
+
+    def test_cancelling_the_save_dialog_writes_nothing_and_reports_false(self):
+        with patch.object(services.QFileDialog, "getSaveFileName",
+                          return_value=("", "")):
+            self.assertFalse(self.dialog.backup_winsteam())
+
+    def test_restoring_replaces_the_settings_and_per_game_config(self):
+        source = self.tmp / "in.bak"
+        backup_mod.write_backup(source, "WINSTEAM_THEME=light\n",
+                                "[400]\nNAME=Portal\n")
+        self.boxes["question"].return_value = QMessageBox.StandardButton.Yes
+        with patch.object(services.QFileDialog, "getOpenFileName",
+                          return_value=(str(source), "")):
+            self.dialog.restore_winsteam()
+        self.assertIn("WINSTEAM_THEME=light", self.config.read_text())
+        self.assertIn("NAME=Portal", self.env.games_conf.read_text())
+
+    def test_declining_the_restore_confirmation_changes_nothing(self):
+        source = self.tmp / "in.bak"
+        backup_mod.write_backup(source, "WINSTEAM_THEME=light\n", "")
+        self.boxes["question"].return_value = QMessageBox.StandardButton.No
+        with patch.object(services.QFileDialog, "getOpenFileName",
+                          return_value=(str(source), "")):
+            self.dialog.restore_winsteam()
+        self.assertIn("WINSTEAM_THEME=dark", self.config.read_text())
+
+    def test_a_file_that_is_not_a_backup_is_refused_without_touching_config(self):
+        stray = self.tmp / "stray.bak"
+        stray.write_text("not a backup\n")
+        with (
+            patch.object(services.QFileDialog, "getOpenFileName",
+                         return_value=(str(stray), "")),
+            patch.object(services.QMessageBox, "warning") as warned,
+        ):
+            self.dialog.restore_winsteam()
+        self.assertTrue(warned.called)
+        self.assertIn("WINSTEAM_THEME=dark", self.config.read_text())
+
+
+class FirstTimeSetupHandoffTests(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+
+    def test_running_setup_closes_the_dialog_with_the_wizard_handoff(self):
+        results = []
+        self.dialog.finished.connect(results.append)
+        self.dialog.run_first_time_setup()
+        self.assertEqual(self.dialog.post_action, "open-wizard")
+        self.assertEqual(results, [QDialog.DialogCode.Accepted.value])
+
+    def test_a_reset_asks_the_launcher_for_first_time_setup(self):
+        self.env.state.mkdir(parents=True, exist_ok=True)
+        with patch.object(services.QMessageBox, "information"):
+            self.dialog._perform_reset(False)
+        self.assertEqual(self.dialog.post_action, "first-time-setup")
+        self.assertTrue(services._setup_marker().exists())
 
 
 class ShortcutRegenerationTests(ServiceTestCase):

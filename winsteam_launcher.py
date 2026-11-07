@@ -76,8 +76,8 @@ from winsteam.game_env.validation import (
 import winsteam.ui.display as display
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.services import (
-    normalize_prefix_root, prefix_registered, read_config, register_prefix,
-    write_config,
+    clear_needs_setup, needs_first_time_setup, normalize_prefix_root,
+    prefix_registered, read_config, register_prefix, write_config,
 )
 from winsteam.ui.wizard import SetupWizard
 from winsteam.renderer.ui import (
@@ -938,7 +938,7 @@ class Launcher(QMainWindow):
             lab.setMinimumHeight(rect.height() + 6)
 
     def show_gate(self):
-        ready = prefix_registered()
+        ready = not needs_first_time_setup()
         self.stack.setCurrentIndex(1 if ready else 0)
         if not ready:
             self.gate_path.setText(f"Looking in: {env.prefix_root}")
@@ -980,13 +980,24 @@ class Launcher(QMainWindow):
 
     def open_settings(self):
         dialog = SettingsDialog(self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        action = getattr(dialog, "post_action", None)
+        if accepted:
             self.reload_env()
             if self.current:
                 self._refresh_environment_panel()
+        # A reset already wrote the setup marker, so the reload above dropped
+        # the window onto the gate. This is the other handoff: the user asked
+        # to run setup from within settings.
+        if action == "open-wizard":
+            self.open_setup()
 
     def open_setup(self):
         SetupWizard(self).exec()
+        # Completing setup leaves a working client, which is the signal that
+        # the gate should stop being forced after a reset.
+        if prefix_registered():
+            clear_needs_setup()
         self.reload_env()
 
     # ---- wineland updates --------------------------------------------------

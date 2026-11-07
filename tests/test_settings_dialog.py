@@ -988,6 +988,9 @@ class MaintenanceWiringTests(SettingsDialogTestCase):
             ("check_wineland", "winelandUpdateRequested"),
             ("check_winsteam", "winsteamUpdateRequested"),
             ("reset_winsteam", "resetRequested"),
+            ("backup_winsteam", "backupRequested"),
+            ("restore_winsteam", "restoreRequested"),
+            ("run_first_time_setup", "firstTimeSetupRequested"),
         ):
             with self.subTest(slot=slot):
                 self.assertEqual(self.wired(slot, signal), [slot])
