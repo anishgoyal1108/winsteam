@@ -1,0 +1,14 @@
+# Wine ABI fingerprints the bundled wine-cross-gpu-cef payload is known to fit.
+#
+# Computed by winsteam_compat.py over four crossings the payload makes into the
+# release around it: win32u.dll's syscall table, win32u.so's exports, the
+# win32u symbols the untouched unix drivers import, and ntdll.so's exports.
+# A release whose fingerprint is listed here presents the payload with exactly
+# the surface it was built against.
+#
+# Add a line only for a build that was measured, never one that was assumed.
+# The 20260713 releases .beta9.1, .beta10, .1 and .2rc all measure the same,
+# which is why one entry covers them. The .2 release does not: it inserted a
+# field mid-struct in client_surface (include/wine/gdi_driver.h), so the
+# payload must be rebuilt against it, not waved through.
+302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779  # built against cachyos-wineland-11.0-20260713.1-slr

@@ -6,9 +6,15 @@ set -eu
 MODE=${1:?usage: $0 MODE TOOL_DIR}
 TARGET=${2:?usage: $0 MODE TOOL_DIR}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+# The fingerprint reader lives one level up, beside the other entry points.
+# WINSTEAM_HOME first because patches/ can be pointed elsewhere with
+# WINSTEAM_PATCH_DIR, in which case its parent holds no python at all.
+COMPAT="${WINSTEAM_HOME:-$(dirname -- "$ROOT")}/winsteam_compat.py"
+[ -f "$COMPAT" ] || COMPAT="$(dirname -- "$ROOT")/winsteam_compat.py"
 PAYLOAD="$ROOT/data/wine-cross-gpu-cef"
-# The one build the prebuilt payload matches, shared with setup and the
-# wizard so all three agree on what "supported" means.
+# The build the prebuilt payload was built against. Named in diagnostics, and
+# what setup and the wizard offer by default -- but no longer what decides
+# whether a release may be patched. See the fingerprint check below.
 SUPPORTED_TAG=$(cat "$ROOT/supported-tag" 2>/dev/null || true)
 [ -n "$SUPPORTED_TAG" ] || { echo "ERROR: patches/supported-tag is missing" >&2; exit 1; }
 WINE_LIB="$TARGET/files/lib/wine/x86_64-unix"
@@ -20,12 +26,32 @@ WAYLAND="$WINE_LIB/winewayland.so"
     exit 2
 }
 
+# Whether the payload fits is decided by measuring the release, not by its
+# name. The payload replaces two Wine unix libraries wholesale, so what has to
+# match is the ABI they cross into the rest of the tree -- win32u.dll's syscall
+# numbering, win32u.so's exports, what the untouched drivers demand of it, and
+# ntdll.so's exports. Releases that differ only in ways the payload never
+# touches now install; the ones that would corrupt memory still do not.
+#
+# A tag comparison rejected every sibling build of the one it was built on,
+# which made first-time setup fail on any other release with nothing the user
+# could do about it.
 actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
-[ "$actual_tag" = "$SUPPORTED_TAG" ] || {
-    echo "ERROR: Wine patch supports $SUPPORTED_TAG, not ${actual_tag:-an unknown build}" >&2
-    echo "       rebuild the payload against the new release before applying it" >&2
+# No reader, no verdict, no patch. Swapping the libraries in on the assumption
+# that a build is fine is the one outcome worse than refusing a good one.
+[ -f "$COMPAT" ] || {
+    echo "ERROR: winsteam_compat.py is missing, so this build cannot be" >&2
+    echo "       checked against the payload; refusing to patch blind" >&2
     exit 1
 }
+if ! verdict=$(python3 "$COMPAT" check "$TARGET" 2>&1); then
+    echo "ERROR: this Wine build is not one the bundled payload fits" >&2
+    echo "       build   : ${actual_tag:-unknown}" >&2
+    echo "       payload : built against $SUPPORTED_TAG" >&2
+    printf '       %s\n' "$verdict" >&2
+    echo "       rebuild the payload against this release before applying it" >&2
+    exit 1
+fi
 
 for name in win32u.so winewayland.so; do
     [ -f "$PAYLOAD/$name" ] || { echo "ERROR: missing payload: $PAYLOAD/$name" >&2; exit 1; }
