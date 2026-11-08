@@ -878,5 +878,64 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertFalse(self.choose_dialog_button("Cancel", issues))
 
 
+class LayerDetectionTests(unittest.TestCase):
+    """Finding installed implicit Vulkan layers without walking whole Flatpak
+    runtime trees (which stalled the game panel for seconds)."""
+
+    def setUp(self):
+        import winsteam.game_env.validation as validation
+        self.V = validation
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+        # No real system, Flatpak or Proton layers reached during the test.
+        self.enter(patch.object(validation, "LAYER_DIRS", ()))
+        self.enter(patch.object(validation, "FLATPAK_RUNTIME_ROOTS", ()))
+        self.enter(patch.object(validation, "_tool_layer_roots", lambda: ()))
+
+    def enter(self, ctx):
+        ctx.start()
+        self.addCleanup(ctx.stop)
+
+    def manifest(self, path, enable_variable):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"layer": {"enable_environment": {"'
+                        + enable_variable + '": "1"}}}')
+
+    def test_a_layer_in_a_plain_directory_is_found(self):
+        layers = self.tmp / "implicit_layer.d"
+        self.manifest(layers / "vkbasalt.json", "ENABLE_VKBASALT")
+        self.enter(patch.object(self.V, "LAYER_DIRS", (layers,)))
+        self.assertTrue(self.V.layer_installed("ENABLE_VKBASALT"))
+        self.assertFalse(self.V.layer_installed("ENABLE_VKSUMI"))
+
+    def test_all_switches_are_answered_in_one_pass(self):
+        layers = self.tmp / "implicit_layer.d"
+        self.manifest(layers / "a.json", "ENABLE_VKBASALT")
+        self.manifest(layers / "b.json", "PYROVEIL")
+        self.enter(patch.object(self.V, "LAYER_DIRS", (layers,)))
+        found = self.V.installed_layers(
+            ("ENABLE_VKBASALT", "PYROVEIL", "ENABLE_VKSUMI"))
+        self.assertEqual(found, {"ENABLE_VKBASALT", "PYROVEIL"})
+
+    def test_a_flatpak_runtime_layer_is_found_at_its_active_deploy(self):
+        runtime = self.tmp / "runtime"
+        good = (runtime / "org.test.Platform" / "x86_64" / "1.0" / "active"
+                / "files" / "share" / "vulkan" / "implicit_layer.d" / "g.json")
+        self.manifest(good, "ENABLE_GAMESCOPE_WSI")
+        self.enter(patch.object(self.V, "FLATPAK_RUNTIME_ROOTS", (runtime,)))
+        self.assertTrue(self.V.layer_installed("ENABLE_GAMESCOPE_WSI"))
+
+    def test_a_manifest_outside_the_layer_path_is_not_walked_into(self):
+        # Guards the performance fix: only the known implicit_layer.d shape is
+        # read, not every JSON buried anywhere in the runtime tree.
+        runtime = self.tmp / "runtime"
+        decoy = (runtime / "org.test.Platform" / "x86_64" / "1.0" / "active"
+                 / "files" / "lib" / "some" / "deep" / "tree" / "decoy.json")
+        self.manifest(decoy, "ENABLE_VKBASALT")
+        self.enter(patch.object(self.V, "FLATPAK_RUNTIME_ROOTS", (runtime,)))
+        self.assertFalse(self.V.layer_installed("ENABLE_VKBASALT"))
+
+
 if __name__ == "__main__":
     unittest.main()

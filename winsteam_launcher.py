@@ -23,9 +23,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QProcess, QSize, QTimer
+from PyQt6.QtCore import Qt, QProcess, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
@@ -147,6 +148,10 @@ def renderer_overrides_detection(detected: str, selected: str) -> bool:
 
 
 class Launcher(QMainWindow):
+    # Carries the (rows, backend) the compositor query produced on a worker
+    # thread back to the main thread, where the HDR list may be touched.
+    _outputs_ready = pyqtSignal(object)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("WinSteam Launcher")
@@ -180,8 +185,11 @@ class Launcher(QMainWindow):
         self._sandbox = None
         self._default_gpu = ""
         self.hdr_backend = "none"
+        self.outputs = []
+        self._hdr_want = []
         self._not_installed = False
         self._needs_update = False
+        self._outputs_ready.connect(self._on_outputs_ready)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self.build_library_pane())
@@ -211,7 +219,7 @@ class Launcher(QMainWindow):
 
         # No status bar: transient feedback goes to a toast in the corner.
         self.toast = Toast(self)
-        self.fill_outputs()
+        self._start_output_load()
         self.refill()
         self._update_tag = ""
         self.update_status()
@@ -690,13 +698,20 @@ class Launcher(QMainWindow):
             self.gpu.setEnabled(False)
 
     # ---- population --------------------------------------------------------
-    def fill_outputs(self):
-        self.hdr.clear()
-        self.outputs = []
+    def _query_outputs(self):
+        """(rows, backend) from the compositor. Safe off the main thread: it
+        only runs subprocesses and parses, touching no widgets."""
         try:
-            rows = display.outputs()
+            rows = list(display.outputs())
         except Exception:
             rows = []
+        return rows, display.backend()
+
+    def _apply_outputs(self, result):
+        """Populate the HDR list from a query result. Main thread only."""
+        rows, backend = result
+        self.hdr.clear()
+        self.outputs = []
         for o in rows:
             self.outputs.append((o.name, o.connected))
             if not o.connected and not o.hdr_capable:
@@ -715,7 +730,35 @@ class Launcher(QMainWindow):
             if not (o.connected and o.hdr_capable):
                 it.setForeground(QBrush(QColor(color("disabled"))))
             self.hdr.addItem(it)
-        self.hdr_backend = display.backend()
+        self.hdr_backend = backend
+
+    def fill_outputs(self):
+        """Query the compositor and populate the HDR list, synchronously."""
+        self._apply_outputs(self._query_outputs())
+
+    def _start_output_load(self):
+        """Fill the HDR list without blocking the window on the compositor.
+
+        kscreen-doctor is normally instant but can stall until its timeout when
+        the KDE daemon is busy, which would otherwise hold up the whole window
+        from appearing. The query runs on a worker and its result is delivered
+        back to the main thread through _outputs_ready.
+        """
+        def work():
+            result = self._query_outputs()
+            try:
+                self._outputs_ready.emit(result)
+            except RuntimeError:
+                pass  # the window was closed before the query returned
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_outputs_ready(self, result):
+        self._apply_outputs(result)
+        # A game selected before the outputs arrived showed an empty HDR list;
+        # now that the outputs exist, restore that game's saved selection.
+        if self.current and not self._loading_game:
+            self._check_hdr_outputs(self._hdr_want)
 
     def refill(self, _text=None):
         """_text because this is also connected to filter.textChanged, which
@@ -833,6 +876,7 @@ class Launcher(QMainWindow):
         self.uimode.setCurrentIndex(
             max(0, self.uimode.findData(vals.get("UIMODE", "") or "desktop")))
         want = [x.strip() for x in vals.get("HDR", "").split(",") if x.strip()]
+        self._hdr_want = want
         self._check_hdr_outputs(want)
 
         self.env_panel.load(self._environment_context(), vals.get("ENV", ""))
@@ -1292,11 +1336,10 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam.game_env.validation import LAYER_SWITCHES, layer_installed
+            from winsteam.game_env.validation import (
+                LAYER_SWITCHES, installed_layers)
 
-            cached = frozenset(
-                key for key in LAYER_SWITCHES if layer_installed(key)
-            )
+            cached = frozenset(installed_layers(LAYER_SWITCHES))
             self._layers = cached
         return cached
 

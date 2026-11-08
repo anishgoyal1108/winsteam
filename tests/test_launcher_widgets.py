@@ -1700,11 +1700,7 @@ class OutputListTests(LauncherWidgetTest):
                                hdr_backend=None)
 
     def fill(self, window, rows, backend="kde"):
-        with (
-            patch.object(launcher.display, "outputs", return_value=rows),
-            patch.object(launcher.display, "backend", return_value=backend),
-        ):
-            launcher.Launcher.fill_outputs(window)
+        launcher.Launcher._apply_outputs(window, (rows, backend))
 
     def output(self, name, connected=True, hdr_capable=True, eotf=("PQ",)):
         return launcher.display.Output(
@@ -1777,7 +1773,8 @@ class OutputListTests(LauncherWidgetTest):
             patch.object(launcher.display, "outputs", side_effect=OSError),
             patch.object(launcher.display, "backend", return_value="none"),
         ):
-            launcher.Launcher.fill_outputs(window)
+            result = launcher.Launcher._query_outputs(window)
+        launcher.Launcher._apply_outputs(window, result)
 
         self.assertEqual(window.hdr.count(), 0)
         self.assertEqual(window.outputs, [])
@@ -1790,6 +1787,45 @@ class OutputListTests(LauncherWidgetTest):
 
         self.assertEqual(window.hdr.count(), 1)
         self.assertEqual(window.outputs, [("DP-3", True)])
+
+    def test_querying_returns_the_rows_and_the_backend_together(self):
+        with (
+            patch.object(launcher.display, "outputs",
+                         return_value=[self.output("DP-1")]),
+            patch.object(launcher.display, "backend", return_value="kde"),
+        ):
+            rows, backend = launcher.Launcher._query_outputs(self.make_window())
+        self.assertEqual([o.name for o in rows], ["DP-1"])
+        self.assertEqual(backend, "kde")
+
+    def test_outputs_arriving_late_restore_the_current_games_hdr_choice(self):
+        # The compositor query runs off-thread; when it returns after a game is
+        # already selected, that game's saved HDR output must come back checked.
+        window = bind(SimpleNamespace(
+            hdr=QListWidget(), outputs=None, hdr_backend=None,
+            current="220", _loading_game=False, _hdr_want=["DP-1"]),
+            "_on_outputs_ready", "_apply_outputs", "_check_hdr_outputs")
+
+        window._on_outputs_ready(([self.output("DP-1")], "kde"))
+
+        self.assertEqual(window.hdr.item(0).data(Qt.ItemDataRole.UserRole),
+                         "DP-1")
+        self.assertEqual(window.hdr.item(0).checkState(),
+                         Qt.CheckState.Checked)
+
+    def test_late_outputs_do_not_touch_hdr_while_a_game_is_still_loading(self):
+        window = bind(SimpleNamespace(
+            hdr=QListWidget(), outputs=None, hdr_backend=None,
+            current="220", _loading_game=True, _hdr_want=["DP-9"]),
+            "_on_outputs_ready", "_apply_outputs", "_check_hdr_outputs")
+
+        window._on_outputs_ready(([self.output("DP-1")], "kde"))
+
+        # DP-9 (the saved choice) is not force-added mid-load; only the queried
+        # DP-1 is listed, unchecked.
+        self.assertEqual(window.hdr.count(), 1)
+        self.assertEqual(window.hdr.item(0).checkState(),
+                         Qt.CheckState.Unchecked)
 
 
 class GpuListTests(LauncherWidgetTest):
@@ -2952,6 +2988,10 @@ class LauncherConstructionTests(LauncherWidgetTest):
             patch.object(games_module, "installed_games", return_value={}),
             patch.object(launcher.display, "outputs", return_value=[]),
             patch.object(launcher.display, "backend", return_value="none"),
+            # The compositor query runs on a worker; keep it out of this build
+            # test so it cannot spawn kscreen-doctor after the patches lift.
+            patch.object(launcher.Launcher, "_start_output_load",
+                         lambda self: None),
             patch.object(launcher.gpumod, "gpus", return_value=[]),
             patch.object(launcher.gpumod, "display_gpu", return_value=None),
             patch.object(launcher, "winsteam_session_running",
