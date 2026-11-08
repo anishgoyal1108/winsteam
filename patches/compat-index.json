@@ -1,0 +1,24 @@
+{
+  "builds": {
+    "cachyos-wineland-11.0-20260713.1-slr": {
+      "epoch": 1786619576,
+      "fingerprint": "302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779",
+      "reason": "",
+      "status": "supported"
+    },
+    "cachyos-wineland-11.0-20260713.2-slr": {
+      "epoch": 1787337765,
+      "fingerprint": "19cb6aeedde0ced835aaa77d2ce4b14c5f8550f44e7ba5b93e51380d113c9cc9",
+      "reason": "Wine ABI differs from the build the payload targets",
+      "status": "incompatible"
+    },
+    "cachyos-wineland-11.0-20260713.2rc-slr": {
+      "epoch": 1786978764,
+      "fingerprint": "302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779",
+      "reason": "",
+      "status": "supported"
+    }
+  },
+  "payload_built_against": "cachyos-wineland-11.0-20260713.1-slr",
+  "schema": 1
+}
