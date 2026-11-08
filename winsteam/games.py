@@ -137,8 +137,31 @@ SORT_LABELS = {
     "recently-played": "Recently played",
 }
 
+# Steam's own common/type for apps that are not a game to launch. The
+# toolmanifest.vdf check below is the on-disk version of the same question,
+# but it only answers it for tools that ship one: Proton Experimental and
+# Steam Linux Runtime 2.0 (soldier) have none anywhere in their trees, so
+# both reached the library list as launchable titles.
+NON_LAUNCHABLE_TYPES = frozenset({
+    "tool", "config", "music", "video", "series", "hardware", "driver",
+    "dlc", "beta", "franchise",
+})
 
-def installed_games() -> GameMap:
+# Steam writes this into an appmanifest when it installs an app before it has
+# the store metadata, and never rewrites the file once the real name arrives.
+# So an ordinary installed game sits on disk called "appid_294100", and the
+# manifest is not the place to learn its title.
+_PLACEHOLDER_NAME = re.compile(r"^appid_\d+$")
+
+
+def installed_games(metadata: MetadataMap | None = None) -> GameMap:
+    """Everything the manifests say is on disk, named from the appinfo cache.
+
+    `metadata` is what steam_game_metadata() returns. It is optional because
+    the manifests alone still describe the install, but without it the two
+    metadata-informed corrections below cannot be made.
+    """
+    metadata = metadata or {}
     games = {}
     for lib in env.libraries:
         for f in lib.glob("appmanifest_*.acf"):
@@ -149,6 +172,9 @@ def installed_games() -> GameMap:
             if fields is None:
                 continue
             installdir = fields["installdir"]
+            cached = metadata.get(appid)
+            if cached is not None and cached.get("type", "") in NON_LAUNCHABLE_TYPES:
+                continue
             # Compat tools and runtimes carry appmanifests exactly like games,
             # so they showed up in the list as launchable titles -- the six
             # Proton builds even came back "detected: d3d9". Steam marks them
@@ -159,7 +185,10 @@ def installed_games() -> GameMap:
             # with an ordinary appmanifest but are not launchable.
             if installdir == "Steamworks Shared":
                 continue
-            games[appid] = (fields["name"] or appid, installdir)
+            name = fields["name"]
+            if not name or _PLACEHOLDER_NAME.match(name):
+                name = (cached.get("name", "") if cached else "") or name
+            games[appid] = (name or appid, installdir)
     return games
 
 
@@ -180,7 +209,10 @@ def steam_game_metadata() -> MetadataMap:
             appinfo = load_appinfo(root)
             if not appinfo:
                 continue
-            for appid, values in appinfo.metadata().items():
+            # Every type, not just "game": the installed-library scan needs to
+            # recognise a tool in order to drop it, and the owned half filters
+            # down to games below.
+            for appid, values in appinfo.metadata(types=()).items():
                 current = merged.get(appid)
                 if current is None:
                     merged[appid] = values.copy()
@@ -202,7 +234,7 @@ def owned_games(metadata: MetadataMap | None = None) -> dict[str, str]:
     metadata = steam_game_metadata() if metadata is None else metadata
     return {
         appid: values["name"] for appid, values in metadata.items()
-        if values.get("name")
+        if values.get("name") and values.get("type", "game") == "game"
     }
 
 
@@ -213,7 +245,8 @@ def all_games(metadata: MetadataMap | None = None) -> GameMap:
     is what every state check needs. Owned-but-not-installed entries come in
     with an empty directory and resolve to the 'missing' state.
     """
-    games = installed_games()
+    metadata = steam_game_metadata() if metadata is None else metadata
+    games = installed_games(metadata)
     for appid, name in owned_games(metadata).items():
         if appid not in games:
             games[appid] = (name, "")

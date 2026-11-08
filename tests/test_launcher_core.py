@@ -357,6 +357,76 @@ class LibraryScanTests(unittest.TestCase):
 
         self.assertEqual(set(games), {"220"})
 
+    def test_a_tool_with_no_toolmanifest_is_still_not_a_game(self):
+        # Proton Experimental and the soldier runtime ship no toolmanifest.vdf
+        # anywhere in their trees, so the on-disk check cannot see them. The
+        # client's own appinfo type can.
+        write_manifest(self.library, "1493710", "Proton Experimental",
+                       "Proton - Experimental")
+        make_tree(self.library, "Proton - Experimental", ["files/bin/wine"])
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+        metadata = {
+            "1493710": {"name": "Proton Experimental", "type": "tool"},
+            "220": {"name": "Half-Life 2", "type": "game"},
+        }
+
+        with _patched_libraries([self.library]):
+            games = games_module.installed_games(metadata)
+
+        self.assertEqual(set(games), {"220"})
+
+    def test_an_app_steam_never_named_is_titled_from_the_appinfo_cache(self):
+        # Steam installs before it has the store metadata and leaves the
+        # placeholder in the manifest forever, so RimWorld sat in the list as
+        # "appid_294100".
+        write_manifest(self.library, "294100", "appid_294100", "RimWorld")
+        metadata = {"294100": {"name": "RimWorld", "type": "game"}}
+
+        with _patched_libraries([self.library]):
+            games = games_module.installed_games(metadata)
+
+        self.assertEqual(games, {"294100": ("RimWorld", "RimWorld")})
+
+    def test_a_real_title_is_never_replaced_by_the_cached_one(self):
+        write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
+        metadata = {"220": {"name": "Half-Life 2 (cached)", "type": "game"}}
+
+        with _patched_libraries([self.library]):
+            games = games_module.installed_games(metadata)
+
+        self.assertEqual(games["220"][0], "Half-Life 2")
+
+    def test_a_placeholder_name_with_no_cache_entry_falls_back_to_the_appid(self):
+        write_manifest(self.library, "294100", "appid_294100", "RimWorld")
+
+        with _patched_libraries([self.library]):
+            games = games_module.installed_games({})
+
+        self.assertEqual(games, {"294100": ("appid_294100", "RimWorld")})
+
+    def test_owned_games_leave_out_tools_and_other_non_games(self):
+        metadata = {
+            "220": {"name": "Half-Life 2", "type": "game"},
+            "1493710": {"name": "Proton Experimental", "type": "tool"},
+            "431960": {"name": "Wallpaper Engine", "type": "application"},
+        }
+
+        self.assertEqual(games_module.owned_games(metadata),
+                         {"220": "Half-Life 2"})
+
+    def test_an_installed_application_stays_in_the_library(self):
+        # Wallpaper Engine is type "application", not "game". It is installed
+        # and launchable, so the type filter must not reach for it.
+        write_manifest(self.library, "431960", "Wallpaper Engine",
+                       "wallpaper_engine")
+        metadata = {"431960": {"name": "Wallpaper Engine",
+                               "type": "application"}}
+
+        with _patched_libraries([self.library]):
+            games = games_module.installed_games(metadata)
+
+        self.assertEqual(set(games), {"431960"})
+
     def test_unicode_and_punctuation_in_a_title_survive_the_scan(self):
         write_manifest(self.library, "391540", "UNDERTALE — あ", "Undertale")
 
@@ -423,9 +493,9 @@ class LibraryScanTests(unittest.TestCase):
     def test_release_dates_are_merged_across_steam_installations(self):
         import winsteam.appinfo
 
-        first = SimpleNamespace(metadata=lambda: {"220": {"name": "HL2"}})
+        first = SimpleNamespace(metadata=lambda types=(): {"220": {"name": "HL2"}})
         second = SimpleNamespace(
-            metadata=lambda: {"220": {"name": "HL2", "release_date": 42}}
+            metadata=lambda types=(): {"220": {"name": "HL2", "release_date": 42}}
         )
         with (
             patch.object(games_module, "steam_client_roots",
