@@ -77,6 +77,7 @@ package() {
         winsteam-stop.sh
         winsteam-update.sh
         winsteam-url-handler.sh
+        winsteam_compat.py
         winsteam_detect.py
         winsteam_gpu.py
         winsteam_hdr.py
