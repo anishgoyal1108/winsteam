@@ -42,6 +42,10 @@ MIGRATE_FROM=""
 # what the updater already does on its own.
 # Default to the release the bundled patches support; --tool-tag overrides.
 TOOL_TAG=$(cat "$WINSTEAM_HOME/patches/supported-tag" 2>/dev/null || true)
+# An explicit --tool-tag names the build this run is about, and outranks both
+# the configured tool and whatever is newest on disk. The default above must
+# not, or a run that never mentioned a build would silently repoint at it.
+TOOL_TAG_SET=0
 DO_BETA=0 DO_SHORTCUTS=0
 # Distinguish "the user chose stable" from "the user said nothing". Without
 # this, a run that never mentions the branch would silently move someone who
@@ -71,7 +75,7 @@ for a in "$@"; do
         --mime) DO_MIME=1; MIME_SET=1 ;;
         --no-mime) DO_MIME=0; MIME_SET=1 ;;
         --migrate-from=*) MIGRATE_FROM=${a#--migrate-from=} ;;
-        --tool-tag=*) TOOL_TAG=${a#--tool-tag=} ;;
+        --tool-tag=*) TOOL_TAG=${a#--tool-tag=}; TOOL_TAG_SET=1 ;;
         --beta|--yes-beta) DO_BETA=1; BETA_SET=1 ;;
         --no-beta) DO_BETA=0; BETA_SET=1 ;;
         --shortcuts) DO_SHORTCUTS=1 ;; --no-shortcuts) DO_SHORTCUTS=0 ;;
@@ -123,6 +127,17 @@ if [ -n "$MIGRATE_FROM" ]; then
     fi
 fi
 export ADOPT_LIB
+
+# winsteam-env.sh derived WINSTEAM_TOOL_DIR before the arguments were parsed,
+# from the configured tool or the newest build on disk. A requested --tool-tag
+# is a deliberate switch to a different build, so repoint at it here: otherwise
+# the install lands in the requested directory while every later stage -- the
+# patches above all -- still works on the previously selected one.
+if [ "$TOOL_TAG_SET" = 1 ] && [ -n "$TOOL_TAG" ]; then
+    WINSTEAM_TOOL="$TOOL_TAG"
+    WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$TOOL_TAG"
+    export WINSTEAM_TOOL WINSTEAM_TOOL_DIR
+fi
 
 mkdir -p "$WINSTEAM_LOG_DIR" "$WINSTEAM_STATE" "$WINSTEAM_CACHE"
 
@@ -203,6 +218,16 @@ run_setup() {
         [ -n "$TOOL_TAG" ] && say "installing requested release: $TOOL_TAG"
         "$WINSTEAM_HOME/winsteam-update.sh" update $TOOL_TAG \
             || die "could not install the compat tool"
+        # The updater chooses the release when no tag was given, and records
+        # it; this shell still holds the value from before the install. Adopt
+        # what it wrote, so the patch step and everything after it work on the
+        # build that was just installed rather than the one it replaced.
+        _new=$(sed -n 's/^WINSTEAM_TOOL=//p' "$WINSTEAM_CONFIG" 2>/dev/null | tail -1)
+        if [ -n "$_new" ] && [ -f "$WINSTEAM_COMPAT_DIR/$_new/proton" ]; then
+            WINSTEAM_TOOL="$_new"
+            WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$_new"
+            export WINSTEAM_TOOL WINSTEAM_TOOL_DIR
+        fi
     fi
     fi
     pct 30

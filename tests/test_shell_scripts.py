@@ -61,6 +61,57 @@ class SetupArgumentParsingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 2, result.stderr)
 
 
+class SetupToolDirTests(unittest.TestCase):
+    """--tool-tag has to repoint the tool directory, not just the download.
+
+    winsteam-env.sh resolves WINSTEAM_TOOL_DIR before the arguments are parsed,
+    from the configured build or the newest one on disk. Setup used to keep
+    that stale directory for the rest of the run, so an install of a different
+    release landed in the requested directory while the patch step ran against
+    the previously selected one -- and the version-pinned Wine patch refused it
+    with "supports <tag>, not <other tag>" on every single first-time setup.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        (self.home / "state").mkdir()
+        (self.home / "logs").mkdir()
+        self.compat = self.home / "steam" / "compatibilitytools.d"
+        for tag in ("wanted-tag", "stale-tag"):
+            (self.compat / tag).mkdir(parents=True)
+        # Only the requested build is a real tool, so "compat tool installed"
+        # answers which directory the run settled on.
+        (self.compat / "wanted-tag" / "proton").write_text("#!/bin/sh\n")
+
+    def _verify(self, *args):
+        environment = dict(os.environ)
+        environment.update({
+            "HOME": str(self.home),
+            "WINSTEAM_HOME": str(ROOT),
+            "WINSTEAM_STATE": str(self.home / "state"),
+            "WINSTEAM_LOG_DIR": str(self.home / "logs"),
+            "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
+            "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
+            # The stale selection the bug used to keep hold of.
+            "WINSTEAM_TOOL": "stale-tag",
+        })
+        return subprocess.run(
+            ["sh", str(ROOT / "winsteam-setup.sh"), "verify", *args],
+            capture_output=True, text=True, env=environment, timeout=60)
+
+    def test_a_requested_tag_overrides_the_previously_selected_build(self):
+        result = self._verify("--tool-tag=wanted-tag")
+
+        self.assertRegex(result.stdout, r"compat tool installed\s+OK")
+
+    def test_without_a_requested_tag_the_selected_build_is_left_alone(self):
+        result = self._verify()
+
+        self.assertRegex(result.stdout, r"compat tool installed\s+MISSING")
+
+
 class WinelandPatchTagTests(unittest.TestCase):
     """The cross-GPU CEF patch must read supported-tag from the same place
     setup writes it. A stray ../ once sent it to a nonexistent repo-root copy,
