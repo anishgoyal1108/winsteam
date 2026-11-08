@@ -79,15 +79,28 @@ class D7vkOverlayPatchTests(unittest.TestCase):
             self.assertEqual(proton.read_bytes(), before)
 
     def test_a_proton_that_already_copies_d3d9_only_gains_the_marker(self):
+        for existing in (patcher.D3D9_COPY_STOCK, patcher.D3D9_COPY):
+            with tempfile.TemporaryDirectory() as temporary:
+                proton = Path(temporary) / "proton"
+                proton.write_text(proton_source() + existing)
+
+                patcher.patch(proton)
+
+                text = proton.read_text()
+                self.assertIn(patcher.MARKER, text)
+                self.assertEqual(text.count('+ "d3d9.dll"'), 1)
+
+    def test_the_inserted_d3d9_copy_is_mandatory(self):
         with tempfile.TemporaryDirectory() as temporary:
             proton = Path(temporary) / "proton"
-            proton.write_text(proton_source() + patcher.D3D9_COPY)
+            proton.write_text(proton_source())
 
             patcher.patch(proton)
 
             text = proton.read_text()
-            self.assertIn(patcher.MARKER, text)
-            self.assertEqual(text.count('+ "d3d9.dll"'), 1)
+            self.assertIn(patcher.D3D9_COPY, text)
+            self.assertEqual(text.count("optional=False"), 1)
+            self.assertEqual(text.count("optional=optional"), 1)
 
     def test_the_execute_bit_survives_the_rewrite(self):
         with tempfile.TemporaryDirectory() as temporary:
