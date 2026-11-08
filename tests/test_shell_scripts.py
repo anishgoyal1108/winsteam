@@ -1,5 +1,6 @@
 """Executable tests for the shell spine, run against a throwaway HOME."""
 
+import json
 import os
 import re
 import subprocess
@@ -110,6 +111,146 @@ class SetupToolDirTests(unittest.TestCase):
         result = self._verify()
 
         self.assertRegex(result.stdout, r"compat tool installed\s+MISSING")
+
+
+class UpdaterCompatibilityTests(unittest.TestCase):
+    """Only whitelisted builds install; everything else is refused up front.
+
+    The verdict itself is still the patch step's, which measures the tree it
+    extracted; the whitelist only saves the download when that answer was
+    already recorded -- or not recorded at all, which under the whitelist
+    model is equally a refusal: an unmeasured release is not shipped.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        for name in ("state", "logs", "cache"):
+            (self.home / name).mkdir()
+
+    def _update(self, tag, **extra):
+        environment = dict(os.environ)
+        environment.update({
+            "HOME": str(self.home),
+            "WINSTEAM_HOME": str(ROOT),
+            "WINSTEAM_STATE": str(self.home / "state"),
+            "WINSTEAM_LOG_DIR": str(self.home / "logs"),
+            "WINSTEAM_CACHE": str(self.home / "cache"),
+            "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
+            "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
+        })
+        environment.update(extra)
+        return subprocess.run(
+            ["sh", str(ROOT / "winsteam-update.sh"), "update", tag],
+            capture_output=True, text=True, env=environment, timeout=60)
+
+    def _record(self, tag, status):
+        """An index in the cache, which is the copy the updater reads first.
+
+        Made-up tags on purpose: a real one would send the updater to GitHub
+        for the asset, and a *supported* real one would send it on to download
+        320 MB. What is under test is the guard, not the release list.
+        """
+        index = self.home / "cache" / "compat-index.json"
+        index.write_text(json.dumps({
+            "schema": 1,
+            "builds": {tag: {"status": status, "fingerprint": "0" * 64}},
+        }))
+
+    def test_a_build_recorded_as_unpatchable_is_refused_without_a_download(self):
+        self._record("made-up-unpatchable-tag", "incompatible")
+
+        result = self._update("made-up-unpatchable-tag")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("measured incompatible", result.stderr)
+        # Refused before the release is even looked up, so this works offline.
+        self.assertNotIn("downloading", result.stdout)
+
+    def test_the_refusal_names_the_switch_that_overrides_it(self):
+        self._record("made-up-unpatchable-tag", "incompatible")
+
+        result = self._update("made-up-unpatchable-tag")
+
+        self.assertIn("WINSTEAM_IGNORE_COMPAT_INDEX=1", result.stderr)
+
+    def test_the_override_gets_past_the_recorded_verdict(self):
+        # It cannot install anything the patch step would reject -- that step
+        # measures the tree itself -- it only agrees to spend the bandwidth.
+        # Getting as far as the (nonexistent) release is the whole assertion.
+        self._record("made-up-unpatchable-tag", "incompatible")
+
+        result = self._update("made-up-unpatchable-tag",
+                              WINSTEAM_IGNORE_COMPAT_INDEX="1")
+
+        self.assertNotIn("measured incompatible", result.stderr)
+        self.assertIn("no asset", result.stderr)
+
+    def test_a_whitelisted_build_is_not_stopped(self):
+        self._record("made-up-compatible-tag", "supported")
+
+        result = self._update("made-up-compatible-tag")
+
+        self.assertNotIn("refusing", result.stderr)
+        self.assertIn("no asset", result.stderr)
+
+    def test_a_build_nobody_has_measured_is_refused_as_unwhitelisted(self):
+        # The whitelist model ships only measured builds. An unmeasured
+        # release is not an error in the index, but it is not installable
+        # either -- the refusal points at the process that whitelists it.
+        result = self._update("made-up-unmeasured-tag")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not on the whitelist", result.stderr)
+        self.assertIn("whitelist-wineland", result.stderr)
+
+    def test_the_override_also_gets_past_an_unmeasured_refusal(self):
+        result = self._update("made-up-unmeasured-tag",
+                              WINSTEAM_IGNORE_COMPAT_INDEX="1")
+
+        self.assertNotIn("not on the whitelist", result.stderr)
+        self.assertIn("no asset", result.stderr)
+
+    def _whitelist(self, entries):
+        """entries: {tag: epoch}, all supported."""
+        index = self.home / "cache" / "compat-index.json"
+        index.write_text(json.dumps({
+            "schema": 1,
+            "builds": {tag: {"status": "supported", "epoch": epoch,
+                             "fingerprint": "0" * 64}
+                       for tag, epoch in entries.items()},
+        }))
+
+    def _list(self, *args):
+        environment = dict(os.environ)
+        environment.update({
+            "HOME": str(self.home),
+            "WINSTEAM_HOME": str(ROOT),
+            "WINSTEAM_STATE": str(self.home / "state"),
+            "WINSTEAM_LOG_DIR": str(self.home / "logs"),
+            "WINSTEAM_CACHE": str(self.home / "cache"),
+            "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
+            "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
+        })
+        return subprocess.run(
+            ["sh", str(ROOT / "winsteam-update.sh"), "list", *args],
+            capture_output=True, text=True, env=environment, timeout=60)
+
+    def test_the_list_is_the_whitelist_ordered_by_build_epoch(self):
+        # Tags do not sort chronologically -- upstream's ".beta10" predates
+        # its ".1" -- so the order has to come from the recorded epochs.
+        # The cache index wins over the shipped one per tag, but the shipped
+        # copy's own (real) entries still merge in, so assert on order of the
+        # made-up tags rather than on the exact list.
+        self._whitelist({"made-up-older-tag": 100, "made-up-newer-tag": 200})
+
+        result = self._list("--plain")
+
+        self.assertEqual(result.returncode, 0)
+        tags = result.stdout.split()
+        self.assertLess(tags.index("made-up-newer-tag"),
+                        tags.index("made-up-older-tag"))
 
 
 class WinelandPatchTagTests(unittest.TestCase):

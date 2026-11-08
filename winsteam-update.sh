@@ -1,10 +1,17 @@
 #!/bin/sh
-# winsteam-update.sh: check for, install, and patch a new wineland release.
+# winsteam-update.sh: install and patch a whitelisted wineland release.
 #
-#   winsteam-update.sh check      what is installed vs what is published
-#   winsteam-update.sh update     install the newest release and patch it
-#   winsteam-update.sh update TAG install a specific tag
-#   winsteam-update.sh list       recent releases
+#   winsteam-update.sh check         installed vs newest whitelisted build
+#   winsteam-update.sh update        install the newest whitelisted build
+#   winsteam-update.sh update TAG    install a specific whitelisted tag
+#   winsteam-update.sh list          whitelisted builds, newest first
+#   winsteam-update.sh list --remote published releases (for triage only)
+#
+# Only whitelisted builds are offered or installed. A release enters the
+# whitelist by being measured against the bundled patch payload -- the
+# whitelist-wineland procedure walks that process -- so everything this
+# script lists is a build the patches are known to fit, and listing it
+# needs no network at all.
 #
 # WHAT THIS DOES NOT DO, AND WHY
 # Releases are prebuilt tarballs produced by the fork's release.yml, not a tree
@@ -33,8 +40,9 @@ API="repos/$WINSTEAM_REPO"
 die() { echo "ERROR: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-have curl || die "curl is required"
-have tar  || die "tar is required"
+have curl    || die "curl is required"
+have tar     || die "tar is required"
+have python3 || die "python3 is required"
 
 # --- which build variant suits this CPU -------------------------------------
 # release.yml builds x86_64 (-march=nocona), x86_64_v3 (-march=x86-64-v3) and
@@ -61,14 +69,18 @@ api_get() {
          "https://api.github.com/$1"
 }
 
-# Latest release TAG. /releases/latest hides prereleases and every wineland
-# build is tagged as one, so take the first entry of /releases instead.
-latest_tag() {
-    # Buffer the response rather than piping into `grep -m1`: grep exits early,
-    # curl gets SIGPIPE and prints a spurious write error.
-    _j=$(api_get "$API/releases?per_page=1") || return 1
-    printf '%s' "$_j" | grep '"tag_name"' | head -1 \
-      | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
+# Whitelisted builds, newest first. The fetched index (if any) wins per tag
+# over the shipped one, same as everywhere else the index is read.
+whitelist_tags() {
+    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-whitelist \
+        "$WINSTEAM_CACHE/compat-index.json" \
+        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
+}
+
+whitelist_status() {
+    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-status "$1" \
+        "$WINSTEAM_CACHE/compat-index.json" \
+        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
 }
 
 # Only accept the canonical asset for this tag+variant. The beta9.1 tag also
@@ -82,32 +94,68 @@ asset_url() {
       | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done
 }
 
-# --plain prints bare tags, newest first, for the wizard's dropdown. The
-# indented form stays the default so the human output is unchanged.
+# The default listing is the whitelist: what the dropdowns offer and what
+# `update` will install. --plain prints bare tags for the wizard's dropdown;
+# the indented form stays the default so the human output is unchanged.
+# --remote lists what upstream has published, whitelisted or not -- that is
+# triage input for whitelisting a new release, never something to install.
 cmd_list() {
-    _fmt='  \1'
-    [ "${1:-}" = "--plain" ] && _fmt='\1'
-    api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" | grep '"tag_name"' \
-      | sed "s/.*\"tag_name\"[^\"]*\"\\([^\"]*\\)\".*/$_fmt/"
+    if [ "${1:-}" = "--remote" ]; then
+        api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" \
+          | grep '"tag_name"' \
+          | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
+        return
+    fi
+    _fmt='  %s\n'
+    [ "${1:-}" = "--plain" ] && _fmt='%s\n'
+    whitelist_tags | while read -r _t; do printf "$_fmt" "$_t"; done
 }
 
 cmd_check() {
-    _cur=$(installed_tag); _new=$(latest_tag)
-    [ -n "$_new" ] || die "could not reach the GitHub API"
+    _cur=$(installed_tag); _new=$(whitelist_tags | head -1)
+    [ -n "$_new" ] || die "the whitelist is empty; no build has been measured"
     echo "  installed: ${_cur:-<none>}"
-    echo "  latest:    $_new"
+    echo "  newest whitelisted: $_new"
     echo "  variant:   $(pick_variant)"
     if [ "$_cur" = "$_new" ]; then echo "  -> up to date"; return 1; fi
-    echo "  -> update available"; return 0
+    echo "  -> newer release available: $_new"; return 0
 }
 
 cmd_update() {
-    _tag=${1:-$(latest_tag)}
-    [ -n "$_tag" ] || die "no tag"
+    _tag=${1:-$(whitelist_tags | head -1)}
+    [ -n "$_tag" ] || die "no tag, and the whitelist is empty"
     _var=$(pick_variant)
     _cur=$(installed_tag)
     if [ "$_cur" = "$_tag" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ]; then
         echo "already on $_tag (WINSTEAM_FORCE=1 to reinstall)"; return 0
+    fi
+
+    # Only whitelisted builds install. Said before the download rather than
+    # after it: the patch step decides for itself by measuring the extracted
+    # tree -- the whitelist is only a record of that measurement taken earlier
+    # -- but 320 MB is a long way to travel to be told the payload does not
+    # fit this build.
+    _state=$(whitelist_status "$_tag")
+    if [ "$_state" != supported ] && \
+       [ "${WINSTEAM_IGNORE_COMPAT_INDEX:-0}" != "1" ]; then
+        if [ "$_state" = incompatible ]; then
+            echo "$_tag is measured incompatible: its Wine ABI differs from" >&2
+            echo "the build the bundled patches were made for, so the patch" >&2
+            echo "step would refuse it after the download. It needs the" >&2
+            echo "cross-GPU CEF payload rebuilt against it first." >&2
+        else
+            echo "$_tag is not on the whitelist: nobody has measured it" >&2
+            echo "against the bundled patches yet. Run the whitelist-wineland" >&2
+            echo "skill to measure it; if it fits, it becomes installable." >&2
+        fi
+        echo >&2
+        # Its own switch rather than WINSTEAM_FORCE, which means "reinstall".
+        # This one overrides a recorded measurement, and the patch step still
+        # measures the extracted tree, so the override cannot install anything
+        # the check would have rejected -- it only spends the bandwidth.
+        echo "WINSTEAM_IGNORE_COMPAT_INDEX=1 installs it anyway and lets the" >&2
+        echo "patch step measure the extracted tree and decide." >&2
+        die "refusing to install a build outside the whitelist"
     fi
 
     _url=$(asset_url "$_tag" "$_var")
@@ -190,5 +238,5 @@ case "${1:-check}" in
     list)   shift; cmd_list "${1:-}" ;;
     update) shift; cmd_update "${1:-}" ;;
     env)    winsteam_env_dump ;;
-    *) sed -n '2,12p' "$0"; exit 2 ;;
+    *) sed -n '2,14p' "$0"; exit 2 ;;
 esac
