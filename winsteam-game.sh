@@ -441,9 +441,20 @@ if [ "$running" = "0" ]; then
     fi
     printf '%s' "$APPID" > "$STATE"
     "$DIR/run-winsteam-safe.sh" >>"$LOG" 2>&1 &
+    safe_pid=$!
     n=0
     while [ $n -lt 120 ]; do
         client_running && break
+        # If the launcher has already exited without bringing the client up,
+        # stop waiting: it refused (missing patches, unresolved CEF mode, ...)
+        # and spinning the full timeout just turned that into a 4-minute hang.
+        if ! kill -0 "$safe_pid" 2>/dev/null; then
+            sleep 2                     # a moment for a just-forked client
+            client_running && break
+            echo "Windows Steam did not start, see $LOG" >&2
+            log "launcher exited before the client came up"
+            exit 1
+        fi
         n=$((n + 1)); sleep 2
     done
     if ! client_running; then

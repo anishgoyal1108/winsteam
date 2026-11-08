@@ -61,6 +61,27 @@ class SetupArgumentParsingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 2, result.stderr)
 
 
+class WinelandPatchTagTests(unittest.TestCase):
+    """The cross-GPU CEF patch must read supported-tag from the same place
+    setup writes it. A stray ../ once sent it to a nonexistent repo-root copy,
+    so the check reported the tag missing and refused every game launch."""
+
+    def test_the_shared_supported_tag_file_exists_and_is_not_empty(self):
+        tag = (ROOT / "patches" / "supported-tag")
+        self.assertTrue(tag.is_file(), "patches/supported-tag is missing")
+        self.assertTrue(tag.read_text().strip())
+
+    def test_the_patch_check_does_not_report_supported_tag_missing(self):
+        # Run the real check against an empty tool dir. It fails later (no
+        # payload), but must get past reading the tag -- the exact bug.
+        with tempfile.TemporaryDirectory() as tool:
+            result = subprocess.run(
+                ["sh", str(ROOT / "patches" / "30-wine-cross-gpu-cef.sh"),
+                 "check", tool],
+                capture_output=True, text=True, timeout=20)
+        self.assertNotIn("supported-tag is missing", result.stderr)
+
+
 class ClientRunningTests(unittest.TestCase):
     """client_running only counts a steam.exe in WinSteam's own wine prefix, so
     a Steam running in a different prefix (a plain ~/.wine install) is ignored."""
