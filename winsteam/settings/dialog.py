@@ -126,7 +126,7 @@ class SettingsDialog(SettingsActionsBase):
         self.maintenance_section.logsRequested.connect(self.open_logs)
         self.maintenance_section.shortcutsRequested.connect(self.regen_shortcuts)
         self.maintenance_section.winelandUpdateRequested.connect(
-            self.check_wineland
+            self.select_wineland
         )
         self.maintenance_section.winsteamUpdateRequested.connect(
             self.check_winsteam
@@ -191,6 +191,9 @@ class SettingsDialog(SettingsActionsBase):
     def _populate_proton_builds(self, releases):
         in_use = env.installed_tag()
         local = self.local_tags()
+        # Every entry is whitelisted -- a build gets listed at all only after
+        # being measured against the bundled patch payload -- so nothing here
+        # needs a compatibility verdict next to its name.
         self.proton_combo.clear()
         if in_use:
             self.proton_combo.addItem(f"{in_use}   (in use)", in_use)

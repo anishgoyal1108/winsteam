@@ -154,6 +154,13 @@ class SettingsDialogTestCase(unittest.TestCase):
             ("extra_libraries", []),
             ("flatpak", False),
             ("state", self.root / "state"),
+            # The build list reads the compatibility index, whose fetched copy
+            # lives in the cache. Leaving it unpatched let the first access
+            # resolve the *real* environment, which quietly replaced every
+            # value above with this machine's own and turned an ordinary save
+            # into a modal "critical settings changed" dialog that never
+            # returned.
+            ("cache", self.root / "cache"),
         ):
             self.enter(mock.patch.object(env, name, value))
 
@@ -985,7 +992,7 @@ class MaintenanceWiringTests(SettingsDialogTestCase):
         for slot, signal in (
             ("open_logs", "logsRequested"),
             ("regen_shortcuts", "shortcutsRequested"),
-            ("check_wineland", "winelandUpdateRequested"),
+            ("select_wineland", "winelandUpdateRequested"),
             ("check_winsteam", "winsteamUpdateRequested"),
             ("reset_winsteam", "resetRequested"),
             ("backup_winsteam", "backupRequested"),

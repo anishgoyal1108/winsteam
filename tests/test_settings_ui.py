@@ -667,7 +667,7 @@ class MaintenanceSectionTests(QtSectionTestCase):
         for text, expected in (
             ("View logs", "logsRequested"),
             ("Regenerate desktop shortcuts", "shortcutsRequested"),
-            ("Check for Wineland updates", "winelandUpdateRequested"),
+            ("Select Wineland version", "winelandUpdateRequested"),
             ("Check for WinSteam updates", "winsteamUpdateRequested"),
             ("Run first-time setup…", "firstTimeSetupRequested"),
             ("Back up WinSteam data…", "backupRequested"),

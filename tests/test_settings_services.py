@@ -1700,7 +1700,15 @@ class LogViewerTests(ServiceTestCase):
         viewer.return_value.exec.assert_called_once_with()
 
 
-class WinelandCheckTests(ServiceTestCase):
+class WinelandSelectTests(ServiceTestCase):
+    """Selecting a version is a whitelist question, answered locally.
+
+    The dropdown offers only whitelisted builds, so the maintenance action no
+    longer asks GitHub anything: it reads the index, names the newest
+    whitelisted build, and preselects it. Releases that are unmeasured or
+    measured incompatible are simply not on the whitelist.
+    """
+
     def setUp(self):
         super().setUp()
         self.env = self.make_env()
@@ -1711,46 +1719,70 @@ class WinelandCheckTests(ServiceTestCase):
             self.dialog.proton_combo.addItem(tag, tag)
         self.dialog.proton_combo.setCurrentIndex(0)
 
-    def check(self, stdout, installed):
+    WHITELIST = {"v3": {"status": "supported", "epoch": 3},
+                 "v2": {"status": "supported", "epoch": 2},
+                 "v1": {"status": "supported", "epoch": 1}}
+
+    def select(self, entries, installed):
         self.env.installed_tag = lambda: installed
         with (
-            patch.object(
-                services.subprocess, "run", return_value=completed(stdout=stdout)
-            ),
+            patch.object(services.compat_mod, "load_index",
+                         return_value=entries),
             patch.object(services.QMessageBox, "information") as info,
             patch.object(services.QMessageBox, "warning") as warning,
         ):
-            self.dialog.check_wineland()
+            self.dialog.select_wineland()
         return info, warning
 
-    def test_an_unreachable_release_list_is_reported_and_changes_nothing(self):
-        info, warning = self.check("", "v1")
+    def test_an_empty_whitelist_is_reported_and_changes_nothing(self):
+        info, warning = self.select({}, "v1")
 
         self.assertTrue(warning.called)
         self.assertFalse(info.called)
         self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
 
-    def test_running_the_newest_build_is_reported_as_up_to_date(self):
-        info, warning = self.check("v3\nv2\nv1\n", "v3")
+    def test_running_the_newest_whitelisted_build_is_up_to_date(self):
+        info, warning = self.select(self.WHITELIST, "v3")
 
         self.assertFalse(warning.called)
         self.assertIn("up to date", info.call_args.args[1].lower())
         self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
 
-    def test_an_older_build_preselects_the_newest_release(self):
-        info, _ = self.check("v3\nv2\nv1\n", "v1")
+    def test_an_older_build_preselects_the_newest_whitelisted_one(self):
+        info, _ = self.select(self.WHITELIST, "v1")
 
         self.assertIn("v3", info.call_args.args[2])
         self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
 
     def test_no_build_installed_still_offers_the_newest_release(self):
-        info, _ = self.check("v3\nv2\n", None)
+        info, _ = self.select(self.WHITELIST, None)
 
         self.assertIn("nothing", info.call_args.args[2])
         self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
 
-    def test_a_release_the_dropdown_does_not_list_leaves_the_choice_alone(self):
-        self.check("v9\n", "v1")
+    def test_the_whitelist_orders_by_build_epoch_not_by_tag(self):
+        # Tags do not sort chronologically (".beta10" predates ".1"), so the
+        # newest build is the one with the largest recorded epoch.
+        info, _ = self.select({"v2": {"status": "supported", "epoch": 9},
+                               "v3": {"status": "supported", "epoch": 1}},
+                              "v3")
+
+        self.assertIn("v2", info.call_args.args[2])
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v2")
+
+    def test_an_incompatible_release_is_not_on_the_whitelist_at_all(self):
+        # Under the whitelist model there is nothing to warn about: a build
+        # measured incompatible is never offered in the first place.
+        info, _ = self.select({"v3": {"status": "incompatible", "epoch": 3},
+                               "v2": {"status": "supported", "epoch": 2}},
+                              "v1")
+
+        self.assertIn("v2", info.call_args.args[2])
+        self.assertNotIn("v3", info.call_args.args[2])
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v2")
+
+    def test_a_build_the_dropdown_does_not_list_leaves_the_choice_alone(self):
+        self.select({"v9": {"status": "supported", "epoch": 9}}, "v1")
 
         self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
 

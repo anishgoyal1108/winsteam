@@ -445,7 +445,7 @@ class ProtonPageTests(WizardCase):
             self.wiz.load_releases()
         self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-3")
         self.assertIn("newest", self.wiz.tool_combo.itemText(0))
-        self.assertIn("3 releases", self.wiz.tool_note.text())
+        self.assertIn("3 whitelisted builds", self.wiz.tool_note.text())
 
     def test_the_build_already_installed_is_pointed_out(self):
         with self.releases(["9.0-3", "9.0-2"]), \
@@ -471,6 +471,34 @@ class ProtonPageTests(WizardCase):
             self.wiz.load_releases()
             self.wiz.load_releases()
         self.assertEqual(self.wiz.tool_combo.count(), 2)
+
+    def test_no_compatibility_verdicts_appear_on_the_entries(self):
+        # The list *is* the whitelist: every build offered has been measured
+        # against the bundled patches, so per-entry "(compatible)" or "needs
+        # a rebuilt payload" labels have nothing left to say. A release that
+        # is not known to fit is not listed at all.
+        with self.releases(["9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+
+        for i in range(self.wiz.tool_combo.count()):
+            self.assertNotIn("compatible", self.wiz.tool_combo.itemText(i))
+            self.assertNotIn("payload", self.wiz.tool_combo.itemText(i))
+        self.assertIn("verified against the bundled patches",
+                      self.wiz.tool_note.text())
+
+    def test_the_newest_whitelisted_build_is_the_one_preselected(self):
+        # The updater's list is whitelisted builds newest-first, so the top
+        # entry is both the newest and known to install cleanly.
+        with self.releases(["9.0-4", "9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+
+        self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-4")
+
+    def test_a_single_whitelisted_build_reads_as_singular(self):
+        with self.releases(["9.0-3"]):
+            self.wiz.load_releases()
+
+        self.assertIn("1 whitelisted build.", self.wiz.tool_note.text())
 
     def test_blank_lines_in_the_release_output_are_dropped(self):
         with self.releases(["9.0-3", "  ", "9.0-2", ""]):

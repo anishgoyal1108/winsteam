@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 from winsteam.env import (
     assign_drive_letters, config_path, env, load_config, windows_path_for,
 )
+import winsteam.compat as compat_mod
 from winsteam.pinned_archive import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.ui.theme import set_tone
@@ -362,9 +363,11 @@ def restore_from_backup(backup) -> None:
 
 
 def wineland_releases(timeout=25):
-    """Published release tags, newest first. Network failures are not fatal:
-    the dropdown falls back to "latest", which is what the updater does anyway
-    when given no tag."""
+    """Whitelisted build tags, newest first.
+
+    The updater's `list` reads the local whitelist rather than GitHub, so
+    this is an offline call now; the subprocess plumbing stays because the
+    script owns the merge order of the index files."""
     try:
         r = subprocess.run(
             ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
@@ -460,14 +463,25 @@ class SettingsActions(QDialog):
             self, "Desktop shortcuts", (r.stdout or "done").strip()[-1500:]
         )
 
-    def check_wineland(self):
+    def select_wineland(self):
+        """Refresh the whitelist and put the newest build in front of the user.
+
+        There is nothing to "check" upstream any more: only whitelisted
+        builds are offered or installable, so choosing a version is a local
+        question. A published release that is absent here has simply not
+        been measured against the bundled patches yet -- the
+        whitelist-wineland skill is how it gets measured and added.
+        """
         installed = env.installed_tag()
-        tags = wineland_releases()
+        compat_mod.refresh()
+        tags = compat_mod.whitelist(compat_mod.load_index())
         if not tags:
             QMessageBox.warning(
                 self,
-                "Could not check",
-                "GitHub could not be reached, so the release list is unavailable.",
+                "No whitelisted builds",
+                "The whitelist is empty: no release has been measured "
+                "against the bundled patches, so there is nothing safe to "
+                "offer.",
             )
             return
         newest = tags[0]
@@ -475,17 +489,21 @@ class SettingsActions(QDialog):
             QMessageBox.information(
                 self,
                 "Wineland is up to date",
-                f"The installed build is the newest release:\n\n{newest}",
+                "The installed build is the newest whitelisted release:\n\n"
+                f"{newest}",
             )
             return
         QMessageBox.information(
             self,
-            "A newer Wineland build is available",
-            f"Installed:\n{installed or 'nothing'}\n\nNewest:\n{newest}\n\n"
-            "Replace the Proton version in the dropdown above, then press Save "
-            "to install it.",
+            "A newer whitelisted build is available",
+            f"Installed:\n{installed or 'nothing'}\n\n"
+            f"Newest whitelisted:\n{newest}\n\n"
+            "Every build in the dropdown has been verified against the "
+            "bundled patches. Replace the Proton version above, then press "
+            "Save to install it.",
         )
-        # Put the newest one in front of the user rather than making them find it.
+        # Put the one worth installing in front of the user rather than
+        # making them find it.
         idx = self.proton_combo.findData(newest)
         if idx >= 0:
             self.proton_combo.setCurrentIndex(idx)

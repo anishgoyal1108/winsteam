@@ -518,7 +518,7 @@ class MaintenanceSection(SettingsSection):
         shortcuts = QPushButton("Regenerate desktop shortcuts")
         set_themed_icon(shortcuts, "refresh", 14)
         shortcuts.clicked.connect(self.shortcutsRequested)
-        wineland = QPushButton("Check for Wineland updates")
+        wineland = QPushButton("Select Wineland version")
         set_themed_icon(wineland, "download", 14)
         wineland.clicked.connect(self.winelandUpdateRequested)
         first.addWidget(logs)

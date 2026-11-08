@@ -45,6 +45,7 @@ from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import write_config
 from winsteam.ui import CommandRow
+import winsteam.compat as compat_mod
 import winsteam.detect as detect_module
 import winsteam.login as login_module
 import winsteam.perms as perms
@@ -287,6 +288,9 @@ class SetupWizard(QDialog):
         # accumulate, which looks exactly like the duplicate entry this list
         # used to have on purpose.
         self.tool_combo.clear()
+        # A fresher index may whitelist builds the shipped one predates; the
+        # updater's `list` reads the fetched copy first.
+        compat_mod.refresh()
         try:
             r = subprocess.run(
                 ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
@@ -296,35 +300,32 @@ class SetupWizard(QDialog):
             tags = []
         if not tags:
             # Nothing to choose from, so offer the one thing that still works:
-            # an empty tag tells the installer to fetch whatever is newest.
-            self.tool_combo.addItem("Newest release", "")
+            # an empty tag tells the installer to take the newest whitelisted
+            # build once the whitelist is readable again.
+            self.tool_combo.addItem("Newest whitelisted build", "")
             self.tool_note.setText(
-                "Could not reach GitHub to list releases. The newest one will "
-                "be installed.")
+                "Could not read the build whitelist. The newest whitelisted "
+                "build will be installed.")
             return
         installed = env.installed_tag()
-        supported = self._supported_tag()
-        preselect = 0
+        # The list is the whitelist, newest first: every entry has been
+        # measured against the bundled patches, so the newest one is both the
+        # default and safe to preselect. No per-entry verdicts needed -- a
+        # build that is not known to fit is not listed at all.
         for i, t in enumerate(tags):
             label = t
-            if t == supported:
-                label += "   (supported by the bundled patches)"
-                preselect = i
-            elif i == 0:
+            if i == 0:
                 label += "   (newest)"
             if t == installed:
                 label += "   (already installed)"
             self.tool_combo.addItem(label, t)
-        self.tool_combo.setCurrentIndex(preselect)
-        self.tool_note.setText(f"{len(tags)} releases available.")
-
-    @staticmethod
-    def _supported_tag():
-        """The release the bundled patch payloads were built against."""
-        try:
-            return (env.home / "patches" / "supported-tag").read_text().strip()
-        except OSError:
-            return ""
+        self.tool_combo.setCurrentIndex(0)
+        count = len(tags)
+        self.tool_note.setText(
+            ("1 whitelisted build. It has been "
+             if count == 1 else f"{count} whitelisted builds. Each has been ")
+            + "verified against the bundled patches, so any of them installs "
+              "cleanly.")
 
     # ---- 4 prefix ----------------------------------------------------------
     def page_prefix(self):
