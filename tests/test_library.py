@@ -561,14 +561,20 @@ class CommandTests(LibraryTestCase):
         self.assertIn(("1", "D:\\SteamLibrary"),
                       library.entries(self.vdf.read_text()))
 
-    def test_the_running_check_looks_for_the_windows_client(self):
-        with patch.object(library.subprocess, "run") as run:
-            run.return_value = SimpleNamespace(returncode=0)
-            self.assertTrue(library.steam_client_running())
-            run.return_value = SimpleNamespace(returncode=1)
+    def test_the_running_check_is_scoped_to_our_prefix(self):
+        # A steam.exe only counts when its wine prefix is WinSteam's own, not
+        # any client the user happens to have running elsewhere.
+        import winsteam.env as env_mod
+        proc = self.tmp / "proc"
+        proc.mkdir()
+        with patch.object(env_mod, "PROC", proc):
             self.assertFalse(library.steam_client_running())
-
-        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
+            ours = proc / "77"
+            ours.mkdir()
+            (ours / "comm").write_text("steam.exe\n")
+            (ours / "environ").write_bytes(
+                f"WINEPREFIX={env_mod.env.prefix}\0".encode())
+            self.assertTrue(library.steam_client_running())
 
 
 class DriveMappingTests(LibraryTestCase):

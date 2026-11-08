@@ -61,6 +61,35 @@ class SetupArgumentParsingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 2, result.stderr)
 
 
+class ClientRunningTests(unittest.TestCase):
+    """client_running only counts a steam.exe in WinSteam's own wine prefix, so
+    a Steam running in a different prefix (a plain ~/.wine install) is ignored."""
+
+    def extract(self):
+        source = (ROOT / "winsteam-env.sh").read_text()
+        match = re.search(r'^client_running\(\) \{\n.*?\n\}$',
+                          source, re.M | re.S)
+        assert match, "the client_running helper moved or changed shape"
+        return match.group(0)
+
+    def run_against(self, prefix_root):
+        script = (
+            f'WINSTEAM_PREFIX_ROOT={prefix_root}\n'
+            f'WINSTEAM_PREFIX={prefix_root}/pfx\n'
+            f'{self.extract()}\n'
+            'client_running && echo RUNNING || echo NOT-RUNNING\n')
+        return subprocess.run(["sh", "-c", script], capture_output=True,
+                              text=True, timeout=10).stdout.strip()
+
+    def test_a_prefix_nothing_uses_is_never_reported_as_running(self):
+        # Even if a real (foreign-prefix) steam.exe is up on the test machine,
+        # a throwaway prefix must read as not running -- the exact bug where a
+        # ~/.wine Steam refused every WinSteam launch.
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_against(Path(tmp) / "prefix-1"),
+                             "NOT-RUNNING")
+
+
 class SessionOwnerTests(unittest.TestCase):
     """The last launch to write session-owner owns the shared teardown."""
 

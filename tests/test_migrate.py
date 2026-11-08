@@ -172,6 +172,12 @@ class MigrateTestCase(unittest.TestCase):
         proc = patch.object(migrate.subprocess, "run", recording_run(self.calls))
         proc.start()
         self.addCleanup(proc.stop)
+        # steam_client_running scans /proc directly; default it to "down" so
+        # the suite is deterministic, and let the tests that care override it.
+        client = patch.object(migrate, "steam_client_running",
+                              return_value=False)
+        client.start()
+        self.addCleanup(client.stop)
         # The override must not leak in from the developer's own environment.
         environ = patch.dict(os.environ, {}, clear=False)
         environ.start()
@@ -230,21 +236,6 @@ class AccountsTests(MigrateTestCase):
     def test_userdata_that_is_a_file_yields_no_accounts(self):
         (self.fx.linux / "userdata").write_text("junk")
         self.assertEqual(migrate.accounts(self.fx.linux), [])
-
-
-class ClientRunningTests(MigrateTestCase):
-    def test_asks_pgrep_for_an_exact_process_name_match(self):
-        migrate.steam_client_running()
-        self.assertEqual(self.calls, [["pgrep", "-x", "steam.exe"]])
-
-    def test_non_zero_exit_means_the_client_is_not_running(self):
-        self.assertFalse(migrate.steam_client_running())
-
-    def test_zero_exit_means_the_client_is_running(self):
-        with patch.object(
-            migrate.subprocess, "run", recording_run(self.calls, pgrep_rc=0)
-        ):
-            self.assertTrue(migrate.steam_client_running())
 
 
 class VdfLaunchOptsTests(MigrateTestCase):
@@ -721,8 +712,8 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.assertEqual(rc, 0)
         self.assertIn("needs attention", text)
         self.assertIn("kscreen-doctor", text)
-        # Only the pgrep probe ran; nothing was handed to the writer tool.
-        self.assertEqual(self.calls, [["pgrep", "-x", "steam.exe"]])
+        # Nothing was handed to the writer tool.
+        self.assertEqual(self.calls, [])
         self.assertIn("wrote LaunchOptions for 0 game(s)", text)
 
     def test_apply_refuses_before_the_windows_client_has_logged_in(self):
@@ -739,14 +730,11 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.fx.launch_options("11111111", [("570", "%command% -novid")])
         self.fx.windows_login()
         before = snapshot(self._tmp.name)
-        with patch.object(
-            migrate.subprocess, "run", recording_run(self.calls, pgrep_rc=0)
-        ):
+        with patch.object(migrate, "steam_client_running", return_value=True):
             with captured() as (_, err):
                 rc = migrate.migrate_launchopts(True)
         self.assertEqual(rc, 1)
         self.assertIn("steam.exe is running", err.getvalue())
-        self.assertEqual(self.calls, [["pgrep", "-x", "steam.exe"]])
         self.assertUnchanged(before)
 
     def test_apply_hands_the_trailing_half_to_the_writer_tool(self):
@@ -1659,21 +1647,39 @@ class QuotedEnvironmentTests(unittest.TestCase):
 
 
 class ClientRunningTests(unittest.TestCase):
-    def test_a_missing_pgrep_is_reported_as_running(self):
+    """steam_client_running only counts a steam.exe in WinSteam's own wine
+    prefix, so a Steam running in another prefix is not mistaken for ours."""
+
+    def setUp(self):
+        import winsteam.env as env_mod
+        self.env_mod = env_mod
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.proc = Path(directory.name)
+        self.enterContext(patch.object(env_mod, "PROC", self.proc))
+
+    def add_process(self, pid, comm, wineprefix):
+        d = self.proc / str(pid)
+        d.mkdir()
+        (d / "comm").write_text(comm + "\n")
+        (d / "environ").write_bytes(f"WINEPREFIX={wineprefix}\0".encode())
+
+    def test_an_unscannable_proc_is_reported_as_running(self):
         # Guessing "not running" would let the migration rewrite
         # localconfig.vdf underneath a live client.
-        with patch.object(migrate.subprocess, "run", side_effect=FileNotFoundError):
+        with patch.object(self.env_mod, "PROC", self.proc / "gone"):
             self.assertTrue(migrate.steam_client_running())
 
-    def test_a_match_means_running(self):
-        with patch.object(migrate.subprocess, "run",
-                          return_value=FakeProc(0)):
-            self.assertTrue(migrate.steam_client_running())
+    def test_a_client_in_our_prefix_means_running(self):
+        self.add_process(1, "steam.exe", self.env_mod.env.prefix)
+        self.assertTrue(migrate.steam_client_running())
+
+    def test_a_client_in_another_prefix_is_not_ours(self):
+        self.add_process(1, "steam.exe", "/home/other/.wine")
+        self.assertFalse(migrate.steam_client_running())
 
     def test_no_match_means_not_running(self):
-        with patch.object(migrate.subprocess, "run",
-                          return_value=FakeProc(1)):
-            self.assertFalse(migrate.steam_client_running())
+        self.assertFalse(migrate.steam_client_running())
 
 
 class RepeatedRunTests(MigrateTestCase):

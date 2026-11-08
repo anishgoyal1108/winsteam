@@ -57,11 +57,11 @@ cold_start() {
     # Deliver only once the client exists, otherwise the URL is silently lost.
     n=0
     while [ $n -lt 90 ]; do
-        pgrep -x steam.exe >/dev/null 2>&1 && break
+        client_running && break
         n=$((n + 1))
         sleep 2
     done
-    if pgrep -x steam.exe >/dev/null 2>&1; then
+    if client_running; then
         sleep 8        # let the client finish wiring up its IPC endpoint
         deliver
         log "cold-start forward rc=$?"
@@ -73,7 +73,7 @@ cold_start() {
     fi
 }
 
-if pgrep -x steam.exe >/dev/null 2>&1; then
+if client_running; then
     log "client already running, forwarding"
     deliver
     log "forward rc=$?"

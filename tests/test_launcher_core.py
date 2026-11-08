@@ -770,19 +770,19 @@ class SessionProbeTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
 
-    def test_the_client_probes_ask_about_the_right_process_names(self):
+    def test_the_linux_steam_probe_asks_about_the_right_process_name(self):
         found = SimpleNamespace(returncode=0)
-        missing = SimpleNamespace(returncode=1)
-
         with patch.object(launcher.subprocess, "run",
                           return_value=found) as run:
             self.assertTrue(launcher.linux_steam_running())
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
 
-        with patch.object(launcher.subprocess, "run",
-                          return_value=missing) as run:
+    def test_the_windows_client_probe_is_scoped_to_our_prefix(self):
+        # An empty /proc means nothing of ours is up; a foreign steam.exe in a
+        # different prefix must not be read as ours (see EnvClientProbeTests).
+        import winsteam.env as env_mod
+        with patch.object(env_mod, "PROC", self.dir):
             self.assertFalse(launcher.steam_client_running())
-        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam.exe"])
 
     def test_the_session_appid_is_read_from_the_state_file(self):
         (self.dir / "session-appid").write_text("220\n")

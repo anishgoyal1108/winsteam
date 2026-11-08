@@ -375,34 +375,43 @@ class ListAllTests(LaunchOptsCase):
 
 
 class ClientRunningTests(unittest.TestCase):
-    def test_a_matching_process_means_the_client_is_up(self):
-        with patch.object(launchopts.subprocess, "run") as run:
-            run.return_value.returncode = 0
+    """steam_client_running is scoped to WinSteam's own prefix, so a Steam
+    running in another wine prefix is not mistaken for ours."""
+
+    def setUp(self):
+        import winsteam.env as env_mod
+        self.env_mod = env_mod
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.proc = Path(directory.name)
+        self.enterContext(patch.object(env_mod, "PROC", self.proc))
+
+    def add_process(self, pid, comm, wineprefix):
+        d = self.proc / str(pid)
+        d.mkdir()
+        (d / "comm").write_text(comm + "\n")
+        (d / "environ").write_bytes(f"WINEPREFIX={wineprefix}\0".encode())
+
+    def test_a_client_in_our_prefix_is_running(self):
+        self.add_process(101, "steam.exe", self.env_mod.env.prefix)
+        self.assertTrue(launchopts.steam_client_running())
+
+    def test_a_client_in_a_different_prefix_is_not_ours(self):
+        self.add_process(102, "steam.exe", "/home/someone/.wine")
+        self.assertFalse(launchopts.steam_client_running())
+
+    def test_a_non_client_process_in_our_prefix_does_not_count(self):
+        self.add_process(103, "wineserver", self.env_mod.env.prefix)
+        self.assertFalse(launchopts.steam_client_running())
+
+    def test_nothing_running_reads_as_down(self):
+        self.assertFalse(launchopts.steam_client_running())
+
+    def test_an_unscannable_proc_is_assumed_running(self):
+        # Fail safe: refusing to write is recoverable, clobbering a live
+        # config is not.
+        with patch.object(self.env_mod, "PROC", self.proc / "gone"):
             self.assertTrue(launchopts.steam_client_running())
-
-    def test_no_matching_process_means_the_client_is_down(self):
-        with patch.object(launchopts.subprocess, "run") as run:
-            run.return_value.returncode = 1
-            self.assertFalse(launchopts.steam_client_running())
-
-    def test_the_probe_names_the_windows_client_and_avoids_a_shell(self):
-        # Going through a shell would hand this string to sh to interpret.
-        with patch.object(launchopts.subprocess, "run") as run:
-            run.return_value.returncode = 1
-            launchopts.steam_client_running()
-
-        argv, kwargs = run.call_args[0][0], run.call_args[1]
-        self.assertIsInstance(argv, list)
-        self.assertEqual(argv[0], "pgrep")
-        self.assertIn("steam.exe", argv)
-        self.assertFalse(kwargs.get("shell", False))
-
-    def test_the_probe_does_not_leak_output_to_the_terminal(self):
-        with patch.object(launchopts.subprocess, "run") as run:
-            run.return_value.returncode = 1
-            launchopts.steam_client_running()
-
-        self.assertTrue(run.call_args[1].get("capture_output"))
 
 
 class MainTests(LaunchOptsCase):

@@ -289,16 +289,56 @@ if __name__ == "__main__":
     print(f"  {'installed':<12} {env.installed_tag()}")
 
 
+PROC = Path("/proc")
+
+# comm is truncated to 15 characters by the kernel; "steam.exe" fits whole.
+_STEAM_CLIENT_COMM = "steam.exe"
+
+
+def _client_in_prefix() -> bool:
+    """Whether a steam.exe whose environment names WinSteam's own prefix is up.
+
+    Scoped to env.prefix on purpose: a Steam client running in a different wine
+    prefix -- a plain ~/.wine install, another tool's prefix -- is not WinSteam's
+    and must not be mistaken for it. Matching only the process name (as a bare
+    `pgrep steam.exe` did) reported any such client as ours and then refused to
+    launch the client or a game, with no way out of the UI.
+    """
+    root = str(env.prefix_root).rstrip("/")
+    prefix = str(env.prefix).rstrip("/")
+    markers = {
+        f"WINEPREFIX={prefix}".encode(),
+        f"WINEPREFIX={prefix}/".encode(),
+        f"STEAM_COMPAT_DATA_PATH={root}".encode(),
+        f"STEAM_COMPAT_DATA_PATH={root}/".encode(),
+    }
+    uid = os.getuid()
+    with os.scandir(PROC) as entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                if entry.stat(follow_symlinks=False).st_uid != uid:
+                    continue
+                if (Path(entry.path) / "comm").read_text().strip() \
+                        != _STEAM_CLIENT_COMM:
+                    continue
+                environ = (Path(entry.path) / "environ").read_bytes()
+            except OSError:
+                continue  # the process exited, or is not ours to read
+            if markers.intersection(environ.split(b"\0")):
+                return True
+    return False
+
+
 def steam_client_running() -> bool:
-    """Whether the Windows Steam client is running.
+    """Whether WinSteam's own Windows Steam client is running.
 
     True when the probe cannot run: refusing to write is recoverable, while
     rewriting a config under a live client is not.
     """
-    import subprocess
     try:
-        return subprocess.run(["pgrep", "-x", "steam.exe"],
-                              capture_output=True).returncode == 0
+        return _client_in_prefix()
     except OSError:
         return True
 

@@ -127,6 +127,25 @@ WINSTEAM_PREFIX="$WINSTEAM_PREFIX_ROOT/pfx"
 WINSTEAM_STEAM_DIR="$WINSTEAM_PREFIX/drive_c/Program Files (x86)/Steam"
 export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
 
+# Whether a Windows Steam client is running in OUR wine prefix. Every caller
+# that used a bare `pgrep steam.exe` also matched a Steam in a different prefix
+# (a plain ~/.wine install), which refused launches, dropped forwarded URLs,
+# skipped library registration, and made a wait-for-exit loop spin forever on a
+# foreign client that never exits. Membership is read from the process
+# environment so only our own client counts.
+client_running() {
+    _cr_root=${WINSTEAM_PREFIX_ROOT%/}
+    _cr_pfx=${WINSTEAM_PREFIX%/}
+    for _cr_p in $(pgrep -x steam.exe 2>/dev/null); do
+        _cr_e="/proc/$_cr_p/environ"
+        grep -zFqx "WINEPREFIX=$_cr_pfx" "$_cr_e" 2>/dev/null && return 0
+        grep -zFqx "WINEPREFIX=$_cr_pfx/" "$_cr_e" 2>/dev/null && return 0
+        grep -zFqx "STEAM_COMPAT_DATA_PATH=$_cr_root" "$_cr_e" 2>/dev/null && return 0
+        grep -zFqx "STEAM_COMPAT_DATA_PATH=$_cr_root/" "$_cr_e" 2>/dev/null && return 0
+    done
+    return 1
+}
+
 # --- user-settable global behaviour ------------------------------------------
 # These used to be hardcoded in run-winsteam-safe.sh, which made them true for
 # exactly one machine. They now come from the same config chain as everything

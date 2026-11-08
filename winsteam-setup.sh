@@ -380,7 +380,7 @@ run_setup() {
         # report "registered" even when it had changed nothing.
         if grep -qF "$_winpath_esc" "$_lf" 2>/dev/null; then
             say "  already registered as $_winpath"
-        elif pgrep -x steam.exe >/dev/null 2>&1; then
+        elif client_running; then
             # The client rewrites this file on exit, so an edit now is lost.
             say "  WARNING: steam.exe is running; not editing libraryfolders.vdf"
         else

@@ -153,8 +153,12 @@ cleanup() {
 }
 
 # --- is a session already up, and is it the right one? ---
+# Prefix-scoped, not a bare `pgrep steam.exe`: a Steam client running in a
+# different wine prefix (a plain ~/.wine install) is not ours, and matching it
+# refused every launch with no way out. winsteam-stop.sh --status only counts
+# processes whose environment names this prefix.
 running=0
-pgrep -x steam.exe >/dev/null 2>&1 && running=1
+client_running && running=1
 prev=$(cat "$STATE" 2>/dev/null || echo "")
 
 if [ "$running" = "1" ] && {
@@ -164,7 +168,7 @@ if [ "$running" = "1" ] && {
         echo "Steam is running with different session settings, restarting."
         log "restarting session: was '$prev' want '$APPID'"
         "$DIR/winsteam-url-handler.sh" steam://exit >/dev/null 2>&1
-        n=0; while [ $n -lt 30 ] && pgrep -x steam.exe >/dev/null 2>&1; do n=$((n+1)); sleep 2; done
+        n=0; while [ $n -lt 30 ] && client_running; do n=$((n+1)); sleep 2; done
         # The client can disappear while its game and wineserver remain. Ask
         # the prefix-aware backend instead of checking only Steam and CEF.
         if "$DIR/winsteam-stop.sh" --status >/dev/null 2>&1; then
@@ -439,10 +443,10 @@ if [ "$running" = "0" ]; then
     "$DIR/run-winsteam-safe.sh" >>"$LOG" 2>&1 &
     n=0
     while [ $n -lt 120 ]; do
-        pgrep -x steam.exe >/dev/null 2>&1 && break
+        client_running && break
         n=$((n + 1)); sleep 2
     done
-    if ! pgrep -x steam.exe >/dev/null 2>&1; then
+    if ! client_running; then
         echo "Windows Steam failed to start, see $LOG" >&2
         log "client never came up"
         exit 1
@@ -551,5 +555,5 @@ if [ -n "$GAME_POSTLAUNCH" ]; then
 fi
 
 # Hold until the client exits so HDR/gamemode are torn down at the right time.
-while pgrep -x steam.exe >/dev/null 2>&1; do sleep 10; done
+while client_running; do sleep 10; done
 log "client exited"
