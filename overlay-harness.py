@@ -182,6 +182,196 @@ def check(appid: str, renderer: str) -> int:
 
 
 # --------------------------------------------------------------------------
+# configuring the launch: games.conf is how winsteam-game.sh is told
+# --------------------------------------------------------------------------
+def configure_conf(appid: str, renderer: str, extra_env: dict[str, str]) -> None:
+    """Set RENDERER= (and merge ENV=) in the game's games.conf section.
+
+    GamesConf preserves comments and unrelated keys, and save() writes the
+    project's .bak beside the file first. ENV merging is by variable name so
+    a harness run does not stack duplicates onto a user's existing value.
+    """
+    for key, val in extra_env.items():
+        if " " in val or " " in key:
+            # winsteam-game.sh exports $GAME_ENV unquoted; a space silently
+            # truncates the value and exports garbage. Refuse here instead.
+            raise ValueError(f"ENV value may not contain spaces: {key}={val}")
+    conf = GamesConf(env.games_conf)
+    vals = conf.get(appid) or {}
+    vals["RENDERER"] = renderer
+    tokens = [t for t in (vals.get("ENV") or "").split()
+              if t.partition("=")[0] not in extra_env]
+    tokens += [f"{k}={v}" for k, v in extra_env.items()]
+    vals["ENV"] = " ".join(tokens)
+    conf.put(appid, vals)
+    conf.save()
+    log(f"  games.conf: [{appid}] RENDERER={renderer}"
+        + (f" ENV={vals['ENV']}" if vals["ENV"] else ""))
+
+
+# --------------------------------------------------------------------------
+# launch and process tracking
+# --------------------------------------------------------------------------
+def steam_logs() -> Path:
+    return env.steam_dir / "logs"
+
+
+def snapshot(path: Path) -> tuple[int, float]:
+    """(size, mtime) of a log before launch, (0, 0.0) when absent."""
+    try:
+        st = path.stat()
+        return st.st_size, st.st_mtime
+    except OSError:
+        return 0, 0.0
+
+
+def launch_session(appid: str, launch_log: Path) -> subprocess.Popen:
+    """Start winsteam-game.sh in the background with a forced restart.
+
+    The script blocks until the client exits, so it stays a background child
+    for the whole run; FORCE_RESTART=1 because a renderer only takes effect
+    at client start (games inherit steam.exe's environment).
+    """
+    run_env = dict(os.environ, FORCE_RESTART="1")
+    out = launch_log.open("w")
+    proc = subprocess.Popen(["sh", "./winsteam-game.sh", appid], cwd=REPO,
+                            env=run_env, stdout=out, stderr=out,
+                            start_new_session=True)
+    out.close()
+    log(f"  launched winsteam-game.sh {appid} (pid {proc.pid})")
+    return proc
+
+
+def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
+    """(exe, installdir) from the newest 'Game process updated' client line.
+
+    Only text appended after `since_size` counts, so a line from a previous
+    session of the same game cannot satisfy this launch.
+    """
+    clog = steam_logs() / "console_log.txt"
+    try:
+        with clog.open("rb") as f:
+            f.seek(since_size)
+            tail = f.read().decode(errors="replace")
+    except OSError:
+        return "", ""
+    exe = gdir = ""
+    for line in tail.splitlines():
+        if f"Game process updated : AppID {appid} " not in line:
+            continue
+        # The logged path can carry arguments after the exe; take the last
+        # .exe path component. Steam names the LAUNCHER here, which may not
+        # be the process that renders -- the directory is the reliable part.
+        parts = [p for p in line.replace('"', "\\").split("\\")
+                 if p.lower().endswith(".exe")]
+        if parts:
+            exe = parts[-1].split()[0]
+        if "steamapps\\common\\" in line:
+            after = line.split("steamapps\\common\\", 1)[1]
+            gdir = after.split("\\", 1)[0].strip('"')
+    return exe, gdir
+
+
+def resolve_game_pid(exe: str, installdir: str) -> int | None:
+    """Host pid of the process rendering the game, newest match first.
+
+    Directory match first: Steam logs the launcher, and the child that
+    actually renders can be called anything. Never a bare pgrep -f -- the
+    shell that ran this script would self-match.
+    """
+    needle = f"\\{installdir}\\".encode() if installdir else None
+    exe15 = exe[:15].encode() if exe else None
+    best: tuple[float, int] | None = None
+    me = os.getpid()
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit() or int(entry.name) == me:
+            continue
+        pid = int(entry.name)
+        try:
+            cmdline = Path(entry.path, "cmdline").read_bytes()
+            starttime = float(
+                Path(entry.path, "stat").read_text().rsplit(") ", 1)[1]
+                .split()[19])
+        except (OSError, IndexError, ValueError):
+            continue
+        matched = bool(needle and needle in cmdline)
+        if not matched and exe15:
+            try:
+                comm = Path(entry.path, "comm").read_bytes().strip()
+            except OSError:
+                continue
+            matched = comm == exe15
+        if matched and (best is None or starttime > best[0]):
+            best = (starttime, pid)
+    return best[1] if best else None
+
+
+def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
+    """(host pid, installdir) once the game process exists, (0, '') on timeout."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        exe, gdir = console_launch_line(appid, clog_size)
+        if exe or gdir:
+            pid = resolve_game_pid(exe, gdir)
+            if pid:
+                log(f"  game process: pid {pid} ({exe or gdir})")
+                return pid, gdir
+        time.sleep(2)
+    return 0, ""
+
+
+# --------------------------------------------------------------------------
+# overlay log capture
+# --------------------------------------------------------------------------
+def capture_overlay_logs(appid: str, tag: str,
+                         renderer_snap: tuple[int, float]) -> dict:
+    """Copy the per-process overlay logs the moment they are worth keeping.
+
+    gameoverlay_renderer.txt belongs to whichever process attached LAST and
+    is clobbered by crash handlers, so it is copied immediately and the copy
+    is what every later assertion reads. A log identical to its pre-launch
+    snapshot (same size and mtime) is stale and does not count.
+    """
+    out = {}
+    src = steam_logs() / "gameoverlay_renderer.txt"
+    if snapshot(src) == renderer_snap:
+        log("  gameoverlay_renderer.txt unchanged since before launch")
+        return out
+    for name in ("gameoverlay_renderer.txt", "gameoverlay_ui.txt"):
+        src = steam_logs() / name
+        dst = OUT_DIR / f"04-{tag}-{name}"
+        try:
+            dst.write_bytes(src.read_bytes())
+            out[name] = str(dst.relative_to(REPO))
+        except OSError:
+            pass
+    text = read_text(OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt")
+    if f"GameID = {appid}," not in text:
+        log(f"  captured renderer log is not for GameID {appid}")
+    return out
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def console_overlay_ui_started(clog_size: int) -> bool:
+    """Did the client log 'GameOverlay: started ...gameoverlayui...' since launch?"""
+    clog = steam_logs() / "console_log.txt"
+    try:
+        with clog.open("rb") as f:
+            f.seek(clog_size)
+            tail = f.read().decode(errors="replace")
+    except OSError:
+        return False
+    return any("GameOverlay: started" in ln and "gameoverlayui" in ln.lower()
+               for ln in tail.splitlines())
+
+
+# --------------------------------------------------------------------------
 # results
 # --------------------------------------------------------------------------
 def append_result(record: dict) -> None:
