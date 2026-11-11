@@ -328,8 +328,10 @@ trap cleanup EXIT INT TERM HUP
 
 # --- per-renderer Steam-overlay prerequisites ---------------------------------
 # Each rendering engine needs a different thing before the overlay can draw:
-#   d7vk         PROTON_D7VK_DDRAW=1 selects a paired DDraw and D3D9 build so
-#                Steam can hook the translated D3D9 presentation path
+#   d7vk         PROTON_D7VK_DDRAW=1 installs D7VK's ddraw.dll; the overlay
+#                composites in D7VK's Vulkan present path through Steam's
+#                implicit layer, loaded by a real Khronos loader staged as
+#                winevulkan.dll next to the game executable
 #   dxwrapper    the wrapper converts legacy calls to the system DXVK D3D9 path
 #   d3d9         nothing, it always worked
 #   dxvk/vkd3d   the dxgi.dll hookfix, which is global (in the Proton dist), so

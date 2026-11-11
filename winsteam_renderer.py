@@ -17,9 +17,13 @@ door needed a different fix:
          then passed to DXVK. The system D3D9 backend gives Steam a normal
          Direct3DCreate9 entry point to hook.
 
-  d7vk   D7VK converts legacy DirectDraw and Direct3D 3-7 to D3D9. Its frontend
-         and D3D9 backend must come from the same build so Steam can hook the
-         shared Direct3DCreate9 entry point without crossing D7VK ABIs.
+  d7vk   D7VK converts legacy DirectDraw and Direct3D 3-7 to D3D9 internally
+         and presents through Vulkan, so the overlay composites in that Vulkan
+         present path exactly as it does for a native-Vulkan title. The one
+         difference: D7VK loads winevulkan.dll before vulkan-1.dll, so the
+         real Khronos loader is staged under *that* name next to the game
+         executable. The prefix's d3d9.dll is never replaced; it stays DXVK's
+         on every launch, so no D7VK ABI ever crosses into another title.
 
   dxvk   D3D10/11 via DXVK.
   vkd3d  D3D12 via vkd3d-proton.
@@ -209,16 +213,16 @@ def merge_list_option(existing, configured):
 
 
 def d7vk_components_present():
-    """Check the paired DDraw/D3D9 build and Steam's 32-bit injection DLL."""
+    """Check D7VK's DirectDraw DLL and Steam's 32-bit Vulkan overlay layer."""
     build = (
         "dxvk-sarek"
         if effective_option_enabled("PROTON_DXVK_SAREK")
         else "d7vk"
     )
     ddraw = _wineland() / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
-    d3d9 = _wineland() / f"files/lib/wine/{build}/i386-windows/d3d9.dll"
+    layer = _pfx_steam() / "SteamOverlayVulkanLayer.dll"
     overlay = _pfx_steam() / "GameOverlayRenderer.dll"
-    return ddraw.exists() and d3d9.exists() and overlay.exists()
+    return ddraw.exists() and layer.exists() and overlay.exists()
 
 
 def _khronos_loader(bits, apply):
@@ -348,17 +352,27 @@ def dxwrapper_target(appid):
 def prepare_d7vk(appid, config_environment, apply=True):
     if not d7vk_components_present():
         log(
-            "  WARNING: the paired D7VK DDraw and D3D9 libraries or Steam's "
-            "32-bit overlay DLL is missing"
+            "  WARNING: D7VK's DirectDraw DLL or Steam's Vulkan overlay "
+            "layer is missing"
         )
     elif effective_option_enabled("PROTON_DXVK_SAREK"):
         log("  renderer: enabling D7VK through the bundled Sarek build")
     else:
         log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-    remove_managed_vulkan_loader(
-        detected_game_executable(appid), apply, "d7vk overlay"
+    # D7VK's loader tries LoadLibrary("winevulkan.dll") first, which skips the
+    # Windows implicit-layer scan and with it Steam's overlay layer. A real
+    # Khronos loader staged under that name is found in the game directory
+    # instead, inserts VK_LAYER_VALVE_steam_overlay, and still reaches the
+    # genuine winevulkan ICD by the absolute system32 path in winevulkan.json.
+    environment = prepare_vulkan_overlay(
+        detected_game_executable(appid), apply, "d7vk overlay",
+        loader_name="winevulkan.dll",
     )
-    return config_environment | {"PROTON_D7VK_DDRAW": "1"}
+    if "WINEDLLOVERRIDES" in environment:
+        environment["WINEDLLOVERRIDES"] = merge_dlloverrides(
+            environment["WINEDLLOVERRIDES"]
+        )
+    return config_environment | environment | {"PROTON_D7VK_DDRAW": "1"}
 
 
 def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
