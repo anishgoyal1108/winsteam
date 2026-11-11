@@ -1,0 +1,31 @@
+From e369bf06120ffb9c48e34cc4fc7fb16ed2bf82b8 Mon Sep 17 00:00:00 2001
+From: Anish Goyal <anishgoyal1108@gmail.com>
+Date: Fri, 21 Aug 2026 17:56:20 -0400
+Subject: [PATCH] try vulkan-1.dll before winevulkan.dll so a staged loader can
+ insert the Steam overlay layer
+
+---
+ src/vulkan/vulkan_loader.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
+index f9d1e98d9..01454c97a 100644
+--- a/src/vulkan/vulkan_loader.cpp
++++ b/src/vulkan/vulkan_loader.cpp
+@@ -12,8 +12,12 @@ namespace dxvk::vk {
+   static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibrary() {
+     static const std::array<const char*, 2> dllNames = {{
+ #ifdef _WIN32
+-      "winevulkan.dll",
++      // WinSteam: try vulkan-1.dll first so a real Khronos loader staged next
++      // to the game exe can insert Steam's overlay layer. winevulkan.dll must
++      // NOT be shadowed by that loader: wined3d loads it by name in the same
++      // process and deadlocks on a foreign loader.
+       "vulkan-1.dll",
++      "winevulkan.dll",
+ #else
+       "libvulkan.so",
+       "libvulkan.so.1",
+-- 
+2.55.0
+
