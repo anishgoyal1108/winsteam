@@ -127,6 +127,11 @@ ENGINES = get_args(Renderer)
 # Marker so revert only ever removes a file we put there.
 MARKER = ".winsteam-overlay-loader"
 
+# Filenames a Khronos loader may be staged under next to a game executable.
+# vulkan-1.dll is the ordinary shadow for a native-Vulkan title; winevulkan.dll
+# shadows the name D7VK loads first, so its frames reach the real loader.
+LOADER_NAMES = ("vulkan-1.dll", "winevulkan.dll")
+
 
 def log(*a):
     print(*a, file=sys.stderr)
@@ -226,8 +231,14 @@ def _khronos_loader(bits, apply):
     return ensure_loader(bits)
 
 
-def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
-    """Stage a real loader so Steam's implicit Vulkan layer can render."""
+def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan",
+                           loader_name="vulkan-1.dll"):
+    """Stage a real loader so Steam's implicit Vulkan layer can render.
+
+    loader_name picks which DLL name the loader is staged under: the name the
+    renderer's first LoadLibrary call asks for. The matching WINEDLLOVERRIDES
+    clause makes wine prefer the staged native file over its builtin.
+    """
     if exe is None:
         log(f"  {renderer}: no game executable found for the Vulkan overlay")
         return {}
@@ -235,10 +246,10 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     if bits not in (32, 64):
         log(f"  {renderer}: cannot determine the bitness of {exe.name}")
         return {}
-    dst = exe.parent / "vulkan-1.dll"
+    dst = exe.parent / loader_name
     marker = exe.parent / MARKER
     environment = {
-        "WINEDLLOVERRIDES": "vulkan-1=n,b",
+        "WINEDLLOVERRIDES": f"{loader_name.removesuffix('.dll')}=n,b",
         "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1",
     }
     if dst.is_file():
@@ -270,7 +281,7 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     try:
         copy_loader(src, dst)
         marker.write_text(
-            "vulkan-1.dll placed by winsteam_renderer.py so Steam's "
+            f"{loader_name} placed by winsteam_renderer.py so Steam's "
             "Vulkan overlay layer can load.\n"
         )
         log(f"  {renderer}: installed {bits}-bit Khronos loader -> {dst}")
@@ -285,7 +296,6 @@ def remove_managed_vulkan_loader(exe, apply=True, renderer="renderer"):
     if exe is None:
         return
     marker = exe.parent / MARKER
-    loader = exe.parent / "vulkan-1.dll"
     if not marker.is_file():
         return
     if not apply:
@@ -294,7 +304,8 @@ def remove_managed_vulkan_loader(exe, apply=True, renderer="renderer"):
             f"{exe.parent}"
         )
         return
-    loader.unlink(missing_ok=True)
+    for name in LOADER_NAMES:
+        (exe.parent / name).unlink(missing_ok=True)
     marker.unlink(missing_ok=True)
     log(f"  {renderer}: removed the unneeded WinSteam Vulkan loader")
 
@@ -536,11 +547,12 @@ def revert(appid):
         return None
     n = 0
     for marker in root.rglob(MARKER):
-        dll = marker.parent / "vulkan-1.dll"
-        if dll.exists():
-            dll.unlink()
-            log(f"  removed {dll}")
-            n += 1
+        for name in LOADER_NAMES:
+            dll = marker.parent / name
+            if dll.exists():
+                dll.unlink()
+                log(f"  removed {dll}")
+                n += 1
         marker.unlink()
     preserved = cleanup_dxwrapper(root)
     if preserved:
