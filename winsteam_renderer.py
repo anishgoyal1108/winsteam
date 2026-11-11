@@ -19,11 +19,15 @@ door needed a different fix:
 
   d7vk   D7VK converts legacy DirectDraw and Direct3D 3-7 to D3D9 internally
          and presents through Vulkan, so the overlay composites in that Vulkan
-         present path exactly as it does for a native-Vulkan title. The one
-         difference: D7VK loads winevulkan.dll before vulkan-1.dll, so the
-         real Khronos loader is staged under *that* name next to the game
-         executable. The prefix's d3d9.dll is never replaced; it stays DXVK's
-         on every launch, so no D7VK ABI ever crosses into another title.
+         present path exactly as it does for a native-Vulkan title: the real
+         Khronos loader staged as vulkan-1.dll next to the executable inserts
+         Steam's implicit layer. Stock D7VK would load winevulkan.dll before
+         vulkan-1.dll, so patch 40 installs a ddraw.dll built with that order
+         swapped. The loader must never be staged as winevulkan.dll instead:
+         wined3d loads winevulkan.dll by name in the same process (adapter_vk.c)
+         and deadlocks inside DirectDrawCreate when it gets a foreign loader.
+         The prefix's d3d9.dll is never replaced; it stays DXVK's on every
+         launch, so no D7VK ABI ever crosses into another title.
 
   dxvk   D3D10/11 via DXVK.
   vkd3d  D3D12 via vkd3d-proton.
@@ -131,9 +135,10 @@ ENGINES = get_args(Renderer)
 # Marker so revert only ever removes a file we put there.
 MARKER = ".winsteam-overlay-loader"
 
-# Filenames a Khronos loader may be staged under next to a game executable.
-# vulkan-1.dll is the ordinary shadow for a native-Vulkan title; winevulkan.dll
-# shadows the name D7VK loads first, so its frames reach the real loader.
+# Filenames revert must clean up next to a marker. Only vulkan-1.dll is staged
+# today; winevulkan.dll is listed because an earlier revision of the D7VK seam
+# staged the loader under that name, which deadlocked wined3d (it loads
+# winevulkan.dll by name in-process) and was withdrawn.
 LOADER_NAMES = ("vulkan-1.dll", "winevulkan.dll")
 
 
@@ -235,13 +240,14 @@ def _khronos_loader(bits, apply):
     return ensure_loader(bits)
 
 
-def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan",
-                           loader_name="vulkan-1.dll"):
+def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     """Stage a real loader so Steam's implicit Vulkan layer can render.
 
-    loader_name picks which DLL name the loader is staged under: the name the
-    renderer's first LoadLibrary call asks for. The matching WINEDLLOVERRIDES
-    clause makes wine prefer the staged native file over its builtin.
+    The loader is always staged as vulkan-1.dll. Never stage it under
+    winevulkan.dll to catch a renderer that asks for that name first:
+    wined3d also loads winevulkan.dll by name in the same process and
+    deadlocks on a foreign loader. Patch the renderer's load order instead,
+    as patch 40 does for D7VK.
     """
     if exe is None:
         log(f"  {renderer}: no game executable found for the Vulkan overlay")
@@ -250,10 +256,10 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan",
     if bits not in (32, 64):
         log(f"  {renderer}: cannot determine the bitness of {exe.name}")
         return {}
-    dst = exe.parent / loader_name
+    dst = exe.parent / "vulkan-1.dll"
     marker = exe.parent / MARKER
     environment = {
-        "WINEDLLOVERRIDES": f"{loader_name.removesuffix('.dll')}=n,b",
+        "WINEDLLOVERRIDES": "vulkan-1=n,b",
         "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1",
     }
     if dst.is_file():
@@ -285,7 +291,7 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan",
     try:
         copy_loader(src, dst)
         marker.write_text(
-            f"{loader_name} placed by winsteam_renderer.py so Steam's "
+            "vulkan-1.dll placed by winsteam_renderer.py so Steam's "
             "Vulkan overlay layer can load.\n"
         )
         log(f"  {renderer}: installed {bits}-bit Khronos loader -> {dst}")
@@ -359,14 +365,11 @@ def prepare_d7vk(appid, config_environment, apply=True):
         log("  renderer: enabling D7VK through the bundled Sarek build")
     else:
         log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-    # D7VK's loader tries LoadLibrary("winevulkan.dll") first, which skips the
-    # Windows implicit-layer scan and with it Steam's overlay layer. A real
-    # Khronos loader staged under that name is found in the game directory
-    # instead, inserts VK_LAYER_VALVE_steam_overlay, and still reaches the
-    # genuine winevulkan ICD by the absolute system32 path in winevulkan.json.
+    # The patch-40 D7VK build tries vulkan-1.dll before winevulkan.dll, so the
+    # real Khronos loader staged under that name inserts Steam's overlay layer
+    # and D7VK's frames composite exactly like a native-Vulkan title's.
     environment = prepare_vulkan_overlay(
-        detected_game_executable(appid), apply, "d7vk overlay",
-        loader_name="winevulkan.dll",
+        detected_game_executable(appid), apply, "d7vk overlay"
     )
     if "WINEDLLOVERRIDES" in environment:
         environment["WINEDLLOVERRIDES"] = merge_dlloverrides(
