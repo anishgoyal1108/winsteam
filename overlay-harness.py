@@ -531,6 +531,135 @@ def overlay_chain(pid: int, renderer: str,
 
 
 # --------------------------------------------------------------------------
+# per-title knowledge the signals need
+# --------------------------------------------------------------------------
+# window:   substrings that identify the game's top-level window (default:
+#           the manifest name). Case-insensitive.
+# env:      extra per-run ENV= entries (no spaces in values).
+# frame_timeout: seconds to allow between process start and a window.
+TITLES: dict[str, dict] = {
+    "6310": {"window": ["The Longest Journey"]},
+    "6850": {"window": ["Hitman 2", "Silent Assassin"]},
+    "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"]},
+}
+
+
+def title_info(appid: str, name: str) -> dict:
+    info = dict(TITLES.get(appid, {}))
+    info.setdefault("window", [name])
+    info.setdefault("env", {})
+    info.setdefault("frame_timeout", 180)
+    return info
+
+
+# --------------------------------------------------------------------------
+# overlay trigger: hold Shift+Tab inside the prefix, screenshot outside it
+# --------------------------------------------------------------------------
+# Compiled on demand so the harness is self-contained; keybd_event because
+# the overlay's hot-key watcher reads base input state, which PostMessage
+# never touches (measured working, "Detected hot-key via base
+# input" in the renderer log).
+_HOTKEY_C = r"""
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static const char *needle;
+static HWND target;
+static BOOL CALLBACK find(HWND h, LPARAM lp) {
+    char t[512] = {0};
+    if (!IsWindowVisible(h)) return TRUE;
+    GetWindowTextA(h, t, sizeof t - 1);
+    if (!t[0] || (needle[0] && !strstr(t, needle))) return TRUE;
+    target = h;
+    return FALSE;
+}
+int main(int argc, char **argv) {
+    if (argc < 2) { printf("usage: hotkey <title-substr> [hold-ms]\n"); return 2; }
+    needle = argv[1];
+    int hold = argc > 2 ? atoi(argv[2]) : 4000;
+    EnumWindows(find, 0);
+    if (!target) { printf("hotkey: no window matching '%s'\n", needle); return 1; }
+    SetForegroundWindow(target);
+    Sleep(300);
+    keybd_event(VK_SHIFT, 0, 0, 0);
+    keybd_event(VK_TAB, 0, 0, 0);
+    printf("hotkey: holding Shift+Tab on '%s'\n", needle);
+    fflush(stdout);
+    Sleep(hold);
+    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
+    keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0);
+    printf("hotkey: released\n");
+    return 0;
+}
+"""
+
+
+def hotkey_exe() -> Path | None:
+    """Build (once) and return the 32-bit in-prefix hotkey injector."""
+    src = OUT_DIR / "04-hotkey.c"
+    exe = OUT_DIR / "04-hotkey.exe"
+    if not src.exists() or src.read_text() != _HOTKEY_C:
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        src.write_text(_HOTKEY_C)
+    if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
+        rc, out = run_quiet(["i686-w64-mingw32-gcc", "-O2", "-static",
+                             "-o", str(exe), str(src), "-luser32"])
+        if rc != 0:
+            log("  hotkey injector build failed: " + out.strip())
+            return None
+    return exe
+
+
+def screenshot(dest: Path) -> bool:
+    rc, _out = run_quiet(["spectacle", "-b", "-n", "-o", str(dest)],
+                         timeout=30)
+    return rc == 0 and dest.exists() and dest.stat().st_size > 0
+
+
+# --------------------------------------------------------------------------
+# frame evidence
+# --------------------------------------------------------------------------
+def window_present(matches: list[str]) -> str:
+    """The first visible prefix window matching any substring, or ''."""
+    for line in prefix_windows():
+        low = line.lower()
+        if any(m.lower() in low for m in matches):
+            return line
+    return ""
+
+
+def wait_for_frame(appid: str, matches: list[str],
+                   timeout: int) -> tuple[bool, str]:
+    """A visible game window plus this GameID in the live renderer log.
+
+    Never a process check: a hung process still exists (and the known wedge
+    signature was exactly 0% CPU with no window ever mapped).
+    """
+    rlog = steam_logs() / "gameoverlay_renderer.txt"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        win = window_present(matches)
+        if win and f"GameID = {appid}," in read_text(rlog):
+            return True, win
+        time.sleep(5)
+    return False, ""
+
+
+# --------------------------------------------------------------------------
+# session teardown
+# --------------------------------------------------------------------------
+def stop_session() -> None:
+    run_quiet(["sh", "./winsteam-url-handler.sh", "steam://exit"])
+    for _ in range(30):
+        rc, _out = run_quiet(["sh", "./winsteam-stop.sh", "--status"])
+        if rc != 0:
+            return
+        time.sleep(2)
+    run_quiet(["sh", "./winsteam-stop.sh"])
+
+
+# --------------------------------------------------------------------------
 # results
 # --------------------------------------------------------------------------
 def append_result(record: dict) -> None:
@@ -553,20 +682,165 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
 
 
 # --------------------------------------------------------------------------
+# the run itself
+# --------------------------------------------------------------------------
+def run_one(appid: str, renderer: str, keep_session: bool,
+            force: bool) -> int:
+    if check(appid, renderer) != 0:
+        if not force:
+            log("preconditions failed; use --force to run anyway")
+            return 2
+        log("preconditions failed, continuing under --force")
+
+    name, installdir = installed_games().get(appid, (appid, ""))
+    game_root = game_install_root(installdir)
+    info = title_info(appid, name)
+    tag = f"{appid}-{renderer}-{time.strftime('%H%M%S')}"
+    rec = new_record(appid, name, renderer)
+    rec["tag"] = tag
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    extra_env = dict(info["env"])
+    if renderer == "d7vk":
+        extra_env.setdefault("D7VK_LOG_LEVEL", "info")
+        extra_env.setdefault("D7VK_LOG_PATH", "C:\\windows\\temp")
+    configure_conf(appid, renderer, extra_env)
+
+    rec["d3d9_before"] = prefix_d3d9_hash()
+    rlog = steam_logs() / "gameoverlay_renderer.txt"
+    renderer_snap = snapshot(rlog)
+    clog_size = snapshot(steam_logs() / "console_log.txt")[0]
+
+    launch_log = OUT_DIR / f"04-{tag}-launch.log"
+    proc = launch_session(appid, launch_log)
+    rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
+    try:
+        pid, _gdir = wait_for_game(appid, clog_size, timeout=600)
+        if not pid:
+            rec["notes"] = ["game process never resolved from console_log"]
+            log("  FAIL to launch: no game process")
+            return finish(rec, keep_session)
+        rec["pid"] = pid
+
+        ok, win = wait_for_frame(appid, info["window"],
+                                 info["frame_timeout"])
+        rec["signals"]["frame"] = ok
+        rec["evidence"]["window"] = win
+        log(f"  frame: {ok}" + (f" ({win})" if win else ""))
+
+        # The renderer log is per-process and clobbered by the next attach;
+        # copy it the moment the frame question is settled, pass or fail.
+        rec["evidence"].update(capture_overlay_logs(appid, tag,
+                                                    renderer_snap))
+        captured = read_text(OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt")
+        rec["signals"]["hook"] = (f"GameID = {appid}," in captured
+                                  and ("hooking" in captured
+                                       or "preparing to hook" in captured))
+        rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
+
+        backend, notes = backend_verdict(pid, renderer, game_root)
+        rec["signals"]["backend"] = backend
+        rec["evidence"]["backend"] = notes
+        rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
+        for n in notes + rec["evidence"]["chain"]:
+            log("    " + n)
+
+        if rec["signals"]["frame"]:
+            rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
+                                                         rec)
+    finally:
+        rec["d3d9_after"] = prefix_d3d9_hash()
+        rec["signals"]["d3d9_hash"] = (
+            bool(rec["d3d9_before"])
+            and rec["d3d9_before"] == rec["d3d9_after"] == dxvk_d3d9_hash())
+    return finish(rec, keep_session)
+
+
+def trigger_and_capture(appid: str, tag: str, info: dict,
+                        rec: dict) -> bool | None:
+    """Hold Shift+Tab in-prefix, screenshot mid-hold, confirm in the log."""
+    exe = hotkey_exe()
+    if exe is None:
+        return None
+    rlog = steam_logs() / "gameoverlay_renderer.txt"
+    size_before = snapshot(rlog)[0]
+    match = info["window"][0]
+    injector = subprocess.Popen(
+        ["python3", __file__, "inprefix", str(exe), match, "6000"],
+        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True)
+    time.sleep(3.5)
+    shot = OUT_DIR / f"04-{tag}-overlay.png"
+    if screenshot(shot):
+        rec["evidence"]["screenshot"] = str(shot.relative_to(REPO))
+    try:
+        out, _ = injector.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        injector.kill()
+        out = "(injector timeout)"
+    rec["evidence"]["injector"] = out.strip().splitlines()[-2:]
+    with rlog.open("rb") as f:
+        f.seek(size_before)
+        after = f.read().decode(errors="replace")
+    drew = "Showing overlay" in after
+    log(f"  drew: {drew}")
+    # Refresh the captured copy so the drew lines are in the evidence too.
+    dst = OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt"
+    try:
+        dst.write_bytes(rlog.read_bytes())
+    except OSError:
+        pass
+    return drew
+
+
+def finish(rec: dict, keep_session: bool) -> int:
+    s = rec["signals"]
+    if s["backend"] is False:
+        rec["verdict"] = "WRONG-PATH"
+    elif s["frame"] and s["backend"] and s["hook"] and s["ui"] \
+            and s["drew"] and s["d3d9_hash"]:
+        rec["verdict"] = "PASS"
+    elif s["frame"] is None or s["backend"] is None:
+        rec["verdict"] = "INCONCLUSIVE"
+    else:
+        rec["verdict"] = "FAIL"
+    append_result(rec)
+    print(f"verdict: {rec['verdict']}")
+    for k in SIGNALS:
+        print(f"  {k}: {s[k]}")
+    if not keep_session:
+        log("  stopping session")
+        stop_session()
+    return 0 if rec["verdict"] == "PASS" else 1
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
-    if len(argv) < 4 or argv[1] not in ("check", "run"):
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    if len(args) < 2 or args[0] not in ("check", "run", "inprefix"):
         print(__doc__)
         return 2
-    cmd, appid, renderer = argv[1], argv[2], argv[3]
+    cmd = args[0]
+    if cmd == "inprefix":
+        # Internal re-entry point so trigger_and_capture can background the
+        # injector without a second quoting layer.
+        rc, out = run_in_prefix(args[1], *args[2:], timeout=120)
+        print(out)
+        return rc
+    appid, renderer = args[1], args[2] if len(args) > 2 else ""
     if not appid.isdigit():
         log(f"not an appid: '{appid}'")
         return 2
+    if renderer == "":
+        log("renderer required")
+        return 2
     if cmd == "check":
         return check(appid, renderer)
-    log("run: not implemented yet")
-    return 2
+    return run_one(appid, renderer, keep_session="--keep-session" in flags,
+                   force="--force" in flags)
 
 
 if __name__ == "__main__":
