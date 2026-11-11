@@ -230,6 +230,11 @@ def ensure_d3d8_backend(
                 Path(prefix) / "drive_c" / "windows" / destination_arch / name
             )
             if destination.exists():
+                # Existence is enough here: nothing installs a non-DXVK
+                # d3d9.dll into the prefix any more (the D7VK overlay now
+                # composites in D7VK's Vulkan present path instead of swapping
+                # the backend), and Proton rewrites these copies from its own
+                # DXVK at every session start.
                 continue
             if not source.is_file():
                 raise FileNotFoundError(source)
