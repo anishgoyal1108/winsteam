@@ -321,6 +321,51 @@ def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
 
 
 # --------------------------------------------------------------------------
+# running Windows probes beside the game
+# --------------------------------------------------------------------------
+# Deliberately NOT winsteam-run-in-prefix.sh: that uses proton's `run` verb,
+# which re-runs update_prefix with the CURRENT environment -- measured in
+# an earlier run rewriting syswow64/ddraw.dll mid-session because the probe shell
+# lacked the game's PROTON_D7VK_DDRAW. `runinprefix` joins the wineserver
+# without touching prefix state, which is the only safe verb while a session
+# this harness did not configure is alive.
+_INPREFIX_SCRIPT = r'''
+  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; EXE="$6"; shift 6
+  export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
+  export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND="$WL"
+  export SteamGameId="$AID" SteamAppId="$AID"
+  "$S/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point" --verb=run -- \
+    "$S/compatibilitytools.d/$PV/proton" runinprefix "$EXE" "$@"
+'''
+
+
+def run_in_prefix(exe: Path | str, *args: str,
+                  timeout: int = 60) -> tuple[int, str]:
+    """Run a Windows program as a sibling of whatever the prefix is running."""
+    shell = ["sh", "-c",
+             '. ./winsteam-env.sh >/dev/null 2>&1; '
+             'script="$1"; shift; winsteam_run_shell "$script" "$@"',
+             "_", _INPREFIX_SCRIPT,
+             str(env.steam_root), str(env.prefix_root), env.tool,
+             "1" if env.cfg.get("WINSTEAM_WAYLAND", "1") == "1" else "0",
+             env.appid, str(exe), *args]
+    try:
+        p = subprocess.run(shell, cwd=REPO, capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        return 1, str(e)
+    except OSError as e:
+        return 1, str(e)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def prefix_windows() -> list[str]:
+    """Visible top-level windows in the prefix, one description per line."""
+    rc, out = run_in_prefix(OUT_DIR / "list-windows.exe")
+    return [ln for ln in out.splitlines() if ln.startswith("win pid=")]
+
+
+# --------------------------------------------------------------------------
 # overlay log capture
 # --------------------------------------------------------------------------
 def capture_overlay_logs(appid: str, tag: str,
@@ -369,6 +414,104 @@ def console_overlay_ui_started(clog_size: int) -> bool:
         return False
     return any("GameOverlay: started" in ln and "gameoverlayui" in ln.lower()
                for ln in tail.splitlines())
+
+
+# --------------------------------------------------------------------------
+# backend proof: what the game process actually mapped
+# --------------------------------------------------------------------------
+def mapped_files(pid: int) -> set[str]:
+    """Unique file paths mapped into a process, from /proc/<pid>/maps."""
+    out: set[str] = set()
+    try:
+        for line in Path(f"/proc/{pid}/maps").read_text().splitlines():
+            parts = line.split(None, 5)
+            if len(parts) == 6 and parts[5].startswith("/"):
+                out.add(parts[5])
+    except OSError:
+        pass
+    return out
+
+
+def backend_verdict(pid: int, renderer: str,
+                    game_root: Path | None) -> tuple[bool | None, list[str]]:
+    """Did the process map the declared renderer's modules?
+
+    Identified by content, not by name: D7VK's ddraw.dll and wined3d's
+    ddraw.dll share a basename, and the only difference that matters is which
+    bytes are in the file the process mapped. None means it could not be
+    measured (process already gone).
+    """
+    paths = mapped_files(pid)
+    if not paths:
+        return None, ["process not readable; no module list"]
+    refs = reference_hashes()
+
+    def provider(basename: str) -> tuple[str, str]:
+        """(provider label, path) for a mapped DLL of this basename."""
+        for p in paths:
+            if p.lower().endswith("/" + basename):
+                return refs.get(sha256(Path(p)), "unknown"), p
+        return "", ""
+
+    def in_game_dir(basename: str) -> bool:
+        return bool(game_root) and any(
+            p.lower().endswith("/" + basename)
+            and str(game_root) in p for p in paths)
+
+    # The Windows PE layer, never the bare name: the Linux
+    # steamoverlayvulkanlayer.so also maps (via the host loader) and is inert
+    # for the Windows client -- matching it would be a false positive.
+    layer = any(p.lower().endswith("steamoverlayvulkanlayer.dll")
+                for p in paths)
+
+    notes: list[str] = []
+
+    def need(ok: bool, what: str) -> bool:
+        notes.append(("mapped: " if ok else "MISSING: ") + what)
+        return ok
+
+    if renderer == "d7vk":
+        prov, path = provider("ddraw.dll")
+        ok = need(prov == "d7vk-ddraw",
+                  f"D7VK ddraw.dll (found: {prov or 'none'} {path})")
+        ok &= need(in_game_dir("vulkan-1.dll"),
+                   "staged vulkan-1.dll from the game directory")
+        ok &= need(layer, "SteamOverlayVulkanLayer.dll (PE)")
+        return ok, notes
+    if renderer == "d3d8":
+        prov8, path8 = provider("d3d8.dll")
+        ok = need(prov8 == "dxvk-d3d8",
+                  f"DXVK d3d8.dll (found: {prov8 or 'none'} {path8})")
+        prov9, path9 = provider("d3d9.dll")
+        ok &= need(prov9 == "dxvk-d3d9",
+                   f"DXVK d3d9.dll (found: {prov9 or 'none'} {path9})")
+        provd, pathd = provider("ddraw.dll")
+        if provd == "d7vk-ddraw":
+            ok = need(False, f"no D7VK ddraw.dll (found one: {pathd})") and ok
+        return ok, notes
+    if renderer == "d3d9":
+        prov, path = provider("d3d9.dll")
+        return need(prov == "dxvk-d3d9",
+                    f"DXVK d3d9.dll (found: {prov or 'none'} {path})"), notes
+    if renderer == "opengl":
+        return need(any(p.lower().endswith("/opengl32.dll") for p in paths),
+                    "opengl32.dll"), notes
+    if renderer == "vulkan":
+        ok = need(in_game_dir("vulkan-1.dll"),
+                  "staged vulkan-1.dll from the game directory")
+        ok &= need(layer, "SteamOverlayVulkanLayer.dll (PE)")
+        return ok, notes
+    if renderer == "dxwrapper":
+        ok = need(in_game_dir("ddraw.dll") or in_game_dir("d3d8.dll"),
+                  "dxwrapper proxy DLL from the game directory")
+        prov, path = provider("d3d9.dll")
+        ok &= need(prov == "dxvk-d3d9",
+                   f"DXVK d3d9.dll (found: {prov or 'none'} {path})")
+        return ok, notes
+    # dxvk / vkd3d: the corpus never routes here; presence of dxgi is enough
+    # to say the D3D10+ path was taken at all.
+    return need(any(p.lower().endswith("/dxgi.dll") for p in paths),
+                "dxgi.dll"), notes
 
 
 # --------------------------------------------------------------------------
