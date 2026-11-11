@@ -458,12 +458,6 @@ def backend_verdict(pid: int, renderer: str,
             p.lower().endswith("/" + basename)
             and str(game_root) in p for p in paths)
 
-    # The Windows PE layer, never the bare name: the Linux
-    # steamoverlayvulkanlayer.so also maps (via the host loader) and is inert
-    # for the Windows client -- matching it would be a false positive.
-    layer = any(p.lower().endswith("steamoverlayvulkanlayer.dll")
-                for p in paths)
-
     notes: list[str] = []
 
     def need(ok: bool, what: str) -> bool:
@@ -472,12 +466,8 @@ def backend_verdict(pid: int, renderer: str,
 
     if renderer == "d7vk":
         prov, path = provider("ddraw.dll")
-        ok = need(prov == "d7vk-ddraw",
-                  f"D7VK ddraw.dll (found: {prov or 'none'} {path})")
-        ok &= need(in_game_dir("vulkan-1.dll"),
-                   "staged vulkan-1.dll from the game directory")
-        ok &= need(layer, "SteamOverlayVulkanLayer.dll (PE)")
-        return ok, notes
+        return need(prov == "d7vk-ddraw",
+                    f"D7VK ddraw.dll (found: {prov or 'none'} {path})"), notes
     if renderer == "d3d8":
         prov8, path8 = provider("d3d8.dll")
         ok = need(prov8 == "dxvk-d3d8",
@@ -497,10 +487,8 @@ def backend_verdict(pid: int, renderer: str,
         return need(any(p.lower().endswith("/opengl32.dll") for p in paths),
                     "opengl32.dll"), notes
     if renderer == "vulkan":
-        ok = need(in_game_dir("vulkan-1.dll"),
-                  "staged vulkan-1.dll from the game directory")
-        ok &= need(layer, "SteamOverlayVulkanLayer.dll (PE)")
-        return ok, notes
+        return need(any(p.lower().endswith("/vulkan-1.dll") for p in paths),
+                    "vulkan-1.dll"), notes
     if renderer == "dxwrapper":
         ok = need(in_game_dir("ddraw.dll") or in_game_dir("d3d8.dll"),
                   "dxwrapper proxy DLL from the game directory")
@@ -512,6 +500,34 @@ def backend_verdict(pid: int, renderer: str,
     # to say the D3D10+ path was taken at all.
     return need(any(p.lower().endswith("/dxgi.dll") for p in paths),
                 "dxgi.dll"), notes
+
+
+def overlay_chain(pid: int, renderer: str,
+                  game_root: Path | None) -> list[str]:
+    """Diagnostic state of the overlay's own machinery in the game process.
+
+    Separate from backend_verdict on purpose: a missing layer explains WHY
+    the overlay stayed dark, but it does not change WHICH rendering path the
+    game took -- conflating the two turned a plain FAIL into WRONG-PATH.
+    """
+    paths = mapped_files(pid)
+    notes = []
+
+    def note(ok: bool, what: str) -> None:
+        notes.append(("chain: " if ok else "chain MISSING: ") + what)
+
+    note(any(p.lower().endswith("gameoverlayrenderer.dll") for p in paths),
+         "gameoverlayrenderer.dll (32-bit hook)")
+    if renderer in ("d7vk", "vulkan"):
+        # The Windows PE layer, never the bare name: the Linux
+        # steamoverlayvulkanlayer.so also maps via the host loader and is
+        # inert for the Windows client -- matching it is a false positive.
+        note(any(p.lower().endswith("steamoverlayvulkanlayer.dll")
+                 for p in paths), "SteamOverlayVulkanLayer.dll (PE)")
+        note(bool(game_root) and any(
+            p.lower().endswith("/vulkan-1.dll") and str(game_root) in p
+            for p in paths), "staged vulkan-1.dll from the game directory")
+    return notes
 
 
 # --------------------------------------------------------------------------
