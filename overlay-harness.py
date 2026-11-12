@@ -544,7 +544,8 @@ def overlay_chain(pid: int, renderer: str,
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman", "hitman"]},
-    "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"]},
+    "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"],
+              "click": ("Fallout", "Play")},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
     # the DirectDraw software blit via sw.dll.
@@ -587,13 +588,20 @@ static BOOL CALLBACK find(HWND h, LPARAM lp) {
     return FALSE;
 }
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("usage: hotkey <title-substr> [hold-ms]\n"); return 2; }
+    if (argc < 2) { printf("usage: hotkey <title-substr> [hold-ms] [enter]\n"); return 2; }
     needle = argv[1];
     int hold = argc > 2 ? atoi(argv[2]) : 4000;
     EnumWindows(find, 0);
     if (!target) { printf("hotkey: no window matching '%s'\n", needle); return 1; }
     SetForegroundWindow(target);
     Sleep(300);
+    if (argc > 3 && strcmp(argv[3], "enter") == 0) {
+        keybd_event(VK_RETURN, 0, 0, 0);
+        Sleep(60);
+        keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0);
+        printf("hotkey: pressed Enter on '%s'\n", needle);
+        return 0;
+    }
     keybd_event(VK_SHIFT, 0, 0, 0);
     keybd_event(VK_TAB, 0, 0, 0);
     printf("hotkey: holding Shift+Tab on '%s'\n", needle);
@@ -607,26 +615,123 @@ int main(int argc, char **argv) {
 """
 
 
-def hotkey_exe() -> Path | None:
-    """Build (once) and return the 32-bit in-prefix hotkey injector."""
-    src = OUT_DIR / "04-hotkey.c"
-    exe = OUT_DIR / "04-hotkey.exe"
-    if not src.exists() or src.read_text() != _HOTKEY_C:
+# Clicks a named button in a named window -- Steam's install-confirm dialogs
+# and the native pre-game launchers several corpus titles front (Fallout
+# Tactics asks for a "Play" click before the game starts). BM_CLICK only
+# reaches native Win32 controls; CEF-drawn dialogs need the Enter fallback.
+_CLICKER_C = r"""
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+static const char *wneedle, *bneedle;
+static HWND wtarget, btarget;
+static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
+    char t[512] = {0}, cls[64] = {0};
+    GetClassNameA(h, cls, sizeof cls - 1);
+    GetWindowTextA(h, t, sizeof t - 1);
+    if (t[0])
+        printf("  child class='%s' text='%s'\n", cls, t);
+    if (strstr(t, bneedle)) { btarget = h; return FALSE; }
+    return TRUE;
+}
+static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
+    char t[512] = {0};
+    if (!IsWindowVisible(h)) return TRUE;
+    GetWindowTextA(h, t, sizeof t - 1);
+    if (!t[0] || !strstr(t, wneedle)) return TRUE;
+    printf("window: '%s'\n", t);
+    wtarget = h;
+    return FALSE;
+}
+int main(int argc, char **argv) {
+    if (argc < 3) { printf("usage: clicker <title-substr> <button-substr>\n"); return 2; }
+    wneedle = argv[1];
+    bneedle = argv[2];
+    EnumWindows(findwin, 0);
+    if (!wtarget) { printf("no window matching '%s'\n", wneedle); return 1; }
+    EnumChildWindows(wtarget, findbtn, 0);
+    if (!btarget) { printf("no button matching '%s'\n", bneedle); return 1; }
+    SetForegroundWindow(wtarget);
+    Sleep(200);
+    SendMessageA(btarget, BM_CLICK, 0, 0);
+    printf("clicked '%s'\n", bneedle);
+    return 0;
+}
+"""
+
+
+def _build_tool(name: str, source: str) -> Path | None:
+    """Build (once) a 32-bit in-prefix helper from its embedded source."""
+    src = OUT_DIR / f"{name}.c"
+    exe = OUT_DIR / f"{name}.exe"
+    if not src.exists() or src.read_text() != source:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        src.write_text(_HOTKEY_C)
+        src.write_text(source)
     if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
         rc, out = run_quiet(["i686-w64-mingw32-gcc", "-O2", "-static",
                              "-o", str(exe), str(src), "-luser32"])
         if rc != 0:
-            log("  hotkey injector build failed: " + out.strip())
+            log(f"  {name} build failed: " + out.strip())
             return None
     return exe
+
+
+def hotkey_exe() -> Path | None:
+    return _build_tool("04-hotkey", _HOTKEY_C)
+
+
+def clicker_exe() -> Path | None:
+    return _build_tool("04-clicker", _CLICKER_C)
 
 
 def screenshot(dest: Path) -> bool:
     rc, _out = run_quiet(["spectacle", "-b", "-n", "-o", str(dest)],
                          timeout=30)
     return rc == 0 and dest.exists() and dest.stat().st_size > 0
+
+
+# --------------------------------------------------------------------------
+# pre-game launcher driving
+# --------------------------------------------------------------------------
+def click_phase(appid: str, info: dict, rec: dict) -> None:
+    """Drive a title's pre-game launcher: click its Play-style button.
+
+    Runs between dispatch and the game-pid wait, because a launcher blocks
+    the 'Game process updated' line the pid wait needs. BM_CLICK first
+    (native dialogs); if the button is never found, fall back to Enter on
+    the focused dialog (Steam's own multi-launch picker is CEF-drawn and
+    invisible to EnumChildWindows). Stops as soon as the client reports a
+    game process.
+    """
+    spec = info.get("click")
+    if not spec:
+        return
+    win_sub, btn_sub = spec
+    clicker = clicker_exe()
+    if clicker is None:
+        return
+    attempts: list[str] = []
+    misses = 0
+    deadline = time.time() + 150
+    while time.time() < deadline:
+        rc, out = run_in_prefix(clicker, win_sub, btn_sub, timeout=60)
+        hits = [ln for ln in out.splitlines()
+                if ln.startswith(("window:", "clicked", "no window",
+                                  "no button"))]
+        attempts.extend(hits[-2:])
+        if any(h.startswith("clicked") for h in hits):
+            break
+        # A launcher that never appears (already dismissed, or Steam went
+        # straight to the game) should not eat the whole deadline.
+        misses = misses + 1 if any(
+            h.startswith("no window") for h in hits) else 0
+        if misses >= 4:
+            attempts.append("launcher never appeared; giving up clicking")
+            break
+        time.sleep(6)
+    rec["evidence"]["launcher"] = attempts[-8:]
+    for a in attempts[-4:]:
+        log("    launcher: " + a)
 
 
 # --------------------------------------------------------------------------
@@ -723,6 +828,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     proc = launch_session(appid, launch_log)
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
     try:
+        click_phase(appid, info, rec)
         pid, _gdir = wait_for_game(appid, clog_size, timeout=600)
         if not pid:
             rec["notes"] = ["game process never resolved from console_log"]
