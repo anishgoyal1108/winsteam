@@ -778,7 +778,11 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     except subprocess.TimeoutExpired:
         injector.kill()
         out = "(injector timeout)"
-    rec["evidence"]["injector"] = out.strip().splitlines()[-2:]
+    # The in-prefix runner's stdout is mostly proton/protonfixes chatter;
+    # only the injector's own lines are evidence.
+    rec["evidence"]["injector"] = (
+        [ln for ln in out.splitlines() if ln.startswith("hotkey:")]
+        or out.strip().splitlines()[-2:])
     with rlog.open("rb") as f:
         f.seek(size_before)
         after = f.read().decode(errors="replace")
