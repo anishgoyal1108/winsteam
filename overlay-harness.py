@@ -544,8 +544,11 @@ def overlay_chain(pid: int, renderer: str,
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman", "hitman"]},
-    "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"],
-              "click": ("Fallout", "Play")},
+    # No "click" entry: Fallout Tactics' Play prompt is Steam's own multi-
+    # launch-config picker, drawn in the client's CEF UI -- unreachable by
+    # the Win32 clicker and pressed manually once per launch. The clicker
+    # stays for titles with NATIVE pre-game dialogs.
+    "38420": {"window": ["Fallout", "BOS"]},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
     # the DirectDraw software blit via sw.dll.
@@ -737,26 +740,37 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
 # --------------------------------------------------------------------------
 # frame evidence
 # --------------------------------------------------------------------------
+# What proves the game got past loading its API and actually presented:
+# these renderer-log lines fire on the present/screen path, not merely at
+# DLL attach. ("hooking" alone fires at LoadLibrary time and proves less.)
+_ACTIVITY_MARKERS = ("ValveGetScreenSize", "SetCooperativeLevel",
+                     "Creating IWrap", "Showing overlay")
+
+
 def wait_for_frame(appid: str, matches: list[str],
                    timeout: int) -> tuple[bool, str, list[str]]:
-    """A visible game window plus this GameID in the live renderer log.
+    """This GameID plus present-path activity in the live renderer log.
 
-    Never a process check: a hung process still exists (and the known wedge
-    signature was exactly 0% CPU with no window ever mapped). On timeout the
-    final window list comes back too, so a match-miss is diagnosable from
-    the record instead of needing a rerun.
+    Polled host-side, because an in-prefix window probe costs a pressure-
+    vessel container start (measured minutes on a cold cache) and polling
+    through it wedged whole runs. Never a bare process check either: a hung
+    process still exists (the known wedge was 0% CPU, no window). One
+    window probe runs at the end, as evidence, win or lose.
     """
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     deadline = time.time() + timeout
-    windows: list[str] = []
+    ok = False
     while time.time() < deadline:
-        windows = prefix_windows()
-        win = next((w for w in windows
-                    if any(m.lower() in w.lower() for m in matches)), "")
-        if win and f"GameID = {appid}," in read_text(rlog):
-            return True, win, windows
-        time.sleep(5)
-    return False, "", windows
+        text = read_text(rlog)
+        if (f"GameID = {appid}," in text
+                and any(m in text for m in _ACTIVITY_MARKERS)):
+            ok = True
+            break
+        time.sleep(3)
+    windows = prefix_windows()
+    win = next((w for w in windows
+                if any(m.lower() in w.lower() for m in matches)), "")
+    return ok, win, windows
 
 
 # --------------------------------------------------------------------------
@@ -884,15 +898,27 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     size_before = snapshot(rlog)[0]
     match = info["window"][0]
     injector = subprocess.Popen(
-        ["python3", __file__, "inprefix", str(exe), match, "6000"],
+        ["python3", __file__, "inprefix", str(exe), match, "8000"],
         cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True)
-    time.sleep(3.5)
+    # The injector holds the hotkey for 8s once its container spins up (a
+    # cold pressure-vessel start can take minutes); screenshot the moment
+    # the log says the overlay is actually up, not on a fixed sleep.
     shot = OUT_DIR / f"04-{tag}-overlay.png"
-    if screenshot(shot):
-        rec["evidence"]["screenshot"] = str(shot.relative_to(REPO))
+    deadline = time.time() + 240
+    while time.time() < deadline:
+        with rlog.open("rb") as f:
+            f.seek(size_before)
+            if "Showing overlay" in f.read().decode(errors="replace"):
+                if screenshot(shot):
+                    rec["evidence"]["screenshot"] = str(
+                        shot.relative_to(REPO))
+                break
+        if injector.poll() is not None:
+            break
+        time.sleep(0.5)
     try:
-        out, _ = injector.communicate(timeout=90)
+        out, _ = injector.communicate(timeout=300)
     except subprocess.TimeoutExpired:
         injector.kill()
         out = "(injector timeout)"
