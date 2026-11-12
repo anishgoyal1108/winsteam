@@ -184,12 +184,14 @@ def check(appid: str, renderer: str) -> int:
 # --------------------------------------------------------------------------
 # configuring the launch: games.conf is how winsteam-game.sh is told
 # --------------------------------------------------------------------------
-def configure_conf(appid: str, renderer: str, extra_env: dict[str, str]) -> None:
+def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
+                   extra_conf: dict[str, str] | None = None) -> None:
     """Set RENDERER= (and merge ENV=) in the game's games.conf section.
 
     GamesConf preserves comments and unrelated keys, and save() writes the
     project's .bak beside the file first. ENV merging is by variable name so
     a harness run does not stack duplicates onto a user's existing value.
+    extra_conf sets whole keys (ARGS= for launch switches, ...) verbatim.
     """
     for key, val in extra_env.items():
         if " " in val or " " in key:
@@ -203,10 +205,12 @@ def configure_conf(appid: str, renderer: str, extra_env: dict[str, str]) -> None
               if t.partition("=")[0] not in extra_env]
     tokens += [f"{k}={v}" for k, v in extra_env.items()]
     vals["ENV"] = " ".join(tokens)
+    vals.update(extra_conf or {})
     conf.put(appid, vals)
     conf.save()
     log(f"  games.conf: [{appid}] RENDERER={renderer}"
-        + (f" ENV={vals['ENV']}" if vals["ENV"] else ""))
+        + (f" ENV={vals['ENV']}" if vals["ENV"] else "")
+        + "".join(f" {k}={v}" for k, v in (extra_conf or {}).items()))
 
 
 # --------------------------------------------------------------------------
@@ -541,6 +545,13 @@ TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman 2", "Silent Assassin"]},
     "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"]},
+    # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
+    # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
+    # the DirectDraw software blit via sw.dll.
+    "70": {"window": ["Half-Life"], "conf": {"ARGS": "-gl"}},
+    "211600": {"window": ["Thief", "THIEF"]},
+    "217200": {"window": ["Worms Armageddon"]},
+    "6910": {"window": ["Deus Ex"]},
 }
 
 
@@ -548,6 +559,7 @@ def title_info(appid: str, name: str) -> dict:
     info = dict(TITLES.get(appid, {}))
     info.setdefault("window", [name])
     info.setdefault("env", {})
+    info.setdefault("conf", {})
     info.setdefault("frame_timeout", 180)
     return info
 
@@ -704,7 +716,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     if renderer == "d7vk":
         extra_env.setdefault("D7VK_LOG_LEVEL", "info")
         extra_env.setdefault("D7VK_LOG_PATH", "C:\\windows\\temp")
-    configure_conf(appid, renderer, extra_env)
+    configure_conf(appid, renderer, extra_env, info["conf"])
 
     rec["d3d9_before"] = prefix_d3d9_hash()
     rlog = steam_logs() / "gameoverlay_renderer.txt"
