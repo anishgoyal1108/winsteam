@@ -543,7 +543,7 @@ def overlay_chain(pid: int, renderer: str,
 # frame_timeout: seconds to allow between process start and a window.
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
-    "6850": {"window": ["Hitman 2", "Silent Assassin"]},
+    "6850": {"window": ["Hitman", "hitman"]},
     "38420": {"window": ["Fallout Tactics", "FT Tools", "BOS"]},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
@@ -632,30 +632,26 @@ def screenshot(dest: Path) -> bool:
 # --------------------------------------------------------------------------
 # frame evidence
 # --------------------------------------------------------------------------
-def window_present(matches: list[str]) -> str:
-    """The first visible prefix window matching any substring, or ''."""
-    for line in prefix_windows():
-        low = line.lower()
-        if any(m.lower() in low for m in matches):
-            return line
-    return ""
-
-
 def wait_for_frame(appid: str, matches: list[str],
-                   timeout: int) -> tuple[bool, str]:
+                   timeout: int) -> tuple[bool, str, list[str]]:
     """A visible game window plus this GameID in the live renderer log.
 
     Never a process check: a hung process still exists (and the known wedge
-    signature was exactly 0% CPU with no window ever mapped).
+    signature was exactly 0% CPU with no window ever mapped). On timeout the
+    final window list comes back too, so a match-miss is diagnosable from
+    the record instead of needing a rerun.
     """
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     deadline = time.time() + timeout
+    windows: list[str] = []
     while time.time() < deadline:
-        win = window_present(matches)
+        windows = prefix_windows()
+        win = next((w for w in windows
+                    if any(m.lower() in w.lower() for m in matches)), "")
         if win and f"GameID = {appid}," in read_text(rlog):
-            return True, win
+            return True, win, windows
         time.sleep(5)
-    return False, ""
+    return False, "", windows
 
 
 # --------------------------------------------------------------------------
@@ -734,10 +730,14 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             return finish(rec, keep_session)
         rec["pid"] = pid
 
-        ok, win = wait_for_frame(appid, info["window"],
-                                 info["frame_timeout"])
+        ok, win, windows = wait_for_frame(appid, info["window"],
+                                          info["frame_timeout"])
         rec["signals"]["frame"] = ok
         rec["evidence"]["window"] = win
+        if not ok:
+            rec["evidence"]["windows_at_timeout"] = windows
+            for w in windows:
+                log("    saw: " + w)
         log(f"  frame: {ok}" + (f" ({win})" if win else ""))
 
         # The renderer log is per-process and clobbered by the next attach;
