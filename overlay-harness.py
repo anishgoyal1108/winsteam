@@ -255,6 +255,11 @@ def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
     clog = steam_logs() / "console_log.txt"
     try:
         with clog.open("rb") as f:
+            # Steam rotates this log on client restart -- which FORCE_RESTART
+            # guarantees. A pre-launch snapshot larger than the fresh file
+            # would seek past everything; a rotated log is read from 0.
+            if clog.stat().st_size < since_size:
+                since_size = 0
             f.seek(since_size)
             tail = f.read().decode(errors="replace")
     except OSError:
@@ -412,6 +417,8 @@ def console_overlay_ui_started(clog_size: int) -> bool:
     clog = steam_logs() / "console_log.txt"
     try:
         with clog.open("rb") as f:
+            if clog.stat().st_size < clog_size:
+                clog_size = 0    # rotated on the client restart; read all
             f.seek(clog_size)
             tail = f.read().decode(errors="replace")
     except OSError:
@@ -450,12 +457,21 @@ def backend_verdict(pid: int, renderer: str,
         return None, ["process not readable; no module list"]
     refs = reference_hashes()
 
-    def provider(basename: str) -> tuple[str, str]:
-        """(provider label, path) for a mapped DLL of this basename."""
-        for p in paths:
-            if p.lower().endswith("/" + basename):
-                return refs.get(sha256(Path(p)), "unknown"), p
-        return "", ""
+    def providers(basename: str) -> list[tuple[str, str]]:
+        """Every (provider label, path) mapped under this basename.
+
+        All of them, not the first: a D7VK game maps BOTH the payload
+        ddraw.dll (syswow64) and wine's builtin (the proxy target for plain
+        DirectDraw), and set order once made this check flip verdicts.
+        """
+        return [(refs.get(sha256(Path(p)), "unknown"), p)
+                for p in sorted(paths)
+                if p.lower().endswith("/" + basename)]
+
+    def provider_any(basename: str, want: str) -> tuple[bool, str]:
+        found = providers(basename)
+        ok = any(label == want for label, _ in found)
+        return ok, ", ".join(f"{label} {p}" for label, p in found) or "none"
 
     def in_game_dir(basename: str) -> bool:
         return bool(game_root) and any(
@@ -469,24 +485,20 @@ def backend_verdict(pid: int, renderer: str,
         return ok
 
     if renderer == "d7vk":
-        prov, path = provider("ddraw.dll")
-        return need(prov == "d7vk-ddraw",
-                    f"D7VK ddraw.dll (found: {prov or 'none'} {path})"), notes
+        ok, found = provider_any("ddraw.dll", "d7vk-ddraw")
+        return need(ok, f"D7VK ddraw.dll (found: {found})"), notes
     if renderer == "d3d8":
-        prov8, path8 = provider("d3d8.dll")
-        ok = need(prov8 == "dxvk-d3d8",
-                  f"DXVK d3d8.dll (found: {prov8 or 'none'} {path8})")
-        prov9, path9 = provider("d3d9.dll")
-        ok &= need(prov9 == "dxvk-d3d9",
-                   f"DXVK d3d9.dll (found: {prov9 or 'none'} {path9})")
-        provd, pathd = provider("ddraw.dll")
-        if provd == "d7vk-ddraw":
-            ok = need(False, f"no D7VK ddraw.dll (found one: {pathd})") and ok
+        ok8, found8 = provider_any("d3d8.dll", "dxvk-d3d8")
+        ok = need(ok8, f"DXVK d3d8.dll (found: {found8})")
+        ok9, found9 = provider_any("d3d9.dll", "dxvk-d3d9")
+        ok &= need(ok9, f"DXVK d3d9.dll (found: {found9})")
+        okd, foundd = provider_any("ddraw.dll", "d7vk-ddraw")
+        if okd:
+            ok = need(False, f"no D7VK ddraw.dll (found one: {foundd})") and ok
         return ok, notes
     if renderer == "d3d9":
-        prov, path = provider("d3d9.dll")
-        return need(prov == "dxvk-d3d9",
-                    f"DXVK d3d9.dll (found: {prov or 'none'} {path})"), notes
+        ok9, found9 = provider_any("d3d9.dll", "dxvk-d3d9")
+        return need(ok9, f"DXVK d3d9.dll (found: {found9})"), notes
     if renderer == "opengl":
         return need(any(p.lower().endswith("/opengl32.dll") for p in paths),
                     "opengl32.dll"), notes
@@ -496,9 +508,8 @@ def backend_verdict(pid: int, renderer: str,
     if renderer == "dxwrapper":
         ok = need(in_game_dir("ddraw.dll") or in_game_dir("d3d8.dll"),
                   "dxwrapper proxy DLL from the game directory")
-        prov, path = provider("d3d9.dll")
-        ok &= need(prov == "dxvk-d3d9",
-                   f"DXVK d3d9.dll (found: {prov or 'none'} {path})")
+        ok9, found9 = provider_any("d3d9.dll", "dxvk-d3d9")
+        ok &= need(ok9, f"DXVK d3d9.dll (found: {found9})")
         return ok, notes
     # dxvk / vkd3d: the corpus never routes here; presence of dxgi is enough
     # to say the D3D10+ path was taken at all.
@@ -548,7 +559,7 @@ TITLES: dict[str, dict] = {
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
     # stays for titles with NATIVE pre-game dialogs.
-    "38420": {"window": ["Fallout", "BOS"]},
+    "38420": {"window": ["Fallout", "BOS"], "picker": True},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
     # the DirectDraw software blit via sw.dll.
@@ -691,6 +702,51 @@ def screenshot(dest: Path) -> bool:
     rc, _out = run_quiet(["spectacle", "-b", "-n", "-o", str(dest)],
                          timeout=30)
     return rc == 0 and dest.exists() and dest.stat().st_size > 0
+
+
+# --------------------------------------------------------------------------
+# host-side input: focus and picker driving via ydotool
+# --------------------------------------------------------------------------
+# The game presents on the right monitor of this dual-1920x1080 desktop
+# (WINSTEAM game sessions land there; measured from run screenshots).
+# Overridable because it is machine-specific, not discoverable on Wayland.
+GAME_SCREEN_CENTER = tuple(
+    int(v) for v in os.environ.get("HARNESS_GAME_CENTER", "2880,540").split(","))
+
+
+def ydotool(*args: str) -> bool:
+    rc, _out = run_quiet(["ydotool", *args], timeout=15)
+    return rc == 0
+
+
+def focus_game_screen() -> bool:
+    """Click the game monitor's center so the game window holds focus.
+
+    keybd_event injection lands on whatever the compositor has focused; a
+    user typing elsewhere silently swallows the hotkey (measured: the
+    injector reported success while the overlay never saw the key).
+    """
+    x, y = GAME_SCREEN_CENTER
+    return (ydotool("mousemove", "-a", "-x", str(x), "-y", str(y))
+            and ydotool("click", "0xC0"))
+
+
+def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
+    """Try to answer Steam's CEF launch-option picker with its default.
+
+    The picker is drawn inside the client's CEF UI: invisible to Win32
+    enumeration and deaf to in-prefix synthetic input. Real input works:
+    focus the client's screen, press Enter (the default is Play). True when
+    a game process shows up afterwards.
+    """
+    for _ in range(3):
+        if console_launch_line(appid, clog_size) != ("", ""):
+            return True
+        if not focus_game_screen():
+            return False
+        ydotool("key", "28:1", "28:0")
+        time.sleep(8)
+    return console_launch_line(appid, clog_size) != ("", "")
 
 
 # --------------------------------------------------------------------------
@@ -843,7 +899,13 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
     try:
         click_phase(appid, info, rec)
-        pid, _gdir = wait_for_game(appid, clog_size, timeout=600)
+        pid, _gdir = wait_for_game(appid, clog_size,
+                                   timeout=90 if info.get("picker") else 600)
+        if not pid and info.get("picker"):
+            log("  no game process yet; answering the launch picker")
+            rec["evidence"]["picker"] = dismiss_launch_picker(appid,
+                                                             clog_size)
+            pid, _gdir = wait_for_game(appid, clog_size, timeout=510)
         if not pid:
             rec["notes"] = ["game process never resolved from console_log"]
             log("  FAIL to launch: no game process")
@@ -890,47 +952,59 @@ def run_one(appid: str, renderer: str, keep_session: bool,
 
 def trigger_and_capture(appid: str, tag: str, info: dict,
                         rec: dict) -> bool | None:
-    """Hold Shift+Tab in-prefix, screenshot mid-hold, confirm in the log."""
+    """Hold Shift+Tab in-prefix, screenshot mid-hold, confirm in the log.
+
+    Two attempts: keybd_event lands on whatever the compositor focused, so
+    a user typing elsewhere swallows attempt one -- attempt two clicks the
+    game's screen first to bring the game back into focus. Unattended runs
+    succeed on the first attempt and never generate the stray click.
+    """
     exe = hotkey_exe()
     if exe is None:
         return None
     rlog = steam_logs() / "gameoverlay_renderer.txt"
-    size_before = snapshot(rlog)[0]
     match = info["window"][0]
-    injector = subprocess.Popen(
-        ["python3", __file__, "inprefix", str(exe), match, "8000"],
-        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True)
-    # The injector holds the hotkey for 8s once its container spins up (a
-    # cold pressure-vessel start can take minutes); screenshot the moment
-    # the log says the overlay is actually up, not on a fixed sleep.
     shot = OUT_DIR / f"04-{tag}-overlay.png"
-    deadline = time.time() + 240
-    while time.time() < deadline:
-        with rlog.open("rb") as f:
-            f.seek(size_before)
-            if "Showing overlay" in f.read().decode(errors="replace"):
-                if screenshot(shot):
-                    rec["evidence"]["screenshot"] = str(
-                        shot.relative_to(REPO))
+    drew = False
+    lines: list[str] = []
+    for attempt in (1, 2):
+        if attempt == 2:
+            log("  overlay never showed; focusing the game and retrying")
+            focus_game_screen()
+        size_before = snapshot(rlog)[0]
+        injector = subprocess.Popen(
+            ["python3", __file__, "inprefix", str(exe), match, "8000"],
+            cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True)
+        # The injector holds the hotkey for 8s once its container spins up
+        # (a cold pressure-vessel start can take minutes); screenshot the
+        # moment the log says the overlay is up, not on a fixed sleep.
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            with rlog.open("rb") as f:
+                f.seek(size_before)
+                if "Showing overlay" in f.read().decode(errors="replace"):
+                    drew = True
+                    if screenshot(shot):
+                        rec["evidence"]["screenshot"] = str(
+                            shot.relative_to(REPO))
+                    break
+            if injector.poll() is not None:
                 break
-        if injector.poll() is not None:
+            time.sleep(0.5)
+        try:
+            out, _ = injector.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            injector.kill()
+            out = "(injector timeout)"
+        # The in-prefix runner's stdout is mostly proton/protonfixes
+        # chatter; only the injector's own lines are evidence.
+        lines += ([ln for ln in out.splitlines()
+                   if ln.startswith("hotkey:")]
+                  or out.strip().splitlines()[-2:])
+        if drew:
             break
-        time.sleep(0.5)
-    try:
-        out, _ = injector.communicate(timeout=300)
-    except subprocess.TimeoutExpired:
-        injector.kill()
-        out = "(injector timeout)"
-    # The in-prefix runner's stdout is mostly proton/protonfixes chatter;
-    # only the injector's own lines are evidence.
-    rec["evidence"]["injector"] = (
-        [ln for ln in out.splitlines() if ln.startswith("hotkey:")]
-        or out.strip().splitlines()[-2:])
-    with rlog.open("rb") as f:
-        f.seek(size_before)
-        after = f.read().decode(errors="replace")
-    drew = "Showing overlay" in after
+    rec["evidence"]["injector"] = lines
     log(f"  drew: {drew}")
     # Refresh the captured copy so the drew lines are in the evidence too.
     dst = OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt"
