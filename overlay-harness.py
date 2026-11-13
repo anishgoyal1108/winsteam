@@ -727,20 +727,32 @@ int main(int argc, char **argv) {
 # Clicks a named button in a named window -- Steam's install-confirm dialogs
 # and the native pre-game launchers several corpus titles front (Fallout
 # Tactics asks for a "Play" click before the game starts). BM_CLICK only
-# reaches native Win32 controls; CEF-drawn dialogs need the Enter fallback.
+# reaches native Win32 controls with real text; image buttons (WinForms
+# PictureBox launchers carry no window text at all) are addressed as "#N"
+# by enumeration index and clicked with a synthesized WM_LBUTTON pair,
+# which needs no compositor focus -- keybd_event and real clicks do, and
+# a Wayland surface the compositor never presented gets neither.
 _CLICKER_C = r"""
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 static const char *wneedle, *bneedle;
 static HWND wtarget, btarget;
+static int idx = 0, wantidx = -1;
 static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
     char t[512] = {0}, cls[64] = {0};
+    RECT r = {0};
     GetClassNameA(h, cls, sizeof cls - 1);
     GetWindowTextA(h, t, sizeof t - 1);
-    if (t[0])
-        printf("  child class='%s' text='%s'\n", cls, t);
-    if (strstr(t, bneedle)) { btarget = h; return FALSE; }
+    GetWindowRect(h, &r);
+    printf("  child #%d class='%s' text='%s' rect=%ld,%ld-%ld,%ld\n",
+           idx, cls, t, r.left, r.top, r.right, r.bottom);
+    if (wantidx == idx || (wantidx < 0 && t[0] && strstr(t, bneedle))) {
+        btarget = h;
+        return FALSE;
+    }
+    idx++;
     return TRUE;
 }
 static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
@@ -753,17 +765,31 @@ static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
     return FALSE;
 }
 int main(int argc, char **argv) {
-    if (argc < 3) { printf("usage: clicker <title-substr> <button-substr>\n"); return 2; }
+    if (argc < 3) { printf("usage: clicker <title-substr> <button-substr|#N|list>\n"); return 2; }
     wneedle = argv[1];
     bneedle = argv[2];
+    if (bneedle[0] == '#') wantidx = atoi(bneedle + 1);
     EnumWindows(findwin, 0);
     if (!wtarget) { printf("no window matching '%s'\n", wneedle); return 1; }
     EnumChildWindows(wtarget, findbtn, 0);
+    if (strcmp(bneedle, "list") == 0) return 0;
     if (!btarget) { printf("no button matching '%s'\n", bneedle); return 1; }
     SetForegroundWindow(wtarget);
     Sleep(200);
-    SendMessageA(btarget, BM_CLICK, 0, 0);
-    printf("clicked '%s'\n", bneedle);
+    if (wantidx >= 0) {
+        RECT r;
+        GetWindowRect(btarget, &r);
+        LPARAM pos = MAKELPARAM((r.right - r.left) / 2,
+                                (r.bottom - r.top) / 2);
+        SendMessageA(btarget, WM_MOUSEMOVE, 0, pos);
+        SendMessageA(btarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        Sleep(80);
+        SendMessageA(btarget, WM_LBUTTONUP, 0, pos);
+        printf("clicked '#%d'\n", wantidx);
+    } else {
+        SendMessageA(btarget, BM_CLICK, 0, 0);
+        printf("clicked '%s'\n", bneedle);
+    }
     return 0;
 }
 """
