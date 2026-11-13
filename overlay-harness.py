@@ -1229,6 +1229,11 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         if rec["signals"]["frame"]:
             rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
                                                          rec)
+            if not rec["signals"]["ui"]:
+                # gameoverlayui spawns on the game's first present, which
+                # can trail the early ui check; ask again now that the
+                # draw phase gave it every chance to appear.
+                rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
     finally:
         rec["d3d9_after"] = prefix_d3d9_hash()
         rec["signals"]["d3d9_hash"] = (
