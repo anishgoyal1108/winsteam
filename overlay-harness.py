@@ -651,7 +651,11 @@ TITLES: dict[str, dict] = {
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
     # stays for titles with NATIVE pre-game dialogs.
-    "38420": {"window": ["Fallout", "BOS"], "picker": True},
+    # TacticsLauncher.exe is a WinForms window whose menu is image buttons
+    # with no text; enumeration child #4 is the top (widest) entry, Play,
+    # which spawns BOS_HR.exe (verified 2026-08-21 by index-clicking it).
+    "38420": {"window": ["Fallout", "BOS"], "picker": True,
+              "click": ("Fallout Tactics", "#4")},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
     # the DirectDraw software blit via sw.dll.
@@ -881,12 +885,12 @@ def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
 def click_phase(appid: str, info: dict, rec: dict) -> None:
     """Drive a title's pre-game launcher: click its Play-style button.
 
-    Runs between dispatch and the game-pid wait, because a launcher blocks
-    the 'Game process updated' line the pid wait needs. BM_CLICK first
-    (native dialogs); if the button is never found, fall back to Enter on
-    the focused dialog (Steam's own multi-launch picker is CEF-drawn and
-    invisible to EnumChildWindows). Stops as soon as the client reports a
-    game process.
+    Runs after the game-pid wait: 'Game process added' is logged at
+    CreateProcess time, so the pid exists while the launcher UI is still
+    blocking, and starting the click deadline there avoids racing a
+    minutes-long cold client start. Buttons are named by text (BM_CLICK)
+    or by child index '#N' with a synthesized WM_LBUTTON pair for image
+    buttons that carry no text and no compositor focus.
     """
     spec = info.get("click")
     if not spec:
@@ -1086,7 +1090,6 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     proc = launch_session(appid, launch_log)
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
     try:
-        click_phase(appid, info, rec)
         pid, _gdir = wait_for_game(appid, clog_size,
                                    timeout=90 if info.get("picker") else 600)
         if not pid and info.get("picker"):
@@ -1099,6 +1102,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             log("  FAIL to launch: no game process")
             return finish(rec, keep_session)
         rec["pid"] = pid
+        click_phase(appid, info, rec)
 
         ok, win, windows = wait_for_frame(appid, info["window"],
                                           info["frame_timeout"])
