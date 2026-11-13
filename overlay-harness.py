@@ -279,6 +279,32 @@ def import_reg(path: Path) -> str:
     return f"imported {path.name}"
 
 
+def swap_exe(game_root: Path, target: str, source: str) -> str:
+    """Replace the Steam launch target with another exe from the game dir.
+
+    Fallout Tactics' Play entry runs TacticsLauncher.exe, which exits after
+    spawning the real game -- and this client only ever starts gameoverlayui
+    for the process it launched itself, so the overlay stays dark for any
+    child (measured 2026-08-21: hook active in BOS_HR.exe, no UI spawn, no
+    hot-key watcher). Making the launch target BE the game is the fix; the
+    original is kept beside it as <target>.orig and a Steam validate also
+    restores it. Idempotent across runs.
+    """
+    dst, src = game_root / target, game_root / source
+    orig = game_root / (target + ".orig")
+    try:
+        if not src.is_file():
+            return f"FAILED: {source} does not exist"
+        if sha256(dst) == sha256(src):
+            return f"{target} is already {source} (swapped earlier)"
+        if not orig.exists():
+            orig.write_bytes(dst.read_bytes())
+        dst.write_bytes(src.read_bytes())
+    except OSError as e:
+        return f"FAILED swapping {target}: {e}"
+    return f"{target} <- {source} (original kept as {orig.name})"
+
+
 def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     """Apply the title's own renderer-forcing config before launch.
 
@@ -294,6 +320,9 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for rel in info.get("reg", ()):
         notes.append(import_reg(game_root / rel)
                      if game_root else "FAILED: no install root for reg import")
+    for target, source in info.get("swap", ()):
+        notes.append(swap_exe(game_root, target, source)
+                     if game_root else "FAILED: no install root for exe swap")
     if notes:
         rec["evidence"]["prepare"] = notes
         for n in notes:
@@ -651,10 +680,12 @@ TITLES: dict[str, dict] = {
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
     # stays for titles with NATIVE pre-game dialogs.
-    # TacticsLauncher.exe is a WinForms window whose menu is image buttons
-    # with no text; enumeration child #4 is the top (widest) entry, Play,
-    # which spawns BOS_HR.exe (verified 2026-08-21 by index-clicking it).
+    # TacticsLauncher.exe is a WinForms menu of textless image buttons
+    # (child #4 = Play, spawns BOS_HR.exe) -- but this client never starts
+    # gameoverlayui for a child process, so the launch target is swapped
+    # for the game itself and the click spec only serves a restored install.
     "38420": {"window": ["Fallout", "BOS"], "picker": True,
+              "swap": [("TacticsLauncher.exe", "BOS_HR.exe")],
               "click": ("Fallout Tactics", "#4")},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
