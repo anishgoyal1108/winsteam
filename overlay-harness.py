@@ -214,6 +214,92 @@ def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
 
 
 # --------------------------------------------------------------------------
+# preparing the title: the game's OWN renderer selection, not WinSteam's
+# --------------------------------------------------------------------------
+def set_ini_key(path: Path, section: str, key: str, value: str) -> str:
+    """Set key=value inside [section] of a game ini, keeping line endings.
+
+    Replaces the first assignment of the key inside that section only; a
+    key that is not already present is a failure, not an append -- these
+    engines ignore keys outside the positions they wrote themselves, and a
+    silent append would report success while changing nothing.
+    Returns a one-line description for the evidence record.
+    """
+    try:
+        # newline="" keeps \r\n visible; read_text would translate it away
+        # and the rewrite would silently convert the whole file to LF.
+        with path.open("r", errors="replace", newline="") as f:
+            raw = f.read()
+    except OSError as e:
+        return f"FAILED reading {path.name}: {e}"
+    nl = "\r\n" if "\r\n" in raw else "\n"
+    want = f"{key}={value}"
+    out: list[str] = []
+    old = ""
+    in_section = replaced = False
+    for ln in raw.splitlines():
+        s = ln.strip()
+        if s.startswith("[") and s.endswith("]"):
+            in_section = s[1:-1].lower() == section.lower()
+        elif (in_section and not replaced
+                and s.split("=", 1)[0].strip().lower() == key.lower()):
+            if s == want:
+                return f"{path.name}: {want} (already set)"
+            old = s
+            out.append(want)
+            replaced = True
+            continue
+        out.append(ln)
+    if not replaced:
+        return f"FAILED: [{section}] {key} not found in {path.name}"
+    try:
+        with path.open("w", newline="") as f:
+            f.write(nl.join(out) + nl)
+    except OSError as e:
+        return f"FAILED writing {path.name}: {e}"
+    return f"{path.name}: {want} (was: {old})"
+
+
+def import_reg(path: Path) -> str:
+    """Import a .reg file into the prefix registry with regedit /S.
+
+    The path crosses into the prefix via the Z: drive; a generous timeout
+    because runinprefix may cold-start the pressure-vessel container.
+    Returns a one-line description for the evidence record.
+    """
+    if not path.is_file():
+        return f"FAILED: {path} does not exist"
+    zpath = "Z:" + str(path).replace("/", "\\")
+    rc, out = run_in_prefix("C:\\windows\\syswow64\\regedit.exe", "/S",
+                            zpath, timeout=600)
+    if rc != 0:
+        tail = out.strip().splitlines()[-1] if out.strip() else ""
+        return f"FAILED regedit /S {path.name} (rc={rc}) {tail}"
+    return f"imported {path.name}"
+
+
+def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
+    """Apply the title's own renderer-forcing config before launch.
+
+    configure_conf tells WinSteam which backend to stage; this tells the
+    GAME which renderer to ask for -- the ini key or registry value the
+    title itself reads. Both are needed: a game left on its stock choice
+    (Deus Ex ships selecting Glide) never touches the staged backend.
+    """
+    notes: list[str] = []
+    for rel, section, key, value in info.get("ini", ()):
+        notes.append(set_ini_key(game_root / rel, section, key, value)
+                     if game_root else "FAILED: no install root for ini edit")
+    for rel in info.get("reg", ()):
+        notes.append(import_reg(game_root / rel)
+                     if game_root else "FAILED: no install root for reg import")
+    if notes:
+        rec["evidence"]["prepare"] = notes
+        for n in notes:
+            log("  prepare: " + n)
+
+
+# --------------------------------------------------------------------------
 # launch and process tracking
 # --------------------------------------------------------------------------
 def steam_logs() -> Path:
@@ -565,8 +651,16 @@ TITLES: dict[str, dict] = {
     # the DirectDraw software blit via sw.dll.
     "70": {"window": ["Half-Life"], "conf": {"ARGS": "-gl"}},
     "211600": {"window": ["Thief", "THIEF"]},
-    "217200": {"window": ["Worms Armageddon"]},
-    "6910": {"window": ["Deus Ex"]},
+    # The renderer lives in the registry (Options\Renderer); the game's own
+    # Tweaks/*.reg are the documented import mechanism, so apply the shipped
+    # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
+    "217200": {"window": ["Worms Armageddon"],
+               "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"]},
+    # Stock Steam install selects the Glide renderer (a charter non-goal
+    # with no 3dfx present); force the D3D7 device the d7vk tier tests.
+    "6910": {"window": ["Deus Ex"],
+             "ini": [("System/DeusEx.ini", "Engine.Engine",
+                      "GameRenderDevice", "D3DDrv.D3DRenderDevice")]},
 }
 
 
@@ -888,6 +982,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         extra_env.setdefault("D7VK_LOG_LEVEL", "info")
         extra_env.setdefault("D7VK_LOG_PATH", "C:\\windows\\temp")
     configure_conf(appid, renderer, extra_env, info["conf"])
+    prepare_title(info, game_root, rec)
 
     rec["d3d9_before"] = prefix_d3d9_hash()
     rlog = steam_logs() / "gameoverlay_renderer.txt"
