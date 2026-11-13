@@ -334,8 +334,12 @@ def launch_session(appid: str, launch_log: Path) -> subprocess.Popen:
 
 
 def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
-    """(exe, installdir) from the newest 'Game process updated' client line.
+    """(exe, installdir) from the newest game-process client line.
 
+    'Game process added' is logged at CreateProcess time and is the only
+    line some titles get (Fallout Tactics' launcher never produces the
+    'updated' line the earlier runs matched on -- every scripted launch
+    "failed" while the launcher sat waiting for its Play click).
     Only text appended after `since_size` counts, so a line from a previous
     session of the same game cannot satisfy this launch.
     """
@@ -353,7 +357,8 @@ def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
         return "", ""
     exe = gdir = ""
     for line in tail.splitlines():
-        if f"Game process updated : AppID {appid} " not in line:
+        if (f"Game process updated : AppID {appid} " not in line
+                and f"Game process added : AppID {appid} " not in line):
             continue
         # The logged path can carry arguments after the exe; take the last
         # .exe path component. Steam names the LAUNCHER here, which may not
@@ -1097,6 +1102,11 @@ def run_one(appid: str, renderer: str, keep_session: bool,
 
         ok, win, windows = wait_for_frame(appid, info["window"],
                                           info["frame_timeout"])
+        # The pid Steam reported may be a pre-game launcher whose Play
+        # click spawned the real renderer; the newest process in the game
+        # directory is the one whose modules prove the backend.
+        pid = resolve_game_pid("", _gdir) or pid
+        rec["pid"] = pid
         rec["signals"]["frame"] = ok
         rec["evidence"]["window"] = win
         if not ok:
