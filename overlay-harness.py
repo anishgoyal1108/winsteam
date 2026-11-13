@@ -849,6 +849,49 @@ def ydotool(*args: str) -> bool:
     return rc == 0
 
 
+def kwin_activate(matches: list[str]) -> bool:
+    """Give the game's window compositor focus via KWin scripting.
+
+    A fullscreen DirectDraw game minimizes the moment it loses focus
+    (measured: ValveGetOutputBounds(-32000,...) while the user's browser
+    held focus, and the overlay stayed dark on a fully working chain), so
+    the injector needs the game focused BEFORE the hotkey. Activation by
+    caption needs no screen coordinates and no stray click into the game
+    world, and unminimizes a window a lost race already hid.
+    """
+    needles = json.dumps([m.lower() for m in matches])
+    js = ("var L = workspace.windowList ? workspace.windowList()"
+          " : workspace.clientList();"
+          f"var needles = {needles};"
+          "for (var i = 0; i < L.length; ++i) {"
+          "  var w = L[i];"
+          "  var t = (w.caption || '').toLowerCase();"
+          "  for (var j = 0; j < needles.length; ++j) {"
+          "    if (t.indexOf(needles[j]) !== -1) {"
+          "      if (w.minimized) w.minimized = false;"
+          "      if (workspace.activateClient) workspace.activateClient(w);"
+          "      else workspace.activeWindow = w;"
+          "    }"
+          "  }"
+          "}")
+    path = OUT_DIR / "04-kwin-activate.js"
+    try:
+        path.write_text(js)
+    except OSError:
+        return False
+    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
+                         "org.kde.kwin.Scripting.loadScript", str(path)],
+                        timeout=15)
+    sid = sid.strip()
+    if rc != 0 or not sid.lstrip("-").isdigit():
+        return False
+    ok, _out = run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+                          "org.kde.kwin.Script.run"], timeout=15)
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.stop"], timeout=15)
+    return ok == 0
+
+
 def focus_game_screen() -> bool:
     """Click the game monitor's center so the game window holds focus.
 
@@ -1165,9 +1208,14 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     drew = False
     lines: list[str] = []
     for attempt in (1, 2):
+        # Focus BEFORE every attempt: without compositor focus a fullscreen
+        # DirectDraw title minimizes and the hotkey has nothing to land on.
+        if not kwin_activate(info["window"]):
+            log("  kwin activation failed")
         if attempt == 2:
-            log("  overlay never showed; focusing the game and retrying")
+            log("  overlay never showed; clicking the game screen, retrying")
             focus_game_screen()
+            kwin_activate(info["window"])
         size_before = snapshot(rlog)[0]
         injector = subprocess.Popen(
             ["python3", __file__, "inprefix", str(exe), match, "8000"],
