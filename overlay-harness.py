@@ -34,8 +34,9 @@ Verdicts:
 
 USAGE
 -----
-    overlay-harness.py check <appid> <renderer>   # static preconditions only
-    overlay-harness.py run   <appid> <renderer>   # full launch + verdict
+    overlay-harness.py check   <appid> <renderer>   # static preconditions only
+    overlay-harness.py run     <appid> <renderer>   # full launch + verdict
+    overlay-harness.py install <appid>              # drive the client install
 
 Results append to the results file, a .jsonl (one JSON object
 per run); evidence files land beside it as 04-<appid>-<renderer>-*.
@@ -937,6 +938,67 @@ def stop_session() -> None:
 
 
 # --------------------------------------------------------------------------
+# installing a title through the Windows client
+# --------------------------------------------------------------------------
+def install_one(appid: str) -> int:
+    """Drive the client's install flow for one appid, headlessly.
+
+    steam://install/<appid> (cold-starting the client if needed) opens a
+    confirm dialog drawn in the client's CEF UI -- invisible to Win32
+    enumeration and deaf to in-prefix synthetic input, exactly like the
+    launch picker. Real input works: focus the client's screen, press Enter
+    (the default is the Install/Next button). Pressing stops the moment the
+    download manifest exists, because an Enter into the plain library view
+    could launch whatever is selected.
+
+    Afterwards the SteamLinuxRuntime entry point is re-checked: a client
+    once "validated" the shared library platform-mismatched and deleted the
+    Linux runtime depots (see memory dual-client-library-hazard), and that
+    breakage is invisible until the next launch hangs.
+    """
+    entry = installed_games().get(appid)
+    if entry and install_state(entry[1]) == "ready":
+        print(f"{appid} already installed: {entry[0]}")
+        return 0
+    runtime = (env.steam_root / "steamapps" / "common"
+               / "SteamLinuxRuntime_4" / "_v2-entry-point")
+    had_runtime = runtime.is_file()
+
+    rc, _out = run_quiet(["sh", "./winsteam-url-handler.sh",
+                          f"steam://install/{appid}"], timeout=600)
+    log(f"  dispatched steam://install/{appid} (rc={rc})")
+    if rc != 0:
+        return 1
+
+    presses = 0
+    deadline = time.time() + 2400
+    time.sleep(10)                     # let the confirm dialog come up
+    while time.time() < deadline:
+        entry = installed_games().get(appid)
+        state = install_state(entry[1]) if entry else "no manifest"
+        if state == "ready":
+            print(f"installed: {entry[0]} ({appid})")
+            if had_runtime and not runtime.is_file():
+                print("WARNING: SteamLinuxRuntime entry point vanished "
+                      "during install -- repair via Linux-client validate "
+                      "before any launch (dual-client-library-hazard)")
+                return 1
+            return 0
+        if entry is None and presses < 8:
+            # No manifest yet: the confirm dialog is (still) up. Answer it.
+            focus_game_screen()
+            ydotool("key", "28:1", "28:0")
+            presses += 1
+            log(f"  no manifest yet; pressed Enter ({presses})")
+            time.sleep(12)
+        else:
+            log(f"  waiting: {state}")
+            time.sleep(20)
+    print(f"TIMEOUT: {appid} still '{state}' after 40 minutes")
+    return 1
+
+
+# --------------------------------------------------------------------------
 # results
 # --------------------------------------------------------------------------
 def append_result(record: dict) -> None:
@@ -1137,7 +1199,8 @@ def finish(rec: dict, keep_session: bool) -> int:
 def main(argv: list[str]) -> int:
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = {a for a in argv[1:] if a.startswith("--")}
-    if len(args) < 2 or args[0] not in ("check", "run", "inprefix"):
+    if len(args) < 2 or args[0] not in ("check", "run", "install",
+                                        "inprefix"):
         print(__doc__)
         return 2
     cmd = args[0]
@@ -1151,6 +1214,8 @@ def main(argv: list[str]) -> int:
     if not appid.isdigit():
         log(f"not an appid: '{appid}'")
         return 2
+    if cmd == "install":
+        return install_one(appid)
     if renderer == "":
         log("renderer required")
         return 2
