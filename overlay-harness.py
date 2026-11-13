@@ -1020,7 +1020,17 @@ def wait_for_frame(appid: str, matches: list[str],
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     deadline = time.time() + timeout
     ok = False
+    polls = 0
     while time.time() < deadline:
+        # Keep the game compositor-focused while it starts: a fullscreen
+        # DirectDraw title that loses focus minimizes WITHOUT presenting a
+        # single frame, and until it presents the client never spawns
+        # gameoverlayui -- the overlay then stays dark on a perfect chain.
+        # Every 5th poll (~15s), so an attended user is not fought for
+        # focus more than necessary.
+        if polls % 5 == 0:
+            kwin_activate(matches)
+        polls += 1
         text = read_text(rlog)
         if (f"GameID = {appid}," in text
                 and any(m in text for m in _ACTIVITY_MARKERS)):
