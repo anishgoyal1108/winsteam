@@ -684,8 +684,14 @@ TITLES: dict[str, dict] = {
     # (child #4 = Play, spawns BOS_HR.exe) -- but this client never starts
     # gameoverlayui for a child process, so the launch target is swapped
     # for the game itself and the click spec only serves a restored install.
+    # -window: exclusive-fullscreen FT presents via a flip chain the hook's
+    # ddraw wrap never sees (no ValveGetScreenSize, input hook never set
+    # up, overlay dark on a perfect chain); windowed mode presents via the
+    # primary-blit path the wrap DOES see, and stops the game minimizing
+    # itself the moment compositor focus is elsewhere.
     "38420": {"window": ["Fallout", "BOS"], "picker": True,
-              "swap": [("TacticsLauncher.exe", "BOS_HR.exe")],
+              "swap": [("TacticsLauncher.exe", "BOS.exe")],
+              "conf": {"ARGS": "-window"},
               "click": ("Fallout Tactics", "#4")},
     # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
