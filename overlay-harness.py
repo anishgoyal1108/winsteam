@@ -866,6 +866,21 @@ int main(int argc, char **argv) {
     if (bneedle[0] == '#') wantidx = atoi(bneedle + 1);
     EnumWindows(findwin, 0);
     if (!wtarget) { printf("no window matching '%s'\n", wneedle); return 1; }
+    if (bneedle[0] == '@') {
+        /* Click the window itself at client x,y: bitmap menus (DarkEngine,
+           frontends) have no child controls to address. */
+        int x = 0, y = 0;
+        sscanf(bneedle + 1, "%d,%d", &x, &y);
+        LPARAM pos = MAKELPARAM(x, y);
+        SetForegroundWindow(wtarget);
+        Sleep(200);
+        SendMessageA(wtarget, WM_MOUSEMOVE, 0, pos);
+        SendMessageA(wtarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        Sleep(80);
+        SendMessageA(wtarget, WM_LBUTTONUP, 0, pos);
+        printf("clicked '@%d,%d'\n", x, y);
+        return 0;
+    }
     EnumChildWindows(wtarget, findbtn, 0);
     if (strcmp(bneedle, "list") == 0) return 0;
     if (!btarget) { printf("no button matching '%s'\n", bneedle); return 1; }
