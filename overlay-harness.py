@@ -705,7 +705,10 @@ TITLES: dict[str, dict] = {
                "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"]},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
+    # First prefix run pops a native "Deus Ex First-Time Configuration"
+    # dialog (#32770) that blocks the engine until dismissed.
     "6910": {"window": ["Deus Ex"],
+             "click": ("First-Time Configuration", "OK"),
              "ini": [("System/DeusEx.ini", "Engine.Engine",
                       "GameRenderDevice", "D3DDrv.D3DRenderDevice")]},
 }
