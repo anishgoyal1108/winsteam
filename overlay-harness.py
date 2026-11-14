@@ -698,17 +698,23 @@ TITLES: dict[str, dict] = {
     # the DirectDraw software blit via sw.dll.
     "70": {"window": ["Half-Life"], "conf": {"ARGS": "-gl"}},
     # Both Fallouts ship the res-patch preset to GRAPHICS_MODE=2 (DirectX9)
-    # -- the exact wrong-tier auto-route this stage exists to catch; 1 is
-    # the DirectDraw 7 mode. UAC_AWARE=0 keeps the settings in the game
-    # dir instead of a roaming copy, and windowed avoids the fullscreen
-    # minimize-on-focus-loss trap.
+    # -- the exact wrong-tier auto-route this stage exists to catch. Mode 0
+    # (basic) keeps the game's ORIGINAL DirectDraw path, which is the
+    # charter's DDraw 3 tier; mode 1, the patch's own DD7 blitter, dies
+    # with "QueryInterface Direct Draw 7 Failed" on this stack. UAC_AWARE=0
+    # keeps the settings in the game dir instead of a roaming copy, and
+    # windowed avoids the fullscreen minimize-on-focus-loss trap. Steam's
+    # launch target is a launcher, so it is swapped for the game itself
+    # (same reason as Fallout Tactics).
     "38400": {"window": ["Fallout", "FALLOUT"], "picker": True,
+              "swap": [("FalloutLauncher.exe", "falloutwHR.exe")],
               "ini": [("f1_res.ini", "MAIN", "UAC_AWARE", "0"),
-                      ("f1_res.ini", "MAIN", "GRAPHICS_MODE", "1"),
+                      ("f1_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f1_res.ini", "MAIN", "WINDOWED", "1")]},
     "38410": {"window": ["Fallout", "FALLOUT"], "picker": True,
+              "swap": [("Fallout2Launcher.exe", "fallout2HR.exe")],
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
-                      ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "1"),
+                      ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "1")]},
     "211600": {"window": ["Thief", "THIEF"]},
     # The renderer lives in the registry (Options\Renderer); the game's own
