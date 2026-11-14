@@ -1077,8 +1077,9 @@ _ACTIVITY_MARKERS = ("ValveGetScreenSize", "SetCooperativeLevel",
                      "Creating IWrap", "Showing overlay")
 
 
-def wait_for_frame(appid: str, matches: list[str],
-                   timeout: int) -> tuple[bool, str, list[str]]:
+def wait_for_frame(appid: str, matches: list[str], timeout: int,
+                   stale_snap: tuple[int, float]) -> tuple[bool, str,
+                                                           list[str]]:
     """This GameID plus present-path activity in the live renderer log.
 
     Polled host-side, because an in-prefix window probe costs a pressure-
@@ -1101,11 +1102,15 @@ def wait_for_frame(appid: str, matches: list[str],
         if polls % 5 == 0:
             kwin_activate(matches)
         polls += 1
-        text = read_text(rlog)
-        if (f"GameID = {appid}," in text
-                and any(m in text for m in _ACTIVITY_MARKERS)):
-            ok = True
-            break
+        # A log identical to its pre-launch snapshot is the PREVIOUS run's
+        # (same GameID and all) -- matching it declared a frame while the
+        # new process was still starting, or already dead.
+        if snapshot(rlog) != stale_snap:
+            text = read_text(rlog)
+            if (f"GameID = {appid}," in text
+                    and any(m in text for m in _ACTIVITY_MARKERS)):
+                ok = True
+                break
         time.sleep(3)
     windows = prefix_windows()
     win = next((w for w in windows
@@ -1259,7 +1264,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         click_phase(appid, info, rec)
 
         ok, win, windows = wait_for_frame(appid, info["window"],
-                                          info["frame_timeout"])
+                                          info["frame_timeout"],
+                                          renderer_snap)
         # The pid Steam reported may be a pre-game launcher whose Play
         # click spawned the real renderer; the newest process in the game
         # directory is the one whose modules prove the backend.
