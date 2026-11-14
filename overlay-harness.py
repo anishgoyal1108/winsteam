@@ -697,6 +697,19 @@ TITLES: dict[str, dict] = {
     # measured 2026-08-21); -gl selects hw.dll explicitly, -soft would be
     # the DirectDraw software blit via sw.dll.
     "70": {"window": ["Half-Life"], "conf": {"ARGS": "-gl"}},
+    # Both Fallouts ship the res-patch preset to GRAPHICS_MODE=2 (DirectX9)
+    # -- the exact wrong-tier auto-route this stage exists to catch; 1 is
+    # the DirectDraw 7 mode. UAC_AWARE=0 keeps the settings in the game
+    # dir instead of a roaming copy, and windowed avoids the fullscreen
+    # minimize-on-focus-loss trap.
+    "38400": {"window": ["Fallout", "FALLOUT"], "picker": True,
+              "ini": [("f1_res.ini", "MAIN", "UAC_AWARE", "0"),
+                      ("f1_res.ini", "MAIN", "GRAPHICS_MODE", "1"),
+                      ("f1_res.ini", "MAIN", "WINDOWED", "1")]},
+    "38410": {"window": ["Fallout", "FALLOUT"], "picker": True,
+              "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
+                      ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "1"),
+                      ("f2_res.ini", "MAIN", "WINDOWED", "1")]},
     "211600": {"window": ["Thief", "THIEF"]},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
