@@ -725,22 +725,24 @@ TITLES: dict[str, dict] = {
     # (basic) keeps the game's ORIGINAL DirectDraw path, which is the
     # charter's DDraw 3 tier; mode 1, the patch's own DD7 blitter, dies
     # with "QueryInterface Direct Draw 7 Failed" on this stack. UAC_AWARE=0
-    # keeps the settings in the game dir instead of a roaming copy, and
-    # windowed avoids the fullscreen minimize-on-focus-loss trap. Steam's
-    # launch target is a launcher, so it is swapped for the game itself
-    # (same reason as Fallout Tactics).
+    # keeps the settings in the game dir instead of a roaming copy.
+    # Fullscreen on purpose: the hook's DX7 wrap only sees the exclusive
+    # flip path (windowed blits never fire its present accounting), and
+    # the kwin focus-keeper handles the minimize-on-focus-loss trap.
+    # Steam's launch target is a launcher, so it is swapped for the game
+    # itself (same reason as Fallout Tactics).
     "38400": {"window": ["Fallout", "FALLOUT"], "picker": True,
               "swap": [("FalloutLauncher.exe", "falloutwHR.exe")],
               "hide": ["ddraw.dll"],
               "ini": [("f1_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f1_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
-                      ("f1_res.ini", "MAIN", "WINDOWED", "1")]},
+                      ("f1_res.ini", "MAIN", "WINDOWED", "0")]},
     "38410": {"window": ["Fallout", "FALLOUT"], "picker": True,
               "swap": [("Fallout2Launcher.exe", "fallout2HR.exe")],
               "hide": ["ddraw.dll"],
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
-                      ("f2_res.ini", "MAIN", "WINDOWED", "1")]},
+                      ("f2_res.ini", "MAIN", "WINDOWED", "0")]},
     "211600": {"window": ["Thief", "THIEF"]},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
