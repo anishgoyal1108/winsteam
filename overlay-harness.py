@@ -305,6 +305,26 @@ def swap_exe(game_root: Path, target: str, source: str) -> str:
     return f"{target} <- {source} (original kept as {orig.name})"
 
 
+def hide_file(game_root: Path, rel: str) -> str:
+    """Rename a game file aside so the prefix-staged one loads instead.
+
+    Both Fallouts ship a ddraw.dll beside the exe (the res-patch/extender
+    shim); the loader takes it before syswow64, so the D7VK payload is
+    never mapped and every run is WRONG-PATH. Renamed to <name>.disabled,
+    restored by renaming back or by a Steam validate. Idempotent.
+    """
+    src = game_root / rel
+    dst = game_root / (rel + ".disabled")
+    if not src.exists():
+        return (f"{rel} already hidden" if dst.exists()
+                else f"FAILED: {rel} does not exist")
+    try:
+        src.replace(dst)
+    except OSError as e:
+        return f"FAILED hiding {rel}: {e}"
+    return f"hid {rel} (now {dst.name})"
+
+
 def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     """Apply the title's own renderer-forcing config before launch.
 
@@ -323,6 +343,9 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for target, source in info.get("swap", ()):
         notes.append(swap_exe(game_root, target, source)
                      if game_root else "FAILED: no install root for exe swap")
+    for rel in info.get("hide", ()):
+        notes.append(hide_file(game_root, rel)
+                     if game_root else "FAILED: no install root for hide")
     if notes:
         rec["evidence"]["prepare"] = notes
         for n in notes:
@@ -708,11 +731,13 @@ TITLES: dict[str, dict] = {
     # (same reason as Fallout Tactics).
     "38400": {"window": ["Fallout", "FALLOUT"], "picker": True,
               "swap": [("FalloutLauncher.exe", "falloutwHR.exe")],
+              "hide": ["ddraw.dll"],
               "ini": [("f1_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f1_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f1_res.ini", "MAIN", "WINDOWED", "1")]},
     "38410": {"window": ["Fallout", "FALLOUT"], "picker": True,
               "swap": [("Fallout2Launcher.exe", "fallout2HR.exe")],
+              "hide": ["ddraw.dll"],
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "1")]},
