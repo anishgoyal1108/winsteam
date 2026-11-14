@@ -80,7 +80,12 @@ def candidate_exes(root: Path) -> list[Path]:
                       r"steamerrorreporter|installscript|setup)", re.I)
     key = re.sub(r"[^a-z0-9]", "", root.name.lower())
     out = []
-    for p in root.rglob("*.exe"):
+    # Not rglob("*.exe"): DOS-era installs ship THIEF.EXE and friends in
+    # uppercase, and a case-sensitive glob returns nothing for the whole
+    # game -- which silently disabled the Vulkan overlay staging.
+    for p in root.rglob("*"):
+        if p.suffix.lower() != ".exe":
+            continue
         if skip.search(p.name):
             continue
         try:
