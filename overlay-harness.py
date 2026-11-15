@@ -836,6 +836,12 @@ TITLES: dict[str, dict] = {
     # no swap and no click spec; the intro parade takes a while to a window.
     "285330": {"window": ["RollerCoaster", "Tycoon"],
                "frame_timeout": 240},
+    # The Peasants Rebellion original ("Historical Version"): KM_TPR.exe
+    # imports DDRAW.dll (a DirectDraw 5 title) and ships a game-dir
+    # ddraw.dll compat shim that would shadow the syswow64 payload -- hide
+    # it, exactly as both Fallouts. Steam launches the game exe directly.
+    "253900": {"window": ["Knights", "KaM"],
+               "hide": ["ddraw.dll"]},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
     # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
