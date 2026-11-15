@@ -39,13 +39,15 @@ USAGE
     overlay-harness.py install <appid>              # drive the client install
 
 run flags:
+    --stage=<NN>            results/evidence file prefix (default 04)
     --variant=<slug>        name this run variant; lands in the tag + record
     --dxvk-config=<a=b;...> per-run DXVK_CONFIG options (space-free ;-list)
     --args=<value>          override the TITLES ARGS= verbatim (empty clears)
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
 
-Results append to the results file, a .jsonl (one JSON object
-per run); evidence files land beside it as 04-<appid>-<renderer>-*.
+Results append to <stage>-results.jsonl in the results folder (one JSON
+object per run); evidence files land beside it as <stage>-<appid>-<renderer>-*.
+The stage prefix defaults to 04 and is set per run with --stage=<NN>.
 """
 import hashlib
 import json
@@ -63,7 +65,11 @@ from winsteam.renderer.options import ALL_RENDERERS       # noqa: E402
 
 REPO = Path(__file__).resolve().parent
 OUT_DIR = REPO / "plans" / "legacy-overlay" / "data"
-RESULTS = OUT_DIR / "04-results.jsonl"
+STAGE = "04"
+
+
+def results_file() -> Path:
+    return OUT_DIR / f"{STAGE}-results.jsonl"
 
 SIGNALS = ("frame", "hook", "ui", "drew", "d3d9_hash", "backend")
 VERDICTS = ("PASS", "WRONG-PATH", "FAIL", "INCONCLUSIVE")
@@ -547,13 +553,13 @@ def capture_overlay_logs(appid: str, tag: str,
         return out
     for name in ("gameoverlay_renderer.txt", "gameoverlay_ui.txt"):
         src = steam_logs() / name
-        dst = OUT_DIR / f"04-{tag}-{name}"
+        dst = OUT_DIR / f"{STAGE}-{tag}-{name}"
         try:
             dst.write_bytes(src.read_bytes())
             out[name] = str(dst.relative_to(REPO))
         except OSError:
             pass
-    text = read_text(OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt")
+    text = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
     if f"GameID = {appid}," not in text:
         log(f"  captured renderer log is not for GameID {appid}")
     return out
@@ -1207,7 +1213,7 @@ def install_one(appid: str) -> int:
 # --------------------------------------------------------------------------
 def append_result(record: dict) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with RESULTS.open("a") as f:
+    with results_file().open("a") as f:
         f.write(json.dumps(record, sort_keys=True) + "\n")
 
 
@@ -1216,6 +1222,7 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
         "appid": appid,
         "name": name,
         "renderer": renderer,
+        "stage": STAGE,
         "tool": env.tool,
         "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "signals": {s: None for s in SIGNALS},
@@ -1273,7 +1280,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     renderer_snap = snapshot(rlog)
     clog_size = snapshot(steam_logs() / "console_log.txt")[0]
 
-    launch_log = OUT_DIR / f"04-{tag}-launch.log"
+    launch_log = OUT_DIR / f"{STAGE}-{tag}-launch.log"
     proc = launch_session(appid, launch_log)
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
     try:
@@ -1311,7 +1318,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         # copy it the moment the frame question is settled, pass or fail.
         rec["evidence"].update(capture_overlay_logs(appid, tag,
                                                     renderer_snap))
-        captured = read_text(OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt")
+        captured = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
         rec["signals"]["hook"] = (f"GameID = {appid}," in captured
                                   and ("hooking" in captured
                                        or "preparing to hook" in captured))
@@ -1354,7 +1361,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         return None
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     match = info["window"][0]
-    shot = OUT_DIR / f"04-{tag}-overlay.png"
+    shot = OUT_DIR / f"{STAGE}-{tag}-overlay.png"
     drew = False
     lines: list[str] = []
     for attempt in (1, 2):
@@ -1402,7 +1409,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     rec["evidence"]["injector"] = lines
     log(f"  drew: {drew}")
     # Refresh the captured copy so the drew lines are in the evidence too.
-    dst = OUT_DIR / f"04-{tag}-gameoverlay_renderer.txt"
+    dst = OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt"
     try:
         dst.write_bytes(rlog.read_bytes())
     except OSError:
@@ -1435,12 +1442,15 @@ def finish(rec: dict, keep_session: bool) -> int:
 # CLI
 # --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
+    global STAGE
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags: dict[str, str] = {}
     for a in argv[1:]:
         if a.startswith("--"):
             key, _, val = a[2:].partition("=")
             flags[key] = val
+    if flags.get("stage"):
+        STAGE = flags["stage"]
     if len(args) < 2 or args[0] not in ("check", "run", "install",
                                         "inprefix"):
         print(__doc__)
