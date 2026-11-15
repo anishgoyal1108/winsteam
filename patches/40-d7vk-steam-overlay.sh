@@ -9,7 +9,9 @@
 # staged loader -- and the loader cannot be staged as winevulkan.dll instead,
 # because wined3d loads that name in the same process and deadlocks on a
 # foreign loader. So the payload is a stock-source D7VK ddraw.dll rebuilt
-# with only the probe order swapped (source/d7vk-vulkan-loader-order.patch).
+# with only the probe order swapped (source/d7vk-vulkan-loader-order.patch)
+# plus debug-level present-site counters (source/d7vk-present-log.patch) that
+# let a run's D7VK log answer how many legacy presents a title produced.
 #
 # This module also retires its predecessor, which shipped a shared-backend
 # ddraw.dll plus a separate D7VK d3d9.dll and patched proton to install that
@@ -27,7 +29,7 @@ D7VK_DIR="$TARGET/files/lib/wine/d7vk/i386-windows"
 DDRAW="$D7VK_DIR/ddraw.dll"
 DXVK_D3D9="$TARGET/files/lib/wine/dxvk/i386-windows/d3d9.dll"
 DDRAW_BACKUP="$DDRAW.winsteam-overlay-orig"
-DDRAW_SHA=50beb30ee9309b187206d6ebb26e575aca488256650d774d6e3d147a120ba043
+DDRAW_SHA=b090d60cf3cec32473e7d35c24139fcc88923dc672273626ca15a002eff0b928
 # Artifacts of the retired predecessor, kept only to recognise and remove.
 OLD_MARKER='WinSteam: keep D7VK and its D3D9 backend from the same build'
 OLD_DDRAW_SHA=29211a49205aa9a40c58aaaa00b54450c760313472c029b20f5456f81f3c24fb
