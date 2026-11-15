@@ -572,6 +572,76 @@ def read_text(path: Path) -> str:
         return ""
 
 
+# --------------------------------------------------------------------------
+# D7VK log capture: which options really applied, and how many presents
+# --------------------------------------------------------------------------
+def d7vk_log_dir() -> Path:
+    # Matches the D7VK_LOG_PATH the harness sets (C:\windows\temp); the log
+    # file is <exe>_ddraw.log and only exists when that variable is set.
+    return env.prefix / "drive_c" / "windows" / "temp"
+
+
+def clear_d7vk_logs() -> None:
+    """Delete pre-run *_ddraw.log files so parsing cannot read a stale run."""
+    for p in d7vk_log_dir().glob("*_ddraw.log"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def collect_d7vk_logs(appid: str, tag: str, rec: dict) -> None:
+    """Copy this run's *_ddraw.log files and parse present evidence.
+
+    The instrumented payload logs "PresentCount: <kind> <site> n=<N>" at
+    debug on the first and every 256th present per site; the max n per site
+    is that site's count so far, and the per-kind totals distinguish zero
+    presents from suppressed ones. The echoed "ddraw.* = ..." option lines
+    are the proof of which options D7VK actually applied. All fields stay
+    empty against a payload without the instrumentation.
+    """
+    sites: dict[str, int] = {}
+    options: list[str] = []
+    shadow = False
+    copied = []
+    for src in sorted(d7vk_log_dir().glob("*_ddraw.log")):
+        dst = OUT_DIR / f"{STAGE}-{tag}-ddraw-{src.stem}.log"
+        try:
+            dst.write_bytes(src.read_bytes())
+        except OSError:
+            continue
+        copied.append(str(dst.relative_to(REPO)))
+        text = read_text(dst)
+        if "Creating shadow surface" in text:
+            shadow = True
+        for ln in text.splitlines():
+            if ln.startswith("info:    ddraw."):
+                opt = ln[len("info:    "):]
+                if opt not in options:
+                    options.append(opt)
+            elif "PresentCount: " in ln:
+                rest = ln.split("PresentCount: ", 1)[1].split()
+                if len(rest) != 3 or not rest[2].startswith("n="):
+                    continue
+                kind, site = rest[0], rest[1]
+                try:
+                    num = int(rest[2][2:])
+                except ValueError:
+                    continue
+                key = f"{kind} {site}"
+                sites[key] = max(sites.get(key, 0), num)
+    counts: dict[str, int] = {}
+    for key, num in sites.items():
+        kind = key.split()[0].replace("-", "_")
+        counts[kind] = counts.get(kind, 0) + num
+    rec["present_counts"] = counts
+    rec["shadow_created"] = shadow
+    rec["d7vk_options"] = options
+    rec["evidence"]["present_sites"] = sites
+    rec["evidence"]["ddraw_logs"] = copied
+    log(f"  d7vk: presents={counts or '{}'} shadow={shadow}")
+
+
 def console_overlay_ui_started(clog_size: int) -> bool:
     """Did the client log 'GameOverlay: started ...gameoverlayui...' since launch?"""
     clog = steam_logs() / "console_log.txt"
@@ -1274,6 +1344,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         extra_conf["ARGS"] = args_conf
     configure_conf(appid, renderer, extra_env, extra_conf, purge=purge)
     prepare_title(info, game_root, rec)
+    if renderer == "d7vk":
+        clear_d7vk_logs()
 
     rec["d3d9_before"] = prefix_d3d9_hash()
     rlog = steam_logs() / "gameoverlay_renderer.txt"
@@ -1340,6 +1412,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                 # draw phase gave it every chance to appear.
                 rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
     finally:
+        if renderer == "d7vk":
+            collect_d7vk_logs(appid, tag, rec)
         rec["d3d9_after"] = prefix_d3d9_hash()
         rec["signals"]["d3d9_hash"] = (
             bool(rec["d3d9_before"])
