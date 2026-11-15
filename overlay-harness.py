@@ -830,6 +830,12 @@ TITLES: dict[str, dict] = {
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "0")]},
     "211600": {"window": ["Thief", "THIEF"]},
+    # Pure DirectDraw with no Direct3D anywhere (RCT2.EXE imports DDRAW.dll
+    # and no d3d dll, measured 2026-08-21): the tier's hard case. Steam
+    # launches the exe directly and the main menu presents continuously, so
+    # no swap and no click spec; the intro parade takes a while to a window.
+    "285330": {"window": ["RollerCoaster", "Tycoon"],
+               "frame_timeout": 240},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
     # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
