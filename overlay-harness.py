@@ -38,6 +38,12 @@ USAGE
     overlay-harness.py run     <appid> <renderer>   # full launch + verdict
     overlay-harness.py install <appid>              # drive the client install
 
+run flags:
+    --variant=<slug>        name this run variant; lands in the tag + record
+    --dxvk-config=<a=b;...> per-run DXVK_CONFIG options (space-free ;-list)
+    --args=<value>          override the TITLES ARGS= verbatim (empty clears)
+    --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
+
 Results append to the results file, a .jsonl (one JSON object
 per run); evidence files land beside it as 04-<appid>-<renderer>-*.
 """
@@ -186,13 +192,16 @@ def check(appid: str, renderer: str) -> int:
 # configuring the launch: games.conf is how winsteam-game.sh is told
 # --------------------------------------------------------------------------
 def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
-                   extra_conf: dict[str, str] | None = None) -> None:
+                   extra_conf: dict[str, str] | None = None,
+                   purge: set[str] | None = None) -> None:
     """Set RENDERER= (and merge ENV=) in the game's games.conf section.
 
     GamesConf preserves comments and unrelated keys, and save() writes the
     project's .bak beside the file first. ENV merging is by variable name so
     a harness run does not stack duplicates onto a user's existing value.
     extra_conf sets whole keys (ARGS= for launch switches, ...) verbatim.
+    purge drops named ENV variables that are absent from extra_env, so a
+    per-run value from an earlier run cannot leak into this one.
     """
     for key, val in extra_env.items():
         if " " in val or " " in key:
@@ -203,7 +212,8 @@ def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
     vals = conf.get(appid) or {}
     vals["RENDERER"] = renderer
     tokens = [t for t in (vals.get("ENV") or "").split()
-              if t.partition("=")[0] not in extra_env]
+              if t.partition("=")[0] not in extra_env
+              and t.partition("=")[0] not in (purge or ())]
     tokens += [f"{k}={v}" for k, v in extra_env.items()]
     vals["ENV"] = " ".join(tokens)
     vals.update(extra_conf or {})
@@ -1218,7 +1228,8 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
 # the run itself
 # --------------------------------------------------------------------------
 def run_one(appid: str, renderer: str, keep_session: bool,
-            force: bool) -> int:
+            force: bool, variant: str = "", dxvk_config: str = "",
+            args_conf: str | None = None, d7vk_debug: bool = False) -> int:
     if check(appid, renderer) != 0:
         if not force:
             log("preconditions failed; use --force to run anyway")
@@ -1228,16 +1239,33 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     name, installdir = installed_games().get(appid, (appid, ""))
     game_root = game_install_root(installdir)
     info = title_info(appid, name)
-    tag = f"{appid}-{renderer}-{time.strftime('%H%M%S')}"
+    mid = f"-{variant}" if variant else ""
+    tag = f"{appid}-{renderer}{mid}-{time.strftime('%H%M%S')}"
     rec = new_record(appid, name, renderer)
     rec["tag"] = tag
+    rec["variant"] = variant or "base"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     extra_env = dict(info["env"])
+    purge: set[str] = set()
     if renderer == "d7vk":
         extra_env.setdefault("D7VK_LOG_LEVEL", "info")
         extra_env.setdefault("D7VK_LOG_PATH", "C:\\windows\\temp")
-    configure_conf(appid, renderer, extra_env, info["conf"])
+        if d7vk_debug:
+            extra_env["D7VK_LOG_LEVEL"] = "debug"
+        if dxvk_config:
+            # Inline option list; D7VK parses DXVK_CONFIG after the
+            # materialized DXVK_CONFIG_FILE, so per-run options win.
+            extra_env["DXVK_CONFIG"] = dxvk_config
+            rec["sweep"] = {"DXVK_CONFIG": dxvk_config}
+        else:
+            # A previous sweep's value would persist in games.conf and
+            # silently turn a baseline run into that sweep again.
+            purge.add("DXVK_CONFIG")
+    extra_conf = dict(info["conf"])
+    if args_conf is not None:
+        extra_conf["ARGS"] = args_conf
+    configure_conf(appid, renderer, extra_env, extra_conf, purge=purge)
     prepare_title(info, game_root, rec)
 
     rec["d3d9_before"] = prefix_d3d9_hash()
@@ -1408,7 +1436,11 @@ def finish(rec: dict, keep_session: bool) -> int:
 # --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = {a for a in argv[1:] if a.startswith("--")}
+    flags: dict[str, str] = {}
+    for a in argv[1:]:
+        if a.startswith("--"):
+            key, _, val = a[2:].partition("=")
+            flags[key] = val
     if len(args) < 2 or args[0] not in ("check", "run", "install",
                                         "inprefix"):
         print(__doc__)
@@ -1431,8 +1463,12 @@ def main(argv: list[str]) -> int:
         return 2
     if cmd == "check":
         return check(appid, renderer)
-    return run_one(appid, renderer, keep_session="--keep-session" in flags,
-                   force="--force" in flags)
+    return run_one(appid, renderer, keep_session="keep-session" in flags,
+                   force="force" in flags,
+                   variant=flags.get("variant", ""),
+                   dxvk_config=flags.get("dxvk-config", ""),
+                   args_conf=flags.get("args") if "args" in flags else None,
+                   d7vk_debug="d7vk-debug" in flags)
 
 
 if __name__ == "__main__":
