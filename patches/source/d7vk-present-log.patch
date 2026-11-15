@@ -1,0 +1,415 @@
+diff --git a/src/ddraw/ddraw/ddraw_surface.cpp b/src/ddraw/ddraw/ddraw_surface.cpp
+index bef3c39f6..3f8a48b9b 100644
+--- a/src/ddraw/ddraw/ddraw_surface.cpp
++++ b/src/ddraw/ddraw/ddraw_surface.cpp
+@@ -1,4 +1,5 @@
+ #include "ddraw_surface.h"
++#include "../ddraw_present_log.h"
+ 
+ #include "../d3d_common_device.h"
+ 
+@@ -386,6 +387,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw::Blt");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -411,7 +413,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw::Blt");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::Blt");
+       }
+     }
+ 
+@@ -458,6 +463,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw::BltFast");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -483,7 +489,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw::BltFast");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::BltFast");
+       }
+     }
+ 
+@@ -627,6 +636,7 @@ namespace dxvk {
+         InitializeOrUploadD3D9();
+       }
+ 
++      D7VK_COUNT_PRESENT("flip", "ddraw::Flip");
+       d3d9Device->Present(NULL, NULL, NULL, NULL);
+ 
+     } else {
+@@ -822,7 +832,10 @@ namespace dxvk {
+                                   false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw::ReleaseDC");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::ReleaseDC");
+       }
+     }
+ 
+@@ -937,7 +950,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw::Unlock");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::Unlock");
+       }
+     }
+ 
+diff --git a/src/ddraw/ddraw2/ddraw2_surface.cpp b/src/ddraw/ddraw2/ddraw2_surface.cpp
+index d223493df..314919ab2 100644
+--- a/src/ddraw/ddraw2/ddraw2_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw2_surface.cpp
+@@ -1,4 +1,5 @@
+ #include "ddraw2_surface.h"
++#include "../ddraw_present_log.h"
+ 
+ #include "../d3d_common_device.h"
+ 
+@@ -313,6 +314,7 @@ namespace dxvk {
+ 
+         if (sourceSurfOrig == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw2::Blt");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -338,7 +340,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw2::Blt");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::Blt");
+       }
+     }
+ 
+@@ -389,6 +394,7 @@ namespace dxvk {
+ 
+         if (sourceSurfOrig == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw2::BltFast");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -414,7 +420,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw2::BltFast");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::BltFast");
+       }
+     }
+ 
+@@ -525,6 +534,7 @@ namespace dxvk {
+         InitializeOrUploadD3D9();
+       }
+ 
++      D7VK_COUNT_PRESENT("flip", "ddraw2::Flip");
+       d3d9Device->Present(NULL, NULL, NULL, NULL);
+ 
+     } else {
+@@ -720,7 +730,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw2::ReleaseDC");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::ReleaseDC");
+       }
+     }
+ 
+@@ -835,7 +848,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw2::Unlock");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::Unlock");
+       }
+     }
+ 
+diff --git a/src/ddraw/ddraw2/ddraw3_surface.cpp b/src/ddraw/ddraw2/ddraw3_surface.cpp
+index 952ae090d..946dc6b18 100644
+--- a/src/ddraw/ddraw2/ddraw3_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw3_surface.cpp
+@@ -1,4 +1,5 @@
+ #include "ddraw3_surface.h"
++#include "../ddraw_present_log.h"
+ 
+ #include "../d3d_common_device.h"
+ 
+@@ -314,6 +315,7 @@ namespace dxvk {
+ 
+         if (sourceSurfOrig == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw3::Blt");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -339,7 +341,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw3::Blt");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::Blt");
+       }
+     }
+ 
+@@ -391,6 +396,7 @@ namespace dxvk {
+ 
+         if (sourceSurfOrig == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw3::BltFast");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -416,7 +422,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw3::BltFast");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::BltFast");
+       }
+     }
+ 
+@@ -527,6 +536,7 @@ namespace dxvk {
+         InitializeOrUploadD3D9();
+       }
+ 
++      D7VK_COUNT_PRESENT("flip", "ddraw3::Flip");
+       d3d9Device->Present(NULL, NULL, NULL, NULL);
+ 
+     } else {
+@@ -722,7 +732,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw3::ReleaseDC");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::ReleaseDC");
+       }
+     }
+ 
+@@ -837,7 +850,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw3::Unlock");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::Unlock");
+       }
+     }
+ 
+diff --git a/src/ddraw/ddraw4/ddraw4_surface.cpp b/src/ddraw/ddraw4/ddraw4_surface.cpp
+index 979973182..94d382807 100644
+--- a/src/ddraw/ddraw4/ddraw4_surface.cpp
++++ b/src/ddraw/ddraw4/ddraw4_surface.cpp
+@@ -1,4 +1,5 @@
+ #include "ddraw4_surface.h"
++#include "../ddraw_present_log.h"
+ 
+ #include "../d3d_common_device.h"
+ 
+@@ -325,6 +326,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw4::Blt");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -350,7 +352,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw4::Blt");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::Blt");
+       }
+     }
+ 
+@@ -397,6 +402,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw4::BltFast");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -422,7 +428,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw4::BltFast");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::BltFast");
+       }
+     }
+ 
+@@ -599,6 +608,7 @@ namespace dxvk {
+         InitializeOrUploadD3D9();
+       }
+ 
++      D7VK_COUNT_PRESENT("flip", "ddraw4::Flip");
+       d3d9Device->Present(NULL, NULL, NULL, NULL);
+ 
+     } else {
+@@ -798,7 +808,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw4::ReleaseDC");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::ReleaseDC");
+       }
+     }
+ 
+@@ -913,7 +926,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw4::Unlock");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::Unlock");
+       }
+     }
+ 
+diff --git a/src/ddraw/ddraw7/ddraw7_surface.cpp b/src/ddraw/ddraw7/ddraw7_surface.cpp
+index a5efe898c..c2251ac65 100644
+--- a/src/ddraw/ddraw7/ddraw7_surface.cpp
++++ b/src/ddraw/ddraw7/ddraw7_surface.cpp
+@@ -1,4 +1,5 @@
+ #include "ddraw7_surface.h"
++#include "../ddraw_present_log.h"
+ 
+ #include "../d3d_common_device.h"
+ 
+@@ -291,6 +292,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw7::Blt");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -316,7 +318,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw7::Blt");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::Blt");
+       }
+     }
+ 
+@@ -363,6 +368,7 @@ namespace dxvk {
+ 
+         if (sourceSurface == renderTarget) {
+           renderTarget->InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("windowed", "ddraw7::BltFast");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
+           return DD_OK;
+         }
+@@ -388,7 +394,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw7::BltFast");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::BltFast");
+       }
+     }
+ 
+@@ -560,6 +569,7 @@ namespace dxvk {
+         InitializeOrUploadD3D9();
+       }
+ 
++      D7VK_COUNT_PRESENT("flip", "ddraw7::Flip");
+       d3d9Device->Present(NULL, NULL, NULL, NULL);
+ 
+     } else {
+@@ -761,7 +771,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw7::ReleaseDC");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::ReleaseDC");
+       }
+     }
+ 
+@@ -876,7 +889,10 @@ namespace dxvk {
+                                  false : true;
+       if (shouldPresent) {
+         InitializeOrUploadD3D9();
++        D7VK_COUNT_PRESENT("legacy", "ddraw7::Unlock");
+         d3d9Device->Present(NULL, NULL, NULL, NULL);
++      } else {
++        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::Unlock");
+       }
+     }
+ 
+diff --git a/src/ddraw/ddraw_present_log.h b/src/ddraw/ddraw_present_log.h
+new file mode 100644
+index 000000000..b9d225ce4
+--- /dev/null
++++ b/src/ddraw/ddraw_present_log.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include <atomic>
++
++#include "../util/log/log.h"
++#include "../util/util_string.h"
++
++// WinSteam stage-05 diagnosis: count presents per call site so a debug-level
++// log answers "how many legacy presents did this title produce, and where".
++// Logs the first hit and every 256th after it; each expansion owns its own
++// counter, so the max n= per site in a log is that site's count so far.
++#define D7VK_COUNT_PRESENT(kind, site)                                    \
++  do {                                                                    \
++    static std::atomic<uint32_t> s_presentCount = { 0u };                 \
++    uint32_t n_ = ++s_presentCount;                                       \
++    if (n_ == 1u || (n_ & 0xFFu) == 0u)                                   \
++      Logger::debug(str::format("PresentCount: ", kind, " ", site,        \
++                                " n=", n_));                              \
++  } while (0)
