@@ -1125,42 +1125,59 @@ def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
 # pre-game launcher driving
 # --------------------------------------------------------------------------
 def click_phase(appid: str, info: dict, rec: dict) -> None:
-    """Drive a title's pre-game launcher: click its Play-style button.
+    """Drive a title's pre-game launcher or in-game frontend menu.
 
     Runs after the game-pid wait: 'Game process added' is logged at
     CreateProcess time, so the pid exists while the launcher UI is still
     blocking, and starting the click deadline there avoids racing a
-    minutes-long cold client start. Buttons are named by text (BM_CLICK)
-    or by child index '#N' with a synthesized WM_LBUTTON pair for image
-    buttons that carry no text and no compositor focus.
+    minutes-long cold client start. Buttons are named by text (BM_CLICK),
+    by child index '#N' with a synthesized WM_LBUTTON pair for image
+    buttons that carry no text and no compositor focus, or by client
+    coordinates '@X,Y' for owner-drawn bitmap menus with no children.
+
+    A click spec is (window, button), or a list of (window, button,
+    settle_seconds) steps clicked in order for frontends that need several
+    menu hops before the renderer under test even loads (Worms
+    Armageddon's match screen); settle gives each new screen time to draw
+    before the next step looks for it. A step that never lands stops the
+    walk -- later steps would click blind on the wrong screen.
     """
     spec = info.get("click")
     if not spec:
         return
-    win_sub, btn_sub = spec
+    steps = spec if isinstance(spec, list) else [(*spec, 0)]
     clicker = clicker_exe()
     if clicker is None:
         return
     attempts: list[str] = []
-    misses = 0
-    deadline = time.time() + 150
-    while time.time() < deadline:
-        rc, out = run_in_prefix(clicker, win_sub, btn_sub, timeout=60)
-        hits = [ln for ln in out.splitlines()
-                if ln.startswith(("window:", "clicked", "no window",
-                                  "no button"))]
-        attempts.extend(hits[-2:])
-        if any(h.startswith("clicked") for h in hits):
+    for step_no, (win_sub, btn_sub, settle) in enumerate(steps, 1):
+        mark = f"[{step_no}] " if len(steps) > 1 else ""
+        misses = 0
+        clicked = False
+        deadline = time.time() + 150
+        while time.time() < deadline:
+            rc, out = run_in_prefix(clicker, win_sub, btn_sub, timeout=60)
+            hits = [ln for ln in out.splitlines()
+                    if ln.startswith(("window:", "clicked", "no window",
+                                      "no button"))]
+            attempts.extend(mark + h for h in hits[-2:])
+            if any(h.startswith("clicked") for h in hits):
+                clicked = True
+                break
+            # A launcher that never appears (already dismissed, or Steam
+            # went straight to the game) should not eat the whole deadline.
+            misses = misses + 1 if any(
+                h.startswith("no window") for h in hits) else 0
+            if misses >= 4:
+                attempts.append(mark
+                                + "launcher never appeared; giving up")
+                break
+            time.sleep(6)
+        if not clicked:
             break
-        # A launcher that never appears (already dismissed, or Steam went
-        # straight to the game) should not eat the whole deadline.
-        misses = misses + 1 if any(
-            h.startswith("no window") for h in hits) else 0
-        if misses >= 4:
-            attempts.append("launcher never appeared; giving up clicking")
-            break
-        time.sleep(6)
-    rec["evidence"]["launcher"] = attempts[-8:]
+        if settle:
+            time.sleep(settle)
+    rec["evidence"]["launcher"] = attempts[-12:]
     for a in attempts[-4:]:
         log("    launcher: " + a)
 
