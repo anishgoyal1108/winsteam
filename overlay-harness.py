@@ -845,8 +845,15 @@ TITLES: dict[str, dict] = {
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
     # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
+    # The frontend is MFC dialogs with real labelled Button children (no
+    # ddraw match renderer until a round starts); two clicks reach a CPU
+    # quick match, and the second needs a long settle for terrain
+    # generation before the frame wait has anything to look at.
     "217200": {"window": ["Worms Armageddon"],
-               "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"]},
+               "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"],
+               "click": [("Worms Armageddon", "Quick against comp", 8),
+                         ("Worms Armageddon", "Quick Game against the CPU",
+                          30)]},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
     # First prefix run pops a native "Deus Ex First-Time Configuration"
