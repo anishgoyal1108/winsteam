@@ -43,6 +43,9 @@ run flags:
     --variant=<slug>        name this run variant; lands in the tag + record
     --dxvk-config=<a=b;...> per-run DXVK_CONFIG options (space-free ;-list)
     --args=<value>          override the TITLES ARGS= verbatim (empty clears)
+    --reg=<a.reg,b.reg>     override the TITLES reg list for this run
+    --swap=<TGT:SRC,...>    override the TITLES swap list for this run
+    --ini=<FILE:SEC:KEY:VAL> append one ini edit for this run
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
 
 Results append to <stage>-results.jsonl in the results folder (one JSON
@@ -1410,7 +1413,9 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
 # --------------------------------------------------------------------------
 def run_one(appid: str, renderer: str, keep_session: bool,
             force: bool, variant: str = "", dxvk_config: str = "",
-            args_conf: str | None = None, d7vk_debug: bool = False) -> int:
+            args_conf: str | None = None, d7vk_debug: bool = False,
+            reg_conf: str | None = None, swap_conf: str | None = None,
+            ini_conf: str | None = None) -> int:
     if check(appid, renderer) != 0:
         if not force:
             log("preconditions failed; use --force to run anyway")
@@ -1426,6 +1431,26 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     rec["tag"] = tag
     rec["variant"] = variant or "base"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Per-run recipe overrides, mirroring --args: a variant run (Worms via
+    # its D3D7 registry file, Moto Racer 2 instead of 1) must not edit the
+    # base TITLES entry, whose next base run also self-heals whatever the
+    # override left behind (registry values, swapped exes).
+    overrides: dict[str, list] = {}
+    if reg_conf is not None:
+        info["reg"] = overrides["reg"] = [r for r in reg_conf.split(",") if r]
+    if swap_conf is not None:
+        info["swap"] = overrides["swap"] = [
+            tuple(s.split(":", 1)) for s in swap_conf.split(",") if ":" in s]
+    if ini_conf is not None:
+        parts = ini_conf.split(":", 3)
+        if len(parts) == 4:
+            info["ini"] = list(info.get("ini", [])) + [tuple(parts)]
+            overrides["ini"] = [parts]
+        else:
+            log(f"  ignoring malformed --ini={ini_conf}")
+    if overrides:
+        rec["evidence"]["overrides"] = overrides
 
     extra_env = dict(info["env"])
     purge: set[str] = set()
@@ -1656,7 +1681,10 @@ def main(argv: list[str]) -> int:
                    variant=flags.get("variant", ""),
                    dxvk_config=flags.get("dxvk-config", ""),
                    args_conf=flags.get("args") if "args" in flags else None,
-                   d7vk_debug="d7vk-debug" in flags)
+                   d7vk_debug="d7vk-debug" in flags,
+                   reg_conf=flags.get("reg") if "reg" in flags else None,
+                   swap_conf=flags.get("swap") if "swap" in flags else None,
+                   ini_conf=flags.get("ini") if "ini" in flags else None)
 
 
 if __name__ == "__main__":
