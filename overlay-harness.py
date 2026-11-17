@@ -918,6 +918,13 @@ TITLES: dict[str, dict] = {
                "click": [("Worms Armageddon", "Quick against comp", 8),
                          ("Worms Armageddon", "Quick Game against the CPU",
                           30)]},
+    # Steam's launch target is the collection launcher at the install root;
+    # the real games live in subdirectories. Base entry swaps in Moto Racer
+    # 1, the Direct3D 3 subject (the only one in reach anywhere); MR2+
+    # probes use --swap=MotoRacer.exe:MotoRacer2/MotoRacer2.exe etc.
+    "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
+               "swap": [("MotoRacer.exe", "MotoRacer/MotoRacer.exe")],
+               "frame_timeout": 240},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
     # First prefix run pops a native "Deus Ex First-Time Configuration"
