@@ -849,6 +849,10 @@ def overlay_chain(pid: int, renderer: str,
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman", "hitman"]},
+    # Hitman.ini ships already selecting the Direct3D 7 renderer
+    # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
+    # needed; the sectionless ini is unreachable by set_ini_key anyway.
+    "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240},
     # No "click" entry: Fallout Tactics' Play prompt is Steam's own multi-
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
