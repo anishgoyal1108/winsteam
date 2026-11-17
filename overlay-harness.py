@@ -37,6 +37,7 @@ USAGE
     overlay-harness.py check   <appid> <renderer>   # static preconditions only
     overlay-harness.py run     <appid> <renderer>   # full launch + verdict
     overlay-harness.py install <appid>              # drive the client install
+    overlay-harness.py validate <appid>             # steam://validate, waits ready
 
 run flags:
     --stage=<NN>            results/evidence file prefix (default 04)
@@ -1319,8 +1320,8 @@ def stop_session() -> None:
 # --------------------------------------------------------------------------
 # installing a title through the Windows client
 # --------------------------------------------------------------------------
-def install_one(appid: str) -> int:
-    """Drive the client's install flow for one appid, headlessly.
+def install_one(appid: str, verb: str = "install") -> int:
+    """Drive the client's install (or validate) flow for one appid, headlessly.
 
     steam://install/<appid> (cold-starting the client if needed) opens a
     confirm dialog drawn in the client's CEF UI -- invisible to Win32
@@ -1330,13 +1331,20 @@ def install_one(appid: str) -> int:
     download manifest exists, because an Enter into the plain library view
     could launch whatever is selected.
 
+    verb="validate" dispatches steam://validate/<appid> instead, for a
+    manifest stuck on StateFlags 6 (update-required residue; hit by Thief
+    Gold and Moto Racer in earlier runs). It always dispatches --
+    a stale manifest can read as ready -- and it restores any .orig-swapped
+    or .disabled-hidden game files, so validate before a stage's runs,
+    never between them.
+
     Afterwards the SteamLinuxRuntime entry point is re-checked: a client
     once "validated" the shared library platform-mismatched and deleted the
     Linux runtime depots (see memory dual-client-library-hazard), and that
     breakage is invisible until the next launch hangs.
     """
     entry = installed_games().get(appid)
-    if entry and install_state(entry[1]) == "ready":
+    if verb == "install" and entry and install_state(entry[1]) == "ready":
         print(f"{appid} already installed: {entry[0]}")
         return 0
     runtime = (env.steam_root / "steamapps" / "common"
@@ -1344,8 +1352,8 @@ def install_one(appid: str) -> int:
     had_runtime = runtime.is_file()
 
     rc, _out = run_quiet(["sh", "./winsteam-url-handler.sh",
-                          f"steam://install/{appid}"], timeout=600)
-    log(f"  dispatched steam://install/{appid} (rc={rc})")
+                          f"steam://{verb}/{appid}"], timeout=600)
+    log(f"  dispatched steam://{verb}/{appid} (rc={rc})")
     if rc != 0:
         return 1
 
@@ -1655,7 +1663,7 @@ def main(argv: list[str]) -> int:
     if flags.get("stage"):
         STAGE = flags["stage"]
     if len(args) < 2 or args[0] not in ("check", "run", "install",
-                                        "inprefix"):
+                                        "validate", "inprefix"):
         print(__doc__)
         return 2
     cmd = args[0]
@@ -1671,6 +1679,8 @@ def main(argv: list[str]) -> int:
         return 2
     if cmd == "install":
         return install_one(appid)
+    if cmd == "validate":
+        return install_one(appid, verb="validate")
     if renderer == "":
         log("renderer required")
         return 2
