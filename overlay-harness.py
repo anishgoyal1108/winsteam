@@ -599,11 +599,25 @@ def collect_d7vk_logs(appid: str, tag: str, rec: dict) -> None:
     presents from suppressed ones. The echoed "ddraw.* = ..." option lines
     are the proof of which options D7VK actually applied. All fields stay
     empty against a payload without the instrumentation.
+
+    The Direct3D frontend is proven from stock D7VK logs: the info-level
+    "operating in D3DN compatibility mode" lines are cumulative-downgrade
+    flags, so the LAST one per exe log is that exe's effective mode; the
+    debug-level "D3DnDevice: Created a new device" lines prove the device
+    (and thus the D3D9/Vulkan swapchain the overlay needs) was actually
+    created -- compat/interface lines alone are not that proof (measured
+    Measured: Fallout Tactics made three D3D7Interface objects and zero
+    devices). The frontend is attributed to the device-creating exe, so a
+    launcher's probe cannot mislabel the game's tier.
     """
     sites: dict[str, int] = {}
     options: list[str] = []
     shadow = False
     copied = []
+    compat_by_exe: dict[str, list[str]] = {}
+    devices_by_exe: dict[str, dict[str, int]] = {}
+    create_calls: dict[str, int] = {}
+    mode_lines: list[str] = []
     for src in sorted(d7vk_log_dir().glob("*_ddraw.log")):
         dst = OUT_DIR / f"{STAGE}-{tag}-ddraw-{src.stem}.log"
         try:
@@ -630,16 +644,62 @@ def collect_d7vk_logs(appid: str, tag: str, rec: dict) -> None:
                     continue
                 key = f"{kind} {site}"
                 sites[key] = max(sites.get(key, 0), num)
+            elif "interface is now operating in D3D" in ln:
+                ver = ln.split("operating in D3D", 1)[1][:1]
+                if ver.isdigit():
+                    compat_by_exe.setdefault(src.stem, []).append(f"d3d{ver}")
+            elif "Device: Created a new device" in ln:
+                for tok in ln.split():
+                    if tok.startswith("D3D") and tok.endswith("Device:"):
+                        ver = tok[3:4]
+                        if ver.isdigit():
+                            per = devices_by_exe.setdefault(src.stem, {})
+                            key = f"d3d{ver}"
+                            per[key] = per.get(key, 0) + 1
+                        break
+            elif ("Interface::CreateDevice:" in ln
+                    or "DDrawSurface::CreateDeviceInternal:" in ln):
+                caller = ln.split("::", 1)[0].split()[-1]
+                create_calls[caller] = create_calls.get(caller, 0) + 1
+            elif (("SetDisplayMode" in ln or "SetCooperativeLevel" in ln)
+                    and ln not in mode_lines and len(mode_lines) < 24):
+                mode_lines.append(ln)
     counts: dict[str, int] = {}
     for key, num in sites.items():
         kind = key.split()[0].replace("-", "_")
         counts[kind] = counts.get(kind, 0) + num
+    devices: dict[str, int] = {}
+    for per in devices_by_exe.values():
+        for ver, num in per.items():
+            devices[ver] = devices.get(ver, 0) + num
+    frontend = None
+    if devices_by_exe:
+        best = max(devices_by_exe,
+                   key=lambda s: sum(devices_by_exe[s].values()))
+        if compat_by_exe.get(best):
+            frontend = compat_by_exe[best][-1]
+    if frontend is None:
+        finals = {seq[-1] for seq in compat_by_exe.values() if seq}
+        if len(finals) == 1:
+            frontend = finals.pop()
     rec["present_counts"] = counts
     rec["shadow_created"] = shadow
     rec["d7vk_options"] = options
+    rec["d3d_frontend"] = frontend
+    rec["d3d_devices"] = devices
+    rec["d3d_device_created"] = bool(devices) if copied else None
+    if any("SetDisplayMode" in ln for ln in mode_lines) or "flip" in counts:
+        rec["fullscreen"] = True
+    elif counts and set(counts) <= {"windowed"}:
+        rec["fullscreen"] = False
     rec["evidence"]["present_sites"] = sites
     rec["evidence"]["ddraw_logs"] = copied
-    log(f"  d7vk: presents={counts or '{}'} shadow={shadow}")
+    rec["evidence"]["d3d_compat_by_exe"] = compat_by_exe
+    rec["evidence"]["d3d_devices_by_exe"] = devices_by_exe
+    rec["evidence"]["create_device_calls"] = create_calls
+    rec["evidence"]["mode_lines"] = mode_lines
+    log(f"  d7vk: presents={counts or '{}'} shadow={shadow}"
+        f" frontend={frontend} devices={devices or '{}'}")
 
 
 def console_overlay_ui_started(clog_size: int) -> bool:
@@ -1334,6 +1394,14 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
         "signals": {s: None for s in SIGNALS},
         "evidence": {},
         "verdict": "INCONCLUSIVE",
+        # Direct3D frontend evidence, filled by collect_d7vk_logs (d7vk
+        # runs only): the effective compat mode, per-version device-object
+        # counts, whether any device (= D3D9/Vulkan swapchain) existed at
+        # all, and fullscreen/windowed as measured from the D7VK log.
+        "d3d_frontend": None,
+        "d3d_devices": {},
+        "d3d_device_created": None,
+        "fullscreen": None,
     }
 
 
