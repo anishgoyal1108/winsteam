@@ -909,19 +909,10 @@ TITLES: dict[str, dict] = {
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
-    # No native windowed mode either, so a per-app wine virtual desktop
-    # hosts its exclusive fullscreen (user request, same as Thief; also
-    # the windowed A/B against the fullscreen FAIL run).
-    "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240,
-             "write": [("winsteam-vdesktop.reg",
-                        "REGEDIT4\r\n\r\n"
-                        "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
-                        "\\Hitman.Exe\\Explorer]\r\n"
-                        "\"Desktop\"=\"Hitman\"\r\n\r\n"
-                        "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
-                        "\\Hitman.Exe\\Explorer\\Desktops]\r\n"
-                        "\"Hitman\"=\"1024x768\"\r\n")],
-             "reg": ["winsteam-vdesktop.reg"]},
+    # No windowed lever on this stack either (no native option; the
+    # vdesktop experiment engaged ui accounting but rendered black and
+    # was reverted) -- fullscreen, recorded as such.
+    "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240},
     # No "click" entry: Fallout Tactics' Play prompt is Steam's own multi-
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
@@ -966,20 +957,12 @@ TITLES: dict[str, dict] = {
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "0")]},
-    # DarkEngine 1.37 + ddfix has no windowed mode of its own; a per-app
-    # wine virtual desktop puts its exclusive fullscreen inside a normal
-    # window (user request: fullscreen alt-tab glitches). The .reg is
-    # written into the game dir by the write recipe, then imported.
-    "211600": {"window": ["Thief", "THIEF"],
-               "write": [("winsteam-vdesktop.reg",
-                          "REGEDIT4\r\n\r\n"
-                          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
-                          "\\THIEF.EXE\\Explorer]\r\n"
-                          "\"Desktop\"=\"Thief\"\r\n\r\n"
-                          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
-                          "\\THIEF.EXE\\Explorer\\Desktops]\r\n"
-                          "\"Thief\"=\"1024x768\"\r\n")],
-               "reg": ["winsteam-vdesktop.reg"]},
+    # No windowed lever exists on this stack: DarkEngine 1.37 + ddfix
+    # has no windowed mode, and a per-app wine virtual desktop is an
+    # X11-era feature the wayland driver half-ignores (measured
+    # 2026-08-22: still exclusive, scaling mangled, user-confirmed).
+    # Runs stay fullscreen, recorded as such.
+    "211600": {"window": ["Thief", "THIEF"]},
     # Pure DirectDraw with no Direct3D anywhere (RCT2.EXE imports DDRAW.dll
     # and no d3d dll, measured 2026-08-21): the tier's hard case. Steam
     # launches the exe directly and the main menu presents continuously, so
