@@ -369,6 +369,30 @@ def link_file(game_root: Path, name: str, target: str) -> str:
     return f"linked {name} -> {target}"
 
 
+def write_text_file(game_root: Path, rel: str, content: str) -> str:
+    """Write a small game config file verbatim, keeping the first original.
+
+    Moto Racer's game.exe takes its whole argument line from
+    data/config.txt -- writing that file is the .NET launcher's entire
+    launch step (measured 2026-08-22), and its default line selects
+    -NoD3D, the software path. The tier under test needs the -D3D line,
+    so the harness takes over the launcher's job. Original kept once as
+    <rel>.orig; idempotent.
+    """
+    dst = game_root / rel
+    orig = game_root / (rel + ".orig")
+    try:
+        if dst.exists():
+            if dst.read_text(errors="replace") == content:
+                return f"{rel} already written"
+            if not orig.exists():
+                orig.write_bytes(dst.read_bytes())
+        dst.write_text(content)
+    except OSError as e:
+        return f"FAILED writing {rel}: {e}"
+    return f"wrote {rel}: {content!r}"
+
+
 def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     """Apply the title's own renderer-forcing config before launch.
 
@@ -393,6 +417,9 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for name, target in info.get("link", ()):
         notes.append(link_file(game_root, name, target)
                      if game_root else "FAILED: no install root for link")
+    for rel, content in info.get("write", ()):
+        notes.append(write_text_file(game_root, rel, content)
+                     if game_root else "FAILED: no install root for write")
     if notes:
         rec["evidence"]["prepare"] = notes
         for n in notes:
@@ -967,6 +994,8 @@ TITLES: dict[str, dict] = {
     "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
                "swap": [("MotoRacer.exe", "MotoRacer/game.exe")],
                "link": [("data", "MotoRacer/data")],
+               "write": [("MotoRacer/data/config.txt",
+                          "-us -D3D -CorrectRatioTextures -fullscreen")],
                "frame_timeout": 240},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
