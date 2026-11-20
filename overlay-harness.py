@@ -49,6 +49,9 @@ run flags:
     --ini=<FILE:SEC:KEY:VAL> append one ini edit for this run
     --env=<K=V,...>         merge extra ENV= entries for this run
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
+    --no-restart            launch into the running session via the
+                            steam://rungameid hatch (no client restart; the
+                            game inherits the session's renderer env)
 
 Results append to <stage>-results.jsonl in the results folder (one JSON
 object per run); evidence files land beside it as <stage>-<appid>-<renderer>-*.
@@ -445,13 +448,28 @@ def snapshot(path: Path) -> tuple[int, float]:
         return 0, 0.0
 
 
-def launch_session(appid: str, launch_log: Path) -> subprocess.Popen:
+def launch_session(appid: str, launch_log: Path,
+                   restart: bool = True) -> subprocess.Popen:
     """Start winsteam-game.sh in the background with a forced restart.
 
     The script blocks until the client exits, so it stays a background child
     for the whole run; FORCE_RESTART=1 because a renderer only takes effect
     at client start (games inherit steam.exe's environment).
+
+    restart=False instead dispatches steam://rungameid into the running
+    session -- the hatch winsteam-game.sh:186 documents. The game inherits
+    the session's environment verbatim; nothing recomputes renderer env or
+    prefix DLLs, which is exactly the property the coexistence test measures.
     """
+    if not restart:
+        out = launch_log.open("w")
+        proc = subprocess.Popen(["sh", "./winsteam-url-handler.sh",
+                                 f"steam://rungameid/{appid}"], cwd=REPO,
+                                stdout=out, stderr=out,
+                                start_new_session=True)
+        out.close()
+        log(f"  dispatched steam://rungameid/{appid} into the live session")
+        return proc
     run_env = dict(os.environ, FORCE_RESTART="1")
     out = launch_log.open("w")
     proc = subprocess.Popen(["sh", "./winsteam-game.sh", appid], cwd=REPO,
@@ -1574,12 +1592,23 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             args_conf: str | None = None, d7vk_debug: bool = False,
             reg_conf: str | None = None, swap_conf: str | None = None,
             ini_conf: str | None = None,
-            env_conf: str | None = None) -> int:
+            env_conf: str | None = None,
+            no_restart: bool = False) -> int:
     if check(appid, renderer) != 0:
         if not force:
             log("preconditions failed; use --force to run anyway")
             return 2
         log("preconditions failed, continuing under --force")
+    if no_restart:
+        # The hatch joins a session; it cannot start one. Refusing here
+        # keeps the url handler from cold-starting a client that would
+        # inherit this shell's environment instead of a game's.
+        rc, _out = run_quiet(["sh", "./winsteam-stop.sh", "--status"])
+        if rc != 0:
+            log("no-restart: no running session to launch into")
+            return 2
+        log("no-restart: games.conf writes and renderer prepare do not "
+            "affect the running session; the game inherits its env")
 
     name, installdir = installed_games().get(appid, (appid, ""))
     game_root = game_install_root(installdir)
@@ -1589,6 +1618,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     rec = new_record(appid, name, renderer)
     rec["tag"] = tag
     rec["variant"] = variant or "base"
+    if no_restart:
+        rec["no_restart"] = True
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # Per-run recipe overrides, mirroring --args: a variant run (Worms via
@@ -1645,7 +1676,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     clog_size = snapshot(steam_logs() / "console_log.txt")[0]
 
     launch_log = OUT_DIR / f"{STAGE}-{tag}-launch.log"
-    proc = launch_session(appid, launch_log)
+    proc = launch_session(appid, launch_log, restart=not no_restart)
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
     try:
         pid, _gdir = wait_for_game(appid, clog_size,
@@ -1850,7 +1881,8 @@ def main(argv: list[str]) -> int:
                    reg_conf=flags.get("reg") if "reg" in flags else None,
                    swap_conf=flags.get("swap") if "swap" in flags else None,
                    ini_conf=flags.get("ini") if "ini" in flags else None,
-                   env_conf=flags.get("env") if "env" in flags else None)
+                   env_conf=flags.get("env") if "env" in flags else None,
+                   no_restart="no-restart" in flags)
 
 
 if __name__ == "__main__":
