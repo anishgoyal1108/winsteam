@@ -963,6 +963,9 @@ def overlay_chain(pid: int, renderer: str,
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman", "hitman"]},
+    # The caption is "Hitman Contracts" -- no colon, so the manifest name
+    # "Hitman: Contracts" never matches (measured 2026-08-22).
+    "247430": {"window": ["Hitman", "hitman"]},
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
