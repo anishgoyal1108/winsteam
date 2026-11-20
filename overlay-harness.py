@@ -996,7 +996,12 @@ TITLES: dict[str, dict] = {
     # shim implements MCI over the NN.wav track dumps beside it, and
     # winmm is a builtin wine would otherwise win, hence the n,b
     # override (merge_dlloverrides folds it into the renderer's own).
+    # The launcher hands the config.txt line to game.exe as command-line
+    # arguments (writing the file is only its persistence); without them
+    # the game exits right after creating its DDraw interfaces.
     "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
+               "conf": {"ARGS": "-us -D3D -CorrectRatioTextures "
+                                "-fullscreen"},
                "env": {"WINEDLLOVERRIDES": "winmm=n,b"},
                "swap": [("MotoRacer.exe", "MotoRacer/game.exe")],
                "link": ([("data", "MotoRacer/data"),
