@@ -406,6 +406,11 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for rel, section, key, value in info.get("ini", ()):
         notes.append(set_ini_key(game_root / rel, section, key, value)
                      if game_root else "FAILED: no install root for ini edit")
+    # write before reg: a written .reg (Thief's virtual desktop) must
+    # exist before the import pass reaches it.
+    for rel, content in info.get("write", ()):
+        notes.append(write_text_file(game_root, rel, content)
+                     if game_root else "FAILED: no install root for write")
     for rel in info.get("reg", ()):
         notes.append(import_reg(game_root / rel)
                      if game_root else "FAILED: no install root for reg import")
@@ -418,9 +423,6 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for name, target in info.get("link", ()):
         notes.append(link_file(game_root, name, target)
                      if game_root else "FAILED: no install root for link")
-    for rel, content in info.get("write", ()):
-        notes.append(write_text_file(game_root, rel, content)
-                     if game_root else "FAILED: no install root for write")
     if notes:
         rec["evidence"]["prepare"] = notes
         for n in notes:
@@ -952,7 +954,20 @@ TITLES: dict[str, dict] = {
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "0")]},
-    "211600": {"window": ["Thief", "THIEF"]},
+    # DarkEngine 1.37 + ddfix has no windowed mode of its own; a per-app
+    # wine virtual desktop puts its exclusive fullscreen inside a normal
+    # window (user request: fullscreen alt-tab glitches). The .reg is
+    # written into the game dir by the write recipe, then imported.
+    "211600": {"window": ["Thief", "THIEF"],
+               "write": [("winsteam-vdesktop.reg",
+                          "REGEDIT4\r\n\r\n"
+                          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
+                          "\\THIEF.EXE\\Explorer]\r\n"
+                          "\"Desktop\"=\"Thief\"\r\n\r\n"
+                          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
+                          "\\THIEF.EXE\\Explorer\\Desktops]\r\n"
+                          "\"Thief\"=\"1024x768\"\r\n")],
+               "reg": ["winsteam-vdesktop.reg"]},
     # Pure DirectDraw with no Direct3D anywhere (RCT2.EXE imports DDRAW.dll
     # and no d3d dll, measured 2026-08-21): the tier's hard case. Steam
     # launches the exe directly and the main menu presents continuously, so
@@ -1025,10 +1040,14 @@ TITLES: dict[str, dict] = {
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
     # First prefix run pops a native "Deus Ex First-Time Configuration"
     # dialog (#32770) that blocks the engine until dismissed.
+    # StartupFullscreen=False: windowed by user request (fullscreen
+    # alt-tab glitches), and it doubles as the tier's windowed datum.
     "6910": {"window": ["Deus Ex"],
              "click": ("First-Time Configuration", "OK"),
              "ini": [("System/DeusEx.ini", "Engine.Engine",
-                      "GameRenderDevice", "D3DDrv.D3DRenderDevice")]},
+                      "GameRenderDevice", "D3DDrv.D3DRenderDevice"),
+                     ("System/DeusEx.ini", "WinDrv.WindowsClient",
+                      "StartupFullscreen", "False")]},
 }
 
 
