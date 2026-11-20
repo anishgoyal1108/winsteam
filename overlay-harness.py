@@ -47,6 +47,7 @@ run flags:
     --reg=<a.reg,b.reg>     override the TITLES reg list for this run
     --swap=<TGT:SRC,...>    override the TITLES swap list for this run
     --ini=<FILE:SEC:KEY:VAL> append one ini edit for this run
+    --env=<K=V,...>         merge extra ENV= entries for this run
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
 
 Results append to <stage>-results.jsonl in the results folder (one JSON
@@ -1516,7 +1517,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             force: bool, variant: str = "", dxvk_config: str = "",
             args_conf: str | None = None, d7vk_debug: bool = False,
             reg_conf: str | None = None, swap_conf: str | None = None,
-            ini_conf: str | None = None) -> int:
+            ini_conf: str | None = None,
+            env_conf: str | None = None) -> int:
     if check(appid, renderer) != 0:
         if not force:
             log("preconditions failed; use --force to run anyway")
@@ -1550,6 +1552,10 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             overrides["ini"] = [parts]
         else:
             log(f"  ignoring malformed --ini={ini_conf}")
+    if env_conf is not None:
+        pairs = [p.split("=", 1) for p in env_conf.split(",") if "=" in p]
+        info["env"] = {**info["env"], **dict(pairs)}
+        overrides["env"] = [f"{k}={v}" for k, v in pairs]
     if overrides:
         rec["evidence"]["overrides"] = overrides
 
@@ -1787,7 +1793,8 @@ def main(argv: list[str]) -> int:
                    d7vk_debug="d7vk-debug" in flags,
                    reg_conf=flags.get("reg") if "reg" in flags else None,
                    swap_conf=flags.get("swap") if "swap" in flags else None,
-                   ini_conf=flags.get("ini") if "ini" in flags else None)
+                   ini_conf=flags.get("ini") if "ini" in flags else None,
+                   env_conf=flags.get("env") if "env" in flags else None)
 
 
 if __name__ == "__main__":
