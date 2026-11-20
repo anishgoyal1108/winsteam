@@ -111,6 +111,7 @@ def reference_hashes() -> dict[str, str]:
         tool / "dxvk" / "i386-windows" / "d3d8.dll": "dxvk-d3d8",
         tool / "d7vk" / "i386-windows" / "ddraw.dll": "d7vk-ddraw",
         tool / "i386-windows" / "ddraw.dll": "wine-ddraw",
+        tool / "i386-windows" / "d3d8.dll": "wine-d3d8",
         REPO / "patches" / "data" / "d7vk-steam-overlay" / "ddraw.dll":
             "d7vk-ddraw-payload",
     }
@@ -135,6 +136,23 @@ def dxvk_d3d9_hash() -> str:
 def prefix_d3d9_hash() -> str:
     return sha256(env.prefix / "drive_c" / "windows" / "syswow64"
                   / "d3d9.dll")
+
+
+def prefix_legacy_hashes() -> dict[str, str]:
+    """Provider labels of the prefix's own legacy DLL copies.
+
+    The session-start rewrite is the whole coexistence mechanism, so every
+    run records what Proton actually left in syswow64 -- labelled through
+    the same reference table the backend verdict uses, with the raw digest
+    kept for files no reference explains.
+    """
+    refs = reference_hashes()
+    out = {}
+    for base in ("d3d8.dll", "ddraw.dll"):
+        digest = sha256(env.prefix / "drive_c" / "windows" / "syswow64"
+                        / base)
+        out[base] = refs.get(digest, digest[:16] or "missing")
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -884,6 +902,27 @@ def backend_verdict(pid: int, renderer: str,
     # to say the D3D10+ path was taken at all.
     return need(any(p.lower().endswith("/dxgi.dll") for p in paths),
                 "dxgi.dll"), notes
+
+
+def legacy_module_providers(pid: int) -> dict[str, list[str]]:
+    """Provider label + path for every mapped legacy-tier module.
+
+    Evidence, not verdict: backend_verdict answers only the declared
+    renderer's question, but a coexistence diagnosis needs every provider of
+    every legacy DLL the process mapped -- a wrong path shows up here as the
+    module that should not be present, whatever renderer the run declared.
+    """
+    paths = mapped_files(pid)
+    refs = reference_hashes()
+    out: dict[str, list[str]] = {}
+    for base in ("ddraw.dll", "d3d8.dll", "d3d9.dll", "opengl32.dll",
+                 "vulkan-1.dll"):
+        found = [f"{refs.get(sha256(Path(p)), 'unknown')} {p}"
+                 for p in sorted(paths)
+                 if p.lower().endswith("/" + base)]
+        if found:
+            out[base] = found
+    return out
 
 
 def overlay_chain(pid: int, renderer: str,
@@ -1671,6 +1710,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         clear_d7vk_logs()
 
     rec["d3d9_before"] = prefix_d3d9_hash()
+    rec["legacy_before"] = prefix_legacy_hashes()
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     renderer_snap = snapshot(rlog)
     clog_size = snapshot(steam_logs() / "console_log.txt")[0]
@@ -1722,6 +1762,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         backend, notes = backend_verdict(pid, renderer, game_root)
         rec["signals"]["backend"] = backend
         rec["evidence"]["backend"] = notes
+        rec["evidence"]["modules"] = legacy_module_providers(pid)
         rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
         for n in notes + rec["evidence"]["chain"]:
             log("    " + n)
@@ -1738,6 +1779,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         if renderer == "d7vk":
             collect_d7vk_logs(appid, tag, rec)
         rec["d3d9_after"] = prefix_d3d9_hash()
+        rec["legacy_after"] = prefix_legacy_hashes()
         rec["signals"]["d3d9_hash"] = (
             bool(rec["d3d9_before"])
             and rec["d3d9_before"] == rec["d3d9_after"] == dxvk_d3d9_hash())
