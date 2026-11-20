@@ -971,16 +971,15 @@ TITLES: dict[str, dict] = {
     # needed. The install also ships a game-dir DDrawCompat ddraw.dll
     # that would shadow the syswow64 payload -- hide it, exactly as both
     # Fallouts and K&M.
-    # The menu is DirectInput: only real compositor input works, and the
-    # 640x480 window lands either centered or flush-left on the game
-    # monitor, so the TUTORIAL row is clicked at both candidate x
-    # positions -- the miss lands on inert background art. The tutorial
-    # level is where the game finally creates its Direct3D device; give
-    # it a long settle to load.
+    # The menu is DirectInput: only real compositor input works. The ydo
+    # step pins the window flush-left (1920,0), so with the 640x480
+    # surface scaled 2.25x the TUTORIAL row sits at a fixed 2632,409.
+    # The first click lands on inert background art (skips a possible
+    # intro, syncs the game cursor); the tutorial level that follows is
+    # where the game finally creates its Direct3D device.
     "2616430": {"window": ["Populous"], "picker": True,
                 "hide": ["ddraw.dll"],
                 "click": [("Populous", "ydo@2100,112", 3),
-                          ("Populous", "ydo@2870,409", 5),
                           ("Populous", "ydo@2632,409", 45)],
                 "frame_timeout": 300},
     # The renderer lives in the registry (Options\Renderer); the game's own
@@ -1223,7 +1222,7 @@ def ydotool(*args: str) -> bool:
     return rc == 0
 
 
-def kwin_activate(matches: list[str]) -> bool:
+def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> bool:
     """Give the game's window compositor focus via KWin scripting.
 
     A fullscreen DirectDraw game minimizes the moment it loses focus
@@ -1232,8 +1231,18 @@ def kwin_activate(matches: list[str]) -> bool:
     the injector needs the game focused BEFORE the hotkey. Activation by
     caption needs no screen coordinates and no stray click into the game
     world, and unminimizes a window a lost race already hid.
+
+    pin=(x,y) also moves the matched window there: the compositor places
+    a scaled game window centered on one session and flush-left on the
+    next (both observed 2026-08-22), so an absolute-coordinate ydo click
+    spec is only meaningful once the window's origin is deterministic.
     """
     needles = json.dumps([m.lower() for m in matches])
+    move = ""
+    if pin is not None:
+        move = (f"      var g = w.frameGeometry;"
+                f"      g.x = {pin[0]}; g.y = {pin[1]};"
+                f"      w.frameGeometry = g;")
     js = ("var L = workspace.windowList ? workspace.windowList()"
           " : workspace.clientList();"
           f"var needles = {needles};"
@@ -1243,6 +1252,7 @@ def kwin_activate(matches: list[str]) -> bool:
           "  for (var j = 0; j < needles.length; ++j) {"
           "    if (t.indexOf(needles[j]) !== -1) {"
           "      if (w.minimized) w.minimized = false;"
+          + move +
           "      if (workspace.activateClient) workspace.activateClient(w);"
           "      else workspace.activeWindow = w;"
           "    }"
@@ -1335,7 +1345,7 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
             # QUIT). Warp, then jiggle so motion events resync the game's
             # cursor before the button goes down.
             x, y = btn_sub[4:].split(",", 1)
-            kwin_activate(info["window"])
+            kwin_activate(info["window"], pin=(1920, 0))
             time.sleep(2)
             ok = ydotool("mousemove", "-a", "-x", x, "-y", y)
             for d in ("3", "-3", "2", "-2"):
