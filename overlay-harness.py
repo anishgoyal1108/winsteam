@@ -937,15 +937,14 @@ TITLES: dict[str, dict] = {
     # it, exactly as both Fallouts. Steam launches the game exe directly.
     "253900": {"window": ["Knights", "KaM"],
                "hide": ["ddraw.dll"]},
-    # The install ships software (popTB.exe) and hardware-Direct3D
-    # (D3DPopTB.exe) builds plus a game-dir DDrawCompat ddraw.dll that
-    # would shadow the syswow64 payload -- hide it, exactly as both
-    # Fallouts and K&M. The D3D build is the d3d5 tier subject; if
-    # discovery shows Steam's launch target is not popTB.exe, fix the
-    # swap target here.
-    "2616430": {"window": ["Populous"],
-                "hide": ["ddraw.dll"],
-                "swap": [("popTB.exe", "D3DPopTB.exe")]},
+    # Steam launches the hardware-Direct3D build directly (appinfo lists
+    # D3DPopTB.exe and the D3DPopTBUW.exe expansion -- two launch options,
+    # so the CEF picker fronts it; Enter takes the base game). No swap
+    # needed. The install also ships a game-dir DDrawCompat ddraw.dll
+    # that would shadow the syswow64 payload -- hide it, exactly as both
+    # Fallouts and K&M.
+    "2616430": {"window": ["Populous"], "picker": True,
+                "hide": ["ddraw.dll"]},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
     # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
