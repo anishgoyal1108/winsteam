@@ -909,7 +909,19 @@ TITLES: dict[str, dict] = {
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
-    "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240},
+    # No native windowed mode either, so a per-app wine virtual desktop
+    # hosts its exclusive fullscreen (user request, same as Thief; also
+    # the windowed A/B against the fullscreen FAIL run).
+    "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240,
+             "write": [("winsteam-vdesktop.reg",
+                        "REGEDIT4\r\n\r\n"
+                        "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
+                        "\\Hitman.Exe\\Explorer]\r\n"
+                        "\"Desktop\"=\"Hitman\"\r\n\r\n"
+                        "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults"
+                        "\\Hitman.Exe\\Explorer\\Desktops]\r\n"
+                        "\"Hitman\"=\"1024x768\"\r\n")],
+             "reg": ["winsteam-vdesktop.reg"]},
     # No "click" entry: Fallout Tactics' Play prompt is Steam's own multi-
     # launch-config picker, drawn in the client's CEF UI -- unreachable by
     # the Win32 clicker and pressed manually once per launch. The clicker
