@@ -345,6 +345,30 @@ def hide_file(game_root: Path, rel: str) -> str:
     return f"hid {rel} (now {dst.name})"
 
 
+def link_file(game_root: Path, name: str, target: str) -> str:
+    """Symlink game_root/name -> target so a swapped-in exe finds its assets.
+
+    Moto Racer's real game binaries live in per-game subdirectories; the
+    swap puts game.exe at the collection root, where its relative data/
+    lookups miss (measured 2026-08-22: the per-game .NET launcher died
+    writing <root>/data/config.txt). Wine resolves Linux symlinks, so one
+    link beside the swapped exe repairs the layout. Idempotent; a Steam
+    validate leaves the link alone (it is not depot content).
+    """
+    dst = game_root / name
+    try:
+        if dst.is_symlink():
+            if os.readlink(dst) == target:
+                return f"{name} already links {target}"
+            dst.unlink()
+        elif dst.exists():
+            return f"FAILED: {name} exists and is not a symlink"
+        dst.symlink_to(target)
+    except OSError as e:
+        return f"FAILED linking {name}: {e}"
+    return f"linked {name} -> {target}"
+
+
 def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     """Apply the title's own renderer-forcing config before launch.
 
@@ -366,6 +390,9 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
     for rel in info.get("hide", ()):
         notes.append(hide_file(game_root, rel)
                      if game_root else "FAILED: no install root for hide")
+    for name, target in info.get("link", ()):
+        notes.append(link_file(game_root, name, target)
+                     if game_root else "FAILED: no install root for link")
     if notes:
         rec["evidence"]["prepare"] = notes
         for n in notes:
@@ -932,11 +959,15 @@ TITLES: dict[str, dict] = {
                          ("Worms Armageddon", "Quick Game against the CPU",
                           30)]},
     # Steam's launch target is the collection launcher at the install root;
-    # the real games live in subdirectories. Base entry swaps in Moto Racer
-    # 1, the Direct3D 3 subject (the only one in reach anywhere); MR2+
-    # probes use --swap=MotoRacer.exe:MotoRacer2/MotoRacer2.exe etc.
+    # the real games live in subdirectories, and every MotoRacer*.exe in
+    # them is another .NET config launcher (measured 2026-08-22) -- the
+    # actual Moto Racer 1 binary is game.exe (imports DDRAW.dll; Direct3D
+    # 3 comes from IDirect3D QI on it). Swap it in and link its data/
+    # beside the swapped exe so relative lookups resolve. MR2+ probes use
+    # --swap= with the matching subdirectory exe.
     "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
-               "swap": [("MotoRacer.exe", "MotoRacer/MotoRacer.exe")],
+               "swap": [("MotoRacer.exe", "MotoRacer/game.exe")],
+               "link": [("data", "MotoRacer/data")],
                "frame_timeout": 240},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
