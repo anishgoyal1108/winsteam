@@ -991,9 +991,18 @@ TITLES: dict[str, dict] = {
     # 3 comes from IDirect3D QI on it). Swap it in and link its data/
     # beside the swapped exe so relative lookups resolve. MR2+ probes use
     # --swap= with the matching subdirectory exe.
+    # game.exe dies on a real MCI CD-audio error without DotEmu's winmm
+    # shim (data/delphine.err: "Class CD:MCI_PAUSE/MCI_PLAY error"); the
+    # shim implements MCI over the NN.wav track dumps beside it, and
+    # winmm is a builtin wine would otherwise win, hence the n,b
+    # override (merge_dlloverrides folds it into the renderer's own).
     "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
+               "env": {"WINEDLLOVERRIDES": "winmm=n,b"},
                "swap": [("MotoRacer.exe", "MotoRacer/game.exe")],
-               "link": [("data", "MotoRacer/data")],
+               "link": ([("data", "MotoRacer/data"),
+                         ("winmm.dll", "MotoRacer/winmm.dll")]
+                        + [(f"{n:02d}.wav", f"MotoRacer/{n:02d}.wav")
+                           for n in range(2, 14)]),
                "write": [("MotoRacer/data/config.txt",
                           "-us -D3D -CorrectRatioTextures -fullscreen")],
                "frame_timeout": 240},
