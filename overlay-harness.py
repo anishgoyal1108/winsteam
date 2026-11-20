@@ -1224,6 +1224,26 @@ int main(int argc, char **argv) {
         printf("clicked '@%d,%d'\n", x, y);
         return 0;
     }
+    if (strncmp(bneedle, "key:", 4) == 0) {
+        /* A plain key, not a button: DirectShow intros and menu confirms
+           advance on WM_KEY messages (send-esc.c precedent). The 'clicked'
+           output keeps the driving loop's success detection unchanged. */
+        const char *k = bneedle + 4;
+        int vk = 0;
+        if (strcmp(k, "esc") == 0) vk = VK_ESCAPE;
+        else if (strcmp(k, "enter") == 0) vk = VK_RETURN;
+        else if (strcmp(k, "space") == 0) vk = VK_SPACE;
+        else if (strcmp(k, "up") == 0) vk = VK_UP;
+        else if (strcmp(k, "down") == 0) vk = VK_DOWN;
+        else { printf("unknown key '%s'\n", k); return 2; }
+        SetForegroundWindow(wtarget);
+        Sleep(200);
+        PostMessageA(wtarget, WM_KEYDOWN, vk, 1);
+        Sleep(80);
+        PostMessageA(wtarget, WM_KEYUP, vk, (LPARAM)0xC0000001);
+        printf("clicked 'key:%s'\n", k);
+        return 0;
+    }
     EnumChildWindows(wtarget, findbtn, 0);
     if (strcmp(bneedle, "list") == 0) return 0;
     if (!btarget) { printf("no button matching '%s'\n", bneedle); return 1; }
