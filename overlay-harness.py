@@ -971,8 +971,18 @@ TITLES: dict[str, dict] = {
     # needed. The install also ships a game-dir DDrawCompat ddraw.dll
     # that would shadow the syswow64 payload -- hide it, exactly as both
     # Fallouts and K&M.
+    # The menu is DirectInput: only real compositor input works, and the
+    # 640x480 window lands either centered or flush-left on the game
+    # monitor, so the TUTORIAL row is clicked at both candidate x
+    # positions -- the miss lands on inert background art. The tutorial
+    # level is where the game finally creates its Direct3D device; give
+    # it a long settle to load.
     "2616430": {"window": ["Populous"], "picker": True,
-                "hide": ["ddraw.dll"]},
+                "hide": ["ddraw.dll"],
+                "click": [("Populous", "ydo@2100,112", 3),
+                          ("Populous", "ydo@2870,409", 5),
+                          ("Populous", "ydo@2632,409", 45)],
+                "frame_timeout": 300},
     # The renderer lives in the registry (Options\Renderer); the game's own
     # Tweaks/*.reg are the documented import mechanism, so apply the shipped
     # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
@@ -1317,6 +1327,28 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
     attempts: list[str] = []
     for step_no, (win_sub, btn_sub, settle) in enumerate(steps, 1):
         mark = f"[{step_no}] " if len(steps) > 1 else ""
+        if btn_sub.startswith("ydo@"):
+            # Real compositor-level input at absolute screen coords, for
+            # DirectInput engines whose own cursor tracks the hardware
+            # pointer: synthesized window messages fire wherever the REAL
+            # cursor is (measured 2026-08-22: Populous clicked its own
+            # QUIT). Warp, then jiggle so motion events resync the game's
+            # cursor before the button goes down.
+            x, y = btn_sub[4:].split(",", 1)
+            kwin_activate(info["window"])
+            time.sleep(2)
+            ok = ydotool("mousemove", "-a", "-x", x, "-y", y)
+            for d in ("3", "-3", "2", "-2"):
+                ok = ydotool("mousemove", "-x", d, "-y", d) and ok
+                time.sleep(0.3)
+            ok = ok and ydotool("click", "0xC0")
+            attempts.append(f"{mark}ydotool@{x},{y} "
+                            + ("clicked" if ok else "FAILED"))
+            if not ok:
+                break
+            if settle:
+                time.sleep(settle)
+            continue
         misses = 0
         clicked = False
         deadline = time.time() + 150
