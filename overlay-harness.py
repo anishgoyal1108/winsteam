@@ -1266,10 +1266,14 @@ int main(int argc, char **argv) {
         LPARAM pos = MAKELPARAM(x, y);
         SetForegroundWindow(wtarget);
         Sleep(200);
-        SendMessageA(wtarget, WM_MOUSEMOVE, 0, pos);
-        SendMessageA(wtarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        /* Post, never send: a busy target (config autodetect, benchmark)
+           blocks SendMessage past the caller's timeout, killing the tool
+           with its buffered output; the queued messages land whenever the
+           app pumps again. */
+        PostMessageA(wtarget, WM_MOUSEMOVE, 0, pos);
+        PostMessageA(wtarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
         Sleep(80);
-        SendMessageA(wtarget, WM_LBUTTONUP, 0, pos);
+        PostMessageA(wtarget, WM_LBUTTONUP, 0, pos);
         printf("clicked '@%d,%d'\n", x, y);
         return 0;
     }
@@ -1306,13 +1310,13 @@ int main(int argc, char **argv) {
         GetWindowRect(btarget, &r);
         LPARAM pos = MAKELPARAM((r.right - r.left) / 2,
                                 (r.bottom - r.top) / 2);
-        SendMessageA(btarget, WM_MOUSEMOVE, 0, pos);
-        SendMessageA(btarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        PostMessageA(btarget, WM_MOUSEMOVE, 0, pos);
+        PostMessageA(btarget, WM_LBUTTONDOWN, MK_LBUTTON, pos);
         Sleep(80);
-        SendMessageA(btarget, WM_LBUTTONUP, 0, pos);
+        PostMessageA(btarget, WM_LBUTTONUP, 0, pos);
         printf("clicked '#%d'\n", wantidx);
     } else {
-        SendMessageA(btarget, BM_CLICK, 0, 0);
+        PostMessageA(btarget, BM_CLICK, 0, 0);
         printf("clicked '%s'\n", bneedle);
     }
     return 0;
