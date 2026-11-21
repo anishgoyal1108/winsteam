@@ -979,9 +979,19 @@ TITLES: dict[str, dict] = {
     # prompt whose only buttons are Yes/No -- both must be answered before
     # the engine starts, and nothing persists, so both steps run every
     # launch.
+    # Windowed via the registry the config dialog persists to: fullscreen
+    # acquires an exclusive DirectInput keyboard that swallows Shift+Tab
+    # from every input path (in-prefix keybd_event AND a real compositor
+    # hold, measured 2026-08-22 -- the Hitman C47 pattern), while ui and
+    # the input hook stay healthy.
     "254060": {"window": ["KnightShift", "Knight"], "picker": True,
                "click": [("KnightShift Config", "OK", 3),
                          ("KnightShift Config", "Yes", 8)],
+               "write": [("winsteam-ks-windowed.reg",
+                          'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\'
+                          'Reality Pump\\KnightShift\\BaseGame\\Graphics\\'
+                          'Default]\n"FullScreen"=dword:00000000\n')],
+               "reg": ["winsteam-ks-windowed.reg"],
                "frame_timeout": 240},
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
