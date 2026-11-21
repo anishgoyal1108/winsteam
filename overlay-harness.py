@@ -966,6 +966,12 @@ TITLES: dict[str, dict] = {
     # The caption is "Hitman Contracts" -- no colon, so the manifest name
     # "Hitman: Contracts" never matches (measured 2026-08-22).
     "247430": {"window": ["Hitman", "hitman"]},
+    # Steam's target is a WinForms launcher choosing between the original
+    # GameMaker build (D3D8, the tier subject) and the HotlineGL remaster;
+    # the client never starts gameoverlayui for a launcher's child (the
+    # Fallout Tactics rule), so the original build is swapped in directly.
+    "219150": {"window": ["Hotline", "hotline"],
+               "swap": [("HotlineMiami.exe", "HotlineMiami_Original.exe")]},
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
