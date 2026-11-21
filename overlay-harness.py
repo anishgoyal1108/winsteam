@@ -1196,11 +1196,21 @@ static HWND wtarget, btarget;
 static HWND wmatches[16];
 static int nmatches = 0;
 static int idx = 0, wantidx = -1;
+/* Never GetWindowTextA on another process's window: wine services it with
+   WM_GETTEXT, and a window whose owner is busy (KnightShift's config
+   autodetect) blocks the enumeration until the caller's timeout kills it.
+   SMTO_ABORTIFHUNG turns that hang into an empty string. */
+static void wtext(HWND h, char *buf, int n) {
+    DWORD_PTR res = 0;
+    buf[0] = 0;
+    SendMessageTimeoutA(h, WM_GETTEXT, (WPARAM)n, (LPARAM)buf,
+                        SMTO_ABORTIFHUNG, 300, &res);
+}
 static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
     char t[512] = {0}, cls[64] = {0};
     RECT r = {0};
     GetClassNameA(h, cls, sizeof cls - 1);
-    GetWindowTextA(h, t, sizeof t - 1);
+    wtext(h, t, sizeof t - 1);
     GetWindowRect(h, &r);
     printf("  child #%d class='%s' text='%s' rect=%ld,%ld-%ld,%ld\n",
            idx, cls, t, r.left, r.top, r.right, r.bottom);
@@ -1214,7 +1224,7 @@ static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
 static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
     char t[512] = {0};
     if (!IsWindowVisible(h)) return TRUE;
-    GetWindowTextA(h, t, sizeof t - 1);
+    wtext(h, t, sizeof t - 1);
     if (!t[0] || !strstr(t, wneedle)) return TRUE;
     /* Collect EVERY caption match: KnightShift fronts two visible windows
        both titled "KnightShift Config", and the Z-topmost one has no
@@ -1233,8 +1243,7 @@ int main(int argc, char **argv) {
     if (strcmp(bneedle, "list") == 0) {
         char t[512];
         for (i = 0; i < nmatches; i++) {
-            t[0] = 0;
-            GetWindowTextA(wmatches[i], t, sizeof t - 1);
+            wtext(wmatches[i], t, sizeof t - 1);
             printf("window: '%s'\n", t);
             idx = 0;
             EnumChildWindows(wmatches[i], findbtn, 0);
@@ -1246,7 +1255,7 @@ int main(int argc, char **argv) {
     wtarget = wmatches[0];
     {
         char t[512] = {0};
-        GetWindowTextA(wtarget, t, sizeof t - 1);
+        wtext(wtarget, t, sizeof t - 1);
         printf("window: '%s'\n", t);
     }
     if (bneedle[0] == '@') {
