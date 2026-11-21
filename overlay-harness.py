@@ -972,6 +972,13 @@ TITLES: dict[str, dict] = {
     # Fallout Tactics rule), so the original build is swapped in directly.
     "219150": {"window": ["Hotline", "hotline"],
                "swap": [("HotlineMiami.exe", "HotlineMiami_Original.exe")]},
+    # First launch parked on the client's ShowCDKey dialog; dismissed once
+    # manually with "Don't show me this again" ticked (kwin-activate the
+    # client + real clicks -- the CEF Enter flow never reached it), so the
+    # picker flag stays only as a guard. A native "KnightShift Config"
+    # dialog (#32770) then fronts the game until OK'd.
+    "254060": {"window": ["KnightShift", "Knight"], "picker": True,
+               "click": ("KnightShift Config", "OK")},
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
@@ -1186,6 +1193,8 @@ _CLICKER_C = r"""
 #include <stdlib.h>
 static const char *wneedle, *bneedle;
 static HWND wtarget, btarget;
+static HWND wmatches[16];
+static int nmatches = 0;
 static int idx = 0, wantidx = -1;
 static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
     char t[512] = {0}, cls[64] = {0};
@@ -1207,17 +1216,39 @@ static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
     if (!IsWindowVisible(h)) return TRUE;
     GetWindowTextA(h, t, sizeof t - 1);
     if (!t[0] || !strstr(t, wneedle)) return TRUE;
-    printf("window: '%s'\n", t);
-    wtarget = h;
-    return FALSE;
+    /* Collect EVERY caption match: KnightShift fronts two visible windows
+       both titled "KnightShift Config", and the Z-topmost one has no
+       buttons -- stopping at the first match clicked into the void. */
+    if (nmatches < 16) wmatches[nmatches++] = h;
+    return TRUE;
 }
 int main(int argc, char **argv) {
+    int i;
     if (argc < 3) { printf("usage: clicker <title-substr> <button-substr|#N|list>\n"); return 2; }
     wneedle = argv[1];
     bneedle = argv[2];
     if (bneedle[0] == '#') wantidx = atoi(bneedle + 1);
     EnumWindows(findwin, 0);
-    if (!wtarget) { printf("no window matching '%s'\n", wneedle); return 1; }
+    if (!nmatches) { printf("no window matching '%s'\n", wneedle); return 1; }
+    if (strcmp(bneedle, "list") == 0) {
+        char t[512];
+        for (i = 0; i < nmatches; i++) {
+            t[0] = 0;
+            GetWindowTextA(wmatches[i], t, sizeof t - 1);
+            printf("window: '%s'\n", t);
+            idx = 0;
+            EnumChildWindows(wmatches[i], findbtn, 0);
+        }
+        return 0;
+    }
+    /* Window-level actions act on the first match; button searches below
+       walk all of them. */
+    wtarget = wmatches[0];
+    {
+        char t[512] = {0};
+        GetWindowTextA(wtarget, t, sizeof t - 1);
+        printf("window: '%s'\n", t);
+    }
     if (bneedle[0] == '@') {
         /* Click the window itself at client x,y: bitmap menus (DarkEngine,
            frontends) have no child controls to address. */
@@ -1253,8 +1284,11 @@ int main(int argc, char **argv) {
         printf("clicked 'key:%s'\n", k);
         return 0;
     }
-    EnumChildWindows(wtarget, findbtn, 0);
-    if (strcmp(bneedle, "list") == 0) return 0;
+    for (i = 0; i < nmatches && !btarget; i++) {
+        idx = 0;
+        EnumChildWindows(wmatches[i], findbtn, 0);
+        if (btarget) wtarget = wmatches[i];
+    }
     if (!btarget) { printf("no button matching '%s'\n", bneedle); return 1; }
     SetForegroundWindow(wtarget);
     Sleep(200);
@@ -1315,6 +1349,15 @@ def screenshot(dest: Path) -> bool:
 # Overridable because it is machine-specific, not discoverable on Wayland.
 GAME_SCREEN_CENTER = tuple(
     int(v) for v in os.environ.get("HARNESS_GAME_CENTER", "2880,540").split(","))
+
+# The ShowCDKey dialog is a fixed-size client popup centered on the client's
+# monitor (the left one here); the two points are its "don't show me this
+# again" checkbox and its Close button. Machine-specific for the same reason
+# as GAME_SCREEN_CENTER, hence the same override hatch.
+CDKEY_CLICKS = tuple(
+    tuple(int(v) for v in p.split(","))
+    for p in os.environ.get("HARNESS_CDKEY_CLICKS",
+                            "864,603 956,645").split())
 
 
 def ydotool(*args: str) -> bool:
@@ -1388,17 +1431,61 @@ def focus_game_screen() -> bool:
             and ydotool("click", "0xC0"))
 
 
+def console_appended(since_size: int) -> str:
+    """Console-log text appended since the pre-launch snapshot."""
+    clog = steam_logs() / "console_log.txt"
+    try:
+        with clog.open("rb") as f:
+            if clog.stat().st_size < since_size:
+                since_size = 0
+            f.seek(since_size)
+            return f.read().decode(errors="replace")
+    except OSError:
+        return ""
+
+
+def dismiss_cdkey_dialog() -> bool:
+    """Close the client's ShowCDKey dialog blocking a first launch.
+
+    It is the client's own popup on the client's monitor: the CEF Enter
+    flow aimed at the game screen never reaches it, and plain warped
+    clicks bounced off until the client window was activated first
+    (measured 2026-08-22 on KnightShift). The jiggle mirrors click_phase's
+    ydo steps; the first point ticks "don't show me this again", though
+    the client showed the dialog again on the next launch regardless.
+    """
+    if not kwin_activate(["Steam"]):
+        return False
+    time.sleep(2)
+    ok = True
+    for x, y in CDKEY_CLICKS:
+        ok = ydotool("mousemove", "-a", "-x", str(x), "-y", str(y)) and ok
+        for d in ("3", "-3", "2", "-2"):
+            ok = ydotool("mousemove", "-x", d, "-y", d) and ok
+            time.sleep(0.3)
+        ok = ydotool("click", "0xC0") and ok
+        time.sleep(1.5)
+    return ok
+
+
 def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
     """Try to answer Steam's CEF launch-option picker with its default.
 
     The picker is drawn inside the client's CEF UI: invisible to Win32
     enumeration and deaf to in-prefix synthetic input. Real input works:
     focus the client's screen, press Enter (the default is Play). True when
-    a game process shows up afterwards.
+    a game process shows up afterwards. A launch parked on the ShowCDKey
+    dialog instead gets that dialog closed -- same CEF blindness, but the
+    dialog sits on the client's monitor, not the game's.
     """
     for _ in range(3):
         if console_launch_line(appid, clog_size) != ("", ""):
             return True
+        if "ShowCDKey" in console_appended(clog_size):
+            if not dismiss_cdkey_dialog():
+                return False
+            time.sleep(8)
+            continue
         if not focus_game_screen():
             return False
         ydotool("key", "28:1", "28:0")
