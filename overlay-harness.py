@@ -1564,6 +1564,11 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
                     if ln.startswith(("window:", "clicked", "no window",
                                       "no button"))]
             attempts.extend(mark + h for h in hits[-2:])
+            if not hits:
+                # An invisible failure is undiagnosable from the record;
+                # keep whatever the tool DID say (timeout, proton error).
+                attempts.append(f"{mark}clicker rc={rc}: "
+                                + " ".join(out.split())[:160])
             if any(h.startswith("clicked") for h in hits):
                 clicked = True
                 break
