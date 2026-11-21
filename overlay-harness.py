@@ -972,13 +972,17 @@ TITLES: dict[str, dict] = {
     # Fallout Tactics rule), so the original build is swapped in directly.
     "219150": {"window": ["Hotline", "hotline"],
                "swap": [("HotlineMiami.exe", "HotlineMiami_Original.exe")]},
-    # First launch parked on the client's ShowCDKey dialog; dismissed once
-    # manually with "Don't show me this again" ticked (kwin-activate the
-    # client + real clicks -- the CEF Enter flow never reached it), so the
-    # picker flag stays only as a guard. A native "KnightShift Config"
-    # dialog (#32770) then fronts the game until OK'd.
+    # Every launch parks on the client's ShowCDKey dialog ("don't show me
+    # this again" does not stick); the picker flag routes it to
+    # dismiss_cdkey_dialog. The game then fronts its own config dialog:
+    # OK pops a second, same-captioned "resolution has not been tested"
+    # prompt whose only buttons are Yes/No -- both must be answered before
+    # the engine starts, and nothing persists, so both steps run every
+    # launch.
     "254060": {"window": ["KnightShift", "Knight"], "picker": True,
-               "click": ("KnightShift Config", "OK")},
+               "click": [("KnightShift Config", "OK", 3),
+                         ("KnightShift Config", "Yes", 8)],
+               "frame_timeout": 240},
     # Hitman.ini ships already selecting the Direct3D 7 renderer
     # (DrawDll RenderD3D.dll, verified 2026-08-21) -- no config edit
     # needed; the sectionless ini is unreachable by set_ini_key anyway.
@@ -1979,6 +1983,32 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
                   or out.strip().splitlines()[-2:])
         if drew:
             break
+    if not drew:
+        # A DirectInput-exclusive engine never surfaces keybd_event state
+        # (KnightShift's EARTH2150 engine, measured 2026-08-22: input hook
+        # set, injector held the keys, "Showing overlay" never came). Real
+        # compositor input is the one path such an engine cannot ignore --
+        # the same lesson click_phase's ydo steps encode for clicks.
+        log("  injector never registered; holding a real Shift+Tab")
+        kwin_activate(info["window"])
+        time.sleep(1)
+        size_before = snapshot(rlog)[0]
+        if ydotool("key", "42:1", "15:1"):
+            lines.append("hotkey: real Shift+Tab held (ydotool)")
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                with rlog.open("rb") as f:
+                    f.seek(size_before)
+                    if "Showing overlay" in f.read().decode(errors="replace"):
+                        drew = True
+                        if screenshot(shot):
+                            rec["evidence"]["screenshot"] = str(
+                                shot.relative_to(REPO))
+                        break
+                time.sleep(0.5)
+            ydotool("key", "15:0", "42:0")
+            lines.append("hotkey: released"
+                         + (" (drew)" if drew else " (no draw)"))
     rec["evidence"]["injector"] = lines
     log(f"  drew: {drew}")
     # Refresh the captured copy so the drew lines are in the evidence too.
