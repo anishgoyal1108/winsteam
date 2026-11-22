@@ -1118,6 +1118,27 @@ TITLES: dict[str, dict] = {
                "write": [("MotoRacer/data/config.txt",
                           "-us -D3D -CorrectRatioTextures -fullscreen")],
                "frame_timeout": 240},
+    # The MFC launcher persists its renderer pick in the registry; "CPU
+    # Driver"=1 is the software path presented via DirectDraw blits and is
+    # what was measured as "never calls Direct3DCreate8". Forcing 0
+    # selects the depot's only engine driver (e2driver/ ships nothing but
+    # e2_d3d8_driver_mfc.dll -- no OpenGL build exists on Steam). The
+    # DirectShow intro hangs headlessly until Escape (stage-01 send-esc
+    # precedent); a second Escape clears the graphic-novel splash.
+    "12140": {"window": ["Max Payne"],
+              "write": [("winsteam-mp-d3d8.reg",
+                         'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\'
+                         'Remedy Entertainment\\Max Payne\\Video Settings]\n'
+                         '"CPU Driver"=dword:00000000\n'),
+                        ("winsteam-mp-sw.reg",
+                         'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\'
+                         'Remedy Entertainment\\Max Payne\\Video Settings]\n'
+                         '"CPU Driver"=dword:00000001\n')],
+              "reg": ["winsteam-mp-d3d8.reg"],
+              "click": [("Max Payne", "Play", 8),
+                        ("Max Payne", "key:esc", 5),
+                        ("Max Payne", "key:esc", 5)],
+              "frame_timeout": 300},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
     # First prefix run pops a native "Deus Ex First-Time Configuration"
@@ -1210,15 +1231,14 @@ static HWND wtarget, btarget;
 static HWND wmatches[16];
 static int nmatches = 0;
 static int idx = 0, wantidx = -1;
-/* Never GetWindowTextA on another process's window: wine services it with
-   WM_GETTEXT, and a window whose owner is busy (KnightShift's config
-   autodetect) blocks the enumeration until the caller's timeout kills it.
-   SMTO_ABORTIFHUNG turns that hang into an empty string. */
+/* GetWindowTextA, not SendMessageTimeout(WM_GETTEXT): cross-process reads
+   return the cached caption without pumping the owner (the observed 60s
+   hangs all traced to SendMessage CLICKS, now posted), while
+   SMTO_ABORTIFHUNG reads a busy owner's caption as empty -- which made
+   "Max Payne v1.05" unmatchable during its DirectShow intro. */
 static void wtext(HWND h, char *buf, int n) {
-    DWORD_PTR res = 0;
     buf[0] = 0;
-    SendMessageTimeoutA(h, WM_GETTEXT, (WPARAM)n, (LPARAM)buf,
-                        SMTO_ABORTIFHUNG, 300, &res);
+    GetWindowTextA(h, buf, n);
 }
 static BOOL CALLBACK findbtn(HWND h, LPARAM lp) {
     char t[512] = {0}, cls[64] = {0};
