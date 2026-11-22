@@ -1135,9 +1135,12 @@ TITLES: dict[str, dict] = {
                          'Remedy Entertainment\\Max Payne\\Video Settings]\n'
                          '"CPU Driver"=dword:00000001\n')],
               "reg": ["winsteam-mp-d3d8.reg"],
-              "click": [("Max Payne", "Play", 8),
-                        ("Max Payne", "key:esc", 5),
-                        ("Max Payne", "key:esc", 5)],
+              "click": [("Max Payne", "Play", 12),
+                        ("Max Payne", "key:esc", 8),
+                        ("Max Payne", "key:esc", 8),
+                        ("Max Payne", "key:esc", 8),
+                        ("Max Payne", "key:esc", 8),
+                        ("ActiveMovie", "key:esc", 5)],
               "frame_timeout": 300},
     # Stock Steam install selects the Glide renderer (a charter non-goal
     # with no 3dfx present); force the D3D7 device the d7vk tier tests.
