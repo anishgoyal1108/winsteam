@@ -54,6 +54,13 @@ run flags:
                             a dual-load run cannot PASS unless every named
                             backend was really mapped
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
+    --phase2                after the first overlay measurement, drive the
+                            title's TITLES "phase2" click steps (a live
+                            in-game renderer switch) and re-measure
+                            modules, loaddll, D7VK logs, and the overlay
+                            against the same process
+    --phase2=<W|B|S;...>    inline phase2 steps instead: window|button|settle
+                            fields, ;-separated steps (ydo@X,Y survives)
     --no-restart            launch into the running session via the
                             steam://rungameid hatch (no client restart; the
                             game inherits the session's renderer env)
@@ -1920,6 +1927,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             ini_conf: str | None = None,
             env_conf: str | None = None,
             require_conf: str | None = None,
+            phase2_conf: str | None = None,
             no_restart: bool = False) -> int:
     if check(appid, renderer) != 0:
         if not force:
@@ -1948,6 +1956,20 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     require = parse_require(require_conf)
     if require:
         rec["require"] = require_conf
+    phase2_steps: list = []
+    if phase2_conf is not None:
+        if phase2_conf:
+            for stepstr in phase2_conf.split(";"):
+                f = stepstr.split("|")
+                if len(f) in (2, 3):
+                    settle = float(f[2]) if len(f) == 3 else 0
+                    phase2_steps.append((f[0], f[1], settle))
+                elif stepstr:
+                    log(f"  ignoring malformed --phase2 step '{stepstr}'")
+        else:
+            phase2_steps = list(info.get("phase2") or [])
+        if not phase2_steps:
+            log("  --phase2 given but no steps resolved; phase2 skipped")
     if no_restart:
         rec["no_restart"] = True
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -2087,6 +2109,10 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                 # can trail the early ui check; ask again now that the
                 # draw phase gave it every chance to appear.
                 rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
+            if phase2_steps:
+                phase2_live_switch(appid, tag, info, rec, pid, renderer,
+                                   installdir, game_root, phase2_steps,
+                                   require)
     finally:
         if renderer == "d7vk":
             collect_d7vk_logs(appid, tag, rec)
@@ -2212,6 +2238,56 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     return drew
 
 
+def phase2_live_switch(appid: str, tag: str, info: dict, rec: dict,
+                       pid: int, renderer: str, installdir: str,
+                       game_root: Path | None, steps: list,
+                       require: list[tuple[str, str]]) -> None:
+    """Drive an in-game renderer switch, then re-measure everything.
+
+    The dual-load acceptance test's live half: after the first overlay
+    measurement, walk the game's own options screens (real ydotool steps
+    -- a D3D frontend exposes no native Win32 buttons), then answer the
+    same questions again against the SAME process: which modules are
+    mapped now, what loaded during the switch (loaddll delta), does the
+    overlay still draw. A pid change is recorded, not hidden: a process
+    restart on switch kills the in-one-process claim and must show as
+    exactly that. When --require is set, the post-switch state is
+    authoritative for the backend signal (a dual claim proven only after
+    the switch is still proven in this process), and the drew signal
+    demands the overlay both before AND after the switch.
+    """
+    p2: dict = {"steps_spec": [list(s) for s in steps], "evidence": {}}
+    rec["phase2"] = p2
+    p2["modules_before"] = legacy_module_providers(pid)
+    pl_mark = snapshot(proton_log_path())[0]
+    p2["completed"] = click_steps(info, steps, p2, "steps")
+    for a in p2.get("steps", [])[-4:]:
+        log("    phase2 step: " + a)
+    time.sleep(5)
+    new_pid = resolve_game_pid("", installdir) or pid
+    p2["pid_before"], p2["pid_after"] = pid, new_pid
+    if new_pid != pid:
+        log(f"  phase2: pid changed {pid} -> {new_pid} (process restart)")
+    p2["modules_after"] = legacy_module_providers(new_pid)
+    p2["loaddll"] = loaddll_events(installdir, pl_mark)
+    for ln in p2["loaddll"].get("order", []):
+        log("    phase2 loaddll: " + ln)
+    if renderer == "d7vk":
+        collect_d7vk_logs(appid, f"{tag}-p2", p2)
+    p2["drew"] = trigger_and_capture(appid, f"{tag}-p2", info, p2)
+    log(f"  phase2: drew={p2['drew']}")
+    if p2["drew"] is not None and rec["signals"]["drew"] is not None:
+        rec["signals"]["drew"] = rec["signals"]["drew"] and p2["drew"]
+    if require:
+        backend, notes = backend_verdict(new_pid, renderer, game_root)
+        req_ok, req_notes = check_requirements(require, p2["modules_after"])
+        p2["backend_notes"] = notes + req_notes
+        for n in p2["backend_notes"]:
+            log("    phase2 " + n)
+        if backend is not None:
+            rec["signals"]["backend"] = backend and req_ok
+
+
 def finish(rec: dict, keep_session: bool) -> int:
     s = rec["signals"]
     if s["backend"] is False:
@@ -2282,6 +2358,8 @@ def main(argv: list[str]) -> int:
                    env_conf=flags.get("env") if "env" in flags else None,
                    require_conf=flags.get("require")
                    if "require" in flags else None,
+                   phase2_conf=flags.get("phase2")
+                   if "phase2" in flags else None,
                    no_restart="no-restart" in flags)
 
 
