@@ -75,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -944,9 +945,25 @@ def legacy_module_providers(pid: int) -> dict[str, list[str]]:
 def proton_log_path() -> Path:
     """Proton's per-session wine log (under PROTON_LOG=1): removed at
     session start, then appended for the client and every rungameid launch
-    the session hosts."""
-    base = os.environ.get("PROTON_LOG_DIR", str(Path.home()))
-    return Path(base) / f"steam-{env.appid}.log"
+    the session hosts.
+
+    Proton writes to $PROTON_LOG_DIR or $HOME -- and the session's HOME is
+    the flatpak app sandbox, not the user's (measured 2026-08-22: the gate
+    run's log appeared in ~/.var/app/com.valvesoftware.Steam). Prefer
+    whichever candidate already holds the file so pre-run snapshots and
+    post-run reads agree on the same path.
+    """
+    name = f"steam-{env.appid}.log"
+    candidates = []
+    if os.environ.get("PROTON_LOG_DIR"):
+        candidates.append(Path(os.environ["PROTON_LOG_DIR"]))
+    if env.steam_root and "/.var/app/" in str(env.steam_root):
+        candidates.append(env.steam_root.parents[2])
+    candidates.append(Path.home())
+    for base in candidates:
+        if (base / name).exists():
+            return base / name
+    return candidates[0] / name
 
 
 LOADDLL_RE = re.compile(
@@ -1001,6 +1018,59 @@ def loaddll_events(installdir: str, since: int,
             order.append(f"{len(order) + 1} {ts} {base} {dll} {kind}")
     return {"order": order, "wine_pid": game_pid,
             "lines": len(per_pid[game_pid])}
+
+
+class ModuleOrderSampler:
+    """First-seen order of legacy-tier modules, polled from /proc maps.
+
+    Wine's +loaddll channel cannot reach the harness here: PROTON_LOG
+    captures only the client bootstrap (~48 lines, measured 2026-08-22 on
+    the stage-08 gate) because the re-exec'd Steam client detaches its
+    stderr and games inherit the detached handles. Polling maps is the
+    honest fallback: a module loaded dynamically (a renderer picked from
+    a menu, an HRP mode engaging) orders cleanly at the poll interval,
+    while modules already present in a pid's first sample are static
+    imports -- their relative order lives in the PE import table, and
+    they are labeled INITIAL rather than given a fake ordering.
+
+    Follows resolve_game_pid each tick, so a launcher chain (Max Payne's
+    MFC frontend spawning the engine) yields one first-seen list per pid.
+    """
+
+    def __init__(self, installdir: str) -> None:
+        self.installdir = installdir
+        self.t0 = time.time()
+        self.entries: list[str] = []
+        self._seen: dict[int, set[str]] = {}
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self) -> "ModuleOrderSampler":
+        self._thread.start()
+        return self
+
+    def elapsed(self) -> float:
+        return round(time.time() - self.t0, 1)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(0.2):
+            pid = resolve_game_pid("", self.installdir)
+            if not pid:
+                continue
+            first = pid not in self._seen
+            seen = self._seen.setdefault(pid, set())
+            for p in sorted(mapped_files(pid)):
+                base = p.rsplit("/", 1)[-1].lower()
+                if base not in seen and (base in LEGACY_DLLS
+                                         or base.endswith(".exe")):
+                    seen.add(base)
+                    mark = "INITIAL" if first else f"t={self.elapsed()}s"
+                    self.entries.append(f"pid {pid} {mark} {base} {p}")
+
+    def stop(self) -> list[str]:
+        self._stop.set()
+        self._thread.join(timeout=5)
+        return self.entries
 
 
 def parse_require(spec: str | None) -> list[tuple[str, str]]:
@@ -2043,6 +2113,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     launch_log = OUT_DIR / f"{STAGE}-{tag}-launch.log"
     proc = launch_session(appid, launch_log, restart=not no_restart)
     rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
+    sampler = ModuleOrderSampler(installdir).start() if installdir else None
     try:
         pid, _gdir = wait_for_game(appid, clog_size,
                                    timeout=90 if info.get("picker") else 600)
@@ -2112,8 +2183,12 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             if phase2_steps:
                 phase2_live_switch(appid, tag, info, rec, pid, renderer,
                                    installdir, game_root, phase2_steps,
-                                   require)
+                                   require, sampler)
     finally:
+        if sampler is not None:
+            rec["evidence"]["module_order"] = sampler.stop()
+            for ln in rec["evidence"]["module_order"]:
+                log("    order: " + ln)
         if renderer == "d7vk":
             collect_d7vk_logs(appid, tag, rec)
         rec["d3d9_after"] = prefix_d3d9_hash()
@@ -2241,7 +2316,8 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
 def phase2_live_switch(appid: str, tag: str, info: dict, rec: dict,
                        pid: int, renderer: str, installdir: str,
                        game_root: Path | None, steps: list,
-                       require: list[tuple[str, str]]) -> None:
+                       require: list[tuple[str, str]],
+                       sampler: "ModuleOrderSampler | None" = None) -> None:
     """Drive an in-game renderer switch, then re-measure everything.
 
     The dual-load acceptance test's live half: after the first overlay
@@ -2259,6 +2335,10 @@ def phase2_live_switch(appid: str, tag: str, info: dict, rec: dict,
     p2: dict = {"steps_spec": [list(s) for s in steps], "evidence": {}}
     rec["phase2"] = p2
     p2["modules_before"] = legacy_module_providers(pid)
+    if sampler is not None:
+        # Entries after this mark in evidence.module_order are what the
+        # switch itself loaded.
+        p2["switch_at"] = f"t={sampler.elapsed()}s"
     pl_mark = snapshot(proton_log_path())[0]
     p2["completed"] = click_steps(info, steps, p2, "steps")
     for a in p2.get("steps", [])[-4:]:
