@@ -48,6 +48,11 @@ run flags:
     --swap=<TGT:SRC,...>    override the TITLES swap list for this run
     --ini=<FILE:SEC:KEY:VAL> append one ini edit for this run
     --env=<K=V,...>         merge extra ENV= entries for this run
+    --require=<label>:<dll>[,...]  extra mapped-module assertions folded
+                            into the backend signal (provider labels from
+                            the reference hashes, e.g. dxvk-d3d9:d3d9.dll);
+                            a dual-load run cannot PASS unless every named
+                            backend was really mapped
     --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
     --no-restart            launch into the running session via the
                             steam://rungameid hatch (no client restart; the
@@ -923,6 +928,37 @@ def legacy_module_providers(pid: int) -> dict[str, list[str]]:
         if found:
             out[base] = found
     return out
+
+
+def parse_require(spec: str | None) -> list[tuple[str, str]]:
+    """--require=<label>:<basename>,... into (provider label, basename)."""
+    out: list[tuple[str, str]] = []
+    for part in (spec or "").split(","):
+        if ":" in part:
+            label, base = part.split(":", 1)
+            out.append((label, base.lower()))
+        elif part:
+            log(f"  ignoring malformed --require part '{part}'")
+    return out
+
+
+def check_requirements(require: list[tuple[str, str]],
+                       modules: dict[str, list[str]]) -> tuple[bool, list[str]]:
+    """Evaluate --require assertions against the mapped-module providers.
+
+    backend_verdict answers only the declared renderer's question; a
+    dual-load claim needs the OTHER backend asserted too, or a run that
+    quietly loaded just one records a PASS it did not earn.
+    """
+    ok = True
+    notes: list[str] = []
+    for label, base in require:
+        hit = any(entry.startswith(label + " ")
+                  for entry in modules.get(base, []))
+        notes.append(f"require {'mapped' if hit else 'MISSING'}: "
+                     f"{label} {base}")
+        ok &= hit
+    return ok, notes
 
 
 def overlay_chain(pid: int, renderer: str,
@@ -1803,6 +1839,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             reg_conf: str | None = None, swap_conf: str | None = None,
             ini_conf: str | None = None,
             env_conf: str | None = None,
+            require_conf: str | None = None,
             no_restart: bool = False) -> int:
     if check(appid, renderer) != 0:
         if not force:
@@ -1828,6 +1865,9 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     rec = new_record(appid, name, renderer)
     rec["tag"] = tag
     rec["variant"] = variant or "base"
+    require = parse_require(require_conf)
+    if require:
+        rec["require"] = require_conf
     if no_restart:
         rec["no_restart"] = True
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1942,9 +1982,15 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
 
         backend, notes = backend_verdict(pid, renderer, game_root)
+        rec["evidence"]["modules"] = legacy_module_providers(pid)
+        if require:
+            req_ok, req_notes = check_requirements(
+                require, rec["evidence"]["modules"])
+            notes += req_notes
+            if backend is not None:
+                backend = backend and req_ok
         rec["signals"]["backend"] = backend
         rec["evidence"]["backend"] = notes
-        rec["evidence"]["modules"] = legacy_module_providers(pid)
         rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
         for n in notes + rec["evidence"]["chain"]:
             log("    " + n)
@@ -2150,6 +2196,8 @@ def main(argv: list[str]) -> int:
                    swap_conf=flags.get("swap") if "swap" in flags else None,
                    ini_conf=flags.get("ini") if "ini" in flags else None,
                    env_conf=flags.get("env") if "env" in flags else None,
+                   require_conf=flags.get("require")
+                   if "require" in flags else None,
                    no_restart="no-restart" in flags)
 
 
