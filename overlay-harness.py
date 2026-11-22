@@ -1854,6 +1854,17 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         extra_conf["ARGS"] = args_conf
     configure_conf(appid, renderer, extra_env, extra_conf, purge=purge)
     prepare_title(info, game_root, rec)
+    if no_restart and renderer in ("d7vk", "vulkan"):
+        # Session teardown unstages the marker-owned vulkan-1.dll, so an
+        # in-session launch re-runs the renderer prepare for its FILE
+        # half (the staged loader). The env half it prints is
+        # session-fixed and must ride in the first title's ENV= instead
+        # (vulkan-1 override + the layer's enable_environment key).
+        rc_p, out_p = run_quiet(["./winsteam_renderer.py", "prepare",
+                                 appid, renderer])
+        rec["evidence"]["prepare"] = out_p.strip().splitlines()[-6:]
+        if rc_p != 0:
+            log("  WARNING: in-session renderer prepare failed")
     if renderer == "d7vk":
         clear_d7vk_logs()
 
