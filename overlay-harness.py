@@ -1648,32 +1648,25 @@ def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
 # --------------------------------------------------------------------------
 # pre-game launcher driving
 # --------------------------------------------------------------------------
-def click_phase(appid: str, info: dict, rec: dict) -> None:
-    """Drive a title's pre-game launcher or in-game frontend menu.
+def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
+    """Walk one click-step list; append attempt evidence into dest[key].
 
-    Runs after the game-pid wait: 'Game process added' is logged at
-    CreateProcess time, so the pid exists while the launcher UI is still
-    blocking, and starting the click deadline there avoids racing a
-    minutes-long cold client start. Buttons are named by text (BM_CLICK),
-    by child index '#N' with a synthesized WM_LBUTTON pair for image
-    buttons that carry no text and no compositor focus, or by client
-    coordinates '@X,Y' for owner-drawn bitmap menus with no children.
+    Buttons are named by text (BM_CLICK), by child index '#N' with a
+    synthesized WM_LBUTTON pair for image buttons that carry no text and
+    no compositor focus, by client coordinates '@X,Y' for owner-drawn
+    bitmap menus with no children, or 'ydo@X,Y' for real compositor input.
+    Each step is (window, button, settle_seconds); settle gives each new
+    screen time to draw before the next step looks for it. A step that
+    never lands stops the walk -- later steps would click blind on the
+    wrong screen -- and the return value says whether every step landed.
 
-    A click spec is (window, button), or a list of (window, button,
-    settle_seconds) steps clicked in order for frontends that need several
-    menu hops before the renderer under test even loads (Worms
-    Armageddon's match screen); settle gives each new screen time to draw
-    before the next step looks for it. A step that never lands stops the
-    walk -- later steps would click blind on the wrong screen.
+    Shared by click_phase (launcher/frontend walk) and the phase-2
+    live-switch: same grammar, different evidence slot.
     """
-    spec = info.get("click")
-    if not spec:
-        return
-    steps = spec if isinstance(spec, list) else [(*spec, 0)]
     clicker = clicker_exe()
     if clicker is None:
-        return
-    attempts: list[str] = []
+        return False
+    attempts = dest.setdefault(key, [])
     for step_no, (win_sub, btn_sub, settle) in enumerate(steps, 1):
         mark = f"[{step_no}] " if len(steps) > 1 else ""
         if btn_sub.startswith("ydo@"):
@@ -1694,7 +1687,7 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
             attempts.append(f"{mark}ydotool@{x},{y} "
                             + ("clicked" if ok else "FAILED"))
             if not ok:
-                break
+                return False
             if settle:
                 time.sleep(settle)
             continue
@@ -1725,9 +1718,30 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
                 break
             time.sleep(6)
         if not clicked:
-            break
+            return False
         if settle:
             time.sleep(settle)
+    return True
+
+
+def click_phase(appid: str, info: dict, rec: dict) -> None:
+    """Drive a title's pre-game launcher or in-game frontend menu.
+
+    Runs after the game-pid wait: 'Game process added' is logged at
+    CreateProcess time, so the pid exists while the launcher UI is still
+    blocking, and starting the click deadline there avoids racing a
+    minutes-long cold client start. A click spec is (window, button), or
+    a list of (window, button, settle_seconds) steps clicked in order for
+    frontends that need several menu hops before the renderer under test
+    even loads (Worms Armageddon's match screen).
+    """
+    spec = info.get("click")
+    if not spec:
+        return
+    steps = spec if isinstance(spec, list) else [(*spec, 0)]
+    scratch: dict = {}
+    click_steps(info, steps, scratch, "attempts")
+    attempts = scratch.get("attempts", [])
     rec["evidence"]["launcher"] = attempts[-12:]
     for a in attempts[-4:]:
         log("    launcher: " + a)
