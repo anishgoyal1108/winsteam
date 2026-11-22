@@ -1951,6 +1951,26 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     shot = OUT_DIR / f"{STAGE}-{tag}-overlay.png"
     drew = False
     lines: list[str] = []
+
+    def shown_lines() -> set[str] | None:
+        """This game's timestamped "Showing overlay" lines, None if the log
+        is not this game's.
+
+        Never a byte-offset delta: the overlay rewrites the log IN PLACE
+        without truncating, so after a longer previous log the stat size
+        stays stale and a seek past it skips every new line (measured
+        2026-08-22: an in-session Hitman 2 showed the overlay twice at
+        offsets below the previous game's log size while the poll read
+        nothing). New lines carry fresh timestamps, so a set difference
+        survives both the stale tail and the in-place overwrite.
+        """
+        try:
+            text = rlog.read_text(errors="replace")
+        except OSError:
+            return None
+        if f"GameID = {appid}," not in text:
+            return None
+        return {ln for ln in text.splitlines() if "Showing overlay" in ln}
     for attempt in (1, 2):
         # Focus BEFORE every attempt: without compositor focus a fullscreen
         # DirectDraw title minimizes and the hotkey has nothing to land on.
@@ -1960,7 +1980,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             log("  overlay never showed; clicking the game screen, retrying")
             focus_game_screen()
             kwin_activate(info["window"])
-        size_before = snapshot(rlog)[0]
+        base = shown_lines() or set()
         injector = subprocess.Popen(
             ["python3", __file__, "inprefix", str(exe), match, "8000"],
             cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1970,14 +1990,13 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         # moment the log says the overlay is up, not on a fixed sleep.
         deadline = time.time() + 240
         while time.time() < deadline:
-            with rlog.open("rb") as f:
-                f.seek(size_before)
-                if "Showing overlay" in f.read().decode(errors="replace"):
-                    drew = True
-                    if screenshot(shot):
-                        rec["evidence"]["screenshot"] = str(
-                            shot.relative_to(REPO))
-                    break
+            cur = shown_lines()
+            if cur and cur - base:
+                drew = True
+                if screenshot(shot):
+                    rec["evidence"]["screenshot"] = str(
+                        shot.relative_to(REPO))
+                break
             if injector.poll() is not None:
                 break
             time.sleep(0.5)
@@ -2002,19 +2021,18 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         log("  injector never registered; holding a real Shift+Tab")
         kwin_activate(info["window"])
         time.sleep(1)
-        size_before = snapshot(rlog)[0]
+        base = shown_lines() or set()
         if ydotool("key", "42:1", "15:1"):
             lines.append("hotkey: real Shift+Tab held (ydotool)")
             deadline = time.time() + 20
             while time.time() < deadline:
-                with rlog.open("rb") as f:
-                    f.seek(size_before)
-                    if "Showing overlay" in f.read().decode(errors="replace"):
-                        drew = True
-                        if screenshot(shot):
-                            rec["evidence"]["screenshot"] = str(
-                                shot.relative_to(REPO))
-                        break
+                cur = shown_lines()
+                if cur and cur - base:
+                    drew = True
+                    if screenshot(shot):
+                        rec["evidence"]["screenshot"] = str(
+                            shot.relative_to(REPO))
+                    break
                 time.sleep(0.5)
             ydotool("key", "15:0", "42:0")
             lines.append("hotkey: released"
