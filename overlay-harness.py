@@ -65,6 +65,7 @@ The stage prefix defaults to 04 and is set per run with --stage=<NN>.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -909,6 +910,10 @@ def backend_verdict(pid: int, renderer: str,
                 "dxgi.dll"), notes
 
 
+LEGACY_DLLS = ("ddraw.dll", "d3d8.dll", "d3d9.dll", "opengl32.dll",
+               "vulkan-1.dll")
+
+
 def legacy_module_providers(pid: int) -> dict[str, list[str]]:
     """Provider label + path for every mapped legacy-tier module.
 
@@ -920,14 +925,75 @@ def legacy_module_providers(pid: int) -> dict[str, list[str]]:
     paths = mapped_files(pid)
     refs = reference_hashes()
     out: dict[str, list[str]] = {}
-    for base in ("ddraw.dll", "d3d8.dll", "d3d9.dll", "opengl32.dll",
-                 "vulkan-1.dll"):
+    for base in LEGACY_DLLS:
         found = [f"{refs.get(sha256(Path(p)), 'unknown')} {p}"
                  for p in sorted(paths)
                  if p.lower().endswith("/" + base)]
         if found:
             out[base] = found
     return out
+
+
+def proton_log_path() -> Path:
+    """Proton's per-session wine log (under PROTON_LOG=1): removed at
+    session start, then appended for the client and every rungameid launch
+    the session hosts."""
+    base = os.environ.get("PROTON_LOG_DIR", str(Path.home()))
+    return Path(base) / f"steam-{env.appid}.log"
+
+
+LOADDLL_RE = re.compile(
+    r'^([\d.]+):([0-9a-f]+):[0-9a-f]+:trace:loaddll:\w+ '
+    r'Loaded L"(.+?)" at \S+: (\w+)')
+
+
+def loaddll_events(installdir: str, since: int,
+                   path: Path | None = None) -> dict:
+    """Ordered first-loads of the legacy-tier DLLs for the newest game pid.
+
+    /proc maps are unordered, so wine's +loaddll trace is the only place
+    load ORDER exists. Reads the proton session log from byte `since`
+    (from 0 if the file shrank -- proton removes it at session start;
+    unlike the overlay's renderer log this one is append-only, so offsets
+    are safe). The game's wine pid is the newest one that loaded a module
+    from the title's install dir. Evidence only, never fatal: an empty
+    dict means the session env carried no loaddll channel.
+    """
+    src = path or proton_log_path()
+    try:
+        if src.stat().st_size < since:
+            since = 0
+        with src.open("rb") as fh:
+            fh.seek(since)
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return {}
+    marker = f"\\steamapps\\common\\{installdir}\\".lower() \
+        if installdir else ""
+    per_pid: dict[str, list[tuple[str, str, str]]] = {}
+    game_pid = ""
+    for line in text.splitlines():
+        m = LOADDLL_RE.match(line)
+        if not m:
+            continue
+        ts, wpid, dll, kind = m.groups()
+        dll = dll.replace("\\\\", "\\")
+        per_pid.setdefault(wpid, []).append((ts, dll, kind))
+        if marker and marker in dll.lower():
+            game_pid = wpid
+    if not game_pid:
+        return {"lines": sum(len(v) for v in per_pid.values()),
+                "note": "no game-dir module in loaddll trace"}
+    order: list[str] = []
+    seen: set[str] = set()
+    for ts, dll, kind in per_pid[game_pid]:
+        base = dll.rsplit("\\", 1)[-1].lower()
+        if (base in LEGACY_DLLS or marker in dll.lower()) \
+                and base not in seen:
+            seen.add(base)
+            order.append(f"{len(order) + 1} {ts} {base} {dll} {kind}")
+    return {"order": order, "wine_pid": game_pid,
+            "lines": len(per_pid[game_pid])}
 
 
 def parse_require(spec: str | None) -> list[tuple[str, str]]:
@@ -1936,6 +2002,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     rlog = steam_logs() / "gameoverlay_renderer.txt"
     renderer_snap = snapshot(rlog)
     clog_size = snapshot(steam_logs() / "console_log.txt")[0]
+    pl_snap = snapshot(proton_log_path())[0]
 
     launch_log = OUT_DIR / f"{STAGE}-{tag}-launch.log"
     proc = launch_session(appid, launch_log, restart=not no_restart)
@@ -1994,6 +2061,9 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
         for n in notes + rec["evidence"]["chain"]:
             log("    " + n)
+        rec["evidence"]["loaddll"] = loaddll_events(installdir, pl_snap)
+        for ln in rec["evidence"]["loaddll"].get("order", []):
+            log("    loaddll: " + ln)
 
         if rec["signals"]["frame"]:
             rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
