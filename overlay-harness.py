@@ -1648,6 +1648,69 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
     return ok == 0
 
 
+def kwin_geometry(matches: list[str]) -> tuple[int, int, int, int] | None:
+    """Compositor frame geometry of the first caption-matched window.
+
+    KWin scripts cannot return values; print() lands in the journal, so a
+    nonce keyed to this call is echoed and grepped back out. Needed
+    because a frameGeometry WRITE is not honored for every Wayland client
+    (measured 2026-08-22: Worms Armageddon ignores the pin while Populous
+    obeys it), and the compositor places windows differently per session
+    -- so window-relative click coordinates must be resolved at click
+    time from where the window actually is.
+    """
+    nonce = f"WSGEOM{os.getpid()}{int(time.time()) % 100000}"
+    needles = json.dumps([m.lower() for m in matches])
+    js = ("var L = workspace.windowList ? workspace.windowList()"
+          " : workspace.clientList();"
+          f"var needles = {needles};"
+          "for (var i = 0; i < L.length; ++i) {"
+          "  var w = L[i];"
+          "  var t = (w.caption || '').toLowerCase();"
+          "  for (var j = 0; j < needles.length; ++j) {"
+          "    if (t.indexOf(needles[j]) !== -1) {"
+          "      var g = w.frameGeometry;"
+          f"      print('{nonce} ' + g.x + ' ' + g.y + ' '"
+          " + g.width + ' ' + g.height);"
+          "    }"
+          "  }"
+          "}")
+    path = OUT_DIR / f"{STAGE}-kwin-geometry.js"
+    try:
+        path.write_text(js)
+    except OSError:
+        return None
+    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
+                         "org.kde.kwin.Scripting.loadScript", str(path)],
+                        timeout=15)
+    sid = sid.strip()
+    if rc != 0 or not sid.lstrip("-").isdigit():
+        return None
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.run"], timeout=15)
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.stop"], timeout=15)
+    time.sleep(0.5)
+    rc, out = run_quiet(["journalctl", "-n", "80", "--no-pager"],
+                        timeout=15)
+    if rc != 0:
+        return None
+    for line in reversed(out.splitlines()):
+        if nonce in line:
+            try:
+                x, y, w, hgt = line.split(nonce, 1)[1].split()[:4]
+                return (int(float(x)), int(float(y)),
+                        int(float(w)), int(float(hgt)))
+            except (ValueError, IndexError):
+                return None
+    return None
+
+
+# ydotool speaks kernel input codes; the names cover what game menus need.
+YDO_KEYS = {"enter": 28, "esc": 1, "space": 57, "tab": 15,
+            "up": 103, "down": 108, "left": 105, "right": 106}
+
+
 def focus_game_screen() -> bool:
     """Click the game monitor's center so the game window holds focus.
 
@@ -1746,6 +1809,47 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
     attempts = dest.setdefault(key, [])
     for step_no, (win_sub, btn_sub, settle) in enumerate(steps, 1):
         mark = f"[{step_no}] " if len(steps) > 1 else ""
+        if btn_sub.startswith("ydokey:"):
+            # A real compositor keypress: WA's frontend title screen sits
+            # forever on posted WM_KEYDOWN but advances on real input
+            # (measured 2026-08-22), the same DirectInput lesson as ydo@.
+            code = YDO_KEYS.get(btn_sub[7:])
+            kwin_activate(info["window"])
+            time.sleep(2)
+            ok = code is not None and ydotool("key", f"{code}:1",
+                                              f"{code}:0")
+            attempts.append(f"{mark}ydotool key {btn_sub[7:]} "
+                            + ("sent" if ok else "FAILED"))
+            if not ok:
+                return False
+            if settle:
+                time.sleep(settle)
+            continue
+        if btn_sub.startswith("ydo%"):
+            # Window-relative real click, resolved at click time: some
+            # Wayland clients ignore the pin move and the compositor
+            # places them differently per session, so absolute coords
+            # cannot be baked into a recipe for them.
+            geom = kwin_geometry(info["window"])
+            if geom is None:
+                attempts.append(f"{mark}ydotool%: geometry unresolved")
+                return False
+            dx, dy = btn_sub[4:].split(",", 1)
+            x, y = str(geom[0] + int(dx)), str(geom[1] + int(dy))
+            kwin_activate(info["window"])
+            time.sleep(2)
+            ok = ydotool("mousemove", "-a", "-x", x, "-y", y)
+            for d in ("3", "-3", "2", "-2"):
+                ok = ydotool("mousemove", "-x", d, "-y", d) and ok
+                time.sleep(0.3)
+            ok = ok and ydotool("click", "0xC0")
+            attempts.append(f"{mark}ydotool%{dx},{dy} -> @{x},{y} "
+                            + ("clicked" if ok else "FAILED"))
+            if not ok:
+                return False
+            if settle:
+                time.sleep(settle)
+            continue
         if btn_sub.startswith("ydo@"):
             # Real compositor-level input at absolute screen coords, for
             # DirectInput engines whose own cursor tracks the hardware
