@@ -1711,6 +1711,75 @@ YDO_KEYS = {"enter": 28, "esc": 1, "space": 57, "tab": 15,
             "up": 103, "down": 108, "left": 105, "right": 106}
 
 
+def kwin_cursor_pos() -> tuple[int, int] | None:
+    """Where the compositor really put the pointer, via the same
+    KWin-script-print/journal channel as kwin_geometry."""
+    nonce = f"WSCUR{os.getpid()}{int(time.time() * 1000) % 1000000}"
+    js = (f"print('{nonce} ' + workspace.cursorPos.x"
+          " + ' ' + workspace.cursorPos.y);")
+    path = OUT_DIR / f"{STAGE}-kwin-cursor.js"
+    try:
+        path.write_text(js)
+    except OSError:
+        return None
+    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
+                         "org.kde.kwin.Scripting.loadScript", str(path)],
+                        timeout=15)
+    sid = sid.strip()
+    if rc != 0 or not sid.lstrip("-").isdigit():
+        return None
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.run"], timeout=15)
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.stop"], timeout=15)
+    time.sleep(0.3)
+    rc, out = run_quiet(["journalctl", "-n", "40", "--no-pager"],
+                        timeout=15)
+    if rc != 0:
+        return None
+    for line in reversed(out.splitlines()):
+        if nonce in line:
+            try:
+                x, y = line.split(nonce, 1)[1].split()[:2]
+                return int(float(x)), int(float(y))
+            except (ValueError, IndexError):
+                return None
+    return None
+
+
+def ydotool_move_to(x: int, y: int) -> bool:
+    """Closed-loop pointer positioning: ydotool's -a absolute move is not
+    absolute under this compositor (measured 2026-08-23: -a to 3001,644
+    left the cursor at 1921,1), so aim with relative moves and read the
+    real position back from KWin until it converges. Pointer acceleration
+    makes any single relative move inexact; the loop absorbs it."""
+    gain = 1.0
+    for _ in range(10):
+        cur = kwin_cursor_pos()
+        if cur is None:
+            return False
+        dx, dy = x - cur[0], y - cur[1]
+        if abs(dx) <= 2 and abs(dy) <= 2:
+            return True
+        # The compositor applies heavy pointer deceleration to uinput
+        # moves (measured gain ~0.04 for large deltas); estimate it from
+        # each move's observed effect and compensate on the next.
+        req_x, req_y = int(dx / gain), int(dy / gain)
+        req_x = max(-8000, min(8000, req_x))
+        req_y = max(-8000, min(8000, req_y))
+        ydotool("mousemove", "-x", str(req_x), "-y", str(req_y))
+        time.sleep(0.3)
+        after = kwin_cursor_pos()
+        if after is None:
+            return False
+        moved = max(abs(after[0] - cur[0]), abs(after[1] - cur[1]))
+        wanted = max(abs(req_x), abs(req_y))
+        if wanted > 0 and moved > 0:
+            gain = max(0.01, min(2.0, moved / wanted))
+    cur = kwin_cursor_pos()
+    return cur is not None and abs(x - cur[0]) <= 4 and abs(y - cur[1]) <= 4
+
+
 def focus_game_screen() -> bool:
     """Click the game monitor's center so the game window holds focus.
 
@@ -1835,13 +1904,10 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                 attempts.append(f"{mark}ydotool%: geometry unresolved")
                 return False
             dx, dy = btn_sub[4:].split(",", 1)
-            x, y = str(geom[0] + int(dx)), str(geom[1] + int(dy))
+            x, y = geom[0] + int(dx), geom[1] + int(dy)
             kwin_activate(info["window"])
             time.sleep(2)
-            ok = ydotool("mousemove", "-a", "-x", x, "-y", y)
-            for d in ("3", "-3", "2", "-2"):
-                ok = ydotool("mousemove", "-x", d, "-y", d) and ok
-                time.sleep(0.3)
+            ok = ydotool_move_to(x, y)
             ok = ok and ydotool("click", "0xC0")
             attempts.append(f"{mark}ydotool%{dx},{dy} -> @{x},{y} "
                             + ("clicked" if ok else "FAILED"))
