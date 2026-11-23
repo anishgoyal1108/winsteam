@@ -1272,13 +1272,12 @@ TITLES: dict[str, dict] = {
                           30)],
                # Live renderer switch via the frontend's own options
                # (Advanced -> Graphics dropdown -> Direct3D 9 shader).
-               # Assumes the phase-1 drew hold left the overlay OPEN:
-               # step 1 closes it; Escape is never sent blind because on
-               # the title screen it quits the game. Coordinates are
-               # 640x480 client space, measured 2026-08-23; every warp@
-               # step is drift-immune (in-prefix SetCursorPos).
-               "phase2": [("Worms Armageddon", "ydokey:shift+tab", 2),
-                          ("Worms Armageddon", "ydokey:enter", 5),
+               # trigger_and_capture closes the overlay after drew, so
+               # the walk starts on the title screen; Escape is never
+               # sent blind because there it quits the game. Coordinates
+               # are 640x480 client space, measured 2026-08-23; every
+               # warp@ step is drift-immune (in-prefix SetCursorPos).
+               "phase2": [("Worms Armageddon", "ydokey:enter", 5),
                           ("Worms Armageddon", "warp@441,332", 4),
                           ("Worms Armageddon", "warp@548,381", 4),
                           ("Worms Armageddon", "warp@215,136", 2),
@@ -1968,6 +1967,12 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                 seq = [f"{c}:1" for c in codes] \
                     + [f"{c}:0" for c in reversed(codes)]
                 ok = ydotool("key", *seq)
+                if not ok:
+                    # One retry: the daemon call flakes transiently
+                    # (measured 2026-08-23: rc!=0 mid-run, rc==0 on the
+                    # same invocation moments later).
+                    time.sleep(2)
+                    ok = ydotool("key", *seq)
             attempts.append(f"{mark}ydotool key {btn_sub[7:]} "
                             + ("sent" if ok else "FAILED"))
             if not ok:
@@ -2572,6 +2577,20 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             ydotool("key", "15:0", "42:0")
             lines.append("hotkey: released"
                          + (" (drew)" if drew else " (no draw)"))
+    if drew:
+        # Leave the overlay CLOSED: the hold that proved drew leaves it
+        # up, where it swallows every input path -- including the
+        # in-prefix injection phase 2 drives the game's own UI with. A
+        # real compositor tap toggles it regardless of the game's input
+        # model (it is the superset path); if the tap is lost the state
+        # is no worse than before this existed.
+        kwin_activate(info["window"])
+        time.sleep(1)
+        if ydotool("key", "42:1", "15:1"):
+            time.sleep(0.3)
+            ydotool("key", "15:0", "42:0")
+            lines.append("hotkey: overlay closed again (real tap)")
+        time.sleep(1.5)
     rec["evidence"]["injector"] = lines
     log(f"  drew: {drew}")
     # Refresh the captured copy so the drew lines are in the evidence too.
