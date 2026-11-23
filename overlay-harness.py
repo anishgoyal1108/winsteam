@@ -1269,7 +1269,23 @@ TITLES: dict[str, dict] = {
                "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"],
                "click": [("Worms Armageddon", "Quick against comp", 8),
                          ("Worms Armageddon", "Quick Game against the CPU",
-                          30)]},
+                          30)],
+               # Live renderer switch via the frontend's own options
+               # (Advanced -> Graphics dropdown -> Direct3D 9 shader).
+               # Assumes the phase-1 drew hold left the overlay OPEN:
+               # step 1 closes it; Escape is never sent blind because on
+               # the title screen it quits the game. Coordinates are
+               # 640x480 client space, measured 2026-08-23; every warp@
+               # step is drift-immune (in-prefix SetCursorPos).
+               "phase2": [("Worms Armageddon", "ydokey:shift+tab", 2),
+                          ("Worms Armageddon", "ydokey:enter", 5),
+                          ("Worms Armageddon", "warp@441,332", 4),
+                          ("Worms Armageddon", "warp@548,381", 4),
+                          ("Worms Armageddon", "warp@215,136", 2),
+                          ("Worms Armageddon", "warp@158,216", 2),
+                          ("Worms Armageddon", "warp@158,216", 2),
+                          ("Worms Armageddon", "warp@548,428", 3),
+                          ("Worms Armageddon", "warp@319,308", 3)]},
     # Steam's launch target is the collection launcher at the install root;
     # the real games live in subdirectories, and every MotoRacer*.exe in
     # them is another .NET config launcher (measured 2026-08-22) -- the
@@ -1540,6 +1556,63 @@ int main(int argc, char **argv) {
 """
 
 
+_WARPCLICK_C = r"""
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+static const char *wneedle;
+static HWND wtarget;
+static void wtext(HWND h, char *buf, int n) { buf[0]=0; GetWindowTextA(h, buf, n); }
+static BOOL CALLBACK findwin(HWND h, LPARAM lp) {
+    char t[512] = {0};
+    if (!IsWindowVisible(h)) return TRUE;
+    wtext(h, t, sizeof t - 1);
+    if (!t[0] || !strstr(t, wneedle)) return TRUE;
+    wtarget = h;
+    return FALSE;
+}
+int main(int argc, char **argv) {
+    int x = 0, y = 0, hold = 120;
+    POINT p;
+    if (argc < 3) { printf("usage: warpclick <title-substr> <clientX,clientY>|pos [hold_ms]\n"); return 2; }
+    wneedle = argv[1];
+    EnumWindows(findwin, 0);
+    if (!wtarget) { printf("no window matching '%s'\n", wneedle); return 1; }
+    { char t[512] = {0}; wtext(wtarget, t, sizeof t - 1); printf("window: '%s'\n", t); }
+    if (strcmp(argv[2], "pos") == 0) {
+        POINT c;
+        GetCursorPos(&p);
+        c = p;
+        ScreenToClient(wtarget, &c);
+        printf("cursor screen=%ld,%ld client=%ld,%ld\n", p.x, p.y, c.x, c.y);
+        return 0;
+    }
+    sscanf(argv[2], "%d,%d", &x, &y);
+    if (argc > 3) hold = atoi(argv[3]);
+    p.x = x; p.y = y;
+    ClientToScreen(wtarget, &p);
+    SetForegroundWindow(wtarget);
+    Sleep(300);
+    /* SetCursorPos + mouse_event, never PostMessage: a polled frontend
+       (WA reads GetCursorPos + GetAsyncKeyState per frame) ignores queued
+       window messages, and real compositor clicks land wherever the
+       game's DirectInput cursor drifted to -- warping the Win32 cursor
+       and injecting through the real input path is exact in the game's
+       own coordinate space. */
+    SetCursorPos(p.x, p.y);
+    Sleep(200);
+    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    Sleep(hold);
+    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    Sleep(100);
+    GetCursorPos(&p);
+    printf("warpclicked '%d,%d' cursor-now=%ld,%ld\n", x, y, p.x, p.y);
+    return 0;
+}
+"""
+
+
 def _build_tool(name: str, source: str) -> Path | None:
     """Build (once) a 32-bit in-prefix helper from its embedded source."""
     src = OUT_DIR / f"{name}.c"
@@ -1562,6 +1635,10 @@ def hotkey_exe() -> Path | None:
 
 def clicker_exe() -> Path | None:
     return _build_tool("04-clicker", _CLICKER_C)
+
+
+def warpclick_exe() -> Path | None:
+    return _build_tool("08-warpclick", _WARPCLICK_C)
 
 
 def screenshot(dest: Path) -> bool:
@@ -1882,14 +1959,37 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
             # A real compositor keypress: WA's frontend title screen sits
             # forever on posted WM_KEYDOWN but advances on real input
             # (measured 2026-08-22), the same DirectInput lesson as ydo@.
-            code = YDO_KEYS.get(btn_sub[7:])
+            # "a+b" is a chord: press in order, release in reverse.
+            codes = [YDO_KEYS.get(k) for k in btn_sub[7:].split("+")]
             kwin_activate(info["window"])
             time.sleep(2)
-            ok = code is not None and ydotool("key", f"{code}:1",
-                                              f"{code}:0")
+            ok = None not in codes
+            if ok:
+                seq = [f"{c}:1" for c in codes] \
+                    + [f"{c}:0" for c in reversed(codes)]
+                ok = ydotool("key", *seq)
             attempts.append(f"{mark}ydotool key {btn_sub[7:]} "
                             + ("sent" if ok else "FAILED"))
             if not ok:
+                return False
+            if settle:
+                time.sleep(settle)
+            continue
+        if btn_sub.startswith("warp@"):
+            # In-prefix SetCursorPos + mouse_event at window CLIENT
+            # coords: exact in the game's own coordinate space, immune to
+            # the DirectInput cursor drift that makes real-input clicks
+            # miss small controls (measured 2026-08-23: WA's renderer
+            # dropdown opened only this way).
+            tool = warpclick_exe()
+            rc_w, out_w = (run_in_prefix(tool, win_sub, btn_sub[5:],
+                                         timeout=90)
+                           if tool else (1, ""))
+            hits = [ln for ln in out_w.splitlines()
+                    if ln.startswith(("window:", "warpclicked",
+                                      "no window"))]
+            attempts.extend(mark + hh for hh in hits[-2:])
+            if not any(hh.startswith("warpclicked") for hh in hits):
                 return False
             if settle:
                 time.sleep(settle)
