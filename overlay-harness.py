@@ -2330,12 +2330,18 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         info["swap"] = overrides["swap"] = [
             tuple(s.split(":", 1)) for s in swap_conf.split(",") if ":" in s]
     if ini_conf is not None:
-        parts = ini_conf.split(":", 3)
-        if len(parts) == 4:
-            info["ini"] = list(info.get("ini", [])) + [tuple(parts)]
-            overrides["ini"] = [parts]
-        else:
-            log(f"  ignoring malformed --ini={ini_conf}")
+        # ;-separated edits: a variant often needs two keys at once
+        # (Fallout HRP: GRAPHICS_MODE=2 plus WINDOWED=1).
+        good: list[tuple] = []
+        for edit in ini_conf.split(";"):
+            parts = edit.split(":", 3)
+            if len(parts) == 4:
+                good.append(tuple(parts))
+            elif edit:
+                log(f"  ignoring malformed --ini edit '{edit}'")
+        if good:
+            info["ini"] = list(info.get("ini", [])) + good
+            overrides["ini"] = [list(g) for g in good]
     if env_conf is not None:
         pairs = [p.split("=", 1) for p in env_conf.split(",") if "=" in p]
         info["env"] = {**info["env"], **dict(pairs)}
