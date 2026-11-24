@@ -60,6 +60,27 @@ grep -q d7vkddraw "$PROTON" || {
     exit 1
 }
 
+# The payload only fits the D7VK it was built from. This must hold in both
+# modes: a payload installed by an earlier, unguarded apply still has the
+# right hash, so the hash comparison alone would report OK on a build whose
+# D3D9 backend the payload has never met.
+D7VK_VERSION_FILE="$TARGET/files/lib/wine/d7vk/version"
+tool_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
+tool_d7vk=$(awk '{print $1; exit}' "$D7VK_VERSION_FILE" 2>/dev/null || true)
+[ -n "$tool_d7vk" ] || {
+    echo "ERROR: cannot read the build's D7VK commit: $D7VK_VERSION_FILE" >&2
+    echo "       refusing to touch a build whose D7VK cannot be identified" >&2
+    exit 1
+}
+if [ "$tool_d7vk" != "$D7VK_BASE_COMMIT" ]; then
+    echo "ERROR: this build's D7VK is not the one the payload was built from" >&2
+    echo "       build   : D7VK $tool_d7vk (${tool_tag:-unknown tag})" >&2
+    echo "       payload : D7VK $D7VK_BASE_COMMIT (${D7VK_DESCRIBE:-undescribed})" >&2
+    echo "       a stale ddraw.dll over a newer D3D9 backend fails silently;" >&2
+    echo "       rebuild the payload (see data/d7vk-steam-overlay/provenance)" >&2
+    exit 1
+fi
+
 sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 
 payload_valid() {
