@@ -1,0 +1,18 @@
+# Provenance of ddraw.dll, the D7VK loader-order build.
+# 40-d7vk-steam-overlay.sh sources this file; PAYLOAD_SHA256 and
+# D7VK_BASE_COMMIT are load-bearing, the rest is the rebuild recipe.
+# A payload rebuilt for a newer D7VK updates this file, never the script.
+D7VK_BASE_COMMIT=d849777d4a18b8f697d00ddccf4e9adecbde1038
+D7VK_HEAD_COMMIT=de4023ed5bf57c9b3c5a839dfed004922cbadc1b
+D7VK_DESCRIBE=v2.0-2-gde4023ed5
+D7VK_REMOTE=https://github.com/WinterSnowfall/d7vk.git
+D7VK_PATCHES='source/d7vk-vulkan-loader-order.patch source/d7vk-present-log.patch'
+PAYLOAD_SHA256=b090d60cf3cec32473e7d35c24139fcc88923dc672273626ca15a002eff0b928
+# Built inside the proton-cachyos tree with d7vk checked out on branch
+# winsteam-present-log (base commit above, the two patches applied on top):
+BUILD_TREE='~/build-wineland/proton/extras/d7vk (proton-cachyos submodule)'
+BUILD_CONFIGURE='../proton/configure.sh --container-engine=podman --build-name=wineland-local'
+BUILD_MAKE='make redist -j$(nproc)'
+# The shipped bytes came from an incremental d7vk rebuild of that tree on
+# 2026-08-21; the full-tree artifacts still on disk predate the branch and
+# do not hash to PAYLOAD_SHA256, so BUILD_* is best-known, not re-verified.

@@ -29,7 +29,16 @@ D7VK_DIR="$TARGET/files/lib/wine/d7vk/i386-windows"
 DDRAW="$D7VK_DIR/ddraw.dll"
 DXVK_D3D9="$TARGET/files/lib/wine/dxvk/i386-windows/d3d9.dll"
 DDRAW_BACKUP="$DDRAW.winsteam-overlay-orig"
-DDRAW_SHA=b090d60cf3cec32473e7d35c24139fcc88923dc672273626ca15a002eff0b928
+# The payload's identity lives with the payload, not here: provenance records
+# the D7VK commit it was built from and the sha256 of the shipped bytes.
+PROVENANCE="$ROOT/data/d7vk-steam-overlay/provenance"
+[ -f "$PROVENANCE" ] || { echo "ERROR: missing payload provenance: $PROVENANCE" >&2; exit 1; }
+. "$PROVENANCE"
+[ -n "${PAYLOAD_SHA256:-}" ] && [ -n "${D7VK_BASE_COMMIT:-}" ] || {
+    echo "ERROR: provenance names no payload sha or D7VK commit: $PROVENANCE" >&2
+    exit 1
+}
+DDRAW_SHA=$PAYLOAD_SHA256
 # Artifacts of the retired predecessor, kept only to recognise and remove.
 OLD_MARKER='WinSteam: keep D7VK and its D3D9 backend from the same build'
 OLD_DDRAW_SHA=29211a49205aa9a40c58aaaa00b54450c760313472c029b20f5456f81f3c24fb
