@@ -19,9 +19,12 @@ set -u
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 . "$WINSTEAM_HOME_GUESS/winsteam-env.sh"
 
-# Where releases are published. Overridable so a fork can point elsewhere.
+# Where releases are published. Overridable so a fork can point elsewhere:
+# WINSTEAM_SELF_REPO names the repository, and WINSTEAM_GITHUB_API and
+# WINSTEAM_GITHUB (winsteam-env.sh) say where the release feed and the tag
+# archive are fetched from.
 : "${WINSTEAM_SELF_REPO:=anishgoyal1108/winsteam}"
-RELEASES_URL="https://github.com/$WINSTEAM_SELF_REPO/releases"
+RELEASES_URL="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/releases"
 VERSION_FILE="$WINSTEAM_HOME/VERSION"
 
 # True when these files came from a package rather than a checkout.
@@ -51,7 +54,7 @@ latest_release() {
     # state: report nothing rather than guessing at a URL that does not exist.
     [ -n "$WINSTEAM_SELF_REPO" ] || return 1
     have curl || return 1
-    curl -fsSL -m 25 "https://api.github.com/repos/$WINSTEAM_SELF_REPO/releases/latest" \
+    curl -fsSL -m 25 "$WINSTEAM_GITHUB_API/repos/$WINSTEAM_SELF_REPO/releases/latest" \
         2>/dev/null | sed -n 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/p' | head -1
 }
 
@@ -93,7 +96,7 @@ cmd_install() {
 
     _tmp="$WINSTEAM_CACHE/selfupdate"
     rm -rf "$_tmp"; mkdir -p "$_tmp" || die "cannot create $_tmp"
-    _url="https://github.com/$WINSTEAM_SELF_REPO/archive/refs/tags/$_new.tar.gz"
+    _url="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/archive/refs/tags/$_new.tar.gz"
     echo "downloading $_url"
     curl -fL -m 300 -o "$_tmp/pkg.tar.gz" "$_url" || die "download failed"
     tar -xzf "$_tmp/pkg.tar.gz" -C "$_tmp" || die "could not unpack the release"

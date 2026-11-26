@@ -42,14 +42,14 @@ log "request: $URL"
 # wineserver session and could tear down the running client on exit.
 deliver() {
     winsteam_run_shell '
-        S="$1"; PREFIX="$2"; PV="$3"; URL="$4"; RT="$5"
+        S="$1"; PREFIX="$2"; PV="$3"; URL="$4"; RT="$5"; AID="$6"
         export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
         export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND=1
-        export SteamGameId=9999998 SteamAppId=9999998
+        export SteamGameId="$AID" SteamAppId="$AID"
         "$RT/_v2-entry-point" --verb=runinprefix -- \
           "$S/compatibilitytools.d/$PV/proton" runinprefix \
           "C:\\Program Files (x86)\\Steam\\steam.exe" "$URL"
-    ' "$S" "$PREFIX" "$PV" "$URL" "$(winsteam_runtime_dir)" >>"$LOG" 2>&1
+    ' "$S" "$PREFIX" "$PV" "$URL" "$(winsteam_runtime_dir)" "$WINSTEAM_APPID" >>"$LOG" 2>&1
 }
 
 cold_start() {

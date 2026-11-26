@@ -55,10 +55,10 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
 fi
 
 winsteam_run_shell '
-    S="$1"; PREFIX="$2"; PV="$3"; DLLS="$4"; RT="$5"
+    S="$1"; PREFIX="$2"; PV="$3"; DLLS="$4"; RT="$5"; AID="$6"
     export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
     export PROTON_NATIVE_STEAM=1
-    export SteamGameId=9999998 SteamAppId=9999998
+    export SteamGameId="$AID" SteamAppId="$AID"
     for dll in $DLLS; do
         "$RT/_v2-entry-point" --verb=runinprefix -- \
           "$S/compatibilitytools.d/$PV/proton" runinprefix \
@@ -66,7 +66,7 @@ winsteam_run_shell '
             /v "$dll" /t REG_SZ /d "native,builtin" /f \
           && echo "set $dll=native,builtin" || echo "FAILED $dll"
     done
-' "$S" "$PREFIX" "$PV" "$OVERRIDES" "$(winsteam_runtime_dir)" >>"$LOG" 2>&1
+' "$S" "$PREFIX" "$PV" "$OVERRIDES" "$(winsteam_runtime_dir)" "$WINSTEAM_APPID" >>"$LOG" 2>&1
 
 grep -cE '^set ' "$LOG" | sed 's/^/overrides set: /'
 grep -E '^FAILED' "$LOG" && echo "(some overrides failed, see $LOG)" || true

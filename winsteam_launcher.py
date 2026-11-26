@@ -187,6 +187,7 @@ class Launcher(QMainWindow):
         self._sandbox = None
         self._default_gpu = ""
         self.hdr_backend = "none"
+        self.unused_outputs = set()
         self.outputs = []
         self._hdr_want = []
         self._not_installed = False
@@ -714,6 +715,13 @@ class Launcher(QMainWindow):
         rows, backend = result
         self.hdr.clear()
         self.outputs = []
+        # Connected, and not an output the desktop shows anything on (a
+        # capture device, a monitor a virtual machine uses): HDR cannot be
+        # switched for it, so it is listed the way an unplugged one is.
+        driven = display.desktop_outputs(rows)
+        self.unused_outputs = {
+            o.name for o in rows
+            if o.connected and driven is not None and o.name not in driven}
         for o in rows:
             self.outputs.append((o.name, o.connected))
             if not o.connected and not o.hdr_capable:
@@ -721,6 +729,8 @@ class Launcher(QMainWindow):
             label = o.name
             if not o.connected:
                 label += "  (not connected)"
+            elif o.name in self.unused_outputs:
+                label += "  (not used by the desktop)"
             elif not o.hdr_capable:
                 label += "  (no HDR support)"
             elif o.eotf:
@@ -729,7 +739,8 @@ class Launcher(QMainWindow):
             it.setData(Qt.ItemDataRole.UserRole, o.name)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Unchecked)
-            if not (o.connected and o.hdr_capable):
+            if (not (o.connected and o.hdr_capable)
+                    or o.name in self.unused_outputs):
                 it.setForeground(QBrush(QColor(color("disabled"))))
             self.hdr.addItem(it)
         self.hdr_backend = backend
@@ -1254,6 +1265,10 @@ class Launcher(QMainWindow):
                 msgs.append(f"HDR output {name} is not currently connected. "
                             "The HDR switch will do nothing and the game will "
                             "run in SDR.")
+            elif name in getattr(self, "unused_outputs", ()):
+                msgs.append(f"HDR output {name} is connected, but the desktop "
+                            "does not use it. The HDR switch will do nothing "
+                            "and the game will run in SDR.")
         if hdr_output and self.hdr_backend in ("none", "gnome"):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "

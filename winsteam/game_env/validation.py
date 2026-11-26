@@ -538,7 +538,7 @@ def _validate_upgrade_value(
             CONFLICT,
             "Invalid value",
             f"{entry.key} names a nightly as nightly, or as nightly-YYYYMMDD "
-            "to pin one, such as nightly-20260906. Proton refuses any other "
+            "to pin one (eight digits). Proton refuses any other "
             "nightly tag, so this value does not install the build it asks "
             "for.",
         )

@@ -46,9 +46,13 @@ have python3 || die "python3 is required"
 # release.yml builds x86_64 (-march=nocona), x86_64_v3 (-march=x86-64-v3) and
 # x86_64-wow64. v3 needs AVX2; picking it without that is an illegal-instruction
 # crash at launch, so probe rather than assume.
+#
+# WINSTEAM_VARIANT names the variant outright. WINSTEAM_CPUINFO names another
+# file to read the CPU flags from, for asking what a different machine gets.
 pick_variant() {
     [ -n "${WINSTEAM_VARIANT:-}" ] && { printf '%s' "$WINSTEAM_VARIANT"; return; }
-    if grep -qm1 '\bavx2\b' /proc/cpuinfo 2>/dev/null; then printf 'x86_64_v3'
+    if grep -qm1 '\bavx2\b' "${WINSTEAM_CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then
+        printf 'x86_64_v3'
     else printf 'x86_64'; fi
 }
 
@@ -64,7 +68,7 @@ api_get() {
     [ -n "${GITHUB_TOKEN:-}" ] && _auth="-H \"Authorization: Bearer $GITHUB_TOKEN\""
     curl -fsSL -H "Accept: application/vnd.github+json" \
          ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
-         "https://api.github.com/$1"
+         "$WINSTEAM_GITHUB_API/$1"
 }
 
 # Whitelisted builds, newest first. The fetched index (if any) wins per tag
@@ -107,7 +111,7 @@ asset_url() {
           | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done
         return
     fi
-    _direct="https://github.com/$WINSTEAM_REPO/releases/download/$_tag/$_want"
+    _direct="$WINSTEAM_GITHUB/$WINSTEAM_REPO/releases/download/$_tag/$_want"
     curl -fsIL --max-time 30 -o /dev/null "$_direct" 2>/dev/null \
         && printf '%s' "$_direct"
 }

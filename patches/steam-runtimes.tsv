@@ -1,0 +1,16 @@
+# The Steam Linux Runtimes a Proton build can ask for.
+#
+# A build names its runtime in toolmanifest.vdf as "require_tool_appid".
+# winsteam-env.sh and winsteam/env.py look that app id up here to learn the
+# directory Steam installs the runtime in (also the name of Valve's archive,
+# <directory>.tar.xz) and the image index Valve publishes it under. The first
+# row is the answer for a build with no readable manifest and for an app id
+# that is not listed, so keep the runtime of the supported build first.
+#
+# Three tab-separated columns: app id, directory, image index.
+# A new runtime generation is one new line here, not a code change.
+# Checked 2026-11-26: each index serves <directory>.tar.xz and a SHA256SUMS
+# naming it under latest-container-runtime-depot/.
+4183110	SteamLinuxRuntime_4	https://repo.steampowered.com/steamrt4/images
+1628350	SteamLinuxRuntime_sniper	https://repo.steampowered.com/steamrt3/images
+1391110	SteamLinuxRuntime_soldier	https://repo.steampowered.com/steamrt2/images

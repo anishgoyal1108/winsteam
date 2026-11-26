@@ -145,10 +145,20 @@ for name in win32u.so winewayland.so; do
     [ -f "$WINE_LIB/$name" ] || { echo "ERROR: missing Wine library: $WINE_LIB/$name" >&2; exit 1; }
 done
 
+# The two checksums are recorded once, in the payload's provenance, by
+# whoever built it. A provenance that does not carry both is a payload that
+# cannot be verified, and that is refused like a wrong checksum.
+provenance_value() {
+    sed -n "s/^$1=\\([0-9a-f]\\{64\\}\\)[[:space:]]*\$/\\1/p" \
+        "$PAYLOAD/provenance" 2>/dev/null | head -1
+}
 verify_payload() {
+    _win32u_sum=$(provenance_value WIN32U_SHA256)
+    _wayland_sum=$(provenance_value WINEWAYLAND_SHA256)
+    [ -n "$_win32u_sum" ] && [ -n "$_wayland_sum" ] || return 1
     (cd "$PAYLOAD" && printf '%s  %s\n' \
-        '39633aa1c7d8b653e54a10ff887b824f2a04295eac3effcc8a9d530185c7dec2' win32u.so \
-        'fe2b78e00861c3d8d4845bb27066ee35cdb0ad0e4d6ec32a427d8cd9aea4e194' winewayland.so \
+        "$_win32u_sum" win32u.so \
+        "$_wayland_sum" winewayland.so \
         | sha256sum -c - >/dev/null)
 }
 

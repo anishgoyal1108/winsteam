@@ -10,7 +10,7 @@
 # Proton is started through the Steam Linux Runtime's _v2-entry-point, and the
 # only copy used to be the one in the Steam library:
 #
-#   <Steam>/steamapps/common/SteamLinuxRuntime_4
+#   <Steam>/steamapps/common/<runtime>     (SteamLinuxRuntime_4 today)
 #
 # That library is shared with the Windows Steam client WinSteam runs, and the
 # Windows client treats every app in it as its own. The runtime has no Windows
@@ -33,29 +33,38 @@
 # WHERE IT COMES FROM
 #   1. the library's copy, when that one is intact (no network needed), else
 #   2. Valve's own published build of the same runtime:
-#        https://repo.steampowered.com/steamrt4/images/<channel>/
+#        <image index>/<channel>/<runtime>.tar.xz
 #      checked against the SHA256SUMS published beside it.
+#
+# Which runtime, and its image index, come from the configured build's
+# toolmanifest.vdf through patches/steam-runtimes.tsv (winsteam-env.sh).
 #
 #   WINSTEAM_RUNTIME_DIR      where the private copy lives
 #   WINSTEAM_RUNTIME_CHANNEL  which published build `update` and a download
 #                             take; default latest-container-runtime-depot,
 #                             the build Steam itself ships as stable
 #   WINSTEAM_RUNTIME_URL      the image index, for a mirror
+#   WINSTEAM_RUNTIME_TABLE    another table of runtimes
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 
 : "${WINSTEAM_RUNTIME_CHANNEL:=latest-container-runtime-depot}"
-: "${WINSTEAM_RUNTIME_URL:=https://repo.steampowered.com/steamrt4/images}"
-ARCHIVE=SteamLinuxRuntime_4.tar.xz
+: "${WINSTEAM_RUNTIME_URL:=$WINSTEAM_RUNTIME_SOURCE}"
+ARCHIVE=$WINSTEAM_RUNTIME_NAME.tar.xz
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 say() { echo "  $*"; }
 
+[ -n "$WINSTEAM_RUNTIME_NAME" ] \
+    || die "no runtime is listed in ${WINSTEAM_RUNTIME_TABLE:-$WINSTEAM_HOME/patches/steam-runtimes.tsv}"
+
 version_of() {
-    # VERSIONS.txt is a tab-separated table; the platform row carries the
-    # runtime version. Absent or unreadable is not an error, just unknown.
-    awk -F'\t' '$1 ~ /^steamrt4$|^depot$/ && $2 != "" { print $2; exit }' \
+    # VERSIONS.txt is a tab-separated table; the "depot" row carries the
+    # overall version, and so does the row named after the runtime itself
+    # (its fourth column repeats its name). Absent or unreadable is not an
+    # error, just unknown.
+    awk -F'\t' '($1 == "depot" || ($4 != "" && $1 == $4)) && $2 != "" { print $2; exit }' \
         "$1/VERSIONS.txt" 2>/dev/null
 }
 
@@ -132,14 +141,20 @@ download() {
     say "extracting"
     tar -xJf "$_cache/$ARCHIVE" -C "$_stage.x" \
         || { rm -rf "$_stage.x"; die "extract failed"; }
-    mv "$_stage.x/SteamLinuxRuntime_4" "$_stage" \
-        || { rm -rf "$_stage.x"; die "the archive holds no SteamLinuxRuntime_4"; }
+    mv "$_stage.x/$WINSTEAM_RUNTIME_NAME" "$_stage" \
+        || { rm -rf "$_stage.x"; die "the archive holds no $WINSTEAM_RUNTIME_NAME"; }
     rm -rf "$_stage.x"
     install_tree "$_stage"
 }
 
 cmd_status() {
     _use=$(winsteam_runtime_dir)
+    # Said only when the answer is not simply what the build asked for.
+    if [ -z "$WINSTEAM_RUNTIME_ASKED" ]; then
+        echo "  runtime:  $WINSTEAM_RUNTIME_NAME (${WINSTEAM_TOOL:-the build} names none; using the default)"
+    elif [ "$WINSTEAM_RUNTIME_ASKED" != "$WINSTEAM_RUNTIME_APPID" ]; then
+        echo "  runtime:  $WINSTEAM_RUNTIME_NAME (${WINSTEAM_TOOL:-the build} asks for app $WINSTEAM_RUNTIME_ASKED, which WinSteam does not know; using the default)"
+    fi
     if winsteam_runtime_healthy "$WINSTEAM_RUNTIME_DIR"; then
         echo "  private:  $(describe "$WINSTEAM_RUNTIME_DIR")"
     else

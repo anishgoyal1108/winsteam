@@ -122,10 +122,15 @@ def is_full_install(root: Path) -> bool:
     on a second disk holds only steamapps/ -- pointing the runtime at one would
     break every path derived from it.
     """
-    return any((root / m).exists() for m in (
-        "compatibilitytools.d", "steam.sh", "ubuntu12_32", "steamui",
-        "steamapps/common/SteamLinuxRuntime_4",
-        "steamapps/common/SteamLinuxRuntime_soldier"))
+    if any((root / m).exists() for m in (
+            "compatibilitytools.d", "steam.sh", "ubuntu12_32", "steamui")):
+        return True
+    # Any generation of the runtime, not the ones that existed when this was
+    # written.
+    try:
+        return any((root / "steamapps" / "common").glob("SteamLinuxRuntime*"))
+    except OSError:
+        return False
 
 
 def describe(root: Path, kind: str):

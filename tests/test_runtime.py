@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_runtime(where, version="4.0.1"):
+def make_runtime(where, version="4.0.1", platform="steamrt4"):
     """The files a usable runtime has, and nothing else."""
     root = Path(where)
     (root / "pressure-vessel" / "bin").mkdir(parents=True)
@@ -32,7 +32,7 @@ def make_runtime(where, version="4.0.1"):
     entry = root / "_v2-entry-point"
     entry.write_text("#!/bin/sh\n")
     entry.chmod(0o755)
-    platform = root / f"steamrt4_platform_{version}"
+    platform = root / f"{platform}_platform_{version}"
     (platform / "files" / "a0").mkdir(parents=True)
     (platform / "files" / "a0" / "blob").write_text("content")
     (platform / "usr-mtree.txt.gz").write_bytes(b"\x1f\x8b")
@@ -316,6 +316,196 @@ class StatusTests(RuntimeTestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("4.0.3", result.stdout)
         self.assertIn(f"in use:   {self.private}", result.stdout)
+
+
+class WhichRuntimeTests(RuntimeTestCase):
+    """Which runtime it is belongs to the configured build, not to WinSteam.
+
+    A Proton build names the runtime it starts through in toolmanifest.vdf.
+    The name used to be spelled out in four files, so a build that asked for
+    another runtime would have been started through the wrong one, and the
+    next runtime generation would have needed a code change in each.
+    """
+
+    TABLE = ROOT / "patches" / "steam-runtimes.tsv"
+
+    def rows(self):
+        return [line.split("\t") for line in self.TABLE.read_text().splitlines()
+                if line.strip() and not line.startswith("#")]
+
+    def build(self, name, appid=None):
+        tool = self.steam / "compatibilitytools.d" / name
+        tool.mkdir(parents=True)
+        (tool / "proton").write_text("#!/usr/bin/env python3\n")
+        if appid is not None:
+            (tool / "toolmanifest.vdf").write_text(
+                '"manifest"\n{\n  "version" "2"\n'
+                '  "commandline" "/proton %verb%"\n'
+                f'  "require_tool_appid" "{appid}"\n}}\n')
+        return name
+
+    def names(self, **extra):
+        out = self.shell(
+            'printf "%s|%s|%s|%s|%s" "$WINSTEAM_RUNTIME_ASKED" '
+            '"$WINSTEAM_RUNTIME_APPID" "$WINSTEAM_RUNTIME_NAME" '
+            '"$WINSTEAM_RUNTIME_DIR" "$WINSTEAM_LIBRARY_RUNTIME_DIR"',
+            **extra).stdout
+        return out.split("|")
+
+    def python(self, **extra):
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from winsteam.env import Env
+
+        previous = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(self.environment(**extra))
+        try:
+            resolved = Env()
+            return [resolved.runtime_asked, resolved.runtime_appid,
+                    resolved.runtime_name, str(resolved.runtime_dir),
+                    str(resolved.library_runtime_dir)]
+        finally:
+            os.environ.clear()
+            os.environ.update(previous)
+
+    def test_the_shipped_table_is_well_formed(self):
+        rows = self.rows()
+
+        self.assertTrue(rows)
+        self.assertEqual(len({row[0] for row in rows}), len(rows))
+        for row in rows:
+            with self.subTest(row=row):
+                self.assertEqual(len(row), 3)
+                self.assertTrue(row[0].isdecimal())
+                self.assertTrue(row[1].startswith("SteamLinuxRuntime"))
+                self.assertTrue(row[2].startswith("https://"))
+
+    def test_each_listed_runtime_is_chosen_by_the_build_that_asks_for_it(self):
+        for appid, name, source in self.rows():
+            with self.subTest(runtime=name):
+                tool = self.build(f"build-for-{appid}", appid)
+                expected = [
+                    appid, appid, name,
+                    str(self.steam / "winsteam-runtime" / name),
+                    str(self.steam / "steamapps" / "common" / name)]
+
+                self.assertEqual(self.names(WINSTEAM_TOOL=tool), expected)
+                self.assertEqual(self.python(WINSTEAM_TOOL=tool), expected)
+
+    def test_a_build_with_no_manifest_gets_the_first_row(self):
+        appid, name, _ = self.rows()[0]
+        tool = self.build("no-manifest")
+
+        asked, chosen, chosen_name, *_ = self.names(WINSTEAM_TOOL=tool)
+        status = self.runtime("status", WINSTEAM_TOOL=tool)
+
+        self.assertEqual((asked, chosen, chosen_name), ("", appid, name))
+        self.assertEqual(self.python(WINSTEAM_TOOL=tool)[:3], ["", appid, name])
+        self.assertIn("names none; using the default", status.stdout)
+
+    def test_a_runtime_the_table_does_not_list_is_said_not_hidden(self):
+        appid, name, _ = self.rows()[0]
+        tool = self.build("from-the-future", "7777777")
+
+        asked, chosen, chosen_name, *_ = self.names(WINSTEAM_TOOL=tool)
+        status = self.runtime("status", WINSTEAM_TOOL=tool)
+
+        self.assertEqual((asked, chosen, chosen_name),
+                         ("7777777", appid, name))
+        self.assertEqual(self.python(WINSTEAM_TOOL=tool)[:3],
+                         ["7777777", appid, name])
+        self.assertIn("asks for app 7777777", status.stdout)
+
+    def test_nothing_is_said_when_the_build_gets_what_it_asked_for(self):
+        appid = self.rows()[0][0]
+        tool = self.build("ordinary", appid)
+
+        status = self.runtime("status", WINSTEAM_TOOL=tool)
+
+        self.assertNotIn("runtime:", status.stdout)
+
+    def test_a_new_generation_is_a_line_in_the_table(self):
+        # No code names it: the directory, the archive and the platform image
+        # all follow from the row.
+        channel = self.home / "repo" / "latest-container-runtime-depot"
+        channel.mkdir(parents=True)
+        source = make_runtime(self.home / "build" / "SteamLinuxRuntime_next",
+                              version="9.0.2", platform="next")
+        archive = channel / "SteamLinuxRuntime_next.tar.xz"
+        with tarfile.open(archive, "w:xz") as tar:
+            tar.add(source, arcname="SteamLinuxRuntime_next")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (channel / "SHA256SUMS").write_text(
+            f"{digest} *SteamLinuxRuntime_next.tar.xz\n")
+        table = self.home / "runtimes.tsv"
+        table.write_text(
+            self.TABLE.read_text()
+            + f"7777777\tSteamLinuxRuntime_next\tfile://{self.home / 'repo'}\n")
+        tool = self.build("from-the-future", "7777777")
+        extra = {"WINSTEAM_TOOL": tool, "WINSTEAM_RUNTIME_TABLE": str(table)}
+        private = self.steam / "winsteam-runtime" / "SteamLinuxRuntime_next"
+
+        result = self.runtime("ensure", **extra)
+        status = self.runtime("status", **extra)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((private / "_v2-entry-point").is_file())
+        self.assertEqual(status.returncode, 0)
+        self.assertIn(f"in use:   {private}", status.stdout)
+        self.assertIn("9.0.2", status.stdout)
+        self.assertEqual(self.python(**extra)[3], str(private))
+
+    def test_a_derived_directory_is_derived_again_for_another_build(self):
+        # winsteam-update.sh installs a build, exports its name and runs
+        # winsteam-runtime.sh ensure: the child must not inherit the runtime
+        # of the build that was configured before.
+        first, second = self.rows()[0], self.rows()[1]
+        old = self.build("old-build", first[0])
+        new = self.build("new-build", second[0])
+        script = (f'WINSTEAM_TOOL={new}; export WINSTEAM_TOOL; '
+                  f'sh -c \'. "{ROOT / "winsteam-env.sh"}"; '
+                  'printf "%s" "$WINSTEAM_RUNTIME_DIR"\'')
+
+        inherited = self.shell(script, WINSTEAM_TOOL=old).stdout
+        named = self.shell(script, WINSTEAM_TOOL=old,
+                           WINSTEAM_RUNTIME_DIR=str(self.home / "mine")).stdout
+
+        self.assertEqual(inherited,
+                         str(self.steam / "winsteam-runtime" / second[1]))
+        self.assertEqual(named, str(self.home / "mine"))
+
+    def test_python_derives_again_too_and_keeps_a_named_directory(self):
+        first, second = self.rows()[0], self.rows()[1]
+        new = self.build("new-build", second[0])
+        stale = str(self.steam / "winsteam-runtime" / first[1])
+
+        derived = self.python(WINSTEAM_TOOL=new, WINSTEAM_RUNTIME_DIR=stale,
+                              WINSTEAM_RUNTIME_DIR_AUTO=stale)[3]
+        named = self.python(WINSTEAM_TOOL=new, WINSTEAM_RUNTIME_DIR=stale)[3]
+
+        self.assertEqual(derived,
+                         str(self.steam / "winsteam-runtime" / second[1]))
+        self.assertEqual(named, stale)
+
+    def test_a_runtime_of_another_generation_is_recognised_as_healthy(self):
+        runtime = make_runtime(self.home / "other", platform="sniper")
+
+        shell = self.shell(
+            f'winsteam_runtime_healthy "{runtime}" && echo yes || echo no')
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from winsteam.env import Env
+
+        self.assertEqual(shell.stdout.strip(), "yes")
+        self.assertTrue(Env.runtime_healthy(runtime))
+
+    def test_a_missing_table_stops_the_runtime_script_with_the_reason(self):
+        result = self.runtime(
+            "status", WINSTEAM_RUNTIME_TABLE=str(self.home / "absent.tsv"))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no runtime is listed in", result.stderr)
 
 
 class CallSiteTests(unittest.TestCase):

@@ -128,9 +128,49 @@ export WINSTEAM_TOOL_DIR
 # whenever the runtime is updated) and falls back to the library's only while
 # the private one does not exist yet. Inside the Steam directory, not under
 # the state directory: it has to be visible from Steam's Flatpak sandbox.
-: "${WINSTEAM_RUNTIME_DIR:=$WINSTEAM_STEAM_ROOT/winsteam-runtime/SteamLinuxRuntime_4}"
-export WINSTEAM_RUNTIME_DIR
-WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/steamapps/common/SteamLinuxRuntime_4"
+#
+# WHICH runtime is the configured build's to say, not this file's. A Proton
+# build names the runtime it starts through in its toolmanifest.vdf
+# ("require_tool_appid"), and patches/steam-runtimes.tsv maps that app id to
+# the directory Steam installs it in and to where Valve publishes it. The
+# table's first row answers for a build with no readable manifest, and for
+# one that asks for a runtime the table does not list; WINSTEAM_RUNTIME_ASKED
+# keeps the app id the build named, so winsteam-runtime.sh can say when the
+# two differ.
+winsteam_runtime_asked() {
+    sed -n 's/.*"require_tool_appid"[[:space:]]*"\([0-9][0-9]*\)".*/\1/p' \
+        "$1/toolmanifest.vdf" 2>/dev/null | head -1
+}
+winsteam_runtime_row() {
+    awk -F'\t' -v want="$1" '
+        /^[[:space:]]*(#|$)/ { next }
+        first == "" { first = $0 }
+        $1 == want { print; found = 1; exit }
+        END { if (!found && first != "") print first }' \
+        "${WINSTEAM_RUNTIME_TABLE:-$WINSTEAM_HOME/patches/steam-runtimes.tsv}" \
+        2>/dev/null
+}
+WINSTEAM_RUNTIME_ASKED=$(winsteam_runtime_asked "$WINSTEAM_TOOL_DIR")
+_ws_rt=$(winsteam_runtime_row "$WINSTEAM_RUNTIME_ASKED")
+_ws_tab=$(printf '\t')
+WINSTEAM_RUNTIME_APPID=${_ws_rt%%"$_ws_tab"*}
+_ws_rt=${_ws_rt#*"$_ws_tab"}
+WINSTEAM_RUNTIME_NAME=${_ws_rt%%"$_ws_tab"*}
+WINSTEAM_RUNTIME_SOURCE=${_ws_rt#*"$_ws_tab"}
+unset _ws_rt _ws_tab
+export WINSTEAM_RUNTIME_APPID WINSTEAM_RUNTIME_NAME WINSTEAM_RUNTIME_SOURCE \
+       WINSTEAM_RUNTIME_ASKED
+# Exported, so a child process inherits it: a directory this file worked out
+# itself is worked out again there, because the child may be configured for
+# another build (winsteam-update.sh makes sure of the runtime right after it
+# has installed one). A directory the user named is kept as it is.
+if [ -z "${WINSTEAM_RUNTIME_DIR:-}" ] \
+   || [ "$WINSTEAM_RUNTIME_DIR" = "${WINSTEAM_RUNTIME_DIR_AUTO:-}" ]; then
+    WINSTEAM_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/winsteam-runtime/$WINSTEAM_RUNTIME_NAME"
+    WINSTEAM_RUNTIME_DIR_AUTO=$WINSTEAM_RUNTIME_DIR
+fi
+export WINSTEAM_RUNTIME_DIR WINSTEAM_RUNTIME_DIR_AUTO
+WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/steamapps/common/$WINSTEAM_RUNTIME_NAME"
 export WINSTEAM_LIBRARY_RUNTIME_DIR
 
 # A runtime that can actually start something: the entry point, the launcher
@@ -141,7 +181,7 @@ export WINSTEAM_LIBRARY_RUNTIME_DIR
 winsteam_runtime_healthy() {
     [ -f "$1/_v2-entry-point" ] || return 1
     [ -x "$1/pressure-vessel/bin/pressure-vessel-wrap" ] || return 1
-    for _rt in "$1"/steamrt4_platform_*; do
+    for _rt in "$1"/*_platform_*; do
         [ -f "$_rt/usr-mtree.txt.gz" ] || continue
         for _rf in "$_rt"/files/*; do
             [ -e "$_rf" ] && return 0
@@ -330,6 +370,14 @@ winsteam_library_list() {
 # courtesy that ends the day someone reuses it.
 : "${WINSTEAM_REPO:=nanomatters/proton-salkim}"
 export WINSTEAM_REPO
+
+# Where GitHub is, for everything that asks it: the build updater, and the
+# self-updater for WinSteam's own releases. Overridable as a pair so a mirror,
+# or a directory served as file://, can stand in for both the API and the
+# downloads; the paths below each host stay GitHub's.
+: "${WINSTEAM_GITHUB_API:=https://api.github.com}"
+: "${WINSTEAM_GITHUB:=https://github.com}"
+export WINSTEAM_GITHUB_API WINSTEAM_GITHUB
 
 winsteam_env_dump() {
     for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \

@@ -926,13 +926,22 @@ class SalkimBuildCatalogTests(unittest.TestCase):
                 self.assertNotIn(name, KNOWN_NAMES)
                 self.assertNotIn(name, OPTION_BY_KEY)
 
-    def test_the_low_latency_removals_name_the_release_that_made_them(self):
+    def test_no_retirement_message_names_a_release(self):
+        # A message is read by someone who may be on any build: it says what
+        # the installed build does. Which release made the change is history
+        # and lives in the comments beside the table.
+        release = re.compile(r"wineland-\d|\b20\d{6}\b")
+        for name, message in RETIRED.items():
+            with self.subTest(name=name):
+                self.assertIsNone(release.search(message), message)
+
+    def test_the_low_latency_removals_speak_of_the_installed_build(self):
         for name in (
             "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET",
             "LOW_LATENCY_LAYER",
         ):
             with self.subTest(name=name):
-                self.assertIn("wineland-11.0-20261022", RETIRED[name])
+                self.assertIn("installed", RETIRED[name])
 
     def test_the_low_latency_dxvk_build_is_still_a_known_switch(self):
         """Kept on purpose: wineland-11.0-20261124 still ships that build.

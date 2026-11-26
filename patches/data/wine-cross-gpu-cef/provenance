@@ -1,7 +1,8 @@
 # Provenance of win32u.so and winewayland.so, the cross-GPU presentation
 # build of two Wine unix libraries: what they were built from and how.
-# The two checksums are repeated in 30-wine-cross-gpu-cef.sh, which is what
-# verifies them; a rebuilt payload updates both places.
+# 30-wine-cross-gpu-cef.sh reads the two checksums from this file and
+# refuses a payload that does not match them; a rebuilt payload updates them
+# here and nowhere else.
 PAYLOAD_BUILT_AGAINST=wineland-11.0-20261124
 WINE_REMOTE=https://github.com/nanomatters/wine-salkim.git
 WINE_BASE_COMMIT=3309deb92404c9155016436e1d3fac141d5838b2

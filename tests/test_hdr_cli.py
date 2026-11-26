@@ -171,6 +171,61 @@ class OutputValidationTests(HdrCliTestCase):
         self.assertIn("not connected", out)
         self.assertEqual(self.control_calls, [])
 
+    def test_a_connected_output_the_desktop_does_not_use_is_refused(self):
+        # A capture device on a card that only renders, or a monitor a
+        # virtual machine uses: plugged in, HDR in its EDID, and no part of
+        # the desktop. kscreen-doctor exits 0 for it, so the switch was
+        # reported as done.
+        self.connector("card1-HDMI-A-2", "connected", hdr_edid())
+
+        code, out = self.run_command("enable", "HDMI-A-2")
+
+        self.assertEqual(code, 1)
+        self.assertIn("'HDMI-A-2' is connected, but the desktop "
+                      "does not use it", out)
+        self.assertEqual(self.control_calls, [])
+
+    def test_switching_off_stays_permissive_for_such_an_output(self):
+        self.connector("card1-HDMI-A-2", "connected", hdr_edid())
+
+        code, out = self.run_command("disable", "HDMI-A-2")
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("does not use it", out)
+
+    def test_the_outputs_the_desktop_uses_are_still_switched_beside_it(self):
+        self.connector("card1-HDMI-A-2", "connected", hdr_edid())
+
+        code, out = self.run_command("enable", "HDMI-A-2,DP-1")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.control_calls, [[
+            "kscreen-doctor", "output.DP-1.hdr.enable",
+            "output.DP-1.wcg.enable"]])
+
+    def test_where_the_desktop_cannot_be_asked_nothing_is_ruled_out(self):
+        # No list of what the desktop drives is not a list with nothing on
+        # it: the switch is attempted and the desktop's own answer reported.
+        self.connector("card1-HDMI-A-2", "connected", hdr_edid())
+        self.env = {"XDG_CURRENT_DESKTOP": "GNOME"}
+        self.tools = set()
+
+        code, out = self.run_command("enable", "HDMI-A-2")
+
+        self.assertNotIn("does not use it", out)
+        self.assertIn("GNOME has no supported command line", out)
+
+    def test_status_marks_the_output_the_desktop_does_not_use(self):
+        self.connector("card1-HDMI-A-2", "connected", hdr_edid())
+
+        code, out = self.run_command("status")
+
+        rows = {line.split()[0]: line for line in out.splitlines()[1:]}
+        self.assertIn("not used by the desktop", rows["HDMI-A-2"])
+        self.assertNotIn("not used by the desktop", rows["DP-1"])
+        # Unplugged is said as unplugged, not as unused.
+        self.assertNotIn("not used by the desktop", rows["DP-2"])
+
     def test_an_output_whose_panel_cannot_do_hdr_is_refused(self):
         code, out = self.run_command("enable", "HDMI-A-1")
         self.assertEqual(code, 1)

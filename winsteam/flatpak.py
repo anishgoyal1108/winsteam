@@ -20,6 +20,7 @@ single run with `flatpak run --env=`; it has never persisted an [Environment]
 entry. Everything found here came from somewhere else, usually Flatseal.
 """
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,10 +100,21 @@ def override_paths(app: str = APP, *, home: Path | None = None,
 
     Global before app-specific and system before user, so the last file to
     mention a variable is the one that wins.
+
+    The two installations are found the way flatpak finds them:
+    FLATPAK_SYSTEM_DIR, and FLATPAK_USER_DIR or $XDG_DATA_HOME/flatpak, with
+    its defaults when those are unset. An explicit home or system wins.
     """
-    home = home or Path.home()
-    system = system or Path("/var/lib/flatpak")
-    user = home / ".local/share/flatpak"
+    environ = os.environ
+    if system is None:
+        system = Path(environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak")
+    if home is not None:
+        user = home / ".local/share/flatpak"
+    elif environ.get("FLATPAK_USER_DIR"):
+        user = Path(environ["FLATPAK_USER_DIR"])
+    else:
+        user = Path(environ.get("XDG_DATA_HOME")
+                    or Path.home() / ".local/share") / "flatpak"
     return [
         ("the system-wide override for every app", system / "overrides/global"),
         (f"the system-wide override for {app}", system / "overrides" / app),

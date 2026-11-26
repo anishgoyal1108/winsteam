@@ -563,7 +563,7 @@ class HidSection(SettingsSection):
             value for value in chosen if value != "1" and value not in known
         )))
         self.manual.setPlaceholderText(
-            "Extra VID/PID entries, for example 0x28DE/0x1205"
+            "Extra VID/PID entries, written 0xVVVV/0xPPPP, comma separated"
         )
         self.manual.setAccessibleName("Additional raw HID device IDs")
         self.body.addWidget(self.manual)

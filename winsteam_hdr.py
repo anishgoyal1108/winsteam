@@ -33,6 +33,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     known = {o.name: o for o in display.outputs()}
+    driven = display.desktop_outputs(list(known.values()))
     rc = 0
     targets = []
     for n in names:
@@ -50,6 +51,16 @@ def main(argv: list[str]) -> int:
         if action == "enable" and not o.hdr_capable:
             print(f"WARNING: '{n}' does not report HDR support in its EDID, "
                   "skipping")
+            rc = 1
+            continue
+        if action == "enable" and driven is not None and n not in driven:
+            # Plugged in, and nothing of the desktop is on it: a capture
+            # device, or a monitor something else uses. The compositor's
+            # tool exits 0 for an output it does not have, so without this
+            # the switch was reported as done. Switching off stays
+            # permissive, like the EDID test above: it is a harmless no-op.
+            print(f"WARNING: output '{n}' is connected, but the desktop "
+                  "does not use it, skipping")
             rc = 1
             continue
         targets.append(n)

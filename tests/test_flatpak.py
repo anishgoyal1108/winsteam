@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -113,6 +114,40 @@ class LayerOrderTests(unittest.TestCase):
         self.assertTrue(labels[2].endswith("overrides/global"))
         self.assertTrue(labels[3].endswith("com.valvesoftware.Steam"))
         self.assertIn("home", labels[2])
+
+    def test_the_installations_are_found_the_way_flatpak_finds_them(self):
+        # FLATPAK_SYSTEM_DIR and FLATPAK_USER_DIR are flatpak's own, and the
+        # user installation otherwise follows XDG_DATA_HOME. Reading fixed
+        # paths instead missed the overrides of anyone who had moved either.
+        def paths(**environment):
+            cleared = {"FLATPAK_SYSTEM_DIR": "", "FLATPAK_USER_DIR": "",
+                       "XDG_DATA_HOME": "", "HOME": "/home/someone"}
+            with patch.dict(os.environ, {**cleared, **environment}):
+                return [str(path) for _label, path in override_paths("an.App")]
+
+        self.assertEqual(paths(), [
+            "/var/lib/flatpak/overrides/global",
+            "/var/lib/flatpak/overrides/an.App",
+            "/home/someone/.local/share/flatpak/overrides/global",
+            "/home/someone/.local/share/flatpak/overrides/an.App"])
+        self.assertEqual(
+            paths(FLATPAK_SYSTEM_DIR="/srv/flatpak")[:2],
+            ["/srv/flatpak/overrides/global", "/srv/flatpak/overrides/an.App"])
+        self.assertEqual(
+            paths(XDG_DATA_HOME="/data")[2:],
+            ["/data/flatpak/overrides/global", "/data/flatpak/overrides/an.App"])
+        self.assertEqual(
+            paths(XDG_DATA_HOME="/data", FLATPAK_USER_DIR="/mine")[2:],
+            ["/mine/overrides/global", "/mine/overrides/an.App"])
+
+    def test_an_explicit_home_or_system_wins_over_the_environment(self):
+        with patch.dict(os.environ, {"FLATPAK_SYSTEM_DIR": "/srv/flatpak",
+                                     "FLATPAK_USER_DIR": "/mine"}):
+            listed = [str(path) for _label, path in override_paths(
+                "an.App", home=self.home, system=self.system)]
+
+        self.assertTrue(all(path.startswith(str(self.home.parent))
+                            for path in listed), listed)
 
     def test_a_user_override_beats_the_manifest(self):
         self._write(

@@ -269,21 +269,28 @@ KNOWN_NAMES = (
 
 # What the per-vendor upgrade switches became. One sentence, shared, so the
 # names that salkim folded into PROTON_UPSCALER_UPGRADE all say the same thing.
+#
+# The messages below say what the installed build does and never which
+# release changed it: a release name in text the user reads names a build he
+# may not have, and goes stale with the next one. The history is in these
+# comments instead. Upgrade and indicator switches: removed upstream in
+# wineland-11.0-20261117.
 _UPSCALER_UPGRADE = (
-    "salkim removed this switch in wineland-11.0-20261117 and nothing in the "
+    "This switch was removed upstream and nothing in the "
     "installed build reads it. Use PROTON_UPSCALER_UPGRADE=1, which fetches "
     "the FSR, DLSS and XeSS libraries this build pins; a version can no "
     "longer be chosen here."
 )
 _UPSCALER_INFO = (
-    "salkim removed this switch in wineland-11.0-20261117 and nothing in the "
+    "This switch was removed upstream and nothing in the "
     "installed build reads it. Use PROTON_UPSCALER_INFO=1, which turns on the "
     "FSR and DLSS indicators together."
 )
+# The standalone layer and the separate VKD3D build: dropped upstream in
+# wineland-11.0-20261022.
 _LOW_LATENCY_LAYER = (
-    "salkim stopped bundling the standalone low latency Vulkan layer in "
-    "wineland-11.0-20261022, so nothing in the installed build reads this "
-    "name. Remove it."
+    "The standalone low latency Vulkan layer is no longer bundled, so "
+    "nothing in the installed build reads this name. Remove it."
 )
 
 # Names that used to do something and no longer have a reader. Each message
@@ -322,15 +329,16 @@ RETIRED = {
     # salkim wineland-11.0-20261022 dropped the separate low latency VKD3D
     # build and the standalone layer. The low latency DXVK build is still
     # shipped, so PROTON_DXVK_LOWLATENCY stays a known name.
-    "PROTON_VKD3D_LOWLATENCY": "salkim removed the separate low latency VKD3D build in wineland-11.0-20261022 and nothing in the installed build reads this name. Every DirectX 12 game uses the one VKD3D build now, so remove it.",
-    "VKD3D_LOW_LATENCY_OFFSET": "This name was read only by the low latency VKD3D build, which salkim removed in wineland-11.0-20261022. The installed VKD3D does not read it.",
+    "PROTON_VKD3D_LOWLATENCY": "The separate low latency VKD3D build was removed upstream and nothing in the installed build reads this name. Every DirectX 12 game uses the one VKD3D build now, so remove it.",
+    "VKD3D_LOW_LATENCY_OFFSET": "This name was read only by the separate low latency VKD3D build, which was removed upstream. The installed VKD3D does not read it.",
     "LOW_LATENCY_LAYER": _LOW_LATENCY_LAYER,
     "LOW_LATENCY_LAYER_REFLEX": _LOW_LATENCY_LAYER,
     "LOW_LATENCY_LAYER_FORCE_DECOUPLED": _LOW_LATENCY_LAYER,
     "LOW_LATENCY_LAYER_SPOOF_NVIDIA": _LOW_LATENCY_LAYER,
     "DISABLE_LOW_LATENCY_LAYER": _LOW_LATENCY_LAYER,
     "WINE_MOVE_HACK": "This Wine option was removed and has no reader in the installed build. Proton used to set it by itself under the native Wayland driver and no longer does.",
-    "PROTON_CLOAK_OCCLUDERS": "The installed build no longer reads this name: its dwmapi stopped reading it after cachyos-wineland-11.0-20260713.2rc. Remove it.",
+    # dwmapi stopped reading it after cachyos-wineland-11.0-20260713.2rc.
+    "PROTON_CLOAK_OCCLUDERS": "The installed build no longer reads this name: its dwmapi stopped reading it. Remove it.",
     "WINE_LOADDLL_REDIRECT": "This Wine option was removed and has no reader in the installed build.",
     "DXIL_SPIRV_GRAPHVIZ_PATH": "The installed VKD3D no longer reads this name.",
 }

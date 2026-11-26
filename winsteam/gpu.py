@@ -37,6 +37,29 @@ DRM = Path("/sys/class/drm")
 VULKAN_ICD_DIRS = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
                    "/usr/local/share/vulkan/icd.d")
 
+
+def drm_root() -> Path:
+    """Where the DRM cards and connectors are listed.
+
+    WINSTEAM_SYS_DRM overrides it, as WINSTEAM_SYS_HID does for the HID
+    listing: a container's own /sys, or a tree describing another machine,
+    can then be read by the same code and the same command line.
+    """
+    override = os.environ.get("WINSTEAM_SYS_DRM")
+    return Path(override) if override else DRM
+
+
+def vulkan_icd_dirs() -> tuple[str, ...]:
+    """Where Vulkan driver manifests are looked for: the loader's usual
+    places, or the colon-separated WINSTEAM_VULKAN_ICD_DIRS."""
+    override = os.environ.get("WINSTEAM_VULKAN_ICD_DIRS")
+    if override:
+        return tuple(part for part in override.split(":") if part)
+    return VULKAN_ICD_DIRS
+
+
+# PCI vendor ids as the PCI-SIG assigns them, to a name a selector can use.
+# A vendor that is not listed is still enumerated, under its hex id.
 VENDORS = {
     "0x1002": "amd",
     "0x1022": "amd",
@@ -72,7 +95,7 @@ def gpus() -> list[Gpu]:
     """
     out: list[Gpu] = []
     try:
-        cards = sorted(DRM.glob("card[0-9]*"),
+        cards = sorted(drm_root().glob("card[0-9]*"),
                        key=lambda p: int(re.sub(r"\D", "", p.name) or 0))
     except OSError:
         return out
@@ -112,7 +135,7 @@ def display_gpu() -> Gpu | None:
     desktop. Used as the default choice, because rendering on the card that is
     already scanning out avoids a cross-GPU copy of every frame."""
     try:
-        for conn in sorted(DRM.glob("card[0-9]*-*")):
+        for conn in sorted(drm_root().glob("card[0-9]*-*")):
             if _read(conn / "status") != "connected":
                 continue
             card = conn.name.split("-", 1)[0]
@@ -143,7 +166,7 @@ def compositor_gpus() -> list[Gpu]:
     cards = set()
     try:
         for name in live:
-            for conn in DRM.glob(f"card[0-9]*-{name}"):
+            for conn in drm_root().glob(f"card[0-9]*-{name}"):
                 if _read(conn / "status") == "connected":
                     cards.add(conn.name.split("-", 1)[0])
     except OSError:
@@ -165,7 +188,7 @@ def drives_display(selector: str | int | None) -> bool | None:
     if not shown:
         cards = set()
         try:
-            for conn in DRM.glob("card[0-9]*-*"):
+            for conn in drm_root().glob("card[0-9]*-*"):
                 if _read(conn / "status") == "connected":
                     cards.add(conn.name.split("-", 1)[0])
         except OSError:
@@ -181,7 +204,7 @@ def drives_display(selector: str | int | None) -> bool | None:
 def describe() -> str:
     rows = gpus()
     if not rows:
-        return "no GPUs found in /sys/class/drm"
+        return f"no GPUs found in {drm_root()}"
     lines = []
     for i, g in enumerate(rows):
         lines.append(f"  [{i}] {g.card:<7} {g.vendor:<7} {g.pci_id:<10} "
@@ -249,7 +272,7 @@ def device_label(device: Gpu | None) -> str:
 
 def _nvidia_icd() -> str | None:
     """Path to the NVIDIA Vulkan ICD, or None."""
-    for base in VULKAN_ICD_DIRS:
+    for base in vulkan_icd_dirs():
         d = Path(base)
         if not d.is_dir():
             continue

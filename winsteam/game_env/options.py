@@ -129,8 +129,10 @@ ENV_OPTIONS = (
     _option("PROTON_NO_FSYNC=1", "Disable fsync for games that need it",
             detail="Turns off the futex-based in-process synchronization primitives. Proton already disables them on kernels without FUTEX_WAIT_MULTIPLE, so this only matters when the kernel supports fsync and the game still misbehaves."),
     _option("PROTON_NO_NTSYNC=1", "Disable ntsync for games that need it"),
+    # Proton's default became 0 under native Wayland too in
+    # cachyos-wineland-11.0-20260713.3; before that it was 1 there.
     _option("PROTON_NO_STEAMINPUT=1", "Turn Steam Input off for this game",
-            detail="Steam Input is on by default under both Display backends: since cachyos-wineland-11.0-20260713.3 Proton defaults this to 0 under native Wayland as well, so 0 changes nothing and 1 is the off switch. Under native Wayland Proton then also deletes SDL_GAMECONTROLLER_IGNORE_DEVICES, SteamVirtualGamepadInfo and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD, so the controllers Steam was hiding from the game come back."),
+            detail="Steam Input is on by default under both Display backends: Proton defaults this to 0 under native Wayland as well, so 0 changes nothing and 1 is the off switch. Under native Wayland Proton then also deletes SDL_GAMECONTROLLER_IGNORE_DEVICES, SteamVirtualGamepadInfo and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD, so the controllers Steam was hiding from the game come back."),
     _option("PROTON_NO_WM_DECORATION=1", "Use Wine's window decorations instead of the window manager's",
             detail="This does not remove the title bar. It stops the window manager from drawing decorations so that Wine draws its own, which is what some games expect when they position their window themselves."),
     _option("PROTON_FORCE_LARGE_ADDRESS_AWARE=0", "Stop forcing the large address space on 32-bit games",
@@ -211,7 +213,7 @@ ENV_OPTIONS = (
         "Inject OptiScaler so the game's upscaler can be swapped",
         UPSCALER_RENDERERS,
         category="Display and scaling",
-        detail="Downloads and injects OptiScaler, which lets a game's DLSS, FSR or XeSS entry points be redirected to another upscaler from an in-game menu. It sets up the FidelityFX, DLSS and XeSS libraries OptiScaler needs as well. Set a version such as 0.9.4 instead of 1 to pin a stable release, nightly for the latest official nightly, or nightly-20260906 to pin one. PROTON_OPTISCALER_NAME chooses which DLL it is injected as (dxgi.dll, d3d12.dll or dbghelp.dll) and PROTON_OPTISCALER_CONFIG writes OptiScaler.ini entries. It is work-in-progress and will not work with every game.",
+        detail="Downloads and injects OptiScaler, which lets a game's DLSS, FSR or XeSS entry points be redirected to another upscaler from an in-game menu. It sets up the FidelityFX, DLSS and XeSS libraries OptiScaler needs as well. Set a version such as 0.9.4 instead of 1 to pin a stable release, nightly for the latest official nightly, or nightly-YYYYMMDD to pin one. PROTON_OPTISCALER_NAME chooses which DLL it is injected as (dxgi.dll, d3d12.dll or dbghelp.dll) and PROTON_OPTISCALER_CONFIG writes OptiScaler.ini entries. It is work-in-progress and will not work with every game.",
         value_label=VERSION_FIELD,
     ),
     _option(

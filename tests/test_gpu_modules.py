@@ -638,12 +638,35 @@ class ProfileScriptTests(unittest.TestCase):
             self.assertEqual(gpu.profile_script(), str(script))
 
 
+class SeamTests(unittest.TestCase):
+    """Where the hardware is read from can be named, so a tree that
+    describes another machine is read by the same code."""
+
+    def test_the_tree_can_be_pointed_elsewhere_from_the_environment(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"WINSTEAM_SYS_DRM": tmp}):
+            self.assertEqual(gpu.drm_root(), Path(tmp))
+            self.assertEqual(gpu.describe(), f"no GPUs found in {tmp}")
+        with patch.dict(os.environ, {"WINSTEAM_SYS_DRM": ""}):
+            self.assertEqual(gpu.drm_root(), gpu.DRM)
+
+    def test_driver_manifest_directories_can_be_named(self):
+        with patch.dict(os.environ,
+                        {"WINSTEAM_VULKAN_ICD_DIRS": "/one:/two::"}):
+            self.assertEqual(gpu.vulkan_icd_dirs(), ("/one", "/two"))
+        with patch.dict(os.environ, {"WINSTEAM_VULKAN_ICD_DIRS": ""}):
+            self.assertEqual(gpu.vulkan_icd_dirs(), gpu.VULKAN_ICD_DIRS)
+
+
 class DescribeTests(unittest.TestCase):
     def setUp(self):
         self.drm = DrmFixture(self)
 
     def test_a_machine_with_no_gpus_says_so(self):
-        self.assertEqual(gpu.describe(), "no GPUs found in /sys/class/drm")
+        # It names the tree that was read, which is not /sys/class/drm when
+        # WINSTEAM_SYS_DRM (or this fixture) points somewhere else.
+        self.assertEqual(gpu.describe(), f"no GPUs found in {gpu.DRM}")
+        self.assertNotEqual(gpu.DRM, Path("/sys/class/drm"))
 
     def test_each_gpu_is_listed_with_the_index_that_selects_it(self):
         self.drm.card("card0", AMD, "0x744c", "0000:03:00.0", "amdgpu")

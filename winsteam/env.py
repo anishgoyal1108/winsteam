@@ -21,6 +21,46 @@ from pathlib import Path
 PATCHED_PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
 
 
+# Which Steam Linux Runtime a build starts through: the table both halves
+# read, and the two lookups winsteam-env.sh spells in sed and awk.
+RUNTIME_TABLE_NAME = "steam-runtimes.tsv"
+_REQUIRED_TOOL = re.compile(r'"require_tool_appid"\s*"(\d+)"')
+
+
+def runtime_asked(tool_dir: str | Path) -> str:
+    """The app id of the runtime a build names in toolmanifest.vdf, or ""."""
+    try:
+        text = (Path(tool_dir) / "toolmanifest.vdf").read_text(errors="replace")
+    except OSError:
+        return ""
+    found = _REQUIRED_TOOL.search(text)
+    return found.group(1) if found else ""
+
+
+def runtime_row(asked: str, table: str | Path) -> tuple[str, str, str]:
+    """(app id, directory, image index) for the runtime a build asked for.
+
+    The table's first row when the build named none or one that is not
+    listed, and three empty strings when there is no table to read.
+    """
+    first = None
+    try:
+        lines = Path(table).read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = (line.split("\t") + ["", ""])[:3]
+        if first is None:
+            first = fields
+        if fields[0] == asked:
+            return fields[0], fields[1], fields[2]
+    if first is None:
+        return "", "", ""
+    return first[0], first[1], first[2]
+
+
 def config_path() -> Path:
     cfg = os.environ.get("WINSTEAM_CONFIG")
     if cfg:
@@ -111,6 +151,10 @@ class Env:
     compat_dir: Path
     runtime_dir: Path
     library_runtime_dir: Path
+    runtime_asked: str
+    runtime_appid: str
+    runtime_name: str
+    runtime_source: str
     tool: str
     tool_dir: Path
     appid: str
@@ -173,17 +217,6 @@ class Env:
             "WINSTEAM_COMPAT_DIR",
             str(self.steam_root / "compatibilitytools.d") if self.steam_root else ""))
 
-        # The Steam Linux Runtime Proton starts through. WinSteam keeps its
-        # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls
-        # back to the library's only until that copy exists.
-        self.library_runtime_dir = (
-            self.steam_root / "steamapps" / "common" / "SteamLinuxRuntime_4"
-            if self.steam_root else Path(""))
-        self.runtime_dir = Path(get(
-            "WINSTEAM_RUNTIME_DIR",
-            str(self.steam_root / "winsteam-runtime" / "SteamLinuxRuntime_4")
-            if self.steam_root else ""))
-
         # Compat tool: named, or the most recent thing that looks like one.
         tool = get("WINSTEAM_TOOL")
         if not tool and self.compat_dir.is_dir():
@@ -208,6 +241,28 @@ class Env:
                         cands[0].name if cands else "")
         self.tool = tool or ""
         self.tool_dir = self.compat_dir / self.tool
+
+        # The Steam Linux Runtime Proton starts through. WinSteam keeps its
+        # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls
+        # back to the library's only until that copy exists. Which runtime
+        # that is comes from the configured build, as in winsteam-env.sh.
+        self.runtime_asked = runtime_asked(self.tool_dir)
+        (self.runtime_appid, self.runtime_name,
+         self.runtime_source) = runtime_row(
+            self.runtime_asked,
+            get("WINSTEAM_RUNTIME_TABLE",
+                str(self.home / "patches" / RUNTIME_TABLE_NAME)))
+        self.library_runtime_dir = (
+            self.steam_root / "steamapps" / "common" / self.runtime_name
+            if self.steam_root else Path(""))
+        # A directory winsteam-env.sh worked out in a parent process is not
+        # a choice of the user's: it is worked out again for this build.
+        named = get("WINSTEAM_RUNTIME_DIR")
+        if named and named == os.environ.get("WINSTEAM_RUNTIME_DIR_AUTO"):
+            named = None
+        self.runtime_dir = Path(named or (
+            str(self.steam_root / "winsteam-runtime" / self.runtime_name)
+            if self.steam_root else ""))
 
         # The prefix directory name must contain digits or protonfixes raises
         # IndexError parsing an app id out of the path.
@@ -311,7 +366,7 @@ class Env:
             wrap = root / "pressure-vessel" / "bin" / "pressure-vessel-wrap"
             if not (wrap.is_file() and os.access(wrap, os.X_OK)):
                 return False
-            for platform in root.glob("steamrt4_platform_*"):
+            for platform in root.glob("*_platform_*"):
                 if not (platform / "usr-mtree.txt.gz").is_file():
                     continue
                 files = platform / "files"

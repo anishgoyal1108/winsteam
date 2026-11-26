@@ -139,7 +139,8 @@ class EnvironmentRendererRuleTests(unittest.TestCase):
                     _marks(issues),
                     {("Unsupported option", "LOW_LATENCY_LAYER")},
                 )
-                self.assertIn("wineland-11.0-20261022", issues[0].reason)
+                self.assertIn("installed build", issues[0].reason)
+                self.assertNotIn("wineland-", issues[0].reason)
 
     def test_nvapi_variables_need_a_directx_renderer(self):
         self.assertEqual(

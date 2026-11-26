@@ -15,6 +15,7 @@ import io
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -533,7 +534,10 @@ class ShippedDataTests(unittest.TestCase):
                           ("winewayland.so", "WINEWAYLAND_SHA256")):
             digest = hashlib.sha256((payload / name).read_bytes()).hexdigest()
             self.assertEqual(values[key], digest)
-            self.assertIn(f"'{digest}' {name}", module)
+            # Recorded once: the module reads the provenance and holds no
+            # checksum of its own to drift from it.
+            self.assertIn(f"provenance_value {key}", module)
+        self.assertIsNone(re.search(r"\b[0-9a-f]{64}\b", module))
         listed = values["WINE_PATCHES"].strip("'").split()
         self.assertTrue(listed)
         for relative in listed:
@@ -1049,6 +1053,72 @@ class PatchModuleTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("installed in a build it does not fit", result.stderr)
+
+    def _stand_in_module(self, tmp, provenance):
+        """A copy of the module beside a small payload of its own, with a
+        fingerprint reader that says "fits", so the steps after the
+        measurement can be reached without a real build. Returns
+        (module, home, tool, payload bytes by name)."""
+        tmp = Path(tmp)
+        patches = tmp / "home" / "patches"
+        payload = patches / "data" / "wine-cross-gpu-cef"
+        payload.mkdir(parents=True)
+        shutil.copy2(ROOT / "patches" / "30-wine-cross-gpu-cef.sh", patches)
+        (payload / "built-against").write_text("some-build\n")
+        contents = {name: f"payload {name}\n".encode()
+                    for name in compat.REPLACED}
+        for name, data in contents.items():
+            (payload / name).write_bytes(data)
+        sums = {name: hashlib.sha256(data).hexdigest()
+                for name, data in contents.items()}
+        (payload / "provenance").write_text(provenance.format(
+            win32u=sums["win32u.so"], wayland=sums["winewayland.so"],
+            wrong="0" * 64))
+        (tmp / "home" / "winsteam_compat.py").write_text(
+            "raise SystemExit(0)\n")
+        tool = make_tree(tmp / "build")
+        return patches / "30-wine-cross-gpu-cef.sh", tmp / "home", tool, contents
+
+    def _stand_in_apply(self, module, home, tool):
+        return subprocess.run(
+            ["sh", str(module), "apply", str(tool)],
+            capture_output=True, text=True,
+            env={"PATH": os.environ.get("PATH", ""),
+                 "WINSTEAM_HOME": str(home)})
+
+    def test_the_checksums_come_from_the_provenance(self):
+        # One record of what the payload is, written by whoever built it.
+        with tempfile.TemporaryDirectory() as tmp:
+            module, home, tool, contents = self._stand_in_module(
+                tmp, "# built somewhere\nWIN32U_SHA256={win32u}\n"
+                     "WINEWAYLAND_SHA256={wayland}\n")
+
+            result = self._stand_in_apply(module, home, tool)
+            installed = self._libraries(tool)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(installed, contents)
+
+    def test_a_payload_that_differs_from_its_provenance_is_refused(self):
+        for label, provenance in (
+            ("one sum is wrong", "WIN32U_SHA256={win32u}\n"
+                                 "WINEWAYLAND_SHA256={wrong}\n"),
+            ("one sum is missing", "WIN32U_SHA256={win32u}\n"),
+            ("not a sha256", "WIN32U_SHA256={win32u}\n"
+                             "WINEWAYLAND_SHA256=unknown\n"),
+            ("nothing recorded", "# no sums\n"),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                module, home, tool, _ = self._stand_in_module(tmp, provenance)
+                before = self._libraries(tool)
+
+                result = self._stand_in_apply(module, home, tool)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("payload checksum failed", result.stderr)
+                self.assertEqual(self._libraries(tool), before)
+                self.assertEqual(
+                    list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
 
 
 class WorksTests(unittest.TestCase):

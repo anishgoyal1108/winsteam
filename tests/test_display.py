@@ -908,6 +908,25 @@ class NvidiaDriverTests(unittest.TestCase):
     def test_the_driver_version_is_read_from_the_kernel_by_default(self):
         self.assertEqual(str(display.NVIDIA_VERSION), self.NVIDIA_VERSION_PATH)
 
+    def test_another_version_file_can_be_named_from_the_environment(self):
+        self.use()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.write_text(
+            "NVRM version: NVIDIA UNIX x86_64 Kernel Module  570.10.02\n")
+
+        with patch.dict(os.environ,
+                        {"WINSTEAM_NVIDIA_VERSION_FILE": str(elsewhere)}):
+            self.assertEqual(display.nvidia_driver_version(), (570, 10, 2))
+        with patch.dict(os.environ, {"WINSTEAM_NVIDIA_VERSION_FILE": ""}):
+            self.assertIsNone(display.nvidia_driver_version())
+
+    def test_the_connector_tree_can_be_named_from_the_environment(self):
+        with patch.dict(os.environ, {"WINSTEAM_SYS_DRM": str(self.root)}):
+            self.assertEqual(display.drm_root(), self.root)
+            self.assertEqual(display.drm_outputs(), [])
+        with patch.dict(os.environ, {"WINSTEAM_SYS_DRM": ""}):
+            self.assertEqual(display.drm_root(), display.DRM)
+
     def test_no_nvidia_driver_loaded(self):
         self.use()
         self.assertIsNone(display.nvidia_driver_version())

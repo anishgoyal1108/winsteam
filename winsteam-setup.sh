@@ -207,7 +207,7 @@ run_setup() {
 
     # -- 1. the compatibility tool ------------------------------------------
     if [ "$DO_TOOL" = 1 ]; then
-    step "Installing proton-salkim (Wineland)"
+    step "Installing the Proton build ($WINSTEAM_REPO)"
     _have=$(cat "$WINSTEAM_TOOL_DIR/version" 2>/dev/null | awk '{print $2}')
     if [ -f "$WINSTEAM_TOOL_DIR/proton" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ] \
        && { [ -z "$TOOL_TAG" ] || [ "$_have" = "$TOOL_TAG" ]; }; then
@@ -319,8 +319,11 @@ run_setup() {
         [ -f "$WINSTEAM_HOME/SteamSetup.exe" ] && cp "$WINSTEAM_HOME/SteamSetup.exe" "$_ss"
         if [ ! -f "$_ss" ]; then
             say "downloading SteamSetup.exe"
+            # Valve's installer. WINSTEAM_STEAMSETUP_URL names another
+            # place to fetch it from; a SteamSetup.exe beside these scripts
+            # is used without any download (above).
             curl -fL --retry 3 -o "$_ss" \
-                 "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe" \
+                 "${WINSTEAM_STEAMSETUP_URL:-https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe}" \
                  || die "could not download SteamSetup.exe"
         fi
         # Run it from inside drive_c. $WINSTEAM_CACHE is on the host and is

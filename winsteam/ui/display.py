@@ -50,6 +50,13 @@ DRM = Path("/sys/class/drm")
 TIMEOUT = 8          # every compositor call is bounded; none of them may hang
 
 
+def drm_root() -> Path:
+    """Where the connectors are listed; WINSTEAM_SYS_DRM overrides it, the
+    same seam winsteam/gpu.py reads its cards through."""
+    override = os.environ.get("WINSTEAM_SYS_DRM")
+    return Path(override) if override else DRM
+
+
 # ---------------------------------------------------------------------------
 # EDID: what the monitor itself claims
 # ---------------------------------------------------------------------------
@@ -122,7 +129,7 @@ def drm_outputs() -> list[dict]:
     """Every connector the kernel knows about. Works with no compositor."""
     out: list[dict] = []
     try:
-        entries = sorted(DRM.glob("card*-*"))
+        entries = sorted(drm_root().glob("card*-*"))
     except OSError:
         return out  # no readable DRM tree means no connectors to list
     for c in entries:
@@ -279,6 +286,21 @@ def outputs() -> list[Output]:
             for record in sorted(base.values(), key=lambda r: r["name"])]
 
 
+def desktop_outputs(rows: Sequence[Output] | None = None) -> set[str] | None:
+    """The names of the outputs the running compositor reported, or None
+    when it cannot be asked or did not answer.
+
+    A connected connector is not always part of the desktop. A capture device
+    on a card that only renders, or a monitor kept for a virtual machine, is
+    plugged in and has an EDID like any other, and the compositor shows
+    nothing on it. Its own list is what says which outputs it drives; where
+    there is no such list, nothing is ruled out.
+    """
+    rows = outputs() if rows is None else rows
+    names = {o.name for o in rows if o.source not in ("", "drm")}
+    return names or None
+
+
 # ---------------------------------------------------------------------------
 # turning it on
 # ---------------------------------------------------------------------------
@@ -354,12 +376,16 @@ def _set_hdr_unsupported(names, enable, wcg):
 def describe() -> str:
     b = backend()
     lines = [f"compositor backend: {b}"]
-    for o in outputs():
+    rows = outputs()
+    driven = desktop_outputs(rows)
+    for o in rows:
         state = []
         if o.hdr_enabled is not None:
             state.append("hdr " + ("on" if o.hdr_enabled else "off"))
         if o.wcg_enabled is not None:
             state.append("wcg " + ("on" if o.wcg_enabled else "off"))
+        if o.connected and driven is not None and o.name not in driven:
+            state.append("not used by the desktop")
         lines.append(
             f"  {o.name:<14} {'connected' if o.connected else 'disconnected':<13}"
             f" hdr-capable={'yes' if o.hdr_capable else 'no':<3}"
@@ -381,7 +407,9 @@ NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
 
 def nvidia_driver_version() -> tuple[int, int, int] | None:
     """(major, minor, patch) or None when no NVIDIA driver is loaded."""
-    p = NVIDIA_VERSION
+    # WINSTEAM_NVIDIA_VERSION_FILE names another file to read, for a tree
+    # that describes a machine other than this one.
+    p = Path(os.environ.get("WINSTEAM_NVIDIA_VERSION_FILE") or NVIDIA_VERSION)
     try:
         text = p.read_text(errors="replace")
     except OSError:

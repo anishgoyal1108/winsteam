@@ -681,6 +681,16 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertIn("not currently connected", window.warn.text())
         self.assertTrue(window.launch_btn.isEnabled())
 
+    def test_a_connected_output_the_desktop_does_not_use_is_called_out(self):
+        window = self.make_window(outputs=[("DP-1", True), ("HDMI-A-2", True)])
+        window.unused_outputs = {"HDMI-A-2"}
+
+        self.check(window, "Half-Life 2", ["HDMI-A-2"])
+
+        self.assertIn("HDMI-A-2 is connected, but the desktop does not use it",
+                      window.warn.text())
+        self.assertTrue(window.launch_btn.isEnabled())
+
     def test_a_connected_output_draws_no_warning_of_its_own(self):
         window = self.make_window(outputs=[("DP-1", True)])
 
@@ -1717,6 +1727,38 @@ class OutputListTests(LauncherWidgetTest):
         self.assertIn("SDR/PQ", item.text())
         self.assertEqual(item.checkState(), Qt.CheckState.Unchecked)
         self.assertEqual(window.hdr_backend, "kde")
+
+    def test_a_connected_display_the_desktop_does_not_use_is_greyed(self):
+        # Plasma reported DP-1 and nothing else, so the HDR television on
+        # the other card is a capture device or someone else's monitor.
+        import dataclasses
+        window = self.make_window()
+        shown = dataclasses.replace(self.output("DP-1"), source="kde")
+        other = dataclasses.replace(self.output("HDMI-A-2"), source="drm")
+
+        self.fill(window, [shown, other])
+
+        labels = {window.hdr.item(i).data(Qt.ItemDataRole.UserRole):
+                  window.hdr.item(i) for i in range(window.hdr.count())}
+        self.assertIn("not used by the desktop", labels["HDMI-A-2"].text())
+        self.assertEqual(labels["HDMI-A-2"].foreground().color().name(),
+                         color("disabled"))
+        self.assertNotIn("not used", labels["DP-1"].text())
+        self.assertNotEqual(labels["DP-1"].foreground().color().name(),
+                            color("disabled"))
+        self.assertEqual(window.unused_outputs, {"HDMI-A-2"})
+
+    def test_without_a_compositor_answer_no_display_is_ruled_out(self):
+        import dataclasses
+        window = self.make_window()
+        rows = [dataclasses.replace(self.output(name), source="drm")
+                for name in ("DP-1", "HDMI-A-2")]
+
+        self.fill(window, rows, backend="gnome")
+
+        self.assertEqual(window.unused_outputs, set())
+        for index in range(window.hdr.count()):
+            self.assertNotIn("not used", window.hdr.item(index).text())
 
     def test_a_usable_display_is_not_greyed_out(self):
         window = self.make_window()
