@@ -299,6 +299,21 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     if any(root.rglob("FNA3D.dll")) or any(root.rglob("FNA.dll")):
         return "dxvk", root
 
+    # A real XNA title ships no renderer at all: its assembly references
+    # Microsoft.Xna.Framework and expects the system to have it. Under Proton
+    # that reference is satisfied by wine-mono's own FNA, and wine-mono's
+    # FNA3D presents through Vulkan, using Wine's builtin vulkan-1.dll --
+    # which never loads Steam's overlay layer. Measured on Terraria with
+    # wineland-11.0-20261124 (wine-mono 11.3.0): the process maps FNA3D.dll,
+    # SDL3.dll and vulkan-1.dll and no d3d11.dll, the overlay hooks DXGI
+    # factory creation and never sees a swap chain, and nothing draws. The
+    # wiki's "Direct3D 9" for these games describes Windows, not this.
+    # So it is a Vulkan title here, and the executable is where the staged
+    # loader has to go.
+    for exe in candidate_exes(root):
+        if exe_imports(exe, ("Microsoft.Xna.Framework",)):
+            return "vulkan", exe
+
     names = (
         "vulkan-1.dll", "d3d12.dll", "dxgi.dll", "d3d11.dll", "ddraw.dll",
         "d3d8.dll", "d3d9.dll", "opengl32.dll",

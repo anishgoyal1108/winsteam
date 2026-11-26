@@ -22,10 +22,39 @@ LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
 # upgrade, and this launch is what replaces them.
 if ! "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check --tool-only \
         "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1; then
-    echo "NOT LAUNCHING: compatibility patches are missing or do not match this Proton build." >&2
-    echo "Run WinSteam Setup or reinstall the selected Proton build." >&2
+    # Missing patches on a build that takes them (a tool directory restored
+    # or replaced behind WinSteam's back) are simply applied: that is all
+    # setup would do. What cannot be fixed here is a build the patches do not
+    # fit -- after a WinSteam upgrade the configured build can be one whose
+    # D7VK the bundled overlay payload was not built from -- and for that the
+    # answer is a supported build, not re-running setup on the old one.
+    if "$WINSTEAM_HOME/reapply-wineland-patches.sh" "$WINSTEAM_TOOL_DIR" \
+            >/dev/null 2>&1 \
+       && "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check --tool-only \
+            "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1; then
+        echo "compatibility patches were missing from $WINSTEAM_TOOL and have been re-applied"
+    else
+        echo "NOT LAUNCHING: the compatibility patches do not fit this Proton build ($WINSTEAM_TOOL)." >&2
+        "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check --tool-only \
+            "$WINSTEAM_TOOL_DIR" 2>&1 | grep -E '^(ERROR| +(build|payload) *:)' | head -4 >&2
+        echo "Install a supported build: winsteam-update.sh update (or WinSteam Settings)." >&2
+        exit 2
+    fi
+fi
+
+# The Steam Linux Runtime Proton starts through. WinSteam uses its own copy,
+# because the one in the Steam library does not survive the Windows client
+# (winsteam-runtime.sh has the story). Normally this is a no-op; the first
+# launch after an upgrade copies the library's, or downloads Valve's build
+# when the library's is already gone.
+if ! "$WINSTEAM_HOME/winsteam-runtime.sh" ensure; then
+    msg="The Steam Linux Runtime could not be installed, and Proton cannot start without it. Run: winsteam-runtime.sh ensure"
+    echo "NOT LAUNCHING: $msg" >&2
+    command -v notify-send >/dev/null 2>&1 && \
+        notify-send -u critical -a "Windows Steam" "Not launching" "$msg"
     exit 2
 fi
+RT=$(winsteam_runtime_dir)
 
 # Resolve the configured software or GPU-accelerated client rendering mode.
 . "$WINSTEAM_HOME/winsteam-cef.sh"
@@ -70,7 +99,7 @@ fi
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
 winsteam_run_shell '
-  S="$1"; PREFIX="$2"; PV="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"
+  S="$1"; PREFIX="$2"; PV="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   export PROTON_NATIVE_STEAM=1        # bypasses stub + disables lsteamclient + skips the clobber
   export PROTON_ENABLE_WAYLAND="$WL"  # 1 = native Wayland, 0 = XWayland
@@ -120,13 +149,13 @@ winsteam_run_shell '
   n=0
   while [ $n -lt 6 ]; do
     n=$((n+1))
-    "$S/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point" --verb=waitforexitandrun -- \
+    "$RT/_v2-entry-point" --verb=waitforexitandrun -- \
       "$S/compatibilitytools.d/$PV/proton" waitforexitandrun \
       "C:\\Program Files (x86)\\Steam\\steam.exe" $CEF
     rc=$?; echo "ITER=$n RC=$rc"
     [ $rc -ne 42 ] && break
   done
 ' "$S" "$PREFIX" "$PV" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
-     "$WINSTEAM_WAYLAND" "$WINSTEAM_HIDRAW" "$WINSTEAM_GLOBAL_ENV" >"$LOG" 2>&1
+     "$WINSTEAM_WAYLAND" "$WINSTEAM_HIDRAW" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
 
 echo "exited"

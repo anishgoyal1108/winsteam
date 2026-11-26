@@ -51,7 +51,23 @@
  
                  try:
                      self.create_symlink(self.prefix_dir + steam_dir + 'appcache', steamdir + '/appcache')
-@@ -2513,7 +2523,13 @@
+@@ -2320,7 +2330,14 @@
+             else:
+                 if self.env.get("PROTON_WAYLAND_STEAM_OVERLAY") == "0":
+                     # Explicit opt-out disables Steam itself, not just our bridge.
+-                    self.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"] = "1"
++                    # PROTON_NATIVE_STEAM: not the Windows client's. It ships
++                    # its own Vulkan overlay layer (SteamOverlayVulkanLayer.dll)
++                    # whose manifest names this same variable as its
++                    # disable_environment, and every game it starts inherits
++                    # this environment -- so setting it here switches the
++                    # Windows overlay off in native-Vulkan and D7VK titles.
++                    if os.environ.get("PROTON_NATIVE_STEAM", "0") != "1":
++                        self.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"] = "1"
+                     preloads = self.env.get("LD_PRELOAD", "").replace(":", " ").split()
+                     remaining = [path for path in preloads
+                                  if os.path.basename(path) != "gameoverlayrenderer.so"]
+@@ -2513,7 +2530,13 @@
          return subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
  
      def run(self):
@@ -66,7 +82,7 @@
              adverb = ['steam-runtime-launcher-interface-0', 'proton']
          else:
              adverb = []
-@@ -2554,7 +2570,15 @@
+@@ -2554,7 +2577,15 @@
          else:
              if "UMU_ID" in os.environ:
                  append_to_env_str(self.env, "WINEDLLOVERRIDES", "lsteamclient=d", ";")

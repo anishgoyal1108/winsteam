@@ -184,12 +184,43 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(launcher, "write_config", write_config),
             patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
         write_config.assert_called_once_with(
             {"WINSTEAM_CEF_GPU": "0000:01:00.0"}
         )
+
+    def test_unusable_interface_acceleration_does_not_tie_the_game_gpu(self):
+        # On a Proton build the cross-GPU CEF payload does not fit, the
+        # interface renders in software whatever the config says, so a game
+        # on another GPU is not a conflict: no prompt, no config write.
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+        )
+        write_config = Mock()
+        chooser = Mock()
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={
+                    "WINSTEAM_CEF_MODE": "gpu",
+                    "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                },
+            ),
+            patch.object(launcher, "write_config", write_config),
+            patch.object(launcher, "choose_gpu_alignment", chooser),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=False),
+        ):
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
+
+        write_config.assert_not_called()
+        chooser.assert_not_called()
+        self.assertFalse(window._restart_for_gpu_alignment)
 
     def test_game_gpu_can_replace_interface_gpu_and_request_restart(self):
         window = SimpleNamespace(
@@ -214,6 +245,7 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(launcher, "steam_client_running", return_value=True),
             patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
@@ -242,6 +274,7 @@ class LaunchAdviceTests(unittest.TestCase):
                 return_value="use_interface_for_game",
             ),
             patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 

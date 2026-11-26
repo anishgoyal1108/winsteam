@@ -175,8 +175,12 @@ def prefix_legacy_hashes() -> dict[str, str]:
 def run_quiet(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
     """Run a command, return (rc, combined output)."""
     try:
+        # errors="replace": Windows programs in the prefix print in the ANSI
+        # code page, and one trademark sign in a window title (cp1252 0x99,
+        # "Sekiro(TM)") is not UTF-8 -- strict decoding raised and took the
+        # whole hotkey injection down with it.
         p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                           timeout=timeout)
+                           errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -581,6 +585,18 @@ def resolve_game_pid(exe: str, installdir: str) -> int | None:
             except OSError:
                 continue
             matched = comm == exe15
+        if not matched and installdir and b".exe" in cmdline.lower():
+            # A launcher that starts the real game by a RELATIVE path
+            # (Outlast: OutlastLauncher.exe -> Binaries\Win64\OLGame.exe)
+            # leaves neither the install directory in the child's command
+            # line nor its own name in comm, and the launcher itself is gone
+            # by the time anyone looks. The child's working directory is
+            # still inside the game's install tree.
+            try:
+                cwd = os.readlink(Path(entry.path, "cwd"))
+            except OSError:
+                cwd = ""
+            matched = f"/steamapps/common/{installdir}" in cwd + "/"
         if matched and (best is None or starttime > best[0]):
             best = (starttime, pid)
     return best[1] if best else None
@@ -610,11 +626,11 @@ def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
 # without touching prefix state, which is the only safe verb while a session
 # this harness did not configure is alive.
 _INPREFIX_SCRIPT = r'''
-  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; EXE="$6"; shift 6
+  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND="$WL"
   export SteamGameId="$AID" SteamAppId="$AID"
-  "$S/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point" --verb=run -- \
+  "$RT/_v2-entry-point" --verb=run -- \
     "$S/compatibilitytools.d/$PV/proton" runinprefix "$EXE" "$@"
 '''
 
@@ -628,10 +644,10 @@ def run_in_prefix(exe: Path | str, *args: str,
              "_", _INPREFIX_SCRIPT,
              str(env.steam_root), str(env.prefix_root), env.tool,
              "1" if env.cfg.get("WINSTEAM_WAYLAND", "1") == "1" else "0",
-             env.appid, str(exe), *args]
+             env.appid, str(env.active_runtime_dir()), str(exe), *args]
     try:
         p = subprocess.run(shell, cwd=REPO, capture_output=True, text=True,
-                           timeout=timeout)
+                           errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return 1, str(e)
     except OSError as e:
@@ -649,7 +665,7 @@ def prefix_windows() -> list[str]:
 # overlay log capture
 # --------------------------------------------------------------------------
 def capture_overlay_logs(appid: str, tag: str,
-                         renderer_snap: tuple[int, float]) -> dict:
+                         renderer_snap: dict[str, tuple[int, float]]) -> dict:
     """Copy the per-process overlay logs the moment they are worth keeping.
 
     gameoverlay_renderer.txt belongs to whichever process attached LAST and
@@ -658,12 +674,16 @@ def capture_overlay_logs(appid: str, tag: str,
     snapshot (same size and mtime) is stale and does not count.
     """
     out = {}
-    src = steam_logs() / "gameoverlay_renderer.txt"
-    if snapshot(src) == renderer_snap:
+    src = renderer_log(appid, renderer_snap)
+    if snapshot(src) == renderer_snap.get(src.name):
         log("  gameoverlay_renderer.txt unchanged since before launch")
         return out
-    for name in ("gameoverlay_renderer.txt", "gameoverlay_ui.txt"):
-        src = steam_logs() / name
+    if src.name != "gameoverlay_renderer.txt":
+        out["renderer_log_slot"] = src.name
+        log(f"  this game's overlay log is {src.name}")
+    for name, src in (("gameoverlay_renderer.txt", src),
+                      ("gameoverlay_ui.txt",
+                       steam_logs() / "gameoverlay_ui.txt")):
         dst = OUT_DIR / f"{STAGE}-{tag}-{name}"
         try:
             dst.write_bytes(src.read_bytes())
@@ -681,6 +701,58 @@ def read_text(path: Path) -> str:
         return path.read_text(errors="replace")
     except OSError:
         return ""
+
+
+def renderer_snapshots() -> dict[str, tuple[int, float]]:
+    """(size, mtime) of every overlay log slot, taken before a launch.
+
+    A slot still identical to this afterwards is a previous run's file --
+    same GameID and all -- and must not be mistaken for the new process.
+    """
+    try:
+        return {p.name: snapshot(p)
+                for p in steam_logs().glob("gameoverlay_renderer*.txt")}
+    except OSError:
+        return {}
+
+
+def renderer_log(appid: str,
+                 stale: dict[str, tuple[int, float]] | None = None) -> Path:
+    """The overlay renderer log this game is writing.
+
+    The overlay keeps one log per attached process, in numbered slots:
+    gameoverlay_renderer.txt, gameoverlay_renderer.1.txt, ... Slot 0 is
+    simply whoever attached first, and that is not always the game. In a
+    session whose environment enables Steam's Vulkan layer (every d7vk and
+    vulkan launch), the client's own steamwebhelper.exe loads the layer too
+    and takes slot 0 under the session's GameID, pushing the game to slot 1
+    (measured 2026-11-26 on 6310: "Showing overlay" twice in slot 1 while
+    the harness polled slot 0 and called the run a failure).
+
+    So: the newest slot whose header names this GameID, ignoring any slot
+    unchanged since the pre-launch snapshots in `stale`. Falls back to slot
+    0, which is where the game lands when nothing else attached, so callers
+    always get a path worth polling.
+    """
+    logs = steam_logs()
+    best: tuple[float, Path] | None = None
+    try:
+        slots = [p for p in logs.glob("gameoverlay_renderer*.txt")
+                 if ".previous" not in p.name]
+    except OSError:
+        slots = []
+    for path in slots:
+        if stale and snapshot(path) == stale.get(path.name):
+            continue
+        try:
+            with path.open(errors="replace") as handle:
+                head = handle.read(2048)
+            stamp = path.stat().st_mtime
+        except OSError:
+            continue
+        if f"GameID = {appid}," in head and (best is None or stamp > best[0]):
+            best = (stamp, path)
+    return best[1] if best else logs / "gameoverlay_renderer.txt"
 
 
 # --------------------------------------------------------------------------
@@ -1342,6 +1414,16 @@ TITLES: dict[str, dict] = {
     # dialog (#32770) that blocks the engine until dismissed.
     # StartupFullscreen=False: windowed by user request (fullscreen
     # alt-tab glitches), and it doubles as the tier's windowed datum.
+    # The 0.2.0 release matrix (modern renderers). Captions measured
+    # 2026-11-26; where the store name and the caption share a plain-ASCII
+    # head, window_needle() would find it, and the entry is here only to
+    # say that somebody looked.
+    "814380": {"window": ["Sekiro"]},
+    "1627720": {"window": ["Lies of P", "LiesofP"], "frame_timeout": 300},
+    "3489700": {"window": ["Stellar", "SB"], "frame_timeout": 300},
+    "1422450": {"window": ["Deadlock"], "frame_timeout": 300},
+    "238320": {"window": ["Outlast"]},
+    "10090": {"window": ["Call of Duty", "CoD"]},
     "6910": {"window": ["Deus Ex"],
              "click": ("First-Time Configuration", "OK"),
              "ini": [("System/DeusEx.ini", "Engine.Engine",
@@ -1351,9 +1433,22 @@ TITLES: dict[str, dict] = {
 }
 
 
+def window_needle(name: str) -> str:
+    """A caption substring for a title that has no TITLES entry.
+
+    The store name is not the window caption: "Sekiro(TM): Shadows Die
+    Twice" runs in a window captioned "Sekiro". The leading run of plain
+    ASCII up to the first symbol or subtitle separator is the part the two
+    share, and it is also the only part that survives the trip through
+    GetWindowTextA and the ANSI code page inside the prefix.
+    """
+    head = re.split(r"[^\x20-\x7e]|[:\u2013\u2014-] ", name, maxsplit=1)[0]
+    return head.strip() or name
+
+
 def title_info(appid: str, name: str) -> dict:
     info = dict(TITLES.get(appid, {}))
-    info.setdefault("window", [name])
+    info.setdefault("window", [window_needle(name)])
     info.setdefault("env", {})
     info.setdefault("conf", {})
     info.setdefault("frame_timeout", 180)
@@ -2110,7 +2205,7 @@ _ACTIVITY_MARKERS = ("ValveGetScreenSize", "SetCooperativeLevel",
 
 
 def wait_for_frame(appid: str, matches: list[str], timeout: int,
-                   stale_snap: tuple[int, float]) -> tuple[bool, str,
+                   stale_snap: dict[str, tuple[int, float]]) -> tuple[bool, str,
                                                            list[str]]:
     """This GameID plus present-path activity in the live renderer log.
 
@@ -2120,7 +2215,6 @@ def wait_for_frame(appid: str, matches: list[str], timeout: int,
     process still exists (the known wedge was 0% CPU, no window). One
     window probe runs at the end, as evidence, win or lose.
     """
-    rlog = steam_logs() / "gameoverlay_renderer.txt"
     deadline = time.time() + timeout
     ok = False
     polls = 0
@@ -2137,7 +2231,10 @@ def wait_for_frame(appid: str, matches: list[str], timeout: int,
         # A log identical to its pre-launch snapshot is the PREVIOUS run's
         # (same GameID and all) -- matching it declared a frame while the
         # new process was still starting, or already dead.
-        if snapshot(rlog) != stale_snap:
+        # Resolved on every poll: which slot the game writes is only known
+        # once it has attached.
+        rlog = renderer_log(appid, stale_snap)
+        if snapshot(rlog) != stale_snap.get(rlog.name):
             text = read_text(rlog)
             if (f"GameID = {appid}," in text
                     and any(m in text for m in _ACTIVITY_MARKERS)):
@@ -2193,8 +2290,10 @@ def install_one(appid: str, verb: str = "install") -> int:
     if verb == "install" and entry and install_state(entry[1]) == "ready":
         print(f"{appid} already installed: {entry[0]}")
         return 0
-    runtime = (env.steam_root / "steamapps" / "common"
-               / "SteamLinuxRuntime_4" / "_v2-entry-point")
+    # The runtime a launch actually goes through. Since WinSteam keeps its
+    # own copy outside steamapps/ this should no longer be able to vanish;
+    # the check stays as the tripwire for the day that stops being true.
+    runtime = env.active_runtime_dir() / "_v2-entry-point"
     had_runtime = runtime.is_file()
 
     rc, _out = run_quiet(["sh", "./winsteam-url-handler.sh",
@@ -2386,8 +2485,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
 
     rec["d3d9_before"] = prefix_d3d9_hash()
     rec["legacy_before"] = prefix_legacy_hashes()
-    rlog = steam_logs() / "gameoverlay_renderer.txt"
-    renderer_snap = snapshot(rlog)
+    renderer_snap = renderer_snapshots()
     clog_size = snapshot(steam_logs() / "console_log.txt")[0]
     pl_snap = snapshot(proton_log_path())[0]
 
@@ -2492,7 +2590,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     exe = hotkey_exe()
     if exe is None:
         return None
-    rlog = steam_logs() / "gameoverlay_renderer.txt"
+    rlog = renderer_log(appid)
     match = info["window"][0]
     shot = OUT_DIR / f"{STAGE}-{tag}-overlay.png"
     drew = False
@@ -2530,7 +2628,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         injector = subprocess.Popen(
             ["python3", __file__, "inprefix", str(exe), match, "8000"],
             cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True)
+            text=True, errors="replace")
         # The injector holds the hotkey for 8s once its container spins up
         # (a cold pressure-vessel start can take minutes); screenshot the
         # moment the log says the overlay is up, not on a fixed sleep.

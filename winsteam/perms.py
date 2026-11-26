@@ -155,6 +155,13 @@ def _runtime_requirements(env) -> list["Requirement"]:
     if not getattr(env, "steam_root", None):
         return []
     eps = _runtime_entry_points(env.steam_root)
+    # WinSteam's own runtime copy lives beside steamapps/, not in it, so the
+    # library scan above cannot see it -- and it is the one a launch uses.
+    private = getattr(env, "runtime_dir", None)
+    if private:
+        own = Path(private) / "_v2-entry-point"
+        if own.is_file() and own not in eps:
+            eps.insert(0, own)
     if not eps:
         return [Requirement(
             "Steam installation", Path(env.steam_root), "read",

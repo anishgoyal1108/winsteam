@@ -335,6 +335,26 @@ if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
         GAME_ENV="$GAME_ENV $GPU_ENV"
         echo "  gpu: $GAME_GPU via $GPU_ENV"
         log "gpu env: $GPU_ENV"
+        # `flatpak run` lays the app's own [Environment] overrides over what
+        # it inherits, so a GPU pinned there (DRI_PRIME=..., the __NV_PRIME
+        # set) beats the variables just chosen, and the game starts on the
+        # pinned card while this log claims the other one. Measured
+        # 2026-11-26: GPU=card1 (AMD) logged DRI_PRIME=pci-0000_07_00_0 and
+        # the game process had the override's DRI_PRIME=10de:2b85. Say so.
+        if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+            _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
+                  flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
+            for _k in DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME \
+                      __VK_LAYER_NV_optimus VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE; do
+                _pin=$(printf '%s\n' "$_ov" | grep -m1 "^$_k=." || true)
+                [ -n "$_pin" ] || continue
+                case " $GPU_ENV " in *" $_pin "*) continue ;; esac
+                echo "  WARNING: Steam's Flatpak overrides pin $_pin, which wins over this game's GPU choice." >&2
+                echo "           Remove it (flatpak override --user --unset-env=$_k $WINSTEAM_FLATPAK_APP) or set WINSTEAM_GPU_TOOL." >&2
+                log "gpu: WARNING flatpak override pins $_pin; it wins over '$GPU_ENV'"
+            done
+            unset _ov _k _pin
+        fi
     fi
 fi
 

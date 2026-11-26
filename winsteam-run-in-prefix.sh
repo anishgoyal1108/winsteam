@@ -60,7 +60,7 @@ if [ ! -d "$PREFIX/pfx" ] && [ "${WINSTEAM_ALLOW_CREATE:-0}" != 1 ]; then
 fi
 
 winsteam_exec_shell '
-  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; EXE="$6"; shift 6
+  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   # Same flags the client is started with, so the tool lands in an identical
   # prefix state. Without PROTON_NATIVE_STEAM the proton script would try its
@@ -68,6 +68,7 @@ winsteam_exec_shell '
   export PROTON_NATIVE_STEAM=1
   export PROTON_ENABLE_WAYLAND="$WL"
   export SteamGameId="$AID" SteamAppId="$AID"
-  "$S/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point" --verb=run -- \
+  "$RT/_v2-entry-point" --verb=run -- \
     "$S/compatibilitytools.d/$PV/proton" run "$EXE" "$@"
-' "$S" "$PREFIX" "$PV" "$WINSTEAM_WAYLAND" "$WINSTEAM_APPID" "$EXE" "$@"
+' "$S" "$PREFIX" "$PV" "$WINSTEAM_WAYLAND" "$WINSTEAM_APPID" \
+  "$(winsteam_runtime_dir)" "$EXE" "$@"

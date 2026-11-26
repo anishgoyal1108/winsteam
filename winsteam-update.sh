@@ -255,6 +255,14 @@ cmd_update() {
     else
         echo "  WARNING: $REAPPLY not found; the new build is UNPATCHED" >&2
     fi
+    # Proton starts through the Steam Linux Runtime, and WinSteam keeps its
+    # own copy of it (winsteam-runtime.sh). An update is when there is a
+    # progress display to download behind, so make sure of it here rather
+    # than leave it to the first launch.
+    if [ -x "$WINSTEAM_HOME/winsteam-runtime.sh" ]; then
+        "$WINSTEAM_HOME/winsteam-runtime.sh" ensure \
+            || echo "  WARNING: the Steam Linux Runtime is not installed; run winsteam-runtime.sh ensure" >&2
+    fi
     echo "  done. previous build kept at $_dest.previous"
 }
 

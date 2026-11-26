@@ -458,6 +458,28 @@ class DetectTests(RendererTestCase):
 
         self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("dxvk", game))
 
+    def test_an_xna_title_is_vulkan_under_wine_mono_whatever_the_wiki_says(self):
+        # A real XNA game ships no renderer; it references
+        # Microsoft.Xna.Framework and Proton satisfies that with wine-mono's
+        # FNA, whose FNA3D presents through Vulkan on Wine's builtin loader.
+        # Detected as "d3d9" (the wiki's answer for Windows) nothing was
+        # staged and the overlay never drew -- measured on Terraria. The
+        # executable is returned because that is where the loader goes.
+        game = self.root / "Terraria"
+        exe = write_pe(game / "Terraria.exe",
+                       imports=("Microsoft.Xna.Framework",))
+
+        self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("vulkan", exe))
+
+    def test_an_xna_title_that_bundles_fna_keeps_fnas_own_default(self):
+        # With its own FNA3D.dll beside it the game does not use wine-mono's,
+        # and FNA3D's default on Windows is Direct3D 11.
+        game = self.root / "Celeste"
+        write_pe(game / "Celeste.exe", imports=("Microsoft.Xna.Framework",))
+        (game / "FNA3D.dll").write_bytes(b"\0")
+
+        self.assertEqual(self.detect(game), ("dxvk", game))
+
     def test_a_game_naming_vulkan_outranks_its_dxgi_use(self):
         game = self.root / "NMS"
         exe = write_pe(game / "NMS.exe",

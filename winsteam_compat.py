@@ -423,8 +423,9 @@ def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
     """Whether the cross-GPU CEF payload was measured to fit, None if unsaid.
 
     Entries written before the two questions were separated carry no
-    `cef_gpu`. For those the old meaning of `status` still answers it: back
-    then a build was "supported" exactly when the payload fit.
+    `cef_gpu`, and nothing is inferred for them: unknown stays unknown. The
+    index is only a hint anyway; whether acceleration is offered is decided
+    from the installed build (`30-wine-cross-gpu-cef.sh active`).
     """
     entry = index.get(tag) or {}
     value = entry.get("cef_gpu")
@@ -434,10 +435,10 @@ def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
 
 
 def whitelisted(index: dict[str, dict[str, str]]) -> list[str]:
-    """Tags the payload is measured to fit, newest build first.
+    """Tags WinSteam's required patches are measured to fit, newest first.
 
     This is the list the dropdowns offer: under the whitelist model a release
-    is not shown at all until it has been measured compatible, so nothing in
+    is not shown at all until it has been measured supported, so nothing in
     the UI needs a per-entry verdict any more. Ordered by the recorded build
     epoch because the tags themselves do not sort chronologically.
     """

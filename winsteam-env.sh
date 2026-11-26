@@ -122,6 +122,47 @@ export WINSTEAM_TOOL
 WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
 export WINSTEAM_TOOL_DIR
 
+# --- the Steam Linux Runtime -------------------------------------------------
+# Proton starts through the runtime's _v2-entry-point. WinSteam keeps its own
+# copy (winsteam-runtime.sh says why: the Windows client deletes the library's
+# whenever the runtime is updated) and falls back to the library's only while
+# the private one does not exist yet. Inside the Steam directory, not under
+# the state directory: it has to be visible from Steam's Flatpak sandbox.
+: "${WINSTEAM_RUNTIME_DIR:=$WINSTEAM_STEAM_ROOT/winsteam-runtime/SteamLinuxRuntime_4}"
+export WINSTEAM_RUNTIME_DIR
+WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/steamapps/common/SteamLinuxRuntime_4"
+export WINSTEAM_LIBRARY_RUNTIME_DIR
+
+# A runtime that can actually start something: the entry point, the launcher
+# it execs, and a platform image (its file manifest plus a non-empty content
+# store; the runtime unpacks that into var/ itself on first use). A directory
+# the Windows client emptied still exists and still holds subdirectories, so
+# "is it there" proves nothing.
+winsteam_runtime_healthy() {
+    [ -f "$1/_v2-entry-point" ] || return 1
+    [ -x "$1/pressure-vessel/bin/pressure-vessel-wrap" ] || return 1
+    for _rt in "$1"/steamrt4_platform_*; do
+        [ -f "$_rt/usr-mtree.txt.gz" ] || continue
+        for _rf in "$_rt"/files/*; do
+            [ -e "$_rf" ] && return 0
+            break
+        done
+    done
+    return 1
+}
+
+# The runtime directory a launch goes through, decided at call time because
+# winsteam-runtime.sh may have installed the private copy since this was
+# sourced. Prints the library path when neither works, so the error a caller
+# reports names a real place to look.
+winsteam_runtime_dir() {
+    if winsteam_runtime_healthy "$WINSTEAM_RUNTIME_DIR"; then
+        printf '%s' "$WINSTEAM_RUNTIME_DIR"
+    else
+        printf '%s' "$WINSTEAM_LIBRARY_RUNTIME_DIR"
+    fi
+}
+
 # --- the wine prefix ---------------------------------------------------------
 # The directory name must contain digits or protonfixes raises IndexError when
 # it tries to read an app id out of the path, hence the numeric suffix.
@@ -294,6 +335,7 @@ winsteam_env_dump() {
     for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \
               WINSTEAM_CACHE WINSTEAM_STEAM_ROOT WINSTEAM_FLATPAK \
               WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
+              WINSTEAM_RUNTIME_DIR \
               WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
               WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
               WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU \

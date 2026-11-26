@@ -109,6 +109,8 @@ class Env:
     flatpak_app: str
     flatpak: bool
     compat_dir: Path
+    runtime_dir: Path
+    library_runtime_dir: Path
     tool: str
     tool_dir: Path
     appid: str
@@ -170,6 +172,17 @@ class Env:
         self.compat_dir = Path(get(
             "WINSTEAM_COMPAT_DIR",
             str(self.steam_root / "compatibilitytools.d") if self.steam_root else ""))
+
+        # The Steam Linux Runtime Proton starts through. WinSteam keeps its
+        # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls
+        # back to the library's only until that copy exists.
+        self.library_runtime_dir = (
+            self.steam_root / "steamapps" / "common" / "SteamLinuxRuntime_4"
+            if self.steam_root else Path(""))
+        self.runtime_dir = Path(get(
+            "WINSTEAM_RUNTIME_DIR",
+            str(self.steam_root / "winsteam-runtime" / "SteamLinuxRuntime_4")
+            if self.steam_root else ""))
 
         # Compat tool: named, or the most recent thing that looks like one.
         tool = get("WINSTEAM_TOOL")
@@ -282,9 +295,43 @@ class Env:
         except (OSError, IndexError):
             return None
 
+    @staticmethod
+    def runtime_healthy(directory: str | Path) -> bool:
+        """A runtime that can actually start something.
+
+        The same three things winsteam_runtime_healthy checks in the shell
+        half: the entry point, the launcher it execs, and a platform image
+        (its file manifest plus a non-empty content store). A directory the
+        Windows client emptied still exists and still holds subdirectories.
+        """
+        root = Path(directory)
+        try:
+            if not (root / "_v2-entry-point").is_file():
+                return False
+            wrap = root / "pressure-vessel" / "bin" / "pressure-vessel-wrap"
+            if not (wrap.is_file() and os.access(wrap, os.X_OK)):
+                return False
+            for platform in root.glob("steamrt4_platform_*"):
+                if not (platform / "usr-mtree.txt.gz").is_file():
+                    continue
+                files = platform / "files"
+                if files.is_dir() and next(files.iterdir(), None) is not None:
+                    return True
+            return False
+        except OSError:
+            return False
+
+    def active_runtime_dir(self) -> Path:
+        """The runtime a launch goes through: WinSteam's own when it works,
+        the library's otherwise. Decided at call time, like the shell half."""
+        if self.runtime_healthy(self.runtime_dir):
+            return self.runtime_dir
+        return self.library_runtime_dir
+
     def dump(self) -> None:
         for k in ("home", "state", "log_dir", "cache", "steam_root", "flatpak",
-                  "compat_dir", "tool", "tool_dir", "appid", "prefix", "repo",
+                  "compat_dir", "runtime_dir", "tool", "tool_dir", "appid",
+                  "prefix", "repo",
                   "extra_libraries"):
             print(f"  {k:<12} {getattr(self, k)}")
 

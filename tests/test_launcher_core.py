@@ -866,9 +866,13 @@ class SessionProbeTests(unittest.TestCase):
 
     def test_an_unwritten_prefix_is_never_reported_as_running(self):
         # A real /proc scan against a prefix path nothing can be using.
+        # The probe lives in winsteam.games and reads that module's env, so
+        # that is the one to replace: patching the launcher's reference left
+        # the scan pointed at the real prefix, and the test failed whenever a
+        # real WinSteam session happened to be running.
         root = self.dir / "prefix-9999998"
         with patch.object(
-            launcher, "env",
+            games_module, "env",
             SimpleNamespace(prefix_root=root, prefix=root / "pfx"),
         ):
             self.assertFalse(launcher.winsteam_session_running())

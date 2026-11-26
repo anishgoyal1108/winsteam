@@ -242,6 +242,13 @@ run_setup() {
     else
         say "SKIPPED: patches (the client will be destroyed on launch without them)"
     fi
+    # The Steam Linux Runtime Proton starts through. WinSteam keeps its own
+    # copy, because the Windows client deletes the one in the shared library
+    # whenever Valve updates it (winsteam-runtime.sh has the details). Every
+    # later step that runs something in the prefix goes through it.
+    step "Installing the Steam Linux Runtime"
+    "$WINSTEAM_HOME/winsteam-runtime.sh" ensure >>"$SETUP_LOG" 2>&1 \
+        || die "could not install the Steam Linux Runtime. See $SETUP_LOG"
     pct 40
 
     # -- 3. the prefix -------------------------------------------------------
