@@ -184,6 +184,8 @@ A game inherits the client's environment, so $GAME_NAME would run WITHOUT its
 own settings (env/gamemode). Options:
   FORCE_RESTART=1 $0 $APPID    restart Steam with this game's environment
   $DIR/winsteam-url-handler.sh steam://rungameid/$APPID   launch anyway, as-is
+      (wrong renderer env by construction; the game may silently render on
+       the wrong backend, and the overlay can draw there as if all were well)
 EOF
         log "refused: session env belongs to '$prev'"
         exit 3
