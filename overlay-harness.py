@@ -123,6 +123,12 @@ def reference_hashes() -> dict[str, str]:
     refs = {
         tool / "dxvk" / "i386-windows" / "d3d9.dll": "dxvk-d3d9",
         tool / "dxvk" / "i386-windows" / "d3d8.dll": "dxvk-d3d8",
+        # A 64-bit D3D9 game maps system32's copy, which is the tool's
+        # x86_64 build: same backend, different bytes. Without these a
+        # 64-bit title on DXVK read as "unknown" and the run as WRONG-PATH
+        # (Outlast's OLGame.exe, 2026-11-26).
+        tool / "dxvk" / "x86_64-windows" / "d3d9.dll": "dxvk-d3d9",
+        tool / "dxvk" / "x86_64-windows" / "d3d8.dll": "dxvk-d3d8",
         tool / "d7vk" / "i386-windows" / "ddraw.dll": "d7vk-ddraw",
         tool / "i386-windows" / "ddraw.dll": "wine-ddraw",
         tool / "i386-windows" / "d3d8.dll": "wine-d3d8",
@@ -585,18 +591,22 @@ def resolve_game_pid(exe: str, installdir: str) -> int | None:
             except OSError:
                 continue
             matched = comm == exe15
-        if not matched and installdir and b".exe" in cmdline.lower():
+        if not matched and installdir and session_pid(pid):
             # A launcher that starts the real game by a RELATIVE path
             # (Outlast: OutlastLauncher.exe -> Binaries\Win64\OLGame.exe)
-            # leaves neither the install directory in the child's command
-            # line nor its own name in comm, and the launcher itself is gone
-            # by the time anyone looks. The child's working directory is
-            # still inside the game's install tree.
+            # leaves nothing to match by name, and the launcher itself is
+            # gone by the time anyone looks. Measured on the running game,
+            # 2026-11-26: comm is empty and the command line is
+            # " -installed -seekfreeloadingpcconsole" -- argv[0] is EMPTY,
+            # so there is no ".exe" in it either (the first version of this
+            # branch required one and never matched). What is left is that
+            # the process belongs to the session and its working directory
+            # is the game's install tree.
             try:
                 cwd = os.readlink(Path(entry.path, "cwd"))
             except OSError:
                 cwd = ""
-            matched = f"/steamapps/common/{installdir}" in cwd + "/"
+            matched = f"/steamapps/common/{installdir}/" in cwd + "/"
         if matched and (best is None or starttime > best[0]):
             best = (starttime, pid)
     return best[1] if best else None
@@ -1190,8 +1200,10 @@ def overlay_chain(pid: int, renderer: str,
     def note(ok: bool, what: str) -> None:
         notes.append(("chain: " if ok else "chain MISSING: ") + what)
 
-    note(any(p.lower().endswith("gameoverlayrenderer.dll") for p in paths),
-         "gameoverlayrenderer.dll (32-bit hook)")
+    note(any(p.lower().endswith(("gameoverlayrenderer.dll",
+                                 "gameoverlayrenderer64.dll"))
+             for p in paths),
+         "gameoverlayrenderer.dll / gameoverlayrenderer64.dll (the hook)")
     if renderer in ("d7vk", "vulkan"):
         # The Windows PE layer, never the bare name: the Linux
         # steamoverlayvulkanlayer.so also maps via the host loader and is
@@ -1736,7 +1748,17 @@ def warpclick_exe() -> Path | None:
 
 
 def screenshot(dest: Path) -> bool:
-    rc, _out = run_quiet(["spectacle", "-b", "-n", "-o", str(dest)],
+    """Capture the focused window, and only when it is a WinSteam one.
+
+    A desktop capture on a machine somebody is using shows their windows
+    stacked over the game (the evidence shot was a
+    terminal), which is neither evidence nor ours to save.
+    """
+    ok, what, _win = input_focus()
+    if not ok:
+        log(f"  screenshot skipped: {what}")
+        return False
+    rc, _out = run_quiet(["spectacle", "-b", "-n", "-a", "-o", str(dest)],
                          timeout=30)
     return rc == 0 and dest.exists() and dest.stat().st_size > 0
 
@@ -1744,23 +1766,125 @@ def screenshot(dest: Path) -> bool:
 # --------------------------------------------------------------------------
 # host-side input: focus and picker driving via ydotool
 # --------------------------------------------------------------------------
-# The game presents on the right monitor of this dual-1920x1080 desktop
-# (WINSTEAM game sessions land there; measured from run screenshots).
-# Overridable because it is machine-specific, not discoverable on Wayland.
-GAME_SCREEN_CENTER = tuple(
-    int(v) for v in os.environ.get("HARNESS_GAME_CENTER", "2880,540").split(","))
-
 # The ShowCDKey dialog is a fixed-size client popup centered on the client's
 # monitor (the left one here); the two points are its "don't show me this
-# again" checkbox and its Close button. Machine-specific for the same reason
-# as GAME_SCREEN_CENTER, hence the same override hatch.
+# again" checkbox and its Close button. Machine-specific and not
+# discoverable on Wayland, hence the override hatch.
 CDKEY_CLICKS = tuple(
     tuple(int(v) for v in p.split(","))
     for p in os.environ.get("HARNESS_CDKEY_CLICKS",
                             "864,603 956,645").split())
 
 
+# ydotool is a uinput device: its keys and clicks go to whatever window the
+# compositor has focused, exactly like a real keyboard. The harness runs on a
+# desktop somebody is using, and a KWin activation can lose the race against
+# their next click (measured 2026-11-26: a Shift+Tab meant for a game landed
+# in the user's terminal). So every key press and every click first asks the
+# compositor which window holds focus, and goes out only when that window
+# belongs to the WinSteam Wine session. Ownership is decided by the window's
+# process, never by its caption: a browser tab or a terminal can be titled
+# anything, "Steam" included.
+def session_pid(pid: int) -> bool:
+    """True when pid is a process of this WinSteam Wine session."""
+    try:
+        data = Path(f"/proc/{int(pid)}/environ").read_bytes()
+    except (OSError, ValueError, TypeError):
+        return False
+    want = os.fsencode(str(env.prefix)).rstrip(b"/")
+    return any(item[11:].rstrip(b"/") == want
+               for item in data.split(b"\0")
+               if item.startswith(b"WINEPREFIX="))
+
+
+def session_pids() -> list[int]:
+    """Every process of the session this user can see."""
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    return [int(n) for n in names if n.isdigit() and session_pid(int(n))]
+
+
+def kwin_active_window() -> dict | None:
+    """Caption, pid and frame geometry of the focused window.
+
+    {} when nothing holds focus, None when the compositor could not be
+    asked. Same print-to-journal channel as kwin_geometry.
+    """
+    nonce = f"WSACT{os.getpid()}x{time.monotonic_ns() % 10**10}"
+    js = ("var w = workspace.activeWindow;"
+          "var g = w ? w.frameGeometry : null;"
+          f"print('{nonce} ' + JSON.stringify(w ? {{"
+          "caption: String(w.caption || ''), pid: w.pid,"
+          " x: g.x, y: g.y, w: g.width, h: g.height} : {}));")
+    path = OUT_DIR / f"{STAGE}-kwin-active.js"
+    try:
+        path.write_text(js)
+    except OSError:
+        return None
+    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
+                         "org.kde.kwin.Scripting.loadScript", str(path)],
+                        timeout=15)
+    sid = sid.strip()
+    if rc != 0 or not sid.lstrip("-").isdigit():
+        return None
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.run"], timeout=15)
+    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
+               "org.kde.kwin.Script.stop"], timeout=15)
+    for _ in range(4):
+        time.sleep(0.2)
+        rc, out = run_quiet(["journalctl", "-n", "200", "--no-pager",
+                             "-o", "cat"], timeout=15)
+        if rc != 0:
+            return None
+        for line in reversed(out.splitlines()):
+            if nonce in line:
+                try:
+                    win = json.loads(line.split(nonce, 1)[1])
+                except ValueError:
+                    return None
+                return win if isinstance(win, dict) else None
+    return None
+
+
+def input_focus() -> tuple[bool, str, dict]:
+    """(a WinSteam window holds focus, what does, that window)."""
+    win = kwin_active_window()
+    if win is None:
+        return False, "the focused window could not be read", {}
+    if not win:
+        return False, "no window has focus", {}
+    caption = str(win.get("caption", ""))
+    if not session_pid(win.get("pid") or 0):
+        return False, f"focus is on '{caption}', not a WinSteam window", win
+    return True, caption, win
+
+
 def ydotool(*args: str) -> bool:
+    """Send host input, to a WinSteam window or not at all.
+
+    Pointer moves and key releases pass unchecked: a refused release would
+    leave the key held down in whatever window took the focus.
+    """
+    press = (args[:1] == ("key",)
+             and any(not a.endswith(":0") for a in args[1:]))
+    click = args[:1] == ("click",)
+    if press or click:
+        ok, what, win = input_focus()
+        if not ok:
+            log(f"  input guard: {what}; {args[0]} not sent")
+            return False
+        if click:
+            cur = kwin_cursor_pos()
+            inside = (cur is not None
+                      and win["x"] <= cur[0] < win["x"] + win["w"]
+                      and win["y"] <= cur[1] < win["y"] + win["h"])
+            if not inside:
+                log(f"  input guard: pointer at {cur} is outside "
+                    f"'{what}'; click not sent")
+                return False
     rc, _out = run_quiet(["ydotool", *args], timeout=15)
     return rc == 0
 
@@ -1781,6 +1905,9 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
     spec is only meaningful once the window's origin is deterministic.
     """
     needles = json.dumps([m.lower() for m in matches])
+    # Captions are matched by substring, and "steam" also matches a browser
+    # tab about Steam: only the session's own windows are candidates.
+    pids = json.dumps(session_pids())
     move = ""
     if pin is not None:
         move = (f"      var g = w.frameGeometry;"
@@ -1789,8 +1916,10 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
     js = ("var L = workspace.windowList ? workspace.windowList()"
           " : workspace.clientList();"
           f"var needles = {needles};"
+          f"var pids = {pids};"
           "for (var i = 0; i < L.length; ++i) {"
           "  var w = L[i];"
+          "  if (pids.indexOf(w.pid) === -1) continue;"
           "  var t = (w.caption || '').toLowerCase();"
           "  for (var j = 0; j < needles.length; ++j) {"
           "    if (t.indexOf(needles[j]) !== -1) {"
@@ -1951,16 +2080,14 @@ def ydotool_move_to(x: int, y: int) -> bool:
     return cur is not None and abs(x - cur[0]) <= 4 and abs(y - cur[1]) <= 4
 
 
-def focus_game_screen() -> bool:
-    """Click the game monitor's center so the game window holds focus.
+def focus_client_dialog() -> None:
+    """Give a client dialog compositor focus before a key is sent to it.
 
-    keybd_event injection lands on whatever the compositor has focused; a
-    user typing elsewhere silently swallows the hotkey (measured: the
-    injector reported success while the overlay never saw the key).
+    The dialog is activated last so it wins over the main client window.
     """
-    x, y = GAME_SCREEN_CENTER
-    return (ydotool("mousemove", "-a", "-x", str(x), "-y", str(y))
-            and ydotool("click", "0xC0"))
+    kwin_activate(["steam"])
+    kwin_activate(["steam dialog"])
+    time.sleep(1)
 
 
 def console_appended(since_size: int) -> str:
@@ -2018,9 +2145,9 @@ def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
                 return False
             time.sleep(8)
             continue
-        if not focus_game_screen():
+        focus_client_dialog()
+        if not ydotool("key", "28:1", "28:0"):
             return False
-        ydotool("key", "28:1", "28:0")
         time.sleep(8)
     return console_launch_line(appid, clog_size) != ("", "")
 
@@ -2318,10 +2445,11 @@ def install_one(appid: str, verb: str = "install") -> int:
             return 0
         if entry is None and presses < 8:
             # No manifest yet: the confirm dialog is (still) up. Answer it.
-            focus_game_screen()
-            ydotool("key", "28:1", "28:0")
+            focus_client_dialog()
+            sent = ydotool("key", "28:1", "28:0")
             presses += 1
-            log(f"  no manifest yet; pressed Enter ({presses})")
+            log(f"  no manifest yet; Enter {'pressed' if sent else 'withheld'}"
+                f" ({presses})")
             time.sleep(12)
         else:
             log(f"  waiting: {state}")
@@ -2621,9 +2749,9 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         if not kwin_activate(info["window"]):
             log("  kwin activation failed")
         if attempt == 2:
-            log("  overlay never showed; clicking the game screen, retrying")
-            focus_game_screen()
+            log("  overlay never showed; re-activating the game, retrying")
             kwin_activate(info["window"])
+            time.sleep(1)
         base = shown_lines() or set()
         injector = subprocess.Popen(
             ["python3", __file__, "inprefix", str(exe), match, "8000"],
@@ -2676,6 +2804,9 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
                     if screenshot(shot):
                         rec["evidence"]["screenshot"] = str(
                             shot.relative_to(REPO))
+                    break
+                if not input_focus()[0]:
+                    lines.append("hotkey: focus left the game mid-hold")
                     break
                 time.sleep(0.5)
             ydotool("key", "15:0", "42:0")
