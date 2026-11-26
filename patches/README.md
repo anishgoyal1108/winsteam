@@ -125,6 +125,33 @@ payload cannot be told from a real backup. Apply now refreshes the backup
 whenever the installed file is stock and differs from it, which closes every
 path where the stock bytes are still on disk.
 
+## Steam Input and the controller puck
+
+A legacy game moving under the Steam Controller is not evidence of Steam
+Input, the overlay, or anything in this repository. The puck's four slot
+interfaces are, at the USB descriptor level, plain HID Mouse+Keyboard pairs
+("lizard mode"); the kernel binds them to `hid-generic` (`hid-steam` is not
+loaded), so the firmware's mouse and keyboard reports reach the compositor
+and then wine like any other pointer -- with no Steam process running at all.
+Measured 2026-08-23 on The Longest Journey (6310): no controller config for
+the title exists on either client, and during real sessions the in-prefix
+client logged the controller as disconnected while the game still followed
+the pads. A point-and-click answering a gamepad is expected firmware
+behaviour, not a finding.
+
+Per-game Steam Input for legacy titles under WinSteam is not reachable. The
+in-prefix client does identify the real AppID (`Opted-in Controller Mask for
+AppId 6310`, `RunningAppID`) and runs a live Steam Input stack, but winebus
+surfaces only the puck's vendor interface MI_06 to Windows -- it refuses
+hidraw mice and keyboards, which is what every slot interface is -- so the
+client can talk to the puck and never read controller reports from it. This
+holds with `WINSTEAM_HIDRAW` unset: winebus opens all five puck hidraw nodes
+regardless (Valve's VID is Proton-default hidraw), and setting
+`PROTON_ENABLE_HIDRAW=0x28DE/0x1304` changes which nodes are surfaced, not
+what the slot interfaces are. Two Steam Input stacks only contend when host
+Steam also runs, and then on disjoint layers (host: slot hidraw; prefix:
+MI_06); neither consumes the evdev stream the game actually receives.
+
 `source/` keeps the corresponding upstream source submissions for the older
 Proton and DXVK work. Setup applies their runtime forms from `data/` because
 the compatibility tool is installed as a prebuilt release rather than built
