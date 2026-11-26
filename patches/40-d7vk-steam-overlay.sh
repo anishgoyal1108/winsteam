@@ -112,12 +112,47 @@ payload_valid || { echo "ERROR: D7VK overlay payload checksum failed" >&2; exit 
 
 if [ "$MODE" = check ]; then
     status=0
+    pstatus=0
     old_payload_gone || status=1
     if [ "$(sha "$DDRAW")" != "$DDRAW_SHA" ]; then
         echo "    D7VK ddraw.dll is not the loader-order build" >&2
         status=1
     fi
-    [ "$status" = 0 ] || { echo "    D7VK Steam overlay patch is missing" >&2; exit 1; }
+    # The tool can be right while the prefix is wrong: proton copies these
+    # DLLs into the prefix at session start, so a prefix initialised by a
+    # different build keeps its files. syswow64/d3d9.dll must be this
+    # build's DXVK -- the payload's one hard ABI requirement -- and a stale
+    # ddraw.dll is named outright, because D7VK's own message for that state
+    # ("d3d9.dll might not be DXVK!") points at the wrong file.
+    PREFIX=${WINSTEAM_PREFIX:-${XDG_STATE_HOME:-$HOME/.local/state}/winsteam/prefix-${WINSTEAM_APPID:-9999998}/pfx}
+    SYSWOW64="$PREFIX/drive_c/windows/syswow64"
+    if [ ! -d "$SYSWOW64" ]; then
+        echo "    note: no WinSteam prefix yet; prefix-side checks skipped"
+    else
+        prefix_d3d9=$(sha "$SYSWOW64/d3d9.dll")
+        if [ "$prefix_d3d9" != "$(sha "$DXVK_D3D9")" ]; then
+            echo "    prefix d3d9.dll is not this build's DXVK d3d9.dll" >&2
+            echo "      prefix : ${prefix_d3d9:-missing} ($SYSWOW64/d3d9.dll)" >&2
+            echo "      tool   : $(sha "$DXVK_D3D9")" >&2
+            echo "      the prefix was last initialised by a different build;" >&2
+            echo "      launch once with this tool, or remove the prefix" >&2
+            pstatus=1
+        fi
+        prefix_ddraw=$(sha "$SYSWOW64/ddraw.dll")
+        if [ "$prefix_ddraw" = "$OLD_DDRAW_SHA" ]; then
+            echo "    the retired shared-backend ddraw.dll is still in the prefix: $SYSWOW64/ddraw.dll" >&2
+            pstatus=1
+        elif [ -n "$prefix_ddraw" ] && [ "$prefix_ddraw" != "$DDRAW_SHA" ]; then
+            echo "    note: prefix ddraw.dll is not the loader-order build; a D7VK"
+            echo "    note: session refreshes it. If D7VK then says \"d3d9.dll might"
+            echo "    note: not be DXVK!\", the file to suspect is ddraw.dll"
+        fi
+    fi
+    if [ "$status" != 0 ] || [ "$pstatus" != 0 ]; then
+        [ "$status" = 0 ] || echo "    D7VK Steam overlay patch is missing" >&2
+        [ "$pstatus" = 0 ] || echo "    D7VK Steam overlay prefix state is wrong for this build" >&2
+        exit 1
+    fi
     echo "    D7VK Steam overlay patch: OK"
     exit 0
 fi
