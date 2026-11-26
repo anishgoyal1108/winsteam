@@ -546,10 +546,25 @@ is not recognised, and takes a tick in Settings as before. A kernel with
 `hid-steam` built in has no entry in `modules.alias`, so there only the
 devices plugged in at session start are covered.
 
-Not measured: gyro (the Sekiro layout in use lists a gyro source, the user
-believes it is unmapped, and no motion was reported); a controller over
-Bluetooth; a kernel without `hid-steam` for the controller; whether Wine's
-own XInput device and Steam's virtual gamepad both reach a game. With the
+Gyro works: in Stellar Blade (3489700), with a layout that maps gyro to the
+mouse, tilting the controller moved the camera (wired, controller firmware
+4.04, nothing ticked).
+
+A firmware update of the controller cannot be done from the Windows client.
+It offers one, and the puck's own update goes through over HID. For the
+controller the client then shows "Plug in Steam Controller" and stays there:
+the controller restarts as `28de:1005`, "Steam Controller Bootloader", a USB
+serial device (`cdc_acm`, `ttyACM0`), and winebus passes HID devices only, so
+the client logs nothing for it. The bootloader leaves the bus after 20 s
+with nothing flashed, and the controller comes back as it was when switched
+on. The Linux client flashes it in those 20 s (3.07 to 4.04 here). This
+could not happen while the list was empty, because the client never saw the
+controller.
+
+Not measured: a controller over Bluetooth; a kernel without `hid-steam` for
+the controller; the puck together with the controller on the new firmware
+(the puck was updated, the runs after that were wired); whether Wine's own
+XInput device and Steam's virtual gamepad both reach a game. With the
 entry the client also lists the puck's `MI_06` as a second controller
 ("Controller 4") that stays disconnected, and logs
 `BYieldingCompleteSteamControllerRegistration ... Invalid Parameter`;

@@ -85,7 +85,19 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   driver handles.** That driver is how WinSteam recognises one. A controller
   newer than the kernel (it then shows up under a generic driver) is not
   passed on its own: tick its row under Settings, "Controllers (raw HID)".
-  Gyro was not verified, and neither was a controller over Bluetooth.
+  A controller over Bluetooth was not verified.
+- **Update a Steam Controller's firmware from the Linux Steam client, not
+  from Windows Steam.** Windows Steam offers the update, and the puck's goes
+  through, but for the controller itself it then waits on "Plug in Steam
+  Controller" for good: the controller's bootloader is a USB serial device,
+  and Wine passes only HID devices to the client. Nothing is flashed, and
+  the controller starts normally again when switched on. Quit WinSteam and
+  run the update from the Linux client. Mind the next point when you do.
+- **The Linux Steam client changes Windows games in a shared library.** For
+  games played recently it does so as soon as it logs on: one without a
+  Linux build loses its files, one with a Linux build is switched to it.
+  Windows Steam puts the second kind back by itself at its next start; the
+  first kind needs "Verify integrity of game files" in Windows Steam.
 - **GPU acceleration of the Steam interface across two GPUs is not free.**
   The interface renders on the CPU by default. If you turn acceleration on
   and pick a GPU that none of your monitors is on, the supported build
