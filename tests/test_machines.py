@@ -18,6 +18,9 @@ For each machine the tests state four things:
     the build variant        which Proton archive the updater downloads
                              (winsteam-update.sh)
 
+One more machine states a fifth, the controllers Windows gets as raw HID
+(winsteam_hid.py raw-list), because that decides whether Steam Input exists.
+
 The PCI ids, slots and connector names are made up for each fixture. None of
 them is the hardware the suite happens to run on, and no expectation is
 written as a literal that the fixture did not put there.
@@ -622,6 +625,85 @@ class CpuWithoutAvx2(MachineTestCase):
         self.assertEqual(self.machine.variant(), "x86_64")
 
 
+class SteamInputController(MachineTestCase):
+    """A controller the kernel's Steam driver handles, beside one it does
+    not. The ids are made up: the driver's word is the whole rule."""
+
+    DRIVER = "hid-steam"
+    PAD = "0xAAAA/0x0101"
+    DOCKED = "0xAAAA/0x0202"
+    OTHER = "0xBBBB/0x0303"
+
+    def describe(self, machine):
+        machine.gpu("card0", "1002", "eeee", "0000:07:00.0", "amdgpu",
+                    boot=True)
+        machine.connector("card0", "DP-7")
+        machine.no_desktop_tools()
+        machine.steam_native()
+        machine.build()
+        machine.controller("aaaa", "0101", "Receiver", self.DRIVER,
+                           interfaces=5)
+        machine.controller("bbbb", "0303", "Third-party Pad", "hid-generic")
+
+    def test_it_is_passed_with_a_config_that_ticks_nothing(self):
+        value, reason = self.machine.raw_hid()
+
+        self.assertEqual(value, self.PAD)
+        self.assertIn("automatic", reason)
+
+    def test_a_config_the_settings_panel_wrote_before_changes_nothing(self):
+        self.machine.configure(WINSTEAM_HIDRAW="")
+
+        self.assertEqual(self.machine.raw_hid()[0], self.PAD)
+
+    def test_the_users_own_choice_is_passed_as_well(self):
+        self.machine.configure(WINSTEAM_HIDRAW=self.OTHER)
+
+        self.assertEqual(self.machine.raw_hid()[0],
+                         f"{self.OTHER},{self.PAD}")
+
+    def test_switched_off_only_the_users_choice_is_left(self):
+        self.machine.configure(WINSTEAM_HIDRAW_AUTO="0")
+        self.assertEqual(self.machine.raw_hid()[0], "")
+
+        self.machine.configure(WINSTEAM_HIDRAW=self.OTHER)
+        self.assertEqual(self.machine.raw_hid()[0], self.OTHER)
+
+    def test_a_product_the_driver_would_bind_is_covered_before_it_arrives(self):
+        self.machine.driver_table("hid_steam", ("aaaa", "0101"),
+                                  ("aaaa", "0202"))
+        self.machine.driver_table("hid_other", ("cccc", "0404"))
+
+        self.assertEqual(self.machine.raw_hid()[0],
+                         f"{self.PAD},{self.DOCKED}")
+
+    def test_the_same_controller_on_another_driver_is_left_alone(self):
+        """A kernel without the Steam driver for this product: the device is
+        there, nothing marks it, and it takes the user's tick as before."""
+        with tempfile.TemporaryDirectory() as tmp:
+            machine = Machine(tmp)
+            machine.no_desktop_tools()
+            machine.steam_native()
+            machine.build()
+            machine.controller("aaaa", "0101", "Receiver", "hid-generic",
+                               interfaces=5)
+
+            value, reason = machine.raw_hid()
+            self.assertEqual(value, "")
+            self.assertIn("no device handled by", reason)
+            self.assertEqual(
+                machine.raw_hid(WINSTEAM_HIDRAW=self.PAD)[0], self.PAD)
+
+    def test_the_setting_reaches_every_script_through_the_environment(self):
+        self.assertEqual(
+            self.machine.shell('printf "%s" "$WINSTEAM_HIDRAW_AUTO"'), "1")
+        self.machine.configure(WINSTEAM_HIDRAW_AUTO="0")
+        self.assertEqual(
+            self.machine.shell('printf "%s" "$WINSTEAM_HIDRAW_AUTO"'), "0")
+        self.assertIn("WINSTEAM_HIDRAW_AUTO",
+                      self.machine.shell("winsteam_env_dump"))
+
+
 class FixtureIsolationTests(unittest.TestCase):
     """The fixtures describe a machine completely: nothing from the machine
     running the suite may leak into an answer."""
@@ -636,6 +718,7 @@ class FixtureIsolationTests(unittest.TestCase):
             self.assertEqual(machine.gpu_rows(), [])
             self.assertEqual(machine.hdr_status(), ("none", {}))
             self.assertEqual(machine.gpu_env("nvidia"), {})
+            self.assertEqual(machine.raw_hid()[0], "")
             self.assertIn(str(machine.drm),
                           machine.python("winsteam_gpu.py", "list").stdout)
 

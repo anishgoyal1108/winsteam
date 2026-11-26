@@ -38,18 +38,44 @@ class _Sysfs:
             (node / "report_descriptor").write_bytes(descriptor)
         return node
 
-    def device(self, directory, hid_id, name=None, descriptor=None):
+    def device(self, directory, hid_id, name=None, descriptor=None,
+               driver=None):
         lines = [f"HID_ID={hid_id}"]
         if name is not None:
             lines.append(f"HID_NAME={name}")
-        return self.add(directory, "\n".join(lines) + "\n", descriptor)
+        node = self.add(directory, "\n".join(lines) + "\n", descriptor)
+        if driver is not None:
+            self.bind(node, driver)
+        return node
+
+    def bind(self, node, driver):
+        """What the kernel leaves in a bound device: a link to its driver."""
+        os.symlink(f"../../../../bus/hid/drivers/{driver}", node / "driver")
+
+    def module(self, driver, module):
+        """The driver's own entry, naming the module it comes from."""
+        entry = self.root.parent / "drivers" / driver
+        entry.mkdir(parents=True)
+        os.symlink(f"../../../../module/{module}", entry / "module")
+
+    @property
+    def alias_file(self):
+        return self.root.parent / "modules.alias"
+
+    def aliases(self, *lines):
+        self.alias_file.write_text("".join(line + "\n" for line in lines))
 
 
 @contextlib.contextmanager
 def sysfs():
+    """A device tree of its own, and a module table of its own: without the
+    second, a test would read which products this machine's kernel knows."""
     with tempfile.TemporaryDirectory() as directory:
         tree = _Sysfs(Path(directory) / "devices")
-        with patch.object(hid, "SYS_HID", tree.root):
+        with patch.object(hid, "SYS_HID", tree.root), \
+                patch.dict(os.environ,
+                           {"WINSTEAM_MODULES_ALIAS": str(tree.alias_file)}):
+            os.environ.pop("WINSTEAM_SYS_HID", None)
             yield tree
 
 
@@ -210,6 +236,7 @@ class DevicesTests(unittest.TestCase):
                 "name": "Xbox Wireless Controller",
                 "interfaces": 1,
                 "kinds": ["gamepad"],
+                "steam_input": False,
             }])
 
     def test_a_directory_without_a_uevent_is_skipped(self):
@@ -303,6 +330,7 @@ class DevicesTests(unittest.TestCase):
                 "name": "Pad",
                 "interfaces": 1,
                 "kinds": [],
+                "steam_input": False,
             }])
 
     def test_the_directory_name_stands_in_for_a_missing_device_name(self):
@@ -588,6 +616,311 @@ class HidRootTests(unittest.TestCase):
                             {"WINSTEAM_SYS_HID": str(elsewhere)}), \
                     patch.object(hid, "SYS_HID", Path(directory)):
                 self.assertEqual(hid.hid_root(), elsewhere)
+
+
+# Made-up devices throughout: the rule under test is "whatever the driver
+# handles", and a fixture carrying a real controller's ids would pass just as
+# well against a rule that listed them.
+PAD = ("0003:0000ABCD:00001001.0001", "0003:0000ABCD:00001001")
+PAD_TAG = "0xABCD/0x1001"
+OTHER = ("0003:00001111:00002222.0003", "0003:00001111:00002222")
+OTHER_TAG = "0x1111/0x2222"
+
+
+class SteamInputDeviceTests(unittest.TestCase):
+    def test_a_device_the_steam_driver_is_bound_to_is_marked(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+
+            self.assertTrue(hid.devices()[0]["steam_input"])
+
+    def test_a_device_bound_to_another_driver_is_not(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver="hid-generic")
+
+            self.assertFalse(hid.devices()[0]["steam_input"])
+
+    def test_a_device_with_no_driver_at_all_is_not(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad")
+
+            self.assertFalse(hid.devices()[0]["steam_input"])
+
+    def test_one_bound_interface_marks_the_whole_device(self):
+        with sysfs() as tree:
+            tree.device(PAD[0], PAD[1], "Some Pad", driver="hid-generic")
+            tree.device("0003:0000ABCD:00001001.0002", PAD[1], "Some Pad",
+                        driver=hid.STEAM_INPUT_DRIVER)
+
+            (device,) = hid.devices()
+            self.assertEqual(device["interfaces"], 2)
+            self.assertTrue(device["steam_input"])
+
+    def test_a_driver_whose_name_merely_starts_the_same_does_not_count(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad",
+                        driver=hid.STEAM_INPUT_DRIVER + "-deck")
+
+            self.assertFalse(hid.devices()[0]["steam_input"])
+
+    def test_the_human_listing_marks_it(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.device(*OTHER, "Other Pad", driver="hid-generic")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                hid.main(["winsteam_hid.py"])
+
+        rows = {line.split()[0]: line for line in out.getvalue().splitlines()
+                if line.startswith("0x")}
+        self.assertIn("[Steam Input]", rows[PAD_TAG])
+        self.assertNotIn("[Steam Input]", rows[OTHER_TAG])
+
+
+class DriverProductsTests(unittest.TestCase):
+    MODULE = hid.STEAM_INPUT_DRIVER.replace("-", "_")
+
+    def test_the_products_of_the_drivers_module_are_read(self):
+        with sysfs() as tree:
+            tree.aliases(
+                f"alias hid:b0003g*v0000ABCDp00001001 {self.MODULE}",
+                f"alias hid:b0005g*v0000ABCDp00001002 {self.MODULE}",
+                "alias hid:b0003g*v00001111p00002222 hid_other",
+                "alias usb:v1111p2222d*dc*dsc*dp*ic*isc*ip*in* " + self.MODULE,
+            )
+
+            self.assertEqual(hid.driver_products(),
+                             ["0xABCD/0x1001", "0xABCD/0x1002"])
+
+    def test_a_wildcard_names_no_product(self):
+        with sysfs() as tree:
+            tree.aliases(f"alias hid:b0003g*v0000ABCDp* {self.MODULE}",
+                         f"alias hid:b0003g*v*p* {self.MODULE}")
+
+            self.assertEqual(hid.driver_products(), [])
+
+    def test_a_product_listed_twice_is_reported_once(self):
+        with sysfs() as tree:
+            tree.aliases(f"alias hid:b0003g*v0000ABCDp00001001 {self.MODULE}",
+                         f"alias hid:b0005g*v0000ABCDp00001001 {self.MODULE}")
+
+            self.assertEqual(hid.driver_products(), [PAD_TAG])
+
+    def test_no_table_means_no_products(self):
+        with sysfs():
+            self.assertEqual(hid.driver_products(), [])
+
+    def test_the_module_name_is_the_one_the_kernel_gives_the_driver(self):
+        with sysfs() as tree:
+            tree.module(hid.STEAM_INPUT_DRIVER, "renamed_module")
+            tree.aliases(
+                "alias hid:b0003g*v0000ABCDp00001001 renamed_module",
+                f"alias hid:b0003g*v00001111p00002222 {self.MODULE}")
+
+            self.assertEqual(hid.driver_products(), [PAD_TAG])
+
+    def test_the_table_location_follows_the_running_kernel(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_MODULES_ALIAS", None)
+
+            self.assertEqual(
+                hid.modules_alias_path(),
+                Path("/lib/modules") / os.uname().release / "modules.alias")
+
+
+class RawHidTests(unittest.TestCase):
+    MODULE = DriverProductsTests.MODULE
+
+    def test_nothing_plugged_in_and_nothing_chosen_passes_nothing(self):
+        with sysfs():
+            answer = hid.raw_hid("", True)
+
+        self.assertEqual(hid.raw_hid_value(answer), "")
+        self.assertIn("no device handled by", hid.raw_hid_reason(answer))
+
+    def test_a_steam_input_device_is_passed_with_nothing_chosen(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.device(*OTHER, "Other Pad", driver="hid-generic")
+            answer = hid.raw_hid("", True)
+
+        self.assertEqual(hid.raw_hid_value(answer), PAD_TAG)
+        self.assertEqual(answer["bound"], [PAD_TAG])
+        self.assertIn(f"{PAD_TAG} automatic", hid.raw_hid_reason(answer))
+
+    def test_switched_off_only_the_users_list_is_passed(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.aliases(f"alias hid:b0003g*v0000ABCDp00001002 {self.MODULE}")
+            empty = hid.raw_hid("", False)
+            chosen = hid.raw_hid(OTHER_TAG, False)
+
+        self.assertEqual(hid.raw_hid_value(empty), "")
+        self.assertEqual(hid.raw_hid_value(chosen), OTHER_TAG)
+        self.assertIn("WINSTEAM_HIDRAW_AUTO=0", hid.raw_hid_reason(empty))
+
+    def test_the_users_list_comes_first_and_is_kept_as_written(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            answer = hid.raw_hid(f" {OTHER_TAG} , ,{OTHER_TAG}", True)
+
+        self.assertEqual(hid.raw_hid_value(answer), f"{OTHER_TAG},{PAD_TAG}")
+
+    def test_a_device_the_user_also_chose_is_not_repeated(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.aliases(f"alias hid:b0003g*v0000ABCDp00001001 {self.MODULE}")
+            answer = hid.raw_hid(PAD_TAG.lower(), True)
+
+        self.assertEqual(hid.raw_hid_value(answer), PAD_TAG.lower())
+        self.assertEqual(answer["bound"], [])
+        self.assertEqual(answer["known"], [])
+
+    def test_every_device_stays_every_device(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            answer = hid.raw_hid(f"{OTHER_TAG},1", True)
+
+        self.assertEqual(hid.raw_hid_value(answer), "1")
+        self.assertEqual(hid.raw_hid_reason(answer),
+                         "every HID device, as configured")
+
+    def test_products_the_driver_would_bind_follow_the_ones_plugged_in(self):
+        """A controller plugged in after the session started is judged
+        against the list the session started with."""
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.aliases(
+                f"alias hid:b0003g*v0000ABCDp00001001 {self.MODULE}",
+                f"alias hid:b0003g*v0000ABCDp00001002 {self.MODULE}",
+                f"alias hid:b0005g*v0000ABCDp00001003 {self.MODULE}")
+            answer = hid.raw_hid("", True)
+
+        self.assertEqual(hid.raw_hid_value(answer),
+                         f"{PAD_TAG},0xABCD/0x1002,0xABCD/0x1003")
+        self.assertEqual(answer["known"], ["0xABCD/0x1002", "0xABCD/0x1003"])
+        self.assertIn("2 more", hid.raw_hid_reason(answer))
+
+    def test_every_entry_has_the_shape_wine_looks_for(self):
+        """Wine formats a device as 0x%04X/0x%04X and searches the list for
+        that text, so any other spelling matches nothing."""
+        with sysfs() as tree:
+            tree.device("0003:000000AB:0000000C.0001",
+                        "0003:000000AB:0000000C", "Short Ids",
+                        driver=hid.STEAM_INPUT_DRIVER)
+            tree.aliases(f"alias hid:b0003g*v000000ABp0000000D {self.MODULE}")
+            answer = hid.raw_hid("", True)
+
+        self.assertEqual(hid.raw_hid_value(answer),
+                         "0x00AB/0x000C,0x00AB/0x000D")
+
+    def test_a_list_wine_would_ignore_gives_up_unplugged_products_first(self):
+        """Wine's buffer is 1024 characters and a longer value is not cut
+        short but dropped whole, taking the plugged-in controller with it."""
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            tree.aliases(*(
+                f"alias hid:b0003g*v0000ABCDp0000{n:04X} {self.MODULE}"
+                for n in range(0x2000, 0x2000 + 200)))
+            answer = hid.raw_hid(OTHER_TAG, True)
+
+        value = hid.raw_hid_value(answer)
+        self.assertLessEqual(len(value), hid.RAW_LIST_LIMIT)
+        self.assertTrue(value.startswith(f"{OTHER_TAG},{PAD_TAG},"))
+        self.assertEqual(len(answer["known"]) + len(answer["dropped"]), 200)
+        self.assertGreater(len(answer["dropped"]), 100)
+        self.assertIn("left out", hid.raw_hid_reason(answer))
+        self.assertNotIn("TOO LONG", hid.raw_hid_reason(answer))
+
+    def test_a_users_list_that_is_itself_too_long_is_said_out_loud(self):
+        with sysfs():
+            answer = hid.raw_hid(
+                ",".join(f"0x1111/0x{n:04X}" for n in range(100)), True)
+
+        self.assertIn("TOO LONG", hid.raw_hid_reason(answer))
+
+
+class RawListCommandTests(unittest.TestCase):
+    """`winsteam_hid.py raw-list`, which the session script runs."""
+
+    def _run(self, **settings):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config"
+            config.write_text(settings.pop("config", ""))
+            environment = {"WINSTEAM_CONFIG": str(config), **settings}
+            with patch.dict(os.environ, environment), \
+                    contextlib.redirect_stdout(out):
+                for name in ("WINSTEAM_HIDRAW", "WINSTEAM_HIDRAW_AUTO"):
+                    if name not in settings:
+                        os.environ.pop(name, None)
+                code = hid.main(["winsteam_hid.py", "raw-list"])
+        return code, out.getvalue().split("\n")
+
+    def test_the_value_is_the_first_line_and_the_reason_the_second(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            code, lines = self._run()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], PAD_TAG)
+        self.assertIn("automatic", lines[1])
+        self.assertEqual(lines[2:], [""])
+
+    def test_nothing_to_pass_is_an_empty_first_line_not_a_failure(self):
+        with sysfs():
+            code, lines = self._run()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "")
+        self.assertTrue(lines[1])
+
+    def test_a_config_as_the_settings_panel_wrote_it_still_gets_the_device(self):
+        """The panel writes WINSTEAM_HIDRAW= for nothing ticked. That line,
+        with no automatic switch beside it, is every existing config."""
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            _, lines = self._run(config="WINSTEAM_HIDRAW=\n")
+
+        self.assertEqual(lines[0], PAD_TAG)
+
+    def test_the_switch_is_read_from_the_config_file(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            _, lines = self._run(
+                config=f"WINSTEAM_HIDRAW={OTHER_TAG}\nWINSTEAM_HIDRAW_AUTO=0\n")
+
+        self.assertEqual(lines[0], OTHER_TAG)
+
+    def test_the_environment_wins_over_the_config_file(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            _, off = self._run(config="WINSTEAM_HIDRAW_AUTO=1\n",
+                               WINSTEAM_HIDRAW_AUTO="0")
+            _, on = self._run(config="WINSTEAM_HIDRAW_AUTO=0\n",
+                              WINSTEAM_HIDRAW_AUTO="1", WINSTEAM_HIDRAW="")
+
+        self.assertEqual(off[0], "")
+        self.assertEqual(on[0], PAD_TAG)
+
+    def test_an_empty_variable_does_not_hide_the_config_file(self):
+        """winsteam-env.sh takes the file's value over an empty variable,
+        and a second reader that did not would disagree with it."""
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            _, lines = self._run(
+                config=f"WINSTEAM_HIDRAW={OTHER_TAG}\nWINSTEAM_HIDRAW_AUTO=0\n",
+                WINSTEAM_HIDRAW="", WINSTEAM_HIDRAW_AUTO="")
+
+        self.assertEqual(lines[0], OTHER_TAG)
+
+    def test_only_a_plain_zero_switches_it_off(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            for value in ("", "1", "yes", "00"):
+                with self.subTest(value=value):
+                    _, lines = self._run(WINSTEAM_HIDRAW_AUTO=value)
+                    self.assertEqual(lines[0], PAD_TAG)
 
 
 if __name__ == "__main__":

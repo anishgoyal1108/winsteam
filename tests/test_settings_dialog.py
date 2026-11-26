@@ -319,6 +319,7 @@ class SaveRoundTripTests(SettingsDialogTestCase):
         "WINSTEAM_THEME_ACCENT=teal",
         "WINSTEAM_HIGH_CONTRAST=1",
         "WINSTEAM_HIDRAW=0x28DE/0x1205",
+        "WINSTEAM_HIDRAW_AUTO=0",
         "WINSTEAM_CEF_MODE=gpu",
         "WINSTEAM_CEF_GPU=0000:02:00.0",
         "",
@@ -355,8 +356,8 @@ class SaveRoundTripTests(SettingsDialogTestCase):
             "WINSTEAM_LIBRARIES", "WINSTEAM_GLOBAL_ENV",
             "WINSTEAM_ALLOW_CUSTOM_ENV", "WINSTEAM_SHOW_UNSUPPORTED_ENV",
             "WINSTEAM_SHOW_GAME_BANNER", "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS",
-            "WINSTEAM_WAYLAND", "WINSTEAM_HIDRAW", "WINSTEAM_CEF_MODE",
-            "WINSTEAM_CEF_GPU", "WINSTEAM_PREFIX_ROOT",
+            "WINSTEAM_WAYLAND", "WINSTEAM_HIDRAW", "WINSTEAM_HIDRAW_AUTO",
+            "WINSTEAM_CEF_MODE", "WINSTEAM_CEF_GPU", "WINSTEAM_PREFIX_ROOT",
         } | set(THEME_DEFAULTS)
         self.assertLessEqual(expected, set(stored))
 
@@ -720,6 +721,29 @@ class HidSaveTests(SettingsDialogTestCase):
         dialog.hid_list.item(0).setCheckState(Qt.CheckState.Unchecked)
         dialog.save()
         self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW"], "")
+
+    def test_a_config_from_before_the_switch_shows_it_on_and_saves_it_on(self):
+        self.write_config("WINSTEAM_HIDRAW=\n")
+        dialog = self.build()
+        self.assertTrue(dialog.hid_section.auto.isChecked())
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW_AUTO"], "1")
+        self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW"], "")
+
+    def test_switching_automatic_off_is_stored_and_read_back(self):
+        dialog = self.build()
+        dialog.hid_section.auto.setChecked(False)
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW_AUTO"], "0")
+        self.assertFalse(self.build().hid_section.auto.isChecked())
+
+    def test_an_automatic_device_is_not_written_into_the_users_list(self):
+        self.hid = [{"vidpid": "0xABCD/0x1001", "name": "Some Pad",
+                     "interfaces": 9, "kinds": [], "steam_input": True}]
+        dialog = self.build()
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW"], "")
+        self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW_AUTO"], "1")
 
 
 class PrefixTests(SettingsDialogTestCase):

@@ -18,6 +18,7 @@ The seams, all of them environment variables or files:
     WINSTEAM_NVIDIA_VERSION_FILE  the NVIDIA kernel module's version file
     WINSTEAM_CPUINFO              the CPU flags (winsteam-update.sh)
     WINSTEAM_SYS_HID              HID devices (winsteam/hid.py)
+    WINSTEAM_MODULES_ALIAS        which products a kernel driver binds
     FLATPAK_SYSTEM_DIR, HOME      Flatpak's override files
     PATH                          which compositor tools exist, and what
                                   they answer
@@ -115,6 +116,30 @@ class Machine:
         if connected:
             (node / "edid").write_bytes(EDID_HDR if hdr else EDID_SDR)
         return name
+
+    def controller(self, vendor, product, name, driver=None, interfaces=1):
+        """A HID device with `interfaces` entries, each bound to `driver`."""
+        for number in range(interfaces):
+            node = (self.base / "sys" / "hid" /
+                    f"0003:{vendor}:{product}.{number + 1:04X}".upper())
+            suffix = 0
+            while node.exists():
+                suffix += 1
+                node = node.with_name(f"{node.name[:-4]}{0x100 + suffix:04X}")
+            node.mkdir()
+            (node / "uevent").write_text(
+                f"HID_ID=0003:0000{vendor}:0000{product}\n".upper()
+                + f"HID_NAME={name}\n")
+            if driver:
+                (node / "driver").symlink_to(
+                    f"../../../../bus/hid/drivers/{driver}")
+
+    def driver_table(self, module, *products):
+        """The kernel's module table: `module` binds each (vendor, product)."""
+        with (self.base / "modules.alias").open("a") as table:
+            for vendor, product in products:
+                table.write(f"alias hid:b0003g*v0000{vendor.upper()}"
+                            f"p0000{product.upper()} {module}\n")
 
     def nvidia_driver(self, version="610.57.04"):
         """The NVIDIA driver is installed: its Vulkan manifest and the
@@ -249,6 +274,7 @@ class Machine:
             "WINSTEAM_CACHE": str(self.base / "cache"),
             "WINSTEAM_SYS_DRM": str(self.drm),
             "WINSTEAM_SYS_HID": str(self.base / "sys" / "hid"),
+            "WINSTEAM_MODULES_ALIAS": str(self.base / "modules.alias"),
             "WINSTEAM_VULKAN_ICD_DIRS": str(self.icd),
             "WINSTEAM_NVIDIA_VERSION_FILE": str(self.base / "nvidia-version"),
             "WINSTEAM_CPUINFO": str(self.base / "cpuinfo"),
@@ -345,6 +371,15 @@ class Machine:
             if line.strip().startswith("variant:"):
                 return line.split(":", 1)[1].strip()
         return ""
+
+    def raw_hid(self, **extra):
+        """What a session would pass to Windows as raw HID, resolved the way
+        the session script does it: through winsteam-env.sh, then
+        winsteam_hid.py raw-list. (value, reason)."""
+        lines = self.shell(
+            'python3 -B "$WINSTEAM_HOME/winsteam_hid.py" raw-list',
+            **extra).split("\n")
+        return lines[0], (lines[1] if len(lines) > 1 else "")
 
     def shell(self, text, **extra):
         return self.run("sh", "-c", f'. "{ROOT / "winsteam-env.sh"}"; {text}',

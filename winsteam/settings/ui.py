@@ -508,32 +508,42 @@ class GpuAccelerationSection(SettingsSection):
         return ""
 
 
-# Devices whose row decides whether Windows Steam gets Steam Input at all,
-# and what the row says. Only what was measured is listed: the Steam
-# Controller puck, 2026-11-26 on wineland-11.0-20261124 (unticked, the client
-# kept the controller "disconnected"; ticked, it loaded the per-game layout
-# and the Steam button opened the overlay). The controller wired (0x1302) or
-# over Bluetooth was not measured, so it gets no hint.
-STEAM_INPUT_RAW_HID = {
-    "0X28DE/0X1304": "Steam Controller puck: tick for Steam Input",
-}
-
-
 class HidSection(SettingsSection):
-    def __init__(self, devices, chosen, parent=None):
+    """Which devices Windows gets as raw HID.
+
+    Steam Input devices are the ones the kernel's hid-steam driver handles;
+    winsteam.hid marks them, and nothing here names a product. While the
+    automatic switch is on their rows are shown ticked and locked, because
+    that is what a session does with them, and the user's own tick for such
+    a row is remembered underneath: switching automatic off brings it back,
+    and a save never writes an automatic device into the user's list.
+    """
+
+    AUTO_HINT = "Steam Input controller, passed automatically"
+    MANUAL_HINT = "Steam Input controller: tick for Steam Input"
+
+    def __init__(self, devices, chosen, parent=None, *, auto=True):
         super().__init__("Controllers (raw HID)", parent)
         self.description = self.add_description(
-            "A Steam Controller on its wireless puck needs its row ticked: "
-            "without it Windows Steam does not see the controller, so there "
-            "is no Steam Input (no per-game layout, trackpads or Steam "
-            "button) and games get a plain gamepad. Other controllers "
-            "normally need nothing ticked. Enabling every device can slow "
-            "games that enumerate HID hardware during startup."
+            "Steam Input needs Windows Steam to read the controller itself. "
+            "Controllers handled by the kernel's Steam driver (hid-steam), "
+            "such as a Steam Controller on its wireless puck, are passed to "
+            "it automatically, so per-game layouts, trackpads and the Steam "
+            "button work with nothing ticked here. Tick a row only for "
+            "another controller that needs raw HID. Enabling every device "
+            "can slow games that enumerate HID hardware during startup."
         )
+        self.auto = WrappingCheckBox(
+            "Pass Steam Input controllers automatically (recommended)"
+        )
+        self.auto.setChecked(bool(auto))
+        self.body.addWidget(self.auto)
         self.list = QListWidget()
         self.list.setAccessibleName("Raw HID controllers")
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.devices = list(devices)
+        self._labels = {}
+        self._ticked = {}
         for dev in self.devices:
             kinds = f", {','.join(dev.get('kinds') or ())}" if dev.get("kinds") else ""
             vidpid = dev.get("vidpid", "")
@@ -541,17 +551,18 @@ class HidSection(SettingsSection):
             label = (f"{vidpid}   {dev.get('name', '')[:44]}   "
                      f"[{interfaces} interface"
                      f"{'s' if interfaces != 1 else ''}{kinds}]")
-            hint = STEAM_INPUT_RAW_HID.get(vidpid.upper(), "")
-            if hint:
-                label += f"   ({hint})"
             item = QListWidgetItem(label)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(
-                Qt.CheckState.Checked if vidpid in chosen
-                else Qt.CheckState.Unchecked
-            )
             item.setData(Qt.ItemDataRole.UserRole, vidpid)
             self.list.addItem(item)
+            if dev.get("steam_input"):
+                self._labels[self.list.count() - 1] = label
+                self._ticked[self.list.count() - 1] = vidpid in chosen
+            else:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Checked if vidpid in chosen
+                    else Qt.CheckState.Unchecked
+                )
         self.body.addWidget(self.list)
         self.every = WrappingCheckBox(
             "Enable raw HID for every device (not recommended)"
@@ -567,6 +578,37 @@ class HidSection(SettingsSection):
         )
         self.manual.setAccessibleName("Additional raw HID device IDs")
         self.body.addWidget(self.manual)
+        self._locked = None
+        self._sync_auto_rows()
+        self.auto.toggled.connect(self._sync_auto_rows)
+
+    def _sync_auto_rows(self, *_args):
+        """Show the Steam Input rows as a session will treat them."""
+        locked = self.auto.isChecked()
+        usable = (Qt.ItemFlag.ItemIsEnabled
+                  | Qt.ItemFlag.ItemIsUserCheckable)
+        for index, label in self._labels.items():
+            item = self.list.item(index)
+            if self._locked is False:
+                # Leaving the manual state: keep what the user ticked.
+                self._ticked[index] = (
+                    item.checkState() == Qt.CheckState.Checked)
+            if locked:
+                item.setText(f"{label}   ({self.AUTO_HINT})")
+                item.setFlags(item.flags() & ~usable)
+                item.setCheckState(Qt.CheckState.Checked)
+            else:
+                item.setText(f"{label}   ({self.MANUAL_HINT})")
+                item.setFlags(item.flags() | usable)
+                item.setCheckState(
+                    Qt.CheckState.Checked if self._ticked[index]
+                    else Qt.CheckState.Unchecked
+                )
+        self._locked = locked
+
+    def auto_value(self):
+        """WINSTEAM_HIDRAW_AUTO as the config file holds it."""
+        return "1" if self.auto.isChecked() else "0"
 
     def value(self):
         if self.every.isChecked():
@@ -574,7 +616,11 @@ class HidSection(SettingsSection):
         selected = []
         for index in range(self.list.count()):
             item = self.list.item(index)
-            if item.checkState() == Qt.CheckState.Checked:
+            if index in self._labels and self._locked:
+                ticked = self._ticked[index]
+            else:
+                ticked = item.checkState() == Qt.CheckState.Checked
+            if ticked:
                 selected.append(item.data(Qt.ItemDataRole.UserRole))
         selected.extend(
             value.strip() for value in self.manual.text().split(",")

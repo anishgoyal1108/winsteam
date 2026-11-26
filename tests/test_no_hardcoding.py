@@ -42,10 +42,6 @@ ALLOWED = {
         "PCI-SIG vendor id (NVIDIA); same table",
     ("winsteam/gpu.py", "0x8086"):
         "PCI-SIG vendor id (Intel); same table",
-    ("winsteam/settings/ui.py", "0x28de/0x1304"):
-        "the one device measured to need raw HID for Steam Input (a Steam "
-        "Controller on its puck). It only adds a hint to that device's row "
-        "and selects nothing; detection through the driver is to replace it",
 }
 
 SHAPES = {

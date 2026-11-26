@@ -462,65 +462,95 @@ runtime forms because the compatibility tool is installed as a prebuilt
 release rather than built from source on the user's machine. `source/` is
 not installed by the package.
 
-## Steam Input and the controller puck
+## Steam Input and raw HID
 
-Steam Input for a Steam Controller on its puck (`28de:1304`) depends on one
-setting: the puck has to be listed as a raw HID device, `WINSTEAM_HIDRAW`
-containing `0x28DE/0x1304` (Settings, "Controllers (raw HID)"). The setting
-is empty by default. `run-winsteam-safe.sh` exports it as
-`PROTON_ENABLE_HIDRAW`.
+Whether the Windows client gets Steam Input for a controller depends on one
+thing: the controller has to reach Windows as a raw HID device. WinSteam
+passes a list of such devices to every session (`PROTON_ENABLE_HIDRAW`), and
+builds it from two sources:
+
+- **Steam Input devices, automatically.** Every device the kernel's
+  `hid-steam` driver is bound to when the session starts, and every product
+  that driver's module says it binds (read from the running kernel's
+  `modules.alias`), so that a controller plugged in later is covered too. No
+  vendor or product is listed in WinSteam. `WINSTEAM_HIDRAW_AUTO=0`
+  (Settings, "Controllers (raw HID)", the first checkbox) turns this off.
+- **The user's own list**, `WINSTEAM_HIDRAW`: the rows ticked in the same
+  Settings section, for any other controller that needs raw HID.
+
+`winsteam_hid.py raw-list` prints the list a session would use and where each
+entry came from; `run-winsteam-safe.sh` runs it and prints the same as its
+`raw hid:` line. A `PROTON_ENABLE_HIDRAW` set for one game is joined with the
+list, not replaced by it. Wine reads the variable into a 1024-character
+buffer and ignores a longer value altogether, so products that are not
+plugged in are left off first when the list would not fit.
 
 Measured 2026-11-26 on `wineland-11.0-20261124` with Sekiro (814380), the
-controller out of its dock and switched on, and the host's `hid-steam` bound
-to every puck interface:
+host's `hid-steam` bound to the controller, and a configuration with nothing
+ticked:
 
-| | setting empty | `0x28DE/0x1304` |
+| | switch off (the default before) | automatic (the default now) |
 |---|---|---|
-| HID devices the client opens | 1: the vendor interface `MI_06` | 5: `MI_02`..`MI_05` (collection `COL03` of each) and `MI_06` |
-| `logs/controller.txt` | `Docked slot = true`, controller 0 `disconnected`; no change when the controller is switched on | controller 0 `wireless_established`, `Steam Controller reserving XInput slot 0` |
+| Controller on its puck (`28de:1304`), on at start: HID devices the client opens | 1: the vendor interface `MI_06` | 5: `MI_02`..`MI_05` (collection `COL03` of each) and `MI_06` |
+| `logs/controller.txt` | `Docked slot = true`, controller 0 `disconnected` | controller 0 `wireless_established`, `Steam Controller reserving XInput slot 0` |
 | `config/virtualgamepadinfo.txt` | 0 bytes | slot 0: `Steam Controller`, `0x28de`/`0x1302`, `type=steam` |
-| Per-game layout | not applied to any controller | loaded for controller 0 when the game takes focus, the desktop layout when it loses it |
-| In the game | sticks and buttons work | sticks, buttons and the right trackpad work; the Steam button opens the overlay |
+| Per-game layout | loaded for no controller | loaded for controller 0 when the game takes focus, the desktop layout when it loses it |
+| In the game | no Steam button, no trackpad | sticks, buttons and the right trackpad work; the Steam button opens the overlay |
+| Controller switched on after the client started | no new line in the client's log (measured earlier the same day) | switched on 26 s in: established, layout loaded, Steam button logged |
+| Controller on a cable (`28de:1302`), plugged in at start | the client finds no controller device at all | opened "via USB", XInput slot 0 reserved, layout loaded |
+| Cable plugged in while the session was up | not run | opened two seconds after the kernel saw it |
 
-With the setting empty the game still gets a gamepad, which is why a game
+With the switch off a game can still get a gamepad, which is why a game
 answering the controller is not evidence of Steam Input. winebus registers
 the controller on its own as `WINEBUS\VID_28DE&PID_1304`, "Wine XInput
-compatible device", in the second it is switched on, and the game reads it
-through XInput. The client never learns of it: no layout, no Steam button,
-no gyro. The firmware can also act as a mouse and keyboard without any
-driver ("lizard mode": every slot interface carries Mouse and Keyboard
-top-level usages), which is how The Longest Journey (6310) followed the pads
-on 2026-08-23 while the client logged the controller as disconnected. The
-check that Steam Input is live is the client's own log and
-`virtualgamepadinfo.txt`, as in the table.
+compatible device", and the game reads it through XInput. The client never
+learns of it: no layout, no Steam button, no gyro. The firmware can also act
+as a mouse and keyboard without any driver ("lizard mode": every slot
+interface carries Mouse and Keyboard top-level usages), which is how The
+Longest Journey (6310) followed the pads on 2026-08-23 while the client
+logged the controller as disconnected. The check that Steam Input is live is
+the client's own log and `virtualgamepadinfo.txt`, as in the table.
 
-The slot interfaces are hidden without the setting because winebus does not
-hand a hidraw mouse or keyboard to Windows as raw HID unless told to
+The controller interfaces are hidden without the entry because winebus does
+not hand a hidraw mouse or keyboard to Windows as raw HID unless told to
 ("Ignoring unsupported %04X:%04X hidraw mouse/keyboard" in
 `dlls/winebus.sys/main.c`; the string is in this build's `winebus.sys`). With
-the setting each slot interface reaches Windows as three HID collections, and
-the client opens the vendor one.
+the entry each interface reaches Windows as three HID collections, and the
+client opens the vendor one.
 
-Nothing has to change on the host. `winedevice.exe` opens all five puck
-hidraw nodes with or without the setting, and `hid-steam` gives the
-controller up while they are open. In the run with the setting on, the
-controller was on when the session started: two seconds later `hid-steam`
-logged `Steam Controller '<serial>' disconnected` and removed its `Wireless
-Steam Controller` and `Steam Controller Motion Sensors` input nodes, and it
-logged `connected` and registered them again three seconds after the session
-ended. In the run with the setting empty the controller was switched on
-during the session, and it got no kernel input node at all.
+Nothing has to change on the host. `winedevice.exe` opens the controller's
+hidraw nodes with or without the entry, and `hid-steam` gives the controller
+up while they are open: two seconds into a session it logs `Steam Controller
+'<serial>' disconnected` and removes its gamepad and motion-sensor input
+nodes, and it logs `connected` and registers them again a few seconds after
+the session ends.
 
-Scope the setting to the controller. `1` makes every HID device raw HID, and
-a game that enumerates HID at startup then walks all of them.
+The list is scoped to the controllers on purpose. `WINSTEAM_HIDRAW=1` makes
+every HID device raw HID, and a game that enumerates HID at startup then
+walks all of them.
 
-Not measured: gyro (it was not reported working, and the layout in use may
-not map it); a legacy DirectDraw title with the setting on, so the August
-conclusion that per-game Steam Input cannot be reached for those titles is
-neither confirmed nor refuted, only shown to have been taken with the setting
-empty; the controller wired over USB (`28de:1302`) or over Bluetooth; whether
-Wine's own XInput device and Steam's virtual gamepad both reach a game when
-the setting is on. With the setting on the client also lists `MI_06` as a
-second controller ("Controller 4") that connects and disconnects about 20 s
-later, and logs `BYieldingCompleteSteamControllerRegistration ... Invalid
-Parameter`; neither affected input.
+A legacy title is not slowed by the list. Max Payne (12140) under D7VK,
+through `overlay-harness.py`, passed with the automatic list and with the
+switch off, and reached its renderer in the same time: the game process
+16.0 s after launch in both, and D7VK's `ddraw.dll` mapped 17.5 s and 17.3 s
+after the process started (17.2 s in the 0.2.0 run, when the list was
+empty). With the list, the client had the controller established during the
+run and loaded a layout for the game when it took focus, so the August
+conclusion that per-game Steam Input cannot be reached for DirectDraw titles
+was a consequence of the empty list; whether input then arrives in such a
+game was not tried by hand.
+
+What the rule cannot do: a controller the running kernel has no `hid-steam`
+support for (a new model on an older kernel, where it binds to `hid-generic`)
+is not recognised, and takes a tick in Settings as before. A kernel with
+`hid-steam` built in has no entry in `modules.alias`, so there only the
+devices plugged in at session start are covered.
+
+Not measured: gyro (the Sekiro layout in use lists a gyro source, the user
+believes it is unmapped, and no motion was reported); a controller over
+Bluetooth; a kernel without `hid-steam` for the controller; whether Wine's
+own XInput device and Steam's virtual gamepad both reach a game. With the
+entry the client also lists the puck's `MI_06` as a second controller
+("Controller 4") that stays disconnected, and logs
+`BYieldingCompleteSteamControllerRegistration ... Invalid Parameter`;
+neither affected input.

@@ -132,7 +132,7 @@ ENV_OPTIONS = (
     # Proton's default became 0 under native Wayland too in
     # cachyos-wineland-11.0-20260713.3; before that it was 1 there.
     _option("PROTON_NO_STEAMINPUT=1", "Turn Steam Input off for this game",
-            detail="Steam Input is on by default under both Display backends: Proton defaults this to 0 under native Wayland as well, so 0 changes nothing and 1 is the off switch. Under native Wayland Proton then also deletes SDL_GAMECONTROLLER_IGNORE_DEVICES, SteamVirtualGamepadInfo and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD, so the controllers Steam was hiding from the game come back."),
+            detail="Proton's own switch, and off (0) by default under both Display backends, so 0 changes nothing and 1 is what turns Steam Input off for the game. It does not decide whether Windows Steam can read the controller in the first place: that is Settings, Controllers (raw HID), which passes Steam Input controllers automatically. Under native Wayland Proton then also deletes SDL_GAMECONTROLLER_IGNORE_DEVICES, SteamVirtualGamepadInfo and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD, so the controllers Steam was hiding from the game come back."),
     _option("PROTON_NO_WM_DECORATION=1", "Use Wine's window decorations instead of the window manager's",
             detail="This does not remove the title bar. It stops the window manager from drawing decorations so that Wine draws its own, which is what some games expect when they position their window themselves."),
     _option("PROTON_FORCE_LARGE_ADDRESS_AWARE=0", "Stop forcing the large address space on 32-bit games",

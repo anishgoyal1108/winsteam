@@ -137,7 +137,10 @@ class SettingsDialog(SettingsActionsBase):
             for value in cfg.get("WINSTEAM_HIDRAW", "").split(",")
             if value.strip()
         }
-        self.hid_section = HidSection(hid_devices(), chosen)
+        self.hid_section = HidSection(
+            hid_devices(), chosen,
+            auto=cfg.get("WINSTEAM_HIDRAW_AUTO", "1") != "0",
+        )
         self.hid_list = self.hid_section.list
         self.hid_every = self.hid_section.every
         self.hid_manual = self.hid_section.manual
@@ -304,6 +307,7 @@ class SettingsDialog(SettingsActionsBase):
             ),
             "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
             "WINSTEAM_HIDRAW": self.hid_section.value(),
+            "WINSTEAM_HIDRAW_AUTO": self.hid_section.auto_value(),
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
             "WINSTEAM_CEF_GPU": cef_gpu,
         }

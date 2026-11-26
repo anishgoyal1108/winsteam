@@ -727,30 +727,102 @@ class HidSectionTests(QtSectionTestCase):
         self.assertIn("gamepad", first)
         self.assertIn("1 interface]", second)
 
-    def test_the_description_says_who_needs_a_row_ticked(self):
+    def test_the_description_says_nothing_needs_ticking_for_steam_input(self):
         # It used to say leaving everything unchecked is correct for most
-        # setups, which leaves a Steam Controller without Steam Input.
+        # setups, and then that a Steam Controller needs its row ticked;
+        # either left a Steam Controller owner to find the setting first.
         section = HidSection([], set())
         text = section.description.text()
-        self.assertIn("Steam Controller on its wireless puck needs its row "
-                      "ticked", text)
+        self.assertIn("passed to it automatically", text)
         self.assertIn("Steam Input", text)
+        self.assertIn("hid-steam", text)
+        self.assertNotIn("needs its row ticked", text)
         self.assertNotIn("correct for most setups", text)
 
-    def test_the_steam_controller_puck_row_is_marked_and_left_unticked(self):
-        puck = {"vidpid": "0x28DE/0x1304", "name": "Valve Software Steam "
-                "Controller", "interfaces": 9, "kinds": ["gamepad"]}
-        section = HidSection([puck] + HID_DEVICES, set())
-        rows = [section.list.item(i) for i in range(section.list.count())]
+    # A made-up device: the mark comes from winsteam.hid saying the Steam
+    # driver handles it, and a test with a real controller's ids would pass
+    # against a product list too.
+    PAD = {"vidpid": "0xABCD/0x1001", "name": "Some Pad", "interfaces": 9,
+           "kinds": ["mouse"], "steam_input": True}
 
-        self.assertIn("tick for Steam Input", rows[0].text())
-        self.assertEqual(rows[0].checkState(), Qt.CheckState.Unchecked)
-        self.assertEqual(rows[0].data(Qt.ItemDataRole.UserRole),
-                         "0x28DE/0x1304")
-        # Only what was measured carries the hint.
-        for row in rows[1:]:
-            self.assertNotIn("Steam Input", row.text())
+    def steam_row(self, section):
+        return section.list.item(0)
+
+    def test_automatic_is_on_unless_the_config_says_otherwise(self):
+        on = HidSection([], set())
+        self.assertTrue(on.auto.isChecked())
+        self.assertEqual(on.auto_value(), "1")
+        off = HidSection([], set(), auto=False)
+        self.assertFalse(off.auto.isChecked())
+        self.assertEqual(off.auto_value(), "0")
+
+    def test_a_steam_input_row_is_shown_ticked_and_locked(self):
+        section = HidSection([self.PAD] + HID_DEVICES, set())
+        row = self.steam_row(section)
+
+        self.assertIn(HidSection.AUTO_HINT, row.text())
+        self.assertEqual(row.checkState(), Qt.CheckState.Checked)
+        self.assertFalse(row.flags() & Qt.ItemFlag.ItemIsEnabled)
+        self.assertFalse(row.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        self.assertEqual(row.data(Qt.ItemDataRole.UserRole), "0xABCD/0x1001")
+        # Shown ticked, and still not written into the user's own list.
         self.assertEqual(section.value(), "")
+
+    def test_only_what_the_driver_handles_carries_the_mark(self):
+        # 0x28DE/0x1205 in HID_DEVICES is a Valve product, and without the
+        # driver's word for it the row says nothing about Steam Input.
+        section = HidSection([self.PAD] + HID_DEVICES, set())
+        for index in range(1, section.list.count()):
+            row = section.list.item(index)
+            self.assertNotIn("Steam Input", row.text())
+            self.assertTrue(row.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+            self.assertEqual(row.checkState(), Qt.CheckState.Unchecked)
+
+    def test_switched_off_the_row_becomes_an_ordinary_unticked_one(self):
+        section = HidSection([self.PAD], set(), auto=False)
+        row = self.steam_row(section)
+
+        self.assertIn(HidSection.MANUAL_HINT, row.text())
+        self.assertNotIn(HidSection.AUTO_HINT, row.text())
+        self.assertEqual(row.checkState(), Qt.CheckState.Unchecked)
+        self.assertTrue(row.flags() & Qt.ItemFlag.ItemIsEnabled)
+        self.assertTrue(row.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        self.assertEqual(section.value(), "")
+
+        row.setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(section.value(), "0xABCD/0x1001")
+
+    def test_toggling_the_switch_relabels_and_relocks_the_row(self):
+        section = HidSection([self.PAD], set())
+        row = self.steam_row(section)
+
+        section.auto.setChecked(False)
+        self.assertIn(HidSection.MANUAL_HINT, row.text())
+        self.assertEqual(row.checkState(), Qt.CheckState.Unchecked)
+
+        section.auto.setChecked(True)
+        self.assertIn(HidSection.AUTO_HINT, row.text())
+        self.assertEqual(row.checkState(), Qt.CheckState.Checked)
+        self.assertFalse(row.flags() & Qt.ItemFlag.ItemIsEnabled)
+        self.assertEqual(section.value(), "")
+
+    def test_the_users_own_tick_survives_under_the_automatic_one(self):
+        section = HidSection([self.PAD], {"0xABCD/0x1001"})
+        self.assertEqual(section.value(), "0xABCD/0x1001")
+
+        section.auto.setChecked(False)
+        row = self.steam_row(section)
+        self.assertEqual(row.checkState(), Qt.CheckState.Checked)
+
+        row.setCheckState(Qt.CheckState.Unchecked)
+        section.auto.setChecked(True)
+        self.assertEqual(row.checkState(), Qt.CheckState.Checked)
+        self.assertEqual(section.value(), "")
+
+    def test_every_device_still_wins_over_everything(self):
+        section = HidSection([self.PAD], set())
+        section.every.setChecked(True)
+        self.assertEqual(section.value(), "1")
 
     def test_rows_carry_the_device_id_rather_than_their_label(self):
         section = HidSection(HID_DEVICES, set())

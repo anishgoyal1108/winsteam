@@ -18,9 +18,9 @@ catch has always been that you give up the Steam overlay and Steam Input to get
 it. WinSteam gives you both at once.
 
 Steam Input works with current hardware too, including the Steam Controller 2
-released earlier this year, once its puck is ticked under Settings,
-"Controllers (raw HID)". Big Picture mode works, and so does the in-game
-overlay inside Big Picture.
+released earlier this year, with nothing to set up: a controller the kernel's
+`hid-steam` driver handles is handed to Windows Steam automatically. Big
+Picture mode works, and so does the in-game overlay inside Big Picture.
 
 It runs on [proton-salkim](https://github.com/nanomatters/proton-salkim)
 (formerly Wineland, `nanomatters/proton-cachyos`), wrapped in a setup process
@@ -60,10 +60,12 @@ What WinSteam adds over a stock proton-salkim build:
   upstream build has this. Native Vulkan games get the overlay through a
   staged Khronos loader.
 - **Per-game Steam Input.** Each game runs under its real AppID inside the
-  Windows client, so its controller layout applies. A Steam Controller on its
-  wireless puck needs the puck enabled as a raw HID device in Settings first;
-  without that the game only sees a plain gamepad, with no layout and no
-  Steam button.
+  Windows client, so its controller layout applies. A Steam Controller, on
+  its wireless puck or on a cable, is passed to the Windows client as a raw
+  HID device by default, including one that is plugged in or switched on
+  after Steam has started. Settings, "Controllers (raw HID)", has the switch
+  and takes any other controller that needs the same. Without it a game only
+  sees a plain gamepad, with no layout, no trackpads and no Steam button.
 - **Older games.** Renderer detection, per-game renderer configs and
   DirectX wrapper staging.
 
@@ -79,10 +81,11 @@ Everything else should just work.
 As of 0.2.0 on `wineland-11.0-20261124`. The measurements behind each one are
 in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 
-- **Steam Input for a Steam Controller is off until you enable it.** Tick the
-  puck under Settings, "Controllers (raw HID)". Gyro was not verified. The
-  controller wired or over Bluetooth, and DirectDraw games, were not
-  measured.
+- **Steam Input is automatic only for controllers your kernel's `hid-steam`
+  driver handles.** That driver is how WinSteam recognises one. A controller
+  newer than the kernel (it then shows up under a generic driver) is not
+  passed on its own: tick its row under Settings, "Controllers (raw HID)".
+  Gyro was not verified, and neither was a controller over Bluetooth.
 - **GPU acceleration of the Steam interface across two GPUs is not free.**
   The interface renders on the CPU by default. If you turn acceleration on
   and pick a GPU that none of your monitors is on, the supported build

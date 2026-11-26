@@ -237,15 +237,25 @@ client_running() {
 # exactly one machine. They now come from the same config chain as everything
 # else, so another user can set their own without editing a script.
 #
-#   WINSTEAM_HIDRAW      what PROTON_ENABLE_HIDRAW is set to for the session.
-#                        A VID/PID list like 0x28DE/0x1304, several separated by
-#                        commas, "1" for every HID device, or empty to leave it
-#                        unset. NOT defaulted to a specific controller: that is
-#                        this machine's Steam Controller puck, not everyone's.
-#                        "1" is deliberately not the default either -- it turns
-#                        every HID device into raw HID, and a game that
-#                        enumerates HID at startup then has to walk all of them
-#                        (No Man's Sky hung for 26s and wrote a watchdog dump).
+#   WINSTEAM_HIDRAW      devices the user wants passed to Windows as raw HID
+#                        (PROTON_ENABLE_HIDRAW), on top of the automatic ones
+#                        below. A VID/PID list written 0xVVVV/0xPPPP, several
+#                        separated by commas, "1" for every HID device, or
+#                        empty for none. NOT defaulted to a specific
+#                        controller: which one that would be is one machine's
+#                        answer, not everyone's. "1" is deliberately not the
+#                        default either -- it turns every HID device into raw
+#                        HID, and a game that enumerates HID at startup then
+#                        has to walk all of them (No Man's Sky hung for 26s
+#                        and wrote a watchdog dump).
+#   WINSTEAM_HIDRAW_AUTO anything but 0 (the default) adds the devices the
+#                        kernel's hid-steam driver handles, which is what
+#                        gives Windows Steam its Steam Input. Nothing is
+#                        listed here: winsteam_hid.py asks the kernel at every
+#                        session start. 0 passes WINSTEAM_HIDRAW alone. It is
+#                        its own switch because the settings panel writes
+#                        WINSTEAM_HIDRAW= for "nothing ticked", so an empty
+#                        list cannot also mean "work it out".
 #   WINSTEAM_WAYLAND     1 for native Wayland (winewayland.drv), 0 for XWayland.
 #   WINSTEAM_GLOBAL_ENV  space-separated VAR=VALUE applied to every session,
 #                        e.g. "MANGOHUD=1 PROTON_LOG=1". Per-game ENV= wins.
@@ -255,11 +265,12 @@ client_running() {
 #                        map to software and GPU respectively.
 #   WINSTEAM_CEF_GPU     optional GPU selector used for accelerated client UI.
 : "${WINSTEAM_HIDRAW:=}"
+: "${WINSTEAM_HIDRAW_AUTO:=1}"
 : "${WINSTEAM_WAYLAND:=1}"
 : "${WINSTEAM_GLOBAL_ENV:=}"
 : "${WINSTEAM_CEF_MODE:=software}"
 : "${WINSTEAM_CEF_GPU:=}"
-export WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
+export WINSTEAM_HIDRAW WINSTEAM_HIDRAW_AUTO WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
 export WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU
 
 # --- running things in Steam's runtime ----------------------------------------
@@ -385,7 +396,8 @@ winsteam_env_dump() {
               WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
               WINSTEAM_RUNTIME_DIR \
               WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
-              WINSTEAM_HIDRAW WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
+              WINSTEAM_HIDRAW WINSTEAM_HIDRAW_AUTO \
+              WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
               WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU \
               WINSTEAM_LIBRARIES; do
         eval "printf '  %-22s %s\n' \"\$_v\" \"\$$_v\""

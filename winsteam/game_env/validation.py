@@ -230,7 +230,7 @@ _POLICY_RULES = (
     _PolicyRule(
         _enabled("PROTON_USE_SDL", "PROTON_PREFER_SDL"),
         "Controller input conflict",
-        "This selects Wine's SDL2 controller path and disables hidraw. The configured Steam Controller needs the hidraw and Steam virtual gamepad path, so this can remove controller features.",
+        "This selects Wine's SDL2 controller path and disables hidraw. A Steam Input controller needs the hidraw and Steam virtual gamepad path, so this can remove controller features.",
     ),
     _PolicyRule(
         lambda entry: entry.key == "PROTON_ENABLE_HIDRAW" and entry.value.strip() == "1",

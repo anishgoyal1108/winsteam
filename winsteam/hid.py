@@ -1,20 +1,32 @@
 """
-winsteam_hid.py: list the HID devices attached to this machine, so the
-PROTON_ENABLE_HIDRAW list can be chosen from what is actually plugged in rather
-than typed from memory.
+winsteam_hid.py: list the HID devices attached to this machine, and work out
+which of them a WinSteam session hands to Windows as raw HID
+(PROTON_ENABLE_HIDRAW).
 
-Why this is a per-user setting and not a constant: which controller needs raw
-HID depends on the hardware. A Steam Controller on its puck (0x28DE/0x1304)
-does. Without it the Windows client sees only the puck's control interface, and
-the controller reaches games as a plain XInput pad with no Steam Input; with it
-the client reads the controller slots and Steam Input works (measured
-2026-11-26 on wineland-11.0-20261124; the comment in run-winsteam-safe.sh has
-the details).
+Two sources feed that list:
 
-Scoping it matters, too. PROTON_ENABLE_HIDRAW=1 turns *every* HID device into
-raw HID, and a game that enumerates HID at startup then has to walk all of them
--- on this machine the puck plus a wireless receiver, mouse, headset and RGB
-node.
+  the user's own list   WINSTEAM_HIDRAW, chosen in Settings from what is
+                        plugged in rather than typed from memory.
+  Steam Input devices   whatever the kernel's hid-steam driver handles, unless
+                        WINSTEAM_HIDRAW_AUTO=0. Which devices those are is
+                        asked of the kernel, not listed here: the ones the
+                        driver is bound to now, and the products its module
+                        says it binds, so that a controller plugged in after
+                        the session started is covered too.
+
+Why Steam Input devices need it: each controller interface also describes
+itself as a mouse and a keyboard (the firmware's lizard mode), and Wine does
+not hand a raw-HID mouse or keyboard to Windows unless told to. Without the
+entry the Windows client sees only the receiver's control interface, keeps
+the controller "disconnected", and games get a plain XInput pad with no Steam
+Input: no per-game layout, no trackpads, no Steam button. With it the client
+reads the controller itself (measured on a Steam Controller on its wireless
+puck, 2026-11-26; the comment in run-winsteam-safe.sh has the details).
+
+Why not simply every device: PROTON_ENABLE_HIDRAW=1 turns *every* HID device
+into raw HID, and a game that enumerates HID at startup then has to walk all
+of them -- on the machine this was written on the puck plus a wireless
+receiver, mouse, headset and RGB node.
 
 The interface count listed for a device is its number of entries under
 /sys/bus/hid/devices, which is not always its number of USB interfaces: with
@@ -22,6 +34,8 @@ hid-steam bound, the puck's five interfaces are listed as nine.
 
     winsteam_hid.py            human-readable list
     winsteam_hid.py --json     machine-readable, for the GUI
+    winsteam_hid.py raw-list   what a session would pass: the value on the
+                               first line, where it came from on the second
 """
 import json
 import os
@@ -41,6 +55,79 @@ def hid_root():
     """
     override = os.environ.get("WINSTEAM_SYS_HID")
     return Path(override) if override else SYS_HID
+
+
+# The kernel driver for Valve's controllers. A device it is bound to speaks
+# the Steam Controller protocol, which is what the Windows client's Steam
+# Input reads. The driver's name is the whole rule: no vendor or product is
+# named in this file.
+STEAM_INPUT_DRIVER = "hid-steam"
+
+# Wine reads PROTON_ENABLE_HIDRAW into a buffer of this many characters, and
+# a value that does not fit is not truncated: the query fails and the whole
+# list is ignored (dlls/winebus.sys/main.c, is_hidraw_enabled).
+RAW_LIST_LIMIT = 1023
+
+# "alias hid:b0003g*v000028DEp00001304 hid_steam" in modules.alias. A
+# wildcard vendor or product names no device and is skipped.
+_HID_ALIAS = re.compile(
+    r"^alias\s+hid:b[0-9A-Fa-f*]+g[0-9A-Fa-f*]+"
+    r"v([0-9A-Fa-f]{8})p([0-9A-Fa-f]{8})\s+(\S+)\s*$")
+
+
+def vidpid_tag(vid, pid):
+    """A device as PROTON_ENABLE_HIDRAW spells it. Wine formats each device
+    the same way and looks for it in the list, so the shape is not free."""
+    return f"0x{vid:04X}/0x{pid:04X}"
+
+
+def driver_of(d):
+    """The kernel driver bound to one HID device, or "" for none."""
+    try:
+        return os.path.basename(os.readlink(d / "driver"))
+    except OSError:
+        return ""
+
+
+def modules_alias_path():
+    """The running kernel's table of which module binds which device.
+
+    WINSTEAM_MODULES_ALIAS overrides it, for the same reason WINSTEAM_SYS_HID
+    exists.
+    """
+    override = os.environ.get("WINSTEAM_MODULES_ALIAS")
+    if override:
+        return Path(override)
+    return Path("/lib/modules") / os.uname().release / "modules.alias"
+
+
+def driver_module(driver):
+    """The module a HID driver comes from, as the kernel names it."""
+    try:
+        return os.path.basename(
+            os.readlink(hid_root().parent / "drivers" / driver / "module"))
+    except OSError:
+        return driver.replace("-", "_")
+
+
+def driver_products(driver=STEAM_INPUT_DRIVER):
+    """Every product the driver's module says it binds, plugged in or not.
+
+    Empty when the table cannot be read or does not list the module, which
+    is the case for a driver built into the kernel: the devices bound now
+    are then all there is to go on.
+    """
+    module = driver_module(driver)
+    try:
+        text = modules_alias_path().read_text(errors="replace")
+    except OSError:
+        return []
+    found = set()
+    for line in text.splitlines():
+        m = _HID_ALIAS.match(line)
+        if m and m.group(3) == module:
+            found.add(vidpid_tag(int(m.group(1), 16), int(m.group(2), 16)))
+    return sorted(found)
 
 # HID usage pages worth calling out, so the list is skimmable.
 KIND = {
@@ -133,21 +220,118 @@ def scan():
             continue
         vid, pid = int(m.group(2), 16), int(m.group(3), 16)
         name = ue.get("HID_NAME", d.name)
-        tag = f"0x{vid:04X}/0x{pid:04X}"
+        tag = vidpid_tag(vid, pid)
         rec = seen.get(tag)
         if rec is None:
             rec = {"vidpid": tag, "vendor": f"{vid:04x}", "product": f"{pid:04x}",
-                   "name": name, "interfaces": 0, "kinds": []}
+                   "name": name, "interfaces": 0, "kinds": [],
+                   "steam_input": False}
             seen[tag] = rec
             out.append(rec)
         rec["interfaces"] += 1
+        # One interface bound is enough: the driver takes the controller
+        # interfaces and may leave another of the same device alone.
+        if driver_of(d) == STEAM_INPUT_DRIVER:
+            rec["steam_input"] = True
         k = guess_kind(d)
         if k and k not in rec["kinds"]:
             rec["kinds"].append(k)
     return out, unreadable
 
 
+def raw_hid(explicit="", auto=True):
+    """What a session passes as PROTON_ENABLE_HIDRAW, and why.
+
+    explicit is WINSTEAM_HIDRAW: a comma-separated device list, or "1" for
+    every device. auto is WINSTEAM_HIDRAW_AUTO. The answer keeps the three
+    sources apart so the caller can say where each entry came from:
+
+        chosen   the user's own entries, as written
+        bound    Steam Input devices plugged in now
+        known    products the driver would bind when plugged in
+        dropped  known products left out because the list would not fit
+    """
+    chosen = list(dict.fromkeys(
+        value.strip() for value in explicit.split(",") if value.strip()))
+    answer = {"every": "1" in chosen, "auto": bool(auto), "chosen": chosen,
+              "bound": [], "known": [], "dropped": []}
+    if answer["every"]:
+        answer["chosen"] = ["1"]
+        return answer
+    if not auto:
+        return answer
+    have = {value.upper() for value in chosen}
+
+    def add(tag, to):
+        if tag.upper() not in have:
+            have.add(tag.upper())
+            to.append(tag)
+
+    for dev in devices():
+        if dev["steam_input"]:
+            add(dev["vidpid"], answer["bound"])
+    for tag in driver_products():
+        add(tag, answer["known"])
+    # A product that is not plugged in is the one thing that can be left out
+    # without changing anything now, so those go first when the list is long.
+    while answer["known"] and len(raw_hid_value(answer)) > RAW_LIST_LIMIT:
+        answer["dropped"].insert(0, answer["known"].pop())
+    return answer
+
+
+def raw_hid_value(answer):
+    """The PROTON_ENABLE_HIDRAW value for an answer of raw_hid()."""
+    return ",".join(answer["chosen"] + answer["bound"] + answer["known"])
+
+
+def raw_hid_reason(answer):
+    """One line for the session log: which entry came from where."""
+    if answer["every"]:
+        return "every HID device, as configured"
+    parts = []
+    if answer["chosen"]:
+        parts.append(f"{len(answer['chosen'])} configured")
+    if answer["bound"]:
+        parts.append(f"{', '.join(answer['bound'])} automatic, handled by "
+                     f"{STEAM_INPUT_DRIVER}")
+    if answer["known"]:
+        parts.append(f"{len(answer['known'])} more that {STEAM_INPUT_DRIVER} "
+                     "handles when plugged in")
+    if answer["dropped"]:
+        parts.append(f"{len(answer['dropped'])} left out, the list was full")
+    if not answer["auto"]:
+        parts.append("Steam Input devices are not added: "
+                     "WINSTEAM_HIDRAW_AUTO=0")
+    elif not answer["bound"] and not answer["known"]:
+        parts.append(f"no device handled by {STEAM_INPUT_DRIVER} was found")
+    if len(raw_hid_value(answer)) > RAW_LIST_LIMIT:
+        parts.append(f"TOO LONG: Wine ignores a list of more than "
+                     f"{RAW_LIST_LIMIT} characters")
+    return "; ".join(parts)
+
+
+def _setting(name, default=""):
+    """A setting as winsteam-env.sh resolves it: the environment unless it
+    is empty, then the config file. The session scripts export both settings;
+    a person running this by hand has only the file."""
+    value = os.environ.get(name)
+    if value:
+        return value
+    from winsteam.env import load_config
+    return load_config().get(name, default)
+
+
+def raw_list_main() -> int:
+    answer = raw_hid(_setting("WINSTEAM_HIDRAW"),
+                     _setting("WINSTEAM_HIDRAW_AUTO", "1") != "0")
+    print(raw_hid_value(answer))
+    print(raw_hid_reason(answer))
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if "raw-list" in argv[1:]:
+        return raw_list_main()
     devs, unreadable = scan()
     for d in unreadable:
         print(f"  warning: {d} could not be read, so it is not listed",
@@ -163,9 +347,12 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"{'VID/PID':<16} {'ifaces':>6}  {'kinds':<22} name")
     for d in devs:
+        mark = "  [Steam Input]" if d["steam_input"] else ""
         print(f"{d['vidpid']:<16} {d['interfaces']:>6}  "
-              f"{','.join(d['kinds']) or '-':<22} {d['name'][:44]}")
-    print("\nPick the controller(s) that need raw HID; several can be comma-separated.")
+              f"{','.join(d['kinds']) or '-':<22} {d['name'][:44]}{mark}")
+    print("\nPick the controller(s) that need raw HID; several can be "
+          "comma-separated.\nDevices marked [Steam Input] are passed "
+          "automatically unless WINSTEAM_HIDRAW_AUTO=0.")
     return 0
 
 

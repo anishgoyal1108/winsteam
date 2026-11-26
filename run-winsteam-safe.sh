@@ -99,8 +99,24 @@ if [ "${SAFE_FORCE:-0}" != "1" ]; then
     fi
 fi
 
+# --- raw HID -----------------------------------------------------------------
+# Which devices Windows gets as raw HID: the user's list (WINSTEAM_HIDRAW) plus
+# the Steam Input devices the kernel's hid-steam driver handles, unless
+# WINSTEAM_HIDRAW_AUTO=0. The rule is winsteam/hid.py's; this only carries its
+# answer into the session. Asked here, outside Steam's runtime, because the
+# kernel's module table is not in the sandbox. If the scan cannot run the
+# user's own list still applies, and the log says the rest is missing.
+HIDRAW_LIST=$WINSTEAM_HIDRAW
+HIDRAW_WHY="the configured list only, the device scan did not run"
+if _hid=$(python3 "$WINSTEAM_HOME/winsteam_hid.py" raw-list 2>/dev/null); then
+    HIDRAW_LIST=$(printf '%s\n' "$_hid" | sed -n 1p)
+    HIDRAW_WHY=$(printf '%s\n' "$_hid" | sed -n 2p)
+fi
+unset _hid
+
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
+echo "raw hid: ${HIDRAW_LIST:-<none>} ($HIDRAW_WHY)"
 winsteam_run_shell '
   S="$1"; PREFIX="$2"; PV="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
@@ -125,47 +141,59 @@ winsteam_run_shell '
       unset _cur
     done
   fi
-  # Raw HID for chosen controllers: WINSTEAM_HIDRAW becomes PROTON_ENABLE_HIDRAW.
+  # Raw HID: the list resolved above becomes PROTON_ENABLE_HIDRAW.
   #
-  # For a Steam Controller on its puck (28de:1304) this decides whether the
-  # Windows client gets Steam Input at all. Measured 2026-11-26 on
+  # For a Steam Controller on its puck this decides whether the Windows
+  # client gets Steam Input at all. Measured 2026-11-26 on
   # wineland-11.0-20261124, host hid-steam bound to every puck interface,
   # controller out of its dock and on (Sekiro, appid 814380):
   #
-  #   unset          The client opens only the vendor interface MI_06, logs
+  #   not listed     The client opens only the vendor interface MI_06, logs
   #                  "Docked slot = true" and keeps controller 0 disconnected.
   #                  No layout, no Steam button, virtualgamepadinfo.txt stays
   #                  empty. The game still gets a gamepad, because winebus
   #                  registers the controller itself as a plain XInput device
   #                  ("Wine XInput compatible device"): sticks and buttons
   #                  work, nothing of Steam Input does.
-  #   0x28DE/0x1304  Each slot interface MI_02..MI_05 reaches Windows as three
+  #   listed         Each slot interface MI_02..MI_05 reaches Windows as three
   #                  HID collections. The client opens the vendor one (COL03)
   #                  of each plus MI_06, logs wireless_established, fills slot
   #                  0 of virtualgamepadinfo.txt, loads the per-game layout,
   #                  and the Steam button opens the overlay.
   #
-  # Why unset hides the slots: each slot interface has Mouse and Keyboard as
-  # top-level usages (the firmware lizard mode), and winebus.sys does not hand
-  # a hidraw mouse or keyboard to Windows as raw HID unless told to ("Ignoring
-  # unsupported %04X:%04X hidraw mouse/keyboard", dlls/winebus.sys/main.c).
+  # Why an unlisted puck hides the slots: each slot interface has Mouse and
+  # Keyboard as top-level usages (the firmware lizard mode), and winebus.sys
+  # does not hand a hidraw mouse or keyboard to Windows as raw HID unless told
+  # to ("Ignoring unsupported %04X:%04X hidraw mouse/keyboard",
+  # dlls/winebus.sys/main.c).
   #
   # Nothing is needed on the host side. winedevice.exe opens all five puck
-  # hidraw nodes with or without the setting, and hid-steam withdraws its own
+  # hidraw nodes with or without the entry, and hid-steam withdraws its own
   # gamepad and motion-sensor input nodes while they are open and registers
   # them again once the session is gone.
   #
   # The value is a VID/PID list (the syntax the proton script uses for
-  # PROTON_DISABLE_HIDRAW) or "1" for every device. Scope it to the
-  # controller, NOT 1: with 1 every HID device becomes raw HID (here the puck
-  # plus a receiver, mouse, headset and RGB node), and a game that enumerates
-  # HID at startup has to walk all of them. The controller only ever needed
-  # its own VID/PID.
+  # PROTON_DISABLE_HIDRAW) or "1" for every device. It is scoped to the
+  # controllers, NOT 1: with 1 every HID device becomes raw HID (a receiver,
+  # mouse, headset and RGB node beside the puck on the machine this was
+  # measured on), and a game that enumerates HID at startup has to walk all
+  # of them.
+  #
+  # A game or the global environment may carry its own PROTON_ENABLE_HIDRAW.
+  # The two are joined, not replaced: the list is no longer empty by default,
+  # so replacing would take a per-game controller away from everyone who has
+  # a Steam Input device plugged in. "1" on either side already means every
+  # device.
   # NOTE: no apostrophes in this block -- it lives inside a single-quoted
   # sh -c string, where one would end the quote early.
-  # The device list is a user setting (WINSTEAM_HIDRAW): which controller needs
-  # raw HID depends on the hardware. Unset means leave proton alone.
-  [ -n "$HIDRAW" ] && export PROTON_ENABLE_HIDRAW="$HIDRAW"
+  if [ -n "$HIDRAW" ]; then
+    case "${PROTON_ENABLE_HIDRAW:-}" in
+      "") export PROTON_ENABLE_HIDRAW="$HIDRAW" ;;
+      1)  ;;
+      *)  if [ "$HIDRAW" = 1 ]; then export PROTON_ENABLE_HIDRAW=1
+          else export PROTON_ENABLE_HIDRAW="$PROTON_ENABLE_HIDRAW,$HIDRAW"; fi ;;
+    esac
+  fi
   n=0
   while [ $n -lt 6 ]; do
     n=$((n+1))
@@ -176,6 +204,6 @@ winsteam_run_shell '
     [ $rc -ne 42 ] && break
   done
 ' "$S" "$PREFIX" "$PV" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
-     "$WINSTEAM_WAYLAND" "$WINSTEAM_HIDRAW" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
+     "$WINSTEAM_WAYLAND" "$HIDRAW_LIST" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
 
 echo "exited"
