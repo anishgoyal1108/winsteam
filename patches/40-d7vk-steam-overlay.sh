@@ -126,7 +126,12 @@ if [ "$MODE" = check ]; then
     # ("d3d9.dll might not be DXVK!") points at the wrong file.
     PREFIX=${WINSTEAM_PREFIX:-${XDG_STATE_HOME:-$HOME/.local/state}/winsteam/prefix-${WINSTEAM_APPID:-9999998}/pfx}
     SYSWOW64="$PREFIX/drive_c/windows/syswow64"
-    if [ ! -d "$SYSWOW64" ]; then
+    if [ "${WINSTEAM_CHECK_TOOL_ONLY:-0}" = 1 ]; then
+        # Asked about the build alone (reapply-wineland-patches.sh
+        # --tool-only): the launch gate must not refuse over prefix files
+        # that the launch itself is what refreshes.
+        :
+    elif [ ! -d "$SYSWOW64" ]; then
         echo "    note: no WinSteam prefix yet; prefix-side checks skipped"
     else
         prefix_d3d9=$(sha "$SYSWOW64/d3d9.dll")

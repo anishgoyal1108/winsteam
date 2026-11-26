@@ -1,5 +1,5 @@
 diff --git a/src/ddraw/ddraw/ddraw_surface.cpp b/src/ddraw/ddraw/ddraw_surface.cpp
-index bef3c39f6..3f8a48b9b 100644
+index df49c2ebf..2a8d5f051 100644
 --- a/src/ddraw/ddraw/ddraw_surface.cpp
 +++ b/src/ddraw/ddraw/ddraw_surface.cpp
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index bef3c39f6..3f8a48b9b 100644
  
  #include "../d3d_common_device.h"
  
-@@ -386,6 +387,7 @@ namespace dxvk {
+@@ -441,6 +442,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -16,7 +16,7 @@ index bef3c39f6..3f8a48b9b 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -411,7 +413,10 @@ namespace dxvk {
+@@ -466,7 +468,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -27,7 +27,7 @@ index bef3c39f6..3f8a48b9b 100644
        }
      }
  
-@@ -458,6 +463,7 @@ namespace dxvk {
+@@ -513,6 +518,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -35,7 +35,7 @@ index bef3c39f6..3f8a48b9b 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -483,7 +489,10 @@ namespace dxvk {
+@@ -538,7 +544,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -46,7 +46,7 @@ index bef3c39f6..3f8a48b9b 100644
        }
      }
  
-@@ -627,6 +636,7 @@ namespace dxvk {
+@@ -694,6 +703,7 @@ namespace dxvk {
          InitializeOrUploadD3D9();
        }
  
@@ -54,30 +54,30 @@ index bef3c39f6..3f8a48b9b 100644
        d3d9Device->Present(NULL, NULL, NULL, NULL);
  
      } else {
-@@ -822,7 +832,10 @@ namespace dxvk {
-                                   false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw::ReleaseDC");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::ReleaseDC");
+@@ -911,7 +921,10 @@ namespace dxvk {
+                                    false : true;
+         if (shouldPresent) {
+           InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("legacy", "ddraw::ReleaseDC");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
++        } else {
++          D7VK_COUNT_PRESENT("legacy-skip", "ddraw::ReleaseDC");
+         }
        }
      }
- 
-@@ -937,7 +950,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw::Unlock");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw::Unlock");
+@@ -1032,7 +1045,10 @@ namespace dxvk {
+                                      false : true;
+           if (shouldPresent) {
+             InitializeOrUploadD3D9();
++            D7VK_COUNT_PRESENT("legacy", "ddraw::Unlock");
+             d3d9Device->Present(NULL, NULL, NULL, NULL);
++          } else {
++            D7VK_COUNT_PRESENT("legacy-skip", "ddraw::Unlock");
+           }
+         }
        }
-     }
- 
 diff --git a/src/ddraw/ddraw2/ddraw2_surface.cpp b/src/ddraw/ddraw2/ddraw2_surface.cpp
-index d223493df..314919ab2 100644
+index 7a6a26d9e..8fac3652d 100644
 --- a/src/ddraw/ddraw2/ddraw2_surface.cpp
 +++ b/src/ddraw/ddraw2/ddraw2_surface.cpp
 @@ -1,4 +1,5 @@
@@ -86,7 +86,7 @@ index d223493df..314919ab2 100644
  
  #include "../d3d_common_device.h"
  
-@@ -313,6 +314,7 @@ namespace dxvk {
+@@ -348,6 +349,7 @@ namespace dxvk {
  
          if (sourceSurfOrig == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -94,7 +94,7 @@ index d223493df..314919ab2 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -338,7 +340,10 @@ namespace dxvk {
+@@ -373,7 +375,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -105,7 +105,7 @@ index d223493df..314919ab2 100644
        }
      }
  
-@@ -389,6 +394,7 @@ namespace dxvk {
+@@ -424,6 +429,7 @@ namespace dxvk {
  
          if (sourceSurfOrig == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -113,7 +113,7 @@ index d223493df..314919ab2 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -414,7 +420,10 @@ namespace dxvk {
+@@ -449,7 +455,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -124,7 +124,7 @@ index d223493df..314919ab2 100644
        }
      }
  
-@@ -525,6 +534,7 @@ namespace dxvk {
+@@ -571,6 +580,7 @@ namespace dxvk {
          InitializeOrUploadD3D9();
        }
  
@@ -132,30 +132,30 @@ index d223493df..314919ab2 100644
        d3d9Device->Present(NULL, NULL, NULL, NULL);
  
      } else {
-@@ -720,7 +730,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw2::ReleaseDC");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::ReleaseDC");
+@@ -787,7 +797,10 @@ namespace dxvk {
+                                    false : true;
+         if (shouldPresent) {
+           InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("legacy", "ddraw2::ReleaseDC");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
++        } else {
++          D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::ReleaseDC");
+         }
        }
      }
- 
-@@ -835,7 +848,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw2::Unlock");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::Unlock");
+@@ -908,7 +921,10 @@ namespace dxvk {
+                                      false : true;
+           if (shouldPresent) {
+             InitializeOrUploadD3D9();
++            D7VK_COUNT_PRESENT("legacy", "ddraw2::Unlock");
+             d3d9Device->Present(NULL, NULL, NULL, NULL);
++          } else {
++            D7VK_COUNT_PRESENT("legacy-skip", "ddraw2::Unlock");
+           }
+         }
        }
-     }
- 
 diff --git a/src/ddraw/ddraw2/ddraw3_surface.cpp b/src/ddraw/ddraw2/ddraw3_surface.cpp
-index 952ae090d..946dc6b18 100644
+index 4d431eae5..ff879c43b 100644
 --- a/src/ddraw/ddraw2/ddraw3_surface.cpp
 +++ b/src/ddraw/ddraw2/ddraw3_surface.cpp
 @@ -1,4 +1,5 @@
@@ -164,7 +164,7 @@ index 952ae090d..946dc6b18 100644
  
  #include "../d3d_common_device.h"
  
-@@ -314,6 +315,7 @@ namespace dxvk {
+@@ -349,6 +350,7 @@ namespace dxvk {
  
          if (sourceSurfOrig == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -172,7 +172,7 @@ index 952ae090d..946dc6b18 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -339,7 +341,10 @@ namespace dxvk {
+@@ -374,7 +376,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -183,7 +183,7 @@ index 952ae090d..946dc6b18 100644
        }
      }
  
-@@ -391,6 +396,7 @@ namespace dxvk {
+@@ -426,6 +431,7 @@ namespace dxvk {
  
          if (sourceSurfOrig == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -191,7 +191,7 @@ index 952ae090d..946dc6b18 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -416,7 +422,10 @@ namespace dxvk {
+@@ -451,7 +457,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -202,7 +202,7 @@ index 952ae090d..946dc6b18 100644
        }
      }
  
-@@ -527,6 +536,7 @@ namespace dxvk {
+@@ -573,6 +582,7 @@ namespace dxvk {
          InitializeOrUploadD3D9();
        }
  
@@ -210,30 +210,30 @@ index 952ae090d..946dc6b18 100644
        d3d9Device->Present(NULL, NULL, NULL, NULL);
  
      } else {
-@@ -722,7 +732,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw3::ReleaseDC");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::ReleaseDC");
+@@ -789,7 +799,10 @@ namespace dxvk {
+                                    false : true;
+         if (shouldPresent) {
+           InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("legacy", "ddraw3::ReleaseDC");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
++        } else {
++          D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::ReleaseDC");
+         }
        }
      }
- 
-@@ -837,7 +850,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw3::Unlock");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::Unlock");
+@@ -910,7 +923,10 @@ namespace dxvk {
+                                      false : true;
+           if (shouldPresent) {
+             InitializeOrUploadD3D9();
++            D7VK_COUNT_PRESENT("legacy", "ddraw3::Unlock");
+             d3d9Device->Present(NULL, NULL, NULL, NULL);
++          } else {
++            D7VK_COUNT_PRESENT("legacy-skip", "ddraw3::Unlock");
+           }
+         }
        }
-     }
- 
 diff --git a/src/ddraw/ddraw4/ddraw4_surface.cpp b/src/ddraw/ddraw4/ddraw4_surface.cpp
-index 979973182..94d382807 100644
+index a38b5c397..f7c179a60 100644
 --- a/src/ddraw/ddraw4/ddraw4_surface.cpp
 +++ b/src/ddraw/ddraw4/ddraw4_surface.cpp
 @@ -1,4 +1,5 @@
@@ -242,7 +242,7 @@ index 979973182..94d382807 100644
  
  #include "../d3d_common_device.h"
  
-@@ -325,6 +326,7 @@ namespace dxvk {
+@@ -368,6 +369,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -250,7 +250,7 @@ index 979973182..94d382807 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -350,7 +352,10 @@ namespace dxvk {
+@@ -393,7 +395,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -261,7 +261,7 @@ index 979973182..94d382807 100644
        }
      }
  
-@@ -397,6 +402,7 @@ namespace dxvk {
+@@ -440,6 +445,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -269,7 +269,7 @@ index 979973182..94d382807 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -422,7 +428,10 @@ namespace dxvk {
+@@ -465,7 +471,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -280,7 +280,7 @@ index 979973182..94d382807 100644
        }
      }
  
-@@ -599,6 +608,7 @@ namespace dxvk {
+@@ -654,6 +663,7 @@ namespace dxvk {
          InitializeOrUploadD3D9();
        }
  
@@ -288,30 +288,30 @@ index 979973182..94d382807 100644
        d3d9Device->Present(NULL, NULL, NULL, NULL);
  
      } else {
-@@ -798,7 +808,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw4::ReleaseDC");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::ReleaseDC");
+@@ -874,7 +884,10 @@ namespace dxvk {
+                                    false : true;
+         if (shouldPresent) {
+           InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("legacy", "ddraw4::ReleaseDC");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
++        } else {
++          D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::ReleaseDC");
+         }
        }
      }
- 
-@@ -913,7 +926,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw4::Unlock");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::Unlock");
+@@ -995,7 +1008,10 @@ namespace dxvk {
+                                      false : true;
+           if (shouldPresent) {
+             InitializeOrUploadD3D9();
++            D7VK_COUNT_PRESENT("legacy", "ddraw4::Unlock");
+             d3d9Device->Present(NULL, NULL, NULL, NULL);
++          } else {
++            D7VK_COUNT_PRESENT("legacy-skip", "ddraw4::Unlock");
+           }
+         }
        }
-     }
- 
 diff --git a/src/ddraw/ddraw7/ddraw7_surface.cpp b/src/ddraw/ddraw7/ddraw7_surface.cpp
-index a5efe898c..c2251ac65 100644
+index 75be653d1..324dd15d0 100644
 --- a/src/ddraw/ddraw7/ddraw7_surface.cpp
 +++ b/src/ddraw/ddraw7/ddraw7_surface.cpp
 @@ -1,4 +1,5 @@
@@ -320,7 +320,7 @@ index a5efe898c..c2251ac65 100644
  
  #include "../d3d_common_device.h"
  
-@@ -291,6 +292,7 @@ namespace dxvk {
+@@ -322,6 +323,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -328,7 +328,7 @@ index a5efe898c..c2251ac65 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -316,7 +318,10 @@ namespace dxvk {
+@@ -347,7 +349,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -339,7 +339,7 @@ index a5efe898c..c2251ac65 100644
        }
      }
  
-@@ -363,6 +368,7 @@ namespace dxvk {
+@@ -394,6 +399,7 @@ namespace dxvk {
  
          if (sourceSurface == renderTarget) {
            renderTarget->InitializeOrUploadD3D9();
@@ -347,7 +347,7 @@ index a5efe898c..c2251ac65 100644
            d3d9Device->Present(NULL, NULL, NULL, NULL);
            return DD_OK;
          }
-@@ -388,7 +394,10 @@ namespace dxvk {
+@@ -419,7 +425,10 @@ namespace dxvk {
                                   false : true;
        if (shouldPresent) {
          InitializeOrUploadD3D9();
@@ -358,7 +358,7 @@ index a5efe898c..c2251ac65 100644
        }
      }
  
-@@ -560,6 +569,7 @@ namespace dxvk {
+@@ -592,6 +601,7 @@ namespace dxvk {
          InitializeOrUploadD3D9();
        }
  
@@ -366,28 +366,28 @@ index a5efe898c..c2251ac65 100644
        d3d9Device->Present(NULL, NULL, NULL, NULL);
  
      } else {
-@@ -761,7 +771,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw7::ReleaseDC");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::ReleaseDC");
+@@ -812,7 +822,10 @@ namespace dxvk {
+                                    false : true;
+         if (shouldPresent) {
+           InitializeOrUploadD3D9();
++          D7VK_COUNT_PRESENT("legacy", "ddraw7::ReleaseDC");
+           d3d9Device->Present(NULL, NULL, NULL, NULL);
++        } else {
++          D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::ReleaseDC");
+         }
        }
      }
- 
-@@ -876,7 +889,10 @@ namespace dxvk {
-                                  false : true;
-       if (shouldPresent) {
-         InitializeOrUploadD3D9();
-+        D7VK_COUNT_PRESENT("legacy", "ddraw7::Unlock");
-         d3d9Device->Present(NULL, NULL, NULL, NULL);
-+      } else {
-+        D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::Unlock");
+@@ -933,7 +946,10 @@ namespace dxvk {
+                                      false : true;
+           if (shouldPresent) {
+             InitializeOrUploadD3D9();
++            D7VK_COUNT_PRESENT("legacy", "ddraw7::Unlock");
+             d3d9Device->Present(NULL, NULL, NULL, NULL);
++          } else {
++            D7VK_COUNT_PRESENT("legacy-skip", "ddraw7::Unlock");
+           }
+         }
        }
-     }
- 
 diff --git a/src/ddraw/ddraw_present_log.h b/src/ddraw/ddraw_present_log.h
 new file mode 100644
 index 000000000..b9d225ce4

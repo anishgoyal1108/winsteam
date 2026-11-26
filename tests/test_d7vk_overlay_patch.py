@@ -15,18 +15,26 @@ payload rebuild must be a data change only.
 
 One state stays uncovered: a prefix ddraw.dll matching the retired fork's
 recorded sha256 cannot be fabricated without the retired blob itself.
+
+The last class reads the shipped payload itself. A rebuild for a newer D7VK
+changes the bytes and the provenance but must keep what the seam relies on:
+a 32-bit ddraw.dll that probes vulkan-1.dll before winevulkan.dll, carries its
+D3D9 backend inside itself, and says which source it was built from. None of
+it names a D7VK version, so a rebuild still changes no test.
 """
 
 import hashlib
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "patches" / "40-d7vk-steam-overlay.sh"
+SHIPPED = ROOT / "patches" / "data" / "d7vk-steam-overlay"
 
 PIN = "1" * 40
 OTHER = "2" * 40
@@ -75,7 +83,7 @@ def make_patch_dir(where, *, payload=PAYLOAD, payload_sha=None, commit=PIN,
 
 
 def make_tool(where, *, d7vk_commit=PIN, ddraw=STOCK, dxvk=DXVK_D3D9,
-              proton=PROTON_STOCK, version_line=" {} extras/d7vk (v2.0)\n",
+              proton=PROTON_STOCK, version_line=" {} extras/d7vk (v2.3)\n",
               tag="1700000000 fixture-tag\n"):
     """A tool tree with only the files the module reads."""
     tool = Path(where) / "tool"
@@ -115,11 +123,15 @@ class ModuleTestCase(unittest.TestCase):
             __import__("tempfile").TemporaryDirectory()))
         self.patches = make_patch_dir(self._tmp)
 
-    def run_module(self, mode, tool, *, prefix=None, patches=None):
+    def run_module(self, mode, tool, *, prefix=None, patches=None,
+                   tool_only=False):
         env = dict(os.environ)
         # Never let the host's real prefix leak into a verdict.
         env["WINSTEAM_PREFIX"] = str(prefix if prefix is not None
                                      else self._tmp / "no-such-prefix" / "pfx")
+        env.pop("WINSTEAM_CHECK_TOOL_ONLY", None)
+        if tool_only:
+            env["WINSTEAM_CHECK_TOOL_ONLY"] = "1"
         return subprocess.run(
             ["sh", str((patches or self.patches) / SCRIPT.name),
              mode, str(tool)],
@@ -301,6 +313,24 @@ class PrefixTests(ModuleTestCase):
         self.assertIn("prefix d3d9.dll is not this build's DXVK", result.stderr)
         self.assertIn("prefix state is wrong", result.stderr)
 
+    def test_a_tool_only_check_ignores_the_previous_builds_prefix(self):
+        # Right after an upgrade the prefix still holds the old build's DXVK,
+        # and the next launch is what replaces it. The launch gate asks the
+        # tool-only question so that state cannot block the launch that
+        # repairs it; the full check above still reports it.
+        tool = self.applied_tool()
+        prefix = make_prefix(self._tmp, d3d9=b"the previous build's dxvk")
+        result = self.run_module("check", tool, prefix=prefix, tool_only=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("D7VK Steam overlay patch: OK", result.stdout)
+
+    def test_a_tool_only_check_still_fails_an_unpatched_tool(self):
+        tool = make_tool(self._tmp)
+        prefix = make_prefix(self._tmp, d3d9=DXVK_D3D9)
+        result = self.run_module("check", tool, prefix=prefix, tool_only=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not the loader-order build", result.stderr)
+
     def test_a_prefix_missing_d3d9_fails_rather_than_passes(self):
         tool = self.applied_tool()
         prefix = make_prefix(self._tmp, d3d9=None)
@@ -318,12 +348,87 @@ class PrefixTests(ModuleTestCase):
         self.assertIn("the file to suspect is ddraw.dll", result.stdout)
 
 
+class PE32:
+    """Just enough of a 32-bit PE image to answer what the seam relies on."""
+
+    def __init__(self, data):
+        self.data = data
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
+            raise ValueError("not a PE image")
+        self.machine, count = struct.unpack_from("<HH", data, pe + 4)
+        self.characteristics = struct.unpack_from("<H", data, pe + 22)[0]
+        optional = pe + 24
+        self.magic = struct.unpack_from("<H", data, optional)[0]
+        self.image_base = struct.unpack_from("<I", data, optional + 28)[0]
+        # PE32 data directories start 96 bytes into the optional header.
+        self.directories = [struct.unpack_from("<II", data, optional + 96 + 8 * i)
+                            for i in range(16)]
+        table = optional + struct.unpack_from("<H", data, pe + 20)[0]
+        self.sections = []
+        for i in range(count):
+            vsize, rva, rawsize, raw = struct.unpack_from(
+                "<IIII", data, table + 40 * i + 8)
+            self.sections.append((rva, max(vsize, rawsize), raw, rawsize))
+
+    def offset(self, rva):
+        for start, size, raw, _ in self.sections:
+            if start <= rva < start + size:
+                return rva - start + raw
+        raise ValueError(f"rva {rva:#x} is in no section")
+
+    def address(self, offset):
+        for start, _, raw, rawsize in self.sections:
+            if raw <= offset < raw + rawsize:
+                return self.image_base + offset - raw + start
+        raise ValueError(f"offset {offset:#x} is in no section")
+
+    def string(self, rva):
+        start = self.offset(rva)
+        return self.data[start:self.data.index(b"\0", start)].decode("ascii")
+
+    def imported_dlls(self):
+        at = self.offset(self.directories[1][0])
+        names = []
+        while True:
+            entry = struct.unpack_from("<IIIII", self.data, at)
+            if not any(entry):
+                return names
+            names.append(self.string(entry[3]).lower())
+            at += 20
+
+    def exports(self):
+        """Exported names by ordinal."""
+        at = self.offset(self.directories[0][0])
+        base, _, count, _, names, ordinals = struct.unpack_from(
+            "<IIIIII", self.data, at + 16)
+        found = {}
+        for i in range(count):
+            name = struct.unpack_from("<I", self.data, self.offset(names) + 4 * i)[0]
+            index = struct.unpack_from("<H", self.data, self.offset(ordinals) + 2 * i)[0]
+            found[base + index] = self.string(name)
+        return found
+
+    def addresses_of(self, text):
+        """Where a whole NUL-terminated string sits in the loaded image."""
+        needle = b"\0" + text.encode("ascii") + b"\0"
+        found, at = [], self.data.find(needle)
+        while at != -1:
+            found.append(self.address(at + 1))
+            at = self.data.find(needle, at + 1)
+        return found
+
+    def has_pointer_pair(self, first, second):
+        return any(struct.pack("<II", a, b) in self.data
+                   for a in self.addresses_of(first)
+                   for b in self.addresses_of(second))
+
+
 class ShippedDataTests(unittest.TestCase):
     """The repo's real payload and provenance agree with each other."""
 
     def provenance(self):
-        text = (ROOT / "patches" / "data" / "d7vk-steam-overlay"
-                / "provenance").read_text()
+        text = (SHIPPED / "provenance").read_text()
         values = {}
         for line in text.splitlines():
             line = line.strip()
@@ -333,16 +438,80 @@ class ShippedDataTests(unittest.TestCase):
             values[key] = value.strip("'")
         return values
 
+    def payload(self):
+        return (SHIPPED / "ddraw.dll").read_bytes()
+
     def test_the_recorded_sha_matches_the_shipped_payload(self):
         recorded = self.provenance()["PAYLOAD_SHA256"]
-        shipped = (ROOT / "patches" / "data" / "d7vk-steam-overlay"
-                   / "ddraw.dll").read_bytes()
-        self.assertEqual(recorded, sha256(shipped))
+        self.assertEqual(recorded, sha256(self.payload()))
 
     def test_the_recorded_pin_is_a_commit(self):
         pin = self.provenance()["D7VK_BASE_COMMIT"]
         self.assertEqual(len(pin), 40)
         int(pin, 16)
+
+    def test_the_shell_reads_the_provenance_as_this_file_does(self):
+        # The module sources the file, so a value only this parser can read
+        # would pass here and fail there.
+        keys = ("D7VK_BASE_COMMIT", "D7VK_HEAD_COMMIT", "D7VK_DESCRIBE",
+                "D7VK_REMOTE", "D7VK_PATCHES", "PAYLOAD_SHA256", "BUILT")
+        script = '. "$1"; shift; for k; do eval "printf \'%s\\n\' \\"\\$$k\\""; done'
+        sourced = subprocess.run(
+            ["sh", "-euc", script, "sh", str(SHIPPED / "provenance"), *keys],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(sourced.returncode, 0, sourced.stderr)
+        recorded = self.provenance()
+        self.assertEqual(sourced.stdout.splitlines(),
+                         [recorded[key] for key in keys])
+
+    def test_the_recorded_patches_are_shipped(self):
+        patches = self.provenance()["D7VK_PATCHES"].split()
+        self.assertTrue(patches)
+        for patch in patches:
+            with self.subTest(patch=patch):
+                self.assertTrue((ROOT / "patches" / patch).is_file())
+
+    def test_the_payload_says_which_source_it_was_built_from(self):
+        # D7VK compiles its git describe into the DLL, so a payload swapped
+        # without its provenance (or the reverse) shows up here even when the
+        # recorded hash was updated to match.
+        recorded = self.provenance()
+        describe = recorded["D7VK_DESCRIBE"]
+        self.assertIn(describe.encode("ascii") + b"\0", self.payload())
+        self.assertTrue(recorded["D7VK_HEAD_COMMIT"].startswith(
+            describe.rpartition("-g")[2]))
+
+    def test_the_payload_is_a_32_bit_dll(self):
+        image = PE32(self.payload())
+        self.assertEqual(image.machine, 0x14C)       # IMAGE_FILE_MACHINE_I386
+        self.assertEqual(image.magic, 0x10B)         # PE32, not PE32+
+        self.assertTrue(image.characteristics & 0x2000)  # IMAGE_FILE_DLL
+
+    def test_the_payload_probes_vulkan_1_before_winevulkan(self):
+        # The one change the seam exists for: D7VK walks an array of two DLL
+        # names, and the staged Khronos loader is only reached when
+        # vulkan-1.dll is the first of them. Stock D7VK has the reverse.
+        image = PE32(self.payload())
+        self.assertTrue(image.has_pointer_pair("vulkan-1.dll", "winevulkan.dll"))
+        self.assertFalse(image.has_pointer_pair("winevulkan.dll", "vulkan-1.dll"))
+
+    def test_the_payload_carries_its_own_d3d9_backend(self):
+        # A payload importing d3d9.dll would bind to whatever the prefix has
+        # under that name, which is the ABI coupling the retired fork had.
+        imported = PE32(self.payload()).imported_dlls()
+        self.assertIn("kernel32.dll", imported)
+        self.assertNotIn("d3d9.dll", imported)
+
+    def test_the_payload_exports_the_directdraw_entry_points(self):
+        exported = PE32(self.payload()).exports()
+        for ordinal, name in ((9, "DirectDrawCreate"),
+                              (10, "DirectDrawCreateClipper"),
+                              (11, "DirectDrawCreateEx"),
+                              (12, "DirectDrawEnumerateA"),
+                              (13, "DirectDrawEnumerateExA"),
+                              (17, "DllGetClassObject")):
+            with self.subTest(name=name):
+                self.assertEqual(exported.get(ordinal), name)
 
 
 if __name__ == "__main__":
