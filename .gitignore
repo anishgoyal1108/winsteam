@@ -20,6 +20,12 @@
 !icons/
 !icons/*.svg
 
+!patches/
+!patches/**
+
+!tests/
+!tests/*.py
+
 !winsteam/
 !winsteam/**
 
