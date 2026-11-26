@@ -78,6 +78,53 @@ The ABI rule in one line: **a file named `d3d9.dll` in the prefix must be
 byte-identical to the DXVK build Proton installs, verified by hash, never by
 "it launched".**
 
+### What a Proton update does to module 40
+
+The payload only fits the D7VK it was built from, and the module now enforces
+that instead of assuming it. `data/d7vk-steam-overlay/provenance` records the
+D7VK commit and the payload's sha256; both `apply` and `check` compare that
+commit against the build's own `files/lib/wine/d7vk/version`. When a release
+ships a different D7VK the user sees, in both modes:
+
+    ERROR: this build's D7VK is not the one the payload was built from
+           build   : D7VK <the release's commit> (<its tag>)
+           payload : D7VK <the recorded commit> (<its describe>)
+           a stale ddraw.dll over a newer D3D9 backend fails silently;
+           rebuild the payload (see data/d7vk-steam-overlay/provenance)
+
+Refusing is the point: the old module would reinstall its stale `ddraw.dll`
+over the newer D7VK and then report OK, because it compared only against its
+own hash. The gate also fires on a matching hash, so a tool that a pre-gate
+apply already overwrote is caught after the fact. Rebuilding the payload for a
+new D7VK is a data change only -- rebuild per the recipe in `provenance`,
+update its `PAYLOAD_SHA256`/commit fields, and replace `ddraw.dll`; the script
+is not edited. A release that merely re-tags the same D7VK commit (observed:
+`.3rc` describes the pinned commit as `v3.0.2-31-g...` instead of `v2.0`)
+passes the gate and applies normally, which is the other half of the
+requirement.
+
+Module 40 deliberately does not use `winsteam_compat.py`'s fingerprint: that
+measures the unix-side ELF crossings the CEF payload makes (`win32u.so`,
+`ntdll.so`, syscall numbering), and this payload is a PE DLL whose
+compatibility axes -- the D7VK source commit and the DXVK `d3d9.dll` pairing
+-- are invisible to it. Extending the schema would have forced a re-record of
+every whitelisted build for an axis the CEF payload does not have.
+
+`check` also verifies the prefix when one exists: `syswow64/d3d9.dll` must
+hash-match the tool's own DXVK build (the ABI rule above, now asserted rather
+than stated), and a `syswow64/ddraw.dll` that is not the loader-order build
+gets a note naming `ddraw.dll` -- because the message D7VK itself prints in
+that state, "d3d9.dll might not be DXVK!", points at the wrong file. Stock
+proton still has that trap (its `d7vkddraw` copy passes `optional=optional`,
+so a half-installed prefix is non-fatal there); the prefix check is where it
+becomes loud. A machine with no prefix yet gets a note and a pass.
+
+One residue is documented rather than closed: a `.winsteam-overlay-orig`
+backup hand-copied into a build whose installed `ddraw.dll` is already the
+payload cannot be told from a real backup. Apply now refreshes the backup
+whenever the installed file is stock and differs from it, which closes every
+path where the stock bytes are still on disk.
+
 `source/` keeps the corresponding upstream source submissions for the older
 Proton and DXVK work. Setup applies their runtime forms from `data/` because
 the compatibility tool is installed as a prebuilt release rather than built
