@@ -28,6 +28,16 @@ is `nanomatters/wine-salkim`, formerly `wine-wineland`.
 the apply form on every build it installs, because the modules change files
 inside the tool tree and a new tree has none of their work.
 
+A build is installed only once the modules have gone into it. When one of
+them refuses, `update` takes the unpacked tree away again, puts back the copy
+of that build it had moved aside (a reinstall keeps it as `<tag>.previous`),
+and leaves `WINSTEAM_TOOL` in the config as it was, so the build that worked
+before is still the one in use. The downloaded archive stays in the cache.
+The same holds for the steps before it: an archive that fails its checksum
+or does not unpack changes neither the installed build nor the archive
+already in the cache, and with nothing reachable `update` says that instead
+of "no asset in release".
+
 `--tool-only` verifies the Proton build and nothing outside it. Module 40's
 `check` also compares the prefix's `syswow64/d3d9.dll` with the build's DXVK,
 and right after an upgrade the prefix still holds the previous build's files:
@@ -318,13 +328,16 @@ presented as installable. It records two separate verdicts per build.
 
 `status: supported` is what puts a build on the whitelist. `cef_gpu: false`
 does not keep it off. `wineland-11.0-20261124` is `supported` with
-`cef_gpu: true`: the payload does not fit it and it draws without one.
+`cef_gpu: true`: the payload was built against it and fits both of its
+variants (`x86_64_v3` and `x86_64` measure the same fingerprint), and it
+also draws across GPUs without one.
 `cef_gpu` is about the build. Whether acceleration is used on a given machine
 is decided at each start (see [What reads `usable` and `active`](#what-reads-usable-and-active)). The
 three indexed `cachyos-wineland-11.0-20260713` builds
-are `incompatible` in this release although the CEF payload fits two of them:
-their D7VK is v2.0 (`d849777d4a`) and the module 40 payload is now built from
-v2.3.
+are `incompatible` in this release: their D7VK is v2.0 (`d849777d4a`) and the
+module 40 payload is now built from v2.3. Module 10 does not go into them
+either (one of its four hunks no longer matches their `proton`), and the CEF
+payload, rebuilt for `wineland-11.0-20261124`, fits none of them.
 
 New releases are measured case by case with the `whitelist-wineland` procedure,
 skill (`winsteam_compat.py index-add INDEX TAG TOOL_DIR` writes the entry and
@@ -333,7 +346,8 @@ fit").
 The index is a hint and nothing more: the patch modules ignore it and
 measure whatever tree they were actually pointed at.
 `WINSTEAM_IGNORE_COMPAT_INDEX=1` lets `winsteam-update.sh` download a build
-the index does not whitelist, and the modules then decide.
+the index does not whitelist, and the modules then decide. A build they
+refuse is not left installed (see [Running the modules](#running-the-modules)).
 
 ## The D7VK Steam overlay seam (module 40)
 

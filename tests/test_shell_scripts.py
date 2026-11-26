@@ -140,6 +140,10 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             "WINSTEAM_CACHE": str(self.home / "cache"),
             "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
             "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
+            # An empty directory for a release feed: the tests that get past
+            # the guard used to ask GitHub itself for their made-up tags.
+            "WINSTEAM_GITHUB_API": f"file://{self.home / 'feed'}",
+            "WINSTEAM_GITHUB": f"file://{self.home / 'feed'}",
         })
         environment.update(extra)
         return subprocess.run(

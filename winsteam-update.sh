@@ -64,8 +64,6 @@ installed_tag() {
 
 # GitHub API without gh, so this works on a machine that has never seen gh.
 api_get() {
-    _auth=""
-    [ -n "${GITHUB_TOKEN:-}" ] && _auth="-H \"Authorization: Bearer $GITHUB_TOKEN\""
     curl -fsSL -H "Accept: application/vnd.github+json" \
          ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
          "$WINSTEAM_GITHUB_API/$1"
@@ -102,19 +100,35 @@ whitelist_reason() {
 # "no asset in release" for a release that was sitting right there. The
 # download URL is as mechanical as the asset name, so a HEAD request for it
 # answers the same question without the API.
+#
+# Prints the URL and returns 0. Returns 1 when the release was looked at and
+# has no such asset, and 2 when nothing answered at all: with the network
+# down both used to read "no asset in release", which sent people looking for
+# a fault in a release that was fine.
 asset_url() {
     _tag=$1; _var=$2; _want="proton-$_tag-$_var.tar.xz"
     if _json=$(api_get "$API/releases/tags/$_tag" 2>/dev/null) && [ -n "$_json" ]; then
-        printf '%s' "$_json" \
+        _found=$(printf '%s' "$_json" \
           | tr ',' '\n' | grep '"browser_download_url"' \
           | sed 's/.*"browser_download_url"[^"]*"\([^"]*\)".*/\1/' \
-          | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done
-        return
+          | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done)
+        [ -n "$_found" ] || return 1
+        printf '%s' "$_found"
+        return 0
     fi
     _direct="$WINSTEAM_GITHUB/$WINSTEAM_REPO/releases/download/$_tag/$_want"
-    curl -fsIL --max-time 30 -o /dev/null "$_direct" 2>/dev/null \
-        && printf '%s' "$_direct"
+    curl -fsIL --max-time 30 -o /dev/null "$_direct" 2>/dev/null
+    _rc=$?
+    [ "$_rc" = 0 ] && { printf '%s' "$_direct"; return 0; }
+    curl_said_no "$_rc" && return 1
+    return 2
 }
+
+# curl's exit status when the other side answered and the answer was no: 22
+# is an HTTP error under -f, 37 a file:// path that cannot be read. Every
+# other failure (the name did not resolve, nothing accepted the connection,
+# it timed out) means the question was never answered.
+curl_said_no() { [ "$1" = 22 ] || [ "$1" = 37 ]; }
 
 # The default listing is the whitelist: what the dropdowns offer and what
 # `update` will install. --plain prints bare tags for the wizard's dropdown;
@@ -123,13 +137,20 @@ asset_url() {
 # triage input for whitelisting a new release, never something to install.
 cmd_list() {
     if [ "${1:-}" = "--remote" ]; then
-        _json=$(api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" 2>/dev/null) || {
-            echo "could not list $WINSTEAM_REPO releases: the GitHub API did not answer." >&2
+        _json=$(api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" 2>/dev/null)
+        _rc=$?
+        if [ "$_rc" != 0 ] && ! curl_said_no "$_rc"; then
+            echo "could not list $WINSTEAM_REPO releases: $WINSTEAM_GITHUB_API" >&2
+            echo "could not be reached. Is the network up? The whitelisted builds" >&2
+            echo "are listed without it: winsteam-update.sh list" >&2
+            return 1
+        elif [ "$_rc" != 0 ]; then
+            echo "could not list $WINSTEAM_REPO releases: the GitHub API refused." >&2
             echo "Unauthenticated use is limited to 60 requests an hour per address;" >&2
             echo "wait for the limit to reset or set GITHUB_TOKEN. Whitelisted builds" >&2
             echo "still install without it." >&2
             return 1
-        }
+        fi
         printf '%s\n' "$_json" | grep '"tag_name"' \
           | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
         return
@@ -188,21 +209,36 @@ cmd_update() {
     fi
 
     _url=$(asset_url "$_tag" "$_var")
-    [ -n "$_url" ] || die "no asset proton-$_tag-$_var.tar.xz in release $_tag"
+    _rc=$?
+    if [ -z "$_url" ]; then
+        [ "$_rc" = 2 ] && die "could not reach $WINSTEAM_GITHUB to fetch proton-$_tag-$_var.tar.xz (is the network up?); nothing was changed"
+        die "no asset proton-$_tag-$_var.tar.xz in release $_tag"
+    fi
 
     mkdir -p "$WINSTEAM_CACHE" "$WINSTEAM_COMPAT_DIR" || die "cannot create dirs"
     _tb="$WINSTEAM_CACHE/$(basename "$_url")"
+    # Downloaded and unpacked under names of their own, and removed however
+    # this ends. The archive takes its real name in the cache only once it has
+    # passed its checksum and unpacked: a download that failed either used to
+    # stay there under the name of the good one it had just overwritten, and a
+    # failed extraction left a few hundred MB of stage.<pid> behind each time.
+    _part="$_tb.part"
+    _stage="$WINSTEAM_CACHE/stage.$$"
+    trap 'rm -rf "$_stage" "$_part" "$_part.sha512sum"' EXIT
+    trap 'exit 1' HUP INT TERM
     echo "  downloading $(basename "$_url")"
-    curl -fL --retry 3 -o "$_tb" "$_url" || die "download failed"
+    curl -fL --retry 3 -o "$_part" "$_url" || die "download failed"
 
     # Verify when a checksum is published (the out-of-band assets have none).
     _sum=$(printf '%s' "$_url" | sed 's/\.tar\.xz$/.sha512sum/')
-    if curl -fsSL -o "$_tb.sha512sum" "$_sum" 2>/dev/null; then
+    _verified=0
+    if curl -fsSL -o "$_part.sha512sum" "$_sum" 2>/dev/null; then
         if have sha512sum; then
-            _want=$(awk '{print $1}' "$_tb.sha512sum")
-            _got=$(sha512sum "$_tb" | awk '{print $1}')
-            [ "$_want" = "$_got" ] || die "sha512 mismatch for $(basename "$_tb")"
+            _want=$(awk '{print $1}' "$_part.sha512sum")
+            _got=$(sha512sum "$_part" | awk '{print $1}')
+            [ "$_want" = "$_got" ] || die "sha512 mismatch for $(basename "$_tb"); nothing was changed"
             echo "  checksum OK"
+            _verified=1
         fi
     else
         echo "  WARNING: no published checksum for this asset; not verified" >&2
@@ -210,19 +246,25 @@ cmd_update() {
 
     # The extension is not the format. The beta10rc asset is bzip2 despite
     # being named .tar.xz, so dispatch on the magic bytes instead.
-    case "$(dd if="$_tb" bs=6 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
+    case "$(dd if="$_part" bs=6 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
         fd377a585a00*) _d=J ;;   # xz
         425a68*)       _d=j ;;   # bzip2
         1f8b*)         _d=z ;;   # gzip
         *)             _d=a ;;   # let tar decide
     esac
 
-    _stage="$WINSTEAM_CACHE/stage.$$"
     rm -rf "$_stage"; mkdir -p "$_stage"
     echo "  extracting"
-    tar -x${_d}f "$_tb" -C "$_stage" || die "extract failed"
+    tar -x${_d}f "$_part" -C "$_stage" || die "extract failed; nothing was changed"
     _top=$(find "$_stage" -mindepth 1 -maxdepth 1 -type d | head -1)
-    [ -f "$_top/proton" ] || die "extracted tree has no proton script"
+    [ -f "$_top/proton" ] || die "extracted tree has no proton script; nothing was changed"
+    mv -f "$_part" "$_tb" || die "cannot keep the archive in $WINSTEAM_CACHE"
+    # A checksum beside the archive is the one it was verified against.
+    if [ "$_verified" = 1 ]; then
+        mv -f "$_part.sha512sum" "$_tb.sha512sum"
+    else
+        rm -f "$_tb.sha512sum"
+    fi
 
     # Install beside the existing tool, then swap, so a failure never leaves a
     # half-written toolchain in place.
@@ -231,13 +273,36 @@ cmd_update() {
     # a directory whose contents were now something else entirely. With the tag
     # as the name several builds coexist and the directory says what it holds.
     _dest="$WINSTEAM_COMPAT_DIR/$_tag"
+    _had_previous=0
     if [ -e "$_dest" ]; then
         rm -rf "$_dest.previous"
         mv "$_dest" "$_dest.previous" || die "cannot move old tool aside"
+        _had_previous=1
     fi
-    mv "$_top" "$_dest" || { [ -e "$_dest.previous" ] && mv "$_dest.previous" "$_dest"; die "install failed"; }
+    mv "$_top" "$_dest" || {
+        [ "$_had_previous" = 1 ] && mv "$_dest.previous" "$_dest"
+        die "install failed"
+    }
     rm -rf "$_stage"
-    echo "  installed $_tag -> $_dest"
+    echo "  unpacked $_tag -> $_dest"
+    WINSTEAM_TOOL="$_tag"; export WINSTEAM_TOOL
+    WINSTEAM_TOOL_DIR="$_dest"; export WINSTEAM_TOOL_DIR
+
+    # Runtime patch modules modify files in the tool tree, so every upgrade
+    # wipes their work and must auto-apply the whole patches/ directory again.
+    #
+    # A build the patches do not go into cannot start the Windows client, so
+    # it does not stay and it is not recorded. This used to be the other way
+    # round: the config was pointed at the new build first, the patch step
+    # then refused it, and what was left was a WinSteam configured for a build
+    # its own launch check rejects, with the working one a setting away.
+    echo "  applying patches"
+    if [ ! -x "$REAPPLY" ]; then
+        echo "ERROR: $REAPPLY not found" >&2
+        back_out "$_tag" "$_dest" "$_had_previous" "$_cur"
+    fi
+    "$REAPPLY" "$_dest" || back_out "$_tag" "$_dest" "$_had_previous" "$_cur"
+
     # Record which tool to use, so every script resolves to the build that was
     # actually installed rather than guessing at whatever is lying around.
     _cfg="${WINSTEAM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config}"
@@ -248,17 +313,7 @@ cmd_update() {
         printf 'WINSTEAM_TOOL=%s\n' "$_tag" >> "$_cfg"
     fi
     echo "  recorded WINSTEAM_TOOL=$_tag in $_cfg"
-    WINSTEAM_TOOL="$_tag"; export WINSTEAM_TOOL
-    WINSTEAM_TOOL_DIR="$_dest"; export WINSTEAM_TOOL_DIR
 
-    # Runtime patch modules modify files in the tool tree, so every upgrade
-    # wipes their work and must auto-apply the whole patches/ directory again.
-    if [ -x "$REAPPLY" ]; then
-        echo "  applying patches"
-        "$REAPPLY" "$_dest" || die "patching failed -- tool is installed but unpatched"
-    else
-        echo "  WARNING: $REAPPLY not found; the new build is UNPATCHED" >&2
-    fi
     # Proton starts through the Steam Linux Runtime, and WinSteam keeps its
     # own copy of it (winsteam-runtime.sh). An update is when there is a
     # progress display to download behind, so make sure of it here rather
@@ -267,7 +322,27 @@ cmd_update() {
         "$WINSTEAM_HOME/winsteam-runtime.sh" ensure \
             || echo "  WARNING: the Steam Linux Runtime is not installed; run winsteam-runtime.sh ensure" >&2
     fi
-    echo "  done. previous build kept at $_dest.previous"
+    if [ "$_had_previous" = 1 ]; then
+        echo "  done. the copy of $_tag this replaced is kept at $_dest.previous"
+    else
+        echo "  done."
+    fi
+}
+
+# The patch step refused the tree that was just unpacked: take it away again,
+# put back the copy it replaced if there was one, and leave the config alone.
+# The archive stays in the cache, and the module's own message, printed just
+# above this, is the reason.
+back_out() {
+    _bo_tag=$1; _bo_dest=$2; _bo_had=$3; _bo_cur=$4
+    rm -rf "$_bo_dest"
+    if [ "$_bo_had" = 1 ] && mv "$_bo_dest.previous" "$_bo_dest"; then
+        echo "  the copy of $_bo_tag that was installed before is back in place" >&2
+    fi
+    if [ -n "$_bo_cur" ]; then
+        die "patching failed -- $_bo_tag was not installed; WinSteam still uses $_bo_cur"
+    fi
+    die "patching failed -- $_bo_tag was not installed"
 }
 
 case "${1:-check}" in

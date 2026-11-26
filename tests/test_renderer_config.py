@@ -337,9 +337,17 @@ class RendererConfigTests(unittest.TestCase):
             write_renderer_config("6310", "d7vk", {
                 "ddraw.emulateFrontBuffer": "True",
             }, directory)
+            # Both roots, not only the saved one: the active file is written
+            # under the wine prefix, and with that root left alone this test
+            # wrote renderers/6310/active-dxvk.conf into the real prefix of
+            # whoever ran the suite.
+            active = Path(directory) / "active"
             with patch(
                 "winsteam.renderer.config.config_root",
                 return_value=Path(directory),
+            ), patch(
+                "winsteam.renderer.config.active_config_root",
+                return_value=active,
             ), patch.object(
                 renderer_helper,
                 "detected_game_executable",
@@ -348,7 +356,8 @@ class RendererConfigTests(unittest.TestCase):
                 environment = renderer_helper.prepare("6310", "d7vk")
 
         self.assertEqual(environment["PROTON_D7VK_DDRAW"], "1")
-        self.assertIn("DXVK_CONFIG_FILE", environment)
+        self.assertEqual(environment["DXVK_CONFIG_FILE"],
+                         str(active / "6310" / "active-dxvk.conf"))
 
     def test_d7vk_keeps_its_managed_vulkan_loader(self):
         # The D7VK overlay composites through Steam's Vulkan layer, which only
@@ -364,6 +373,17 @@ class RendererConfigTests(unittest.TestCase):
             staged_loader.write_bytes(b"managed loader")
             (root / renderer_helper.MARKER).write_text("managed")
             with (
+                # prepare() also activates the game's saved renderer
+                # settings: read them from, and write the active file to,
+                # this directory instead of the real config and prefix.
+                patch(
+                    "winsteam.renderer.config.config_root",
+                    return_value=root / "saved",
+                ),
+                patch(
+                    "winsteam.renderer.config.active_config_root",
+                    return_value=root / "active",
+                ),
                 patch.object(
                     renderer_helper,
                     "detected_game_executable",
@@ -392,6 +412,14 @@ class RendererConfigTests(unittest.TestCase):
             staged_loader.write_bytes(b"old managed loader")
             (root / renderer_helper.MARKER).write_text("managed")
             with (
+                patch(
+                    "winsteam.renderer.config.config_root",
+                    return_value=root / "saved",
+                ),
+                patch(
+                    "winsteam.renderer.config.active_config_root",
+                    return_value=root / "active",
+                ),
                 patch.object(
                     renderer_helper,
                     "install_dir",
