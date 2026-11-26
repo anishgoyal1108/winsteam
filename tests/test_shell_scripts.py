@@ -372,9 +372,10 @@ class ToolAutoDetectTests(unittest.TestCase):
 
 
 class CefResolutionTests(unittest.TestCase):
-    """GPU acceleration of the client UI needs the cross-GPU CEF payload in
-    the configured build. Where it is absent the resolver falls back to
-    software and says why, instead of refusing to launch or pretending."""
+    """GPU acceleration of the client UI needs a build that presents across
+    GPUs: the cross-GPU CEF payload installed in it, or a winewayland that
+    does it unaided. Where neither holds the resolver falls back to software
+    and says why, instead of refusing to launch or pretending."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -436,6 +437,21 @@ class CefResolutionTests(unittest.TestCase):
 
         # No GPU by that name on any machine, so resolution stops at the GPU
         # lookup -- which is the point: it got past the payload question.
+        self.assertNotIn("payload is not installed", report["decision"])
+        self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
+
+    def test_gpu_on_a_build_that_needs_no_payload_is_not_downgraded(self):
+        # wineland-11.0-20261124 and later: the build's own winewayland
+        # identifies the compositor GPU, the string below being how that is
+        # recognised (winsteam_compat.NATIVE_CROSS_GPU_MARKER).
+        library = self.libraries / "winewayland.so"
+        library.write_bytes(
+            library.read_bytes()
+            + b"\0compositor main device PCI identity unavailable\n\0")
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="no-such-gpu")
+
         self.assertNotIn("payload is not installed", report["decision"])
         self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
 

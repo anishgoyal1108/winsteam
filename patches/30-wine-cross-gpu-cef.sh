@@ -4,14 +4,20 @@
 # OPTIONAL. The payload lets the Steam client's own UI (CEF) render on a GPU
 # that is not the one driving the display. WinSteam runs without it -- the
 # client UI then renders in software -- so a build the payload does not fit is
-# skipped, not refused:
+# skipped, not refused. Builds from wineland-11.0-20261124 on do not need it:
+# their own winewayland identifies the compositor GPU, and the client UI was
+# measured to render on another GPU with nothing replaced.
 #
-#   apply   fits: install the payload.   does not fit: say so, exit 0.
+#   apply   fits: install the payload.   does not fit: say so, exit 0
+#           ("not needed" on a build that does without it, else "skipped").
 #   check   fits: the payload must be installed, else exit 1.
 #           does not fit: nothing to verify, exit 0.
-#   active  exit 0 only when the payload is installed in this build. This is
-#           the question winsteam-cef.sh and the settings dialog ask before
-#           offering GPU acceleration; it prints nothing on success.
+#   active  exit 0 only when the payload is installed in this build; it
+#           prints nothing on success.
+#   usable  exit 0 when GPU acceleration can take effect in this build: the
+#           payload is installed, or the build does not need it. This is the
+#           question winsteam-cef.sh asks on every client start; it prints
+#           nothing.
 #
 # What never changes: a payload is never installed into a build it was not
 # measured to fit, and a build that cannot be measured at all is an error.
@@ -40,20 +46,35 @@ WINE_LIB="$TARGET/files/lib/wine/x86_64-unix"
 WIN32U="$WINE_LIB/win32u.so"
 WAYLAND="$WINE_LIB/winewayland.so"
 
-[ "$MODE" = apply ] || [ "$MODE" = check ] || [ "$MODE" = active ] || {
-    echo "ERROR: unknown mode: $MODE" >&2
-    exit 2
-}
+case "$MODE" in
+    apply|check|active|usable) ;;
+    *) echo "ERROR: unknown mode: $MODE" >&2
+       exit 2 ;;
+esac
 
 is_applied() {
     cmp -s "$PAYLOAD/win32u.so" "$WIN32U" \
         && cmp -s "$PAYLOAD/winewayland.so" "$WAYLAND"
 }
 
-# Asked on every client start, so it answers from two file comparisons and
-# never measures anything.
+# Whether this build presents the client UI from any GPU by itself. The string
+# is from upstream wine-salkim 915c504286 ("winewayland.drv: Identify the
+# compositor GPU"); winsteam_compat.py has the measurement behind it and
+# spells the same bytes as NATIVE_CROSS_GPU_MARKER.
+NATIVE_MARKER='compositor main device PCI identity unavailable'
+is_native() {
+    [ -f "$WAYLAND" ] && grep -q -a -F -- "$NATIVE_MARKER" "$WAYLAND"
+}
+
+# Asked on every client start, so these answer from two file comparisons and
+# one search of a single library, and never measure anything.
 if [ "$MODE" = active ]; then
     is_applied && exit 0
+    exit 1
+fi
+if [ "$MODE" = usable ]; then
+    is_applied && exit 0
+    is_native && exit 0
     exit 1
 fi
 
@@ -87,6 +108,12 @@ case "$fits" in
             printf '       %s\n' "$verdict" >&2
             echo "       reinstall this Proton build" >&2
             exit 1
+        fi
+        if is_native; then
+            # Nothing to install and nothing lost: this Wine does what the
+            # payload was written to add.
+            echo "    not needed: ${actual_tag:-this build} identifies the compositor GPU itself; the Steam UI can use GPU acceleration without the cross-GPU CEF payload"
+            exit 0
         fi
         echo "    skipped: cross-GPU CEF payload does not fit ${actual_tag:-this build}; Steam UI will use software CEF"
         echo "      payload built against $BUILT_AGAINST; $verdict"

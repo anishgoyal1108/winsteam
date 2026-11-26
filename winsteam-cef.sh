@@ -17,17 +17,20 @@
 #   unmanaged  legacy spelling, treated as GPU acceleration until the settings
 #              dialog migrates it on the next save.
 #
-# GPU ACCELERATION NEEDS THE CROSS-GPU CEF PAYLOAD
-# patches/30-wine-cross-gpu-cef.sh is optional: on a Proton build the payload
-# does not fit it is skipped, and stock Wine cannot present CEF's GPU surfaces
-# from a card that is not driving the display. So "gpu" resolves to software,
-# with the reason logged, whenever that module does not report the payload
-# active in the configured build. The saved preference is left alone -- it
-# takes effect again on a build the payload fits.
+# GPU ACCELERATION NEEDS A BUILD THAT CAN PRESENT ACROSS GPUS
+# Wine before September 2026 cannot present CEF's GPU surfaces from a card
+# that is not driving the display. Two things lift that: the optional payload
+# of patches/30-wine-cross-gpu-cef.sh, installed where it fits, or a build
+# whose own winewayland identifies the compositor GPU
+# (wineland-11.0-20261124 and later; measured 2026-11-26 with the UI on an
+# RTX 5090 and the display on an RX 9060 XT). The module's "usable" mode
+# answers for the configured build. Where neither holds, "gpu" resolves to
+# software with the reason logged. The saved preference is left alone -- it
+# takes effect again on a build that can do it.
 #
 #   WINSTEAM_CEF_FORCE_GPU=1   skip that fallback and pass the GPU selection
 #                              through anyway. For measuring whether a build
-#                              still needs the payload; not a setting.
+#                              needs the payload; not a setting.
 #
 # The resolver only decides; run-winsteam-safe.sh applies the results:
 #   WINSTEAM_CEF_FLAG        "-cef-disable-gpu" or ""
@@ -35,12 +38,13 @@
 #   WINSTEAM_CEF_RESOLVED    one-line reason, for the logs
 
 # Whether GPU acceleration can take effect in the configured build: the
-# cross-GPU CEF payload is installed, or the fallback was explicitly waived.
-# winsteam-game.sh asks the same question before it ties a game's GPU to the
-# interface GPU, so the rule lives in one place.
+# cross-GPU CEF payload is installed, the build does not need it, or the
+# fallback was explicitly waived. winsteam-game.sh asks the same question
+# before it ties a game's GPU to the interface GPU, so the rule lives in one
+# place.
 winsteam_cef_gpu_usable() {
     [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 0
-    sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" active \
+    sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" usable \
         "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
 }
 
@@ -64,7 +68,7 @@ winsteam_cef_resolve() {
         gpu)
             if ! winsteam_cef_gpu_usable; then
                 WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-                WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured, but the cross-GPU CEF payload is not installed in ${WINSTEAM_TOOL:-this build})"
+                WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured, but the cross-GPU CEF payload is not installed in ${WINSTEAM_TOOL:-this build} and that build cannot do without it)"
                 unset _cef_mode
                 return 0
             fi

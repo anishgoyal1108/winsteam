@@ -22,7 +22,7 @@
       "status": "incompatible"
     },
     "wineland-11.0-20261124": {
-      "cef_gpu": false,
+      "cef_gpu": true,
       "epoch": 1795524190,
       "fingerprint": "6b34013a1dde4df8d762e2228b5b14dfb8dbe05bb863b6b9f862abe4c5c5ca64",
       "reason": "",

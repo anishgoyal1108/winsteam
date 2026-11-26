@@ -9,11 +9,13 @@ kept apart in the index:
              native-Steam proton patch (module 10) to apply and the build's
              D7VK to be the one the overlay payload (module 40) was built
              from. This is what puts a release on the whitelist.
-    cef_gpu  does the optional cross-GPU CEF payload (module 30) fit? When it
-             does not, the Steam client UI renders in software and nothing
-             else changes.
+    cef_gpu  can the Steam client UI render on a GPU that is not driving the
+             display? Either the optional cross-GPU CEF payload (module 30)
+             fits the build, or the build does not need it (see
+             native_cross_gpu). When neither holds, the client UI renders in
+             software and nothing else changes.
 
-The fingerprint below answers the second question only.
+The fingerprint below answers only whether the payload fits.
 
 `patches/30-wine-cross-gpu-cef.sh` does not patch anything: it replaces the
 release's own `win32u.so` and `winewayland.so` with two libraries built from
@@ -84,6 +86,17 @@ REPLACED = ("win32u.so", "winewayland.so")
 
 UNIX_DIR = "files/lib/wine/x86_64-unix"
 WIN_DIR = "files/lib/wine/x86_64-windows"
+
+# A string from upstream wine-salkim 915c504286 ("winewayland.drv: Identify
+# the compositor GPU", 2026-09-01). A winewayland.so that carries it is from a
+# Wine that looks up which GPU the compositor runs on, and such a build was
+# measured to present the client UI from another GPU with no payload at all
+# (wineland-11.0-20261124, 2026-11-26: UI rendered on an RTX 5090, display on
+# an RX 9060 XT). The nine older builds on hand and the payload itself do not
+# carry it. That the commit is the cause was not isolated; it is the marker
+# for "this Wine generation", and patches/30-wine-cross-gpu-cef.sh greps for
+# the same bytes (a test keeps the two spellings equal).
+NATIVE_CROSS_GPU_MARKER = b"compositor main device PCI identity unavailable"
 
 SHT_DYNSYM = 11
 SHN_UNDEF = 0
@@ -203,6 +216,20 @@ def stock(path: Path) -> Path:
     """
     original = path.with_name(path.name + ".winsteam-orig")
     return original if original.is_file() else path
+
+
+def native_cross_gpu(tool_dir: str | Path) -> bool:
+    """Whether the build presents the client UI from any GPU by itself.
+
+    Read from the winewayland.so that is installed, not the kept original:
+    what matters is the library a session will load. With the payload swapped
+    in this is False, and the payload being active is what answers instead.
+    """
+    try:
+        data = (Path(tool_dir) / UNIX_DIR / "winewayland.so").read_bytes()
+    except OSError:
+        return False
+    return NATIVE_CROSS_GPU_MARKER in data
 
 
 def components(tool_dir: str | Path) -> dict[str, Any]:
@@ -420,12 +447,14 @@ def status_of(index: dict[str, dict[str, str]], tag: str) -> str:
 
 
 def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
-    """Whether the cross-GPU CEF payload was measured to fit, None if unsaid.
+    """Whether GPU acceleration of the client UI was measured to be
+    available (the payload fits, or the build does not need it), None if
+    unsaid.
 
     Entries written before the two questions were separated carry no
     `cef_gpu`, and nothing is inferred for them: unknown stays unknown. The
     index is only a hint anyway; whether acceleration is offered is decided
-    from the installed build (`30-wine-cross-gpu-cef.sh active`).
+    from the installed build (`30-wine-cross-gpu-cef.sh usable`).
     """
     entry = index.get(tag) or {}
     value = entry.get("cef_gpu")
@@ -534,15 +563,19 @@ def index_entry(patches_dir: str | Path, digests: dict[str, str],
     """What the index records about one measured build.
 
     `status` is whether WinSteam works on it (see works()); `cef_gpu` is
-    whether the optional cross-GPU CEF payload fits. Without a tree to
-    measure -- only the digests -- nothing can be said about the first, so
-    the entry is not whitelisted: an unmeasured build is never offered.
+    whether the client UI can be GPU-accelerated on it: the optional
+    cross-GPU CEF payload fits, or the build does not need one. Without a
+    tree to measure -- only the digests -- nothing can be said about `status`
+    or about the build's own winewayland, so the entry is not whitelisted (an
+    unmeasured build is never offered) and `cef_gpu` is the payload's fit
+    alone.
     """
     cef_gpu = digests["fingerprint"] in expected_fingerprints(patches_dir)
     if tool_dir is None:
         supported, reason = False, "the build was not measured"
     else:
         supported, reason = works(tool_dir, patches_dir)
+        cef_gpu = cef_gpu or native_cross_gpu(tool_dir)
     return {
         "fingerprint": digests["fingerprint"],
         "status": "supported" if supported else "incompatible",
@@ -564,6 +597,7 @@ def main(argv: list[str]) -> int:
               "  fingerprint TOOL_DIR            one digest for the build\n"
               "  describe    TOOL_DIR            each crossing separately\n"
               "  check       TOOL_DIR            does the payload fit it\n"
+              "  native      TOOL_DIR            GPU CEF without the payload\n"
               "  record      TOOL_DIR [OUT_DIR]  save the breakdown\n"
               "  works       TOOL_DIR            can WinSteam run on it\n"
               "  index-add   INDEX TAG TOOL_DIR  record one measured build\n"
@@ -589,6 +623,13 @@ def main(argv: list[str]) -> int:
                               payload if payload.is_dir() else None)
             print(why)
             return 0 if fits else 1
+        if command == "native":
+            native = native_cross_gpu(argv[2])
+            print("this build's winewayland identifies the compositor GPU; "
+                  "the cross-GPU CEF payload is not needed" if native else
+                  "this build's winewayland does not identify the "
+                  "compositor GPU")
+            return 0 if native else 1
         if command == "works":
             ok, why = works(argv[2], patches)
             print("WinSteam's required patches fit this build" if ok else why)
@@ -629,8 +670,14 @@ def main(argv: list[str]) -> int:
             index_file.write_text(
                 json.dumps(document, indent=2, sort_keys=True) + "\n")
             detail = f" ({entry['reason']})" if entry["reason"] else ""
+            if digests["fingerprint"] in expected_fingerprints(patches):
+                cef = "fits"
+            elif entry["cef_gpu"]:
+                cef = "is not needed"
+            else:
+                cef = "does not fit"
             print(f"{entry_tag}: {entry['status']}{detail}; cross-GPU CEF "
-                  f"payload {'fits' if entry['cef_gpu'] else 'does not fit'}")
+                  f"payload {cef}")
             return 0
         if command == "index-status":
             # For the shell half, which knows where its own index files are.

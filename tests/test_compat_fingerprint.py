@@ -93,6 +93,15 @@ def make_tree(where, *, syscalls=None, win32u_exports=None, ntdll_exports=None,
     return tool
 
 
+def make_native(tool):
+    """Turn a tree into one whose own winewayland identifies the compositor
+    GPU: the string upstream 915c504286 compiled into the real library."""
+    library = Path(tool) / compat.UNIX_DIR / "winewayland.so"
+    library.write_bytes(library.read_bytes() + b"\0"
+                        + compat.NATIVE_CROSS_GPU_MARKER + b"\n\0")
+    return tool
+
+
 class FingerprintTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -455,13 +464,51 @@ class ShippedDataTests(unittest.TestCase):
         self.assertEqual(entry["fingerprint"],
                          compat.expected_fingerprints(ROOT / "patches")[0])
 
-    def test_cef_gpu_agrees_with_the_recorded_fingerprints(self):
+    # Builds measured to accelerate the client UI on a GPU that is not driving
+    # the display with nothing replaced (WINSTEAM_CEF_FORCE_GPU=1, a window
+    # capture, the GPU process on the render GPU). A tag is added here when
+    # that was done for it, never because its tree carries the marker.
+    NATIVE_CEF_GPU = {"wineland-11.0-20261124"}
+
+    def test_cef_gpu_agrees_with_what_was_measured(self):
+        # True for a build the payload fits, and for one measured to do
+        # without it. Nothing else: the payload's fit is a fingerprint, the
+        # other is a recorded run.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
         wanted = compat.expected_fingerprints(ROOT / "patches")
 
         for tag, entry in index["builds"].items():
             with self.subTest(tag=tag):
-                self.assertIs(entry["cef_gpu"], entry["fingerprint"] in wanted)
+                self.assertIs(entry["cef_gpu"],
+                              entry["fingerprint"] in wanted
+                              or tag in self.NATIVE_CEF_GPU)
+
+    def test_the_build_winsteam_targets_accelerates_the_interface(self):
+        # Without the payload: it does not fit that build, and is not needed.
+        index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
+        tag = (ROOT / "patches" / "supported-tag").read_text().strip()
+        entry = index["builds"][tag]
+
+        self.assertIs(entry["cef_gpu"], True)
+        self.assertNotIn(entry["fingerprint"],
+                         compat.expected_fingerprints(ROOT / "patches"))
+
+    def test_the_patch_module_looks_for_the_same_marker(self):
+        # Two spellings, one in python and one in sh, because the module has
+        # to answer on every client start without starting python.
+        module = (ROOT / "patches" / "30-wine-cross-gpu-cef.sh").read_text()
+
+        self.assertIn(
+            f"NATIVE_MARKER='{compat.NATIVE_CROSS_GPU_MARKER.decode()}'",
+            module)
+
+    def test_the_payload_itself_is_not_a_native_build(self):
+        # Otherwise "the payload is installed" and "the build does without
+        # it" could not be told apart.
+        payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+
+        self.assertNotIn(compat.NATIVE_CROSS_GPU_MARKER,
+                         (payload / "winewayland.so").read_bytes())
 
     def test_every_index_entry_is_one_of_the_two_verdicts(self):
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
@@ -497,6 +544,25 @@ class ShippedDataTests(unittest.TestCase):
         self.assertIn("a-measured-tag", index_reader.whitelist(entries))
         self.assertIs(index_reader.cef_gpu_of(entries, "a-measured-tag"),
                       False)
+
+    def test_a_build_that_does_without_the_payload_is_recorded_as_capable(self):
+        from winsteam import compat as index_reader
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = make_native(make_tree(Path(tmp) / "build"))
+            index = Path(tmp) / "compat-index.json"
+            written = subprocess.run(
+                [sys.executable, str(ROOT / "winsteam_compat.py"), "index-add",
+                 str(index), "a-native-tag", str(tool)],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(written.returncode, 0, written.stderr)
+
+            entries = index_reader.merge_indexes([index])
+
+        # The payload still does not fit it, and that is said in words the
+        # other two outcomes do not use.
+        self.assertIn("payload is not needed", written.stdout)
+        self.assertIs(index_reader.cef_gpu_of(entries, "a-native-tag"), True)
 
     def test_a_build_the_required_patches_do_not_fit_stays_off_the_whitelist(self):
         from winsteam import compat as index_reader
@@ -669,6 +735,16 @@ class IndexReaderTests(unittest.TestCase):
         with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
             self.assertTrue(reader.cef_gpu_usable(tool))
 
+    def test_gpu_acceleration_is_usable_on_a_build_that_needs_no_payload(self):
+        from winsteam import compat as reader
+
+        self._use(ROOT)
+        tool = make_native(self._tool_with_libraries(payload_installed=False))
+
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
+            self.assertFalse(reader.cef_payload_active(tool))
+            self.assertTrue(reader.cef_gpu_usable(tool))
+
     def test_nothing_is_fetched_unless_this_install_was_told_where(self):
         from winsteam import compat as reader
 
@@ -774,6 +850,62 @@ class PatchModuleTests(unittest.TestCase):
                 self.assertEqual(self._libraries(tool), before)
                 self.assertEqual(
                     list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
+
+    def test_a_build_that_does_without_the_payload_says_not_needed(self):
+        for mode in ("apply", "check"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                tool = make_native(make_tree(
+                    Path(tmp) / "build", version="wineland-11.0-99999999"))
+                before = self._libraries(tool)
+
+                result = self._run(mode, tool)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("not needed: wineland-11.0-99999999 identifies "
+                              "the compositor GPU itself", result.stdout)
+                self.assertNotIn("software CEF", result.stdout)
+                # Still nothing installed: the payload does not fit it.
+                self.assertEqual(self._libraries(tool), before)
+                self.assertEqual(
+                    list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
+
+    def test_usable_is_true_with_the_payload_or_without_the_need_for_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = make_tree(Path(tmp) / "plain")
+            native = make_native(make_tree(Path(tmp) / "native"))
+            patched = make_tree(Path(tmp) / "patched")
+            payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+            for name in compat.REPLACED:
+                shutil.copy2(payload / name, patched / compat.UNIX_DIR / name)
+
+            results = {name: self._run("usable", tool) for name, tool in
+                       (("plain", plain), ("native", native),
+                        ("patched", patched),
+                        ("nowhere", Path(tmp) / "no-such-build"))}
+            # "active" keeps its narrower meaning: the payload is installed.
+            native_active = self._run("active", native)
+
+        self.assertEqual({name: r.returncode for name, r in results.items()},
+                         {"plain": 1, "native": 0, "patched": 0, "nowhere": 1})
+        self.assertEqual(native_active.returncode, 1)
+        for result in results.values():
+            self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_the_payload_in_a_native_build_it_does_not_fit_is_still_an_error(self):
+        # "Not needed" must not excuse two libraries from another ABI.
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = make_native(make_tree(Path(tmp) / "build"))
+            payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+            for name in compat.REPLACED:
+                installed = tool / compat.UNIX_DIR / name
+                shutil.copy2(installed,
+                             installed.with_name(name + ".winsteam-orig"))
+                shutil.copy2(payload / name, installed)
+
+            result = self._run("check", tool)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("installed in a build it does not fit", result.stderr)
 
     def test_active_is_false_wherever_the_payload_is_not_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -902,6 +1034,39 @@ class CefCapabilityTests(unittest.TestCase):
 
         self.assertIs(compat.cef_gpu_of(index, "fits"), True)
         self.assertIs(compat.cef_gpu_of(index, "does-not"), False)
+
+    def test_a_tree_is_native_only_when_its_installed_winewayland_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = make_tree(Path(tmp) / "plain")
+            native = make_native(make_tree(Path(tmp) / "native"))
+
+            self.assertFalse(compat.native_cross_gpu(plain))
+            self.assertTrue(compat.native_cross_gpu(native))
+            self.assertFalse(compat.native_cross_gpu(Path(tmp) / "missing"))
+
+    def test_the_native_command_answers_with_its_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = make_tree(Path(tmp) / "plain")
+            native = make_native(make_tree(Path(tmp) / "native"))
+            results = [subprocess.run(
+                [sys.executable, str(ROOT / "winsteam_compat.py"), "native",
+                 str(tool)], capture_output=True, text=True, cwd=ROOT)
+                for tool in (native, plain)]
+
+        self.assertEqual([r.returncode for r in results], [0, 1])
+        self.assertIn("not needed", results[0].stdout)
+
+    def test_digests_alone_say_nothing_about_the_builds_own_winewayland(self):
+        # Without a tree there is nothing to read the marker from, so the
+        # entry records the payload's fit and no more.
+        with tempfile.TemporaryDirectory() as tmp:
+            native = make_native(make_tree(Path(tmp) / "native"))
+            digests = compat.component_digests(compat.components(native))
+
+            self.assertIs(compat.index_entry(
+                ROOT / "patches", digests)["cef_gpu"], False)
+            self.assertIs(compat.index_entry(
+                ROOT / "patches", digests, 0, native)["cef_gpu"], True)
 
     def test_an_entry_that_does_not_say_is_unknown_not_assumed(self):
         index = {"old": {"status": "supported"},

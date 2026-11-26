@@ -3,8 +3,9 @@
 # proton-salkim (Wineland) build.
 #
 # CEF rendering is a user preference, resolved by winsteam-cef.sh: GPU
-# acceleration takes effect only where the optional cross-GPU CEF payload is
-# installed, and falls back to software rendering everywhere else.
+# acceleration takes effect where the build can present across GPUs (by
+# itself, or with the optional cross-GPU CEF payload installed), and falls
+# back to software rendering everywhere else.
 
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
