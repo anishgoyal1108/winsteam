@@ -27,6 +27,7 @@ from winsteam.game_env.options import (
     ENV_CATEGORY_ORDER,
     OPTION_BY_KEY,
     OPTION_BY_PAIR,
+    PROTON_CONFIG_NOTE,
     VALUED_KEYS,
     EnvOption,
     is_curated,
@@ -258,6 +259,11 @@ class GameEnvironmentPanel(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Search environment variables")
         self.search.setAccessibleName("Search environment variables")
+        # Proton has a store of its own for these variables that this editor
+        # does not show. It is said where the list is searched and where
+        # variables are typed by hand, because those are the two moments
+        # someone goes looking for a setting that is in effect and not ticked.
+        self.search.setToolTip(PROTON_CONFIG_NOTE)
         self.search.textChanged.connect(self._filter_options)
         layout.addWidget(self.search)
         self.scroll = QScrollArea()
@@ -276,6 +282,7 @@ class GameEnvironmentPanel(QWidget):
 
         self.custom_label = QLabel("Custom environment variables")
         self.custom_label.setStyleSheet("font-weight:bold;")
+        self.custom_label.setToolTip(PROTON_CONFIG_NOTE)
         layout.addWidget(self.custom_label)
         completion_keys = KNOWN_NAMES | MANAGED_GPU_NAMES
         self.custom = EnvironmentTextEdit(completion_keys)

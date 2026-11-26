@@ -1,7 +1,6 @@
 """Controller path conflicts, measured against the installed Proton and prefix.
 
-Two mechanisms, and they are not the same shape. Selecting SDL input assigns
-over the other controller settings:
+Selecting SDL input assigns over the other controller settings:
 
     if "sdlinput" in self.compat_config:
         self.env["PROTON_DISABLE_HIDRAW"] = "1"
@@ -11,27 +10,30 @@ over the other controller settings:
             del SteamVirtualGamepadInfo
             del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
 
-The Wayland path only defaults, whatever the comment above it says:
+The native Wayland driver used to be a second path of the same kind. Up to
+cachyos-wineland-11.0-20260713.2 Proton defaulted Steam Input off under it and
+then deleted the same three names:
 
     # Steam input does not work on wayland
     self.env.setdefault("PROTON_NO_STEAMINPUT", "1")
+
+salkim reversed that default in cachyos-wineland-11.0-20260713.3, and
+wineland-11.0-20261124 reads:
+
+    # Steam Input is supported through its virtual controller on Wayland
+    self.env.setdefault("PROTON_NO_STEAMINPUT", "0")          # proton:2344
     if nonzero(self.env["PROTON_NO_STEAMINPUT"]):
         del SDL_GAMECONTROLLER_IGNORE_DEVICES
         del SteamVirtualGamepadInfo
         del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
 
-Read back out of a live prefix under Wayland, with `cmd /c set`:
-
-    nothing set                     -> NO_STEAMINPUT=1, the three names deleted
-    NO_STEAMINPUT=0                 -> all three arrive intact
-    USE_SDL=1 EMULATE=1             -> deleted anyway; the Wayland block runs first
-    USE_SDL=1 EMULATE=1 NO_STEAM=0  -> kept, but NO_STEAMINPUT forced back to 1
-
-So Wayland turns Steam Input off by *default*, and PROTON_NO_STEAMINPUT=0 is a
-working escape hatch. PROTON_ENABLE_HIDRAW is not tested against the SDL path:
-tracing a real Steam Controller through the prefix with WINEDEBUG=+hid showed
-all five of its interfaces created as is_hidraw 1 either way, so there is no
-measured breakage to report.
+So the deletions only run when Steam Input was switched off on purpose, which
+the dependency rule already reports, and the "off by default on Wayland"
+warning is gone: on every build WinSteam offers it would be a false positive.
+PROTON_ENABLE_HIDRAW is not tested against the SDL path: tracing a real Steam
+Controller through the prefix with WINEDEBUG=+hid showed all five of its
+interfaces created as is_hidraw 1 either way, so there is no measured breakage
+to report.
 """
 
 import os
@@ -230,97 +232,98 @@ class SteamInputDependencyTests(unittest.TestCase):
         )
 
 
-class WaylandDefaultsSteamInputOffTests(unittest.TestCase):
-    """Wayland defaults Steam Input off. It does not make it unavailable.
+class WaylandKeepsSteamInputOnTests(unittest.TestCase):
+    """Wayland no longer defaults Steam Input off, so nothing is said about it.
 
-    Proton's own comment says "Steam input does not work on wayland", but the
-    line under it is a setdefault guarded by nonzero(), so PROTON_NO_STEAMINPUT=0
-    survives and none of the deletions run. Confirmed by reading the environment
-    back out of a live prefix under Wayland rather than from the comment.
+    The rule this replaces fired on every Steam Input setting left without an
+    explicit PROTON_NO_STEAMINPUT=0 under the native Wayland driver. salkim has
+    defaulted that variable to 0 itself since cachyos-wineland-11.0-20260713.3
+    (proton:2344 in wineland-11.0-20261124), and WinSteam only offers salkim
+    builds, so the settings below all reach the game untouched.
     """
 
-    DELETED = (
+    STEAM_INPUT_SETTINGS = (
         ("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28DE/0x1304"),
         ("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1"),
         ("SteamVirtualGamepadInfo", "/tmp/pad"),
     )
-    CATEGORY = "Steam Input off by default on Wayland"
+    RETIRED_CATEGORY = "Steam Input off by default on Wayland"
 
-    def test_the_deleted_settings_are_reported_under_wayland(self):
-        for name, value in self.DELETED:
+    def test_the_steam_input_settings_are_accepted_under_wayland(self):
+        for name, value in self.STEAM_INPUT_SETTINGS:
             with self.subTest(name=name):
-                issues = _check(f"{name}={value}", wayland=True)
+                self.assertEqual(_check(f"{name}={value}", wayland=True), [])
 
-                self.assertIn((self.CATEGORY, name), _marks(issues))
+    def test_the_display_backend_makes_no_difference_to_them(self):
+        for backend in (True, False, None):
+            for name, value in self.STEAM_INPUT_SETTINGS:
+                with self.subTest(backend=backend, name=name):
+                    self.assertEqual(
+                        _check(f"{name}={value}", wayland=backend), []
+                    )
 
-    def test_setting_steam_input_on_explicitly_keeps_them(self):
-        """The escape hatch, measured: all three arrive intact."""
-        for name, value in self.DELETED:
-            with self.subTest(name=name):
-                issues = _check(
-                    f"PROTON_NO_STEAMINPUT=0 {name}={value}", wayland=True
+    def test_the_retired_warning_is_never_raised(self):
+        """Not for one setting, not for all of them, not with the old answer."""
+        everything = " ".join(
+            f"{name}={value}" for name, value in self.STEAM_INPUT_SETTINGS
+        )
+        for text in (
+            everything,
+            f"PROTON_EMULATE_STEAMINPUT=1 {everything}",
+            f"PROTON_NO_STEAMINPUT=0 {everything}",
+            f"PROTON_NO_STEAMINPUT=1 {everything}",
+            "PROTON_SPOOF_STEAMINPUT_VIDPID=0x28DE/0x11FF",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn(
+                    self.RETIRED_CATEGORY,
+                    _categories(_check(text, wayland=True)),
                 )
 
-                self.assertNotIn(self.CATEGORY, _categories(issues))
-
-    def test_the_reason_offers_the_escape_hatch(self):
+    def test_nothing_tells_the_user_to_add_the_old_escape_hatch(self):
+        """PROTON_NO_STEAMINPUT=0 is the default now, not something to add."""
         issues = _check(
-            "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1", wayland=True
-        )
-
-        reason = _reason(issues, self.CATEGORY)
-        self.assertIn("PROTON_NO_STEAMINPUT=0", reason)
-
-    def test_the_reason_does_not_send_the_user_to_xwayland(self):
-        """Switching the display backend is not the fix, and never was."""
-        issues = _check("SteamVirtualGamepadInfo=/tmp/pad", wayland=True)
-
-        self.assertNotIn("XWayland", _reason(issues, self.CATEGORY))
-
-    def test_emulating_steam_input_does_not_rescue_them_here(self):
-        """Measured: the Wayland deletions run before Proton reads it.
-
-        On the SDL path PROTON_EMULATE_STEAMINPUT=1 keeps the virtual gamepad
-        settings. Under Wayland it does not, because the block that deletes them
-        runs earlier and never consults it.
-        """
-        issues = _check(
-            "PROTON_EMULATE_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad",
+            "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1 "
+            "SteamVirtualGamepadInfo=/tmp/pad",
             wayland=True,
         )
 
-        self.assertIn((self.CATEGORY, "SteamVirtualGamepadInfo"), _marks(issues))
-        self.assertIn("EMULATE_STEAMINPUT", _reason(issues, self.CATEGORY))
-
-    def test_settings_proton_never_deletes_are_left_alone(self):
-        """PROTON_SPOOF_STEAMINPUT_VIDPID is not in either del block."""
-        issues = _check(
-            "PROTON_SPOOF_STEAMINPUT_VIDPID=0x28DE/0x11FF", wayland=True
+        self.assertEqual(
+            [i.reason for i in issues if "PROTON_NO_STEAMINPUT=0" in i.reason],
+            [],
         )
-
-        self.assertNotIn(self.CATEGORY, _categories(issues))
 
     def test_emulate_on_its_own_is_not_reported(self):
-        """It is not deleted under Wayland, so there is nothing to say."""
         self.assertEqual(_check("PROTON_EMULATE_STEAMINPUT=1", wayland=True), [])
 
-    def test_xwayland_leaves_steam_input_alone(self):
-        self.assertEqual(
-            _check("SteamVirtualGamepadInfo=/tmp/pad", wayland=False), []
-        )
+    def test_switching_steam_input_off_on_purpose_is_still_reported(self):
+        """The dependency rule is what covers a deliberate off switch.
 
-    def test_an_unknown_display_backend_says_nothing(self):
-        """A caller that does not know must not get a guess."""
-        self.assertEqual(_check("SteamVirtualGamepadInfo=/tmp/pad"), [])
+        This is the one case where Proton still deletes the virtual gamepad
+        settings under Wayland, and it does not need a Wayland rule: the
+        settings only configure the thing that was just turned off.
+        """
+        for backend in (True, False, None):
+            with self.subTest(backend=backend):
+                issues = _check(
+                    "PROTON_NO_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad",
+                    wayland=backend,
+                )
 
-    def test_steam_input_already_off_is_not_reported_twice(self):
-        """The dependency rule already covers it, and says more."""
-        issues = _check(
-            "PROTON_NO_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad",
-            wayland=True,
-        )
+                self.assertIn(
+                    ("Steam Input conflict", "SteamVirtualGamepadInfo"),
+                    _marks(issues),
+                )
+                self.assertNotIn(self.RETIRED_CATEGORY, _categories(issues))
 
-        self.assertNotIn(self.CATEGORY, _categories(issues))
+    def test_the_offered_switch_is_the_one_that_turns_steam_input_off(self):
+        """0 is the default on both backends, so 1 is the setting worth a box."""
+        from winsteam.game_env.options import OPTION_BY_KEY
+
+        option = OPTION_BY_KEY["PROTON_NO_STEAMINPUT"]
+
+        self.assertEqual(option.pair, "PROTON_NO_STEAMINPUT=1")
+        self.assertNotIn("defaults this to 1", option.detail)
 
     def test_wayland_alone_reports_nothing(self):
         self.assertEqual(_check("MANGOHUD=1", wayland=True), [])

@@ -729,7 +729,7 @@ class GlobalValuedOptionTests(QtSectionTestCase):
     the field has to write into that property rather than sit beside it.
     """
 
-    PAIR = "PROTON_DLSS_UPGRADE=1"
+    PAIR = "PROTON_USE_OPTISCALER=1"
 
     def _section(self, current):
         return EnvironmentSection(GLOBAL_ENV_CHOICES, current)
@@ -738,21 +738,21 @@ class GlobalValuedOptionTests(QtSectionTestCase):
         return [box.property("pair") for box in section.boxes if box.isChecked()]
 
     def test_a_stored_pin_is_saved_back_unchanged_without_being_touched(self):
-        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+        section = self._section(["PROTON_USE_OPTISCALER=0.9.4"])
 
-        self.assertEqual(self._checked(section), ["PROTON_DLSS_UPGRADE=310.2"])
-        self.assertEqual(section.value_fields[self.PAIR].text(), "310.2")
+        self.assertEqual(self._checked(section), ["PROTON_USE_OPTISCALER=0.9.4"])
+        self.assertEqual(section.value_fields[self.PAIR].text(), "0.9.4")
         self.assertEqual(section.extra.toPlainText(), "")
 
     def test_editing_the_field_rewrites_what_the_dialog_will_save(self):
-        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+        section = self._section(["PROTON_USE_OPTISCALER=0.9.4"])
 
-        section.value_fields[self.PAIR].setText("310.5")
+        section.value_fields[self.PAIR].setText("0.9.5")
 
-        self.assertEqual(self._checked(section), ["PROTON_DLSS_UPGRADE=310.5"])
+        self.assertEqual(self._checked(section), ["PROTON_USE_OPTISCALER=0.9.5"])
 
     def test_an_emptied_field_falls_back_to_the_plain_switch(self):
-        section = self._section(["PROTON_DLSS_UPGRADE=310.2"])
+        section = self._section(["PROTON_USE_OPTISCALER=0.9.4"])
 
         section.value_fields[self.PAIR].setText("  ")
 

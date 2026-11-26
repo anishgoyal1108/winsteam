@@ -125,16 +125,21 @@ class EnvironmentRendererRuleTests(unittest.TestCase):
         )
         self.assertIn("Direct3D 8", issues[0].reason)
 
-    def test_low_latency_layer_is_only_read_by_native_vulkan_games(self):
-        self.assertEqual(_check([("LOW_LATENCY_LAYER", "1")], "vulkan"), [])
+    def test_the_low_latency_layer_is_retired_on_every_renderer(self):
+        """salkim stopped bundling it, so no renderer has a reader for it.
 
-        issues = _check([("LOW_LATENCY_LAYER", "1")], "dxvk")
+        It used to be a native Vulkan switch that only drew a renderer
+        mismatch elsewhere. One finding now, and the same one everywhere.
+        """
+        for renderer in ("vulkan", "dxvk", "vkd3d", ""):
+            with self.subTest(renderer=renderer):
+                issues = _check([("LOW_LATENCY_LAYER", "1")], renderer)
 
-        self.assertEqual(
-            _marks(issues), {("Renderer mismatch", "LOW_LATENCY_LAYER")}
-        )
-        # Turning the layer off cannot affect a DirectX renderer either way.
-        self.assertEqual(_check([("LOW_LATENCY_LAYER", "0")], "dxvk"), [])
+                self.assertEqual(
+                    _marks(issues),
+                    {("Unsupported option", "LOW_LATENCY_LAYER")},
+                )
+                self.assertIn("wineland-11.0-20261022", issues[0].reason)
 
     def test_nvapi_variables_need_a_directx_renderer(self):
         self.assertEqual(
@@ -217,15 +222,14 @@ class EnvironmentValueRuleTests(unittest.TestCase):
             [],
         )
 
-    def test_cloak_occluder_modes_are_checked(self):
-        for value in ("off", "cover", "fs", "always"):
-            self.assertEqual(_check([("PROTON_CLOAK_OCCLUDERS", value)]), [])
-
-        issues = _check([("PROTON_CLOAK_OCCLUDERS", "maybe")])
-
-        self.assertEqual(
-            _marks(issues), {("Invalid value", "PROTON_CLOAK_OCCLUDERS")}
-        )
+    def test_the_cloak_occluder_switch_is_retired_whatever_its_value(self):
+        """Nothing reads it any more, so its old grammar is not checked."""
+        for value in ("off", "cover", "fs", "always", "maybe"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _marks(_check([("PROTON_CLOAK_OCCLUDERS", value)])),
+                    {("Unsupported option", "PROTON_CLOAK_OCCLUDERS")},
+                )
 
     def test_dxvk_frame_pace_modes_are_checked(self):
         with_fork = ("PROTON_DXVK_LOWLATENCY", "1")
@@ -252,35 +256,41 @@ class EnvironmentValueRuleTests(unittest.TestCase):
                 _marks(issues), {("Invalid value", "DXVK_FRAME_RATE")}
             )
 
-    def test_vkd3d_low_latency_offset_range_is_enforced(self):
-        fork = ("PROTON_VKD3D_LOWLATENCY", "1")
-        for value in ("0", "250", "500"):
-            self.assertEqual(
-                _check([fork, ("VKD3D_LOW_LATENCY_OFFSET", value)], "vkd3d"), []
-            )
+    def test_the_low_latency_vkd3d_fork_and_its_offset_are_retired(self):
+        """The fork went in wineland-11.0-20261022 and took the offset along.
 
-        for value in ("501", "-1", "half", "1.5"):
-            issues = _check(
-                [fork, ("VKD3D_LOW_LATENCY_OFFSET", value)], "vkd3d"
-            )
+        Each name is one finding. The offset used to be range checked and to
+        ask for the fork as a prerequisite; neither means anything for a name
+        nothing reads.
+        """
+        for value in ("0", "250", "501", "half"):
+            with self.subTest(value=value):
+                issues = _check(
+                    [
+                        ("PROTON_VKD3D_LOWLATENCY", "1"),
+                        ("VKD3D_LOW_LATENCY_OFFSET", value),
+                    ],
+                    "vkd3d",
+                )
 
-            self.assertIn(
-                ("Invalid value", "VKD3D_LOW_LATENCY_OFFSET"), _marks(issues)
-            )
+                self.assertEqual(
+                    _marks(issues),
+                    {
+                        ("Unsupported option", "PROTON_VKD3D_LOWLATENCY"),
+                        ("Unsupported option", "VKD3D_LOW_LATENCY_OFFSET"),
+                    },
+                )
 
     def test_vkd3d_swapchain_latency_frames_range_is_enforced(self):
-        fork = ("PROTON_VKD3D_LOWLATENCY", "1")
         for value in ("1", "8", "16"):
             self.assertEqual(
-                _check(
-                    [fork, ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"
-                ),
+                _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"),
                 [],
             )
 
         for value in ("0", "17", "two"):
             issues = _check(
-                [fork, ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"
+                [("VKD3D_SWAPCHAIN_LATENCY_FRAMES", value)], "vkd3d"
             )
 
             self.assertEqual(
@@ -288,27 +298,25 @@ class EnvironmentValueRuleTests(unittest.TestCase):
                 {("Invalid value", "VKD3D_SWAPCHAIN_LATENCY_FRAMES")},
             )
 
-    def test_the_swapchain_queue_only_exists_in_the_low_latency_fork(self):
-        issues = _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "2")], "vkd3d")
-
+    def test_the_swapchain_queue_no_longer_needs_a_separate_fork(self):
+        """The installed VKD3D reads it, so there is no prerequisite to ask for."""
         self.assertEqual(
-            _marks(issues),
-            {("Missing prerequisite", "VKD3D_SWAPCHAIN_LATENCY_FRAMES")},
+            _check([("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "2")], "vkd3d"), []
         )
 
-    def test_low_latency_layer_switches_need_zero_or_one(self):
-        layer = ("LOW_LATENCY_LAYER", "1")
-        self.assertEqual(
-            _check([layer, ("LOW_LATENCY_LAYER_REFLEX", "1")], "vulkan"), []
-        )
-
-        issues = _check(
-            [layer, ("LOW_LATENCY_LAYER_REFLEX", "yes")], "vulkan"
-        )
-
-        self.assertEqual(
-            _marks(issues), {("Invalid value", "LOW_LATENCY_LAYER_REFLEX")}
-        )
+    def test_the_low_latency_layer_switches_are_retired_with_the_layer(self):
+        for key in (
+            "LOW_LATENCY_LAYER_REFLEX",
+            "LOW_LATENCY_LAYER_FORCE_DECOUPLED",
+            "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
+            "DISABLE_LOW_LATENCY_LAYER",
+        ):
+            for value in ("1", "yes"):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(
+                        _marks(_check([(key, value)], "vulkan")),
+                        {("Unsupported option", key)},
+                    )
 
     def test_sarek_switches_need_zero_or_one(self):
         sarek = ("PROTON_DXVK_SAREK", "1")
@@ -568,7 +576,10 @@ class EnvironmentCombinationTests(unittest.TestCase):
 
     def test_hiding_the_nvidia_gpu_conflicts_with_a_dlss_feature(self):
         issues = _check(
-            [("PROTON_HIDE_NVIDIA_GPU", "1"), ("PROTON_DLSS_UPGRADE", "1")],
+            [
+                ("PROTON_HIDE_NVIDIA_GPU", "1"),
+                ("DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE", "on"),
+            ],
             "dxvk",
             "nvidia",
         )
@@ -577,7 +588,7 @@ class EnvironmentCombinationTests(unittest.TestCase):
             _marks(issues),
             {
                 ("NVAPI conflict", "PROTON_HIDE_NVIDIA_GPU"),
-                ("NVAPI conflict", "PROTON_DLSS_UPGRADE"),
+                ("NVAPI conflict", "DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE"),
             },
         )
         self.assertIn("reports the GPU as AMD", issues[0].reason)
@@ -596,7 +607,19 @@ class EnvironmentCombinationTests(unittest.TestCase):
         self.assertEqual(
             _marks(issues), {("Unsupported option", "DXVK_ASYNC")}
         )
-        self.assertIn("DXVK_DISABLE_DYASYNC", _reasons(issues, "DXVK_ASYNC")[0])
+        self.assertIn(
+            "graphics pipeline libraries", _reasons(issues, "DXVK_ASYNC")[0]
+        )
+
+    def test_the_sarek_async_off_switch_is_retired_too(self):
+        """The Sarek build shipped with wineland-11.0-20261124 dropped it."""
+        issues = _check(
+            [("PROTON_DXVK_SAREK", "1"), ("DXVK_DISABLE_DYASYNC", "1")], "dxvk"
+        )
+
+        self.assertEqual(
+            _marks(issues), {("Unsupported option", "DXVK_DISABLE_DYASYNC")}
+        )
 
     def test_sarek_reports_both_missing_ddraw_features_at_once(self):
         issues = _check(
@@ -894,23 +917,96 @@ class InstalledBuildRuleTests(unittest.TestCase):
 
 
 class UpgradeVersionRuleTests(unittest.TestCase):
-    """The upgrade switches double as the version of the DLL to download."""
+    """OptiScaler's switch doubles as the release to download.
+
+    It is the only one left: the upscaler libraries are pinned by the build,
+    and PROTON_UPSCALER_UPGRADE is a plain switch.
+    """
 
     def test_a_dotted_version_is_accepted_in_place_of_the_switch(self):
-        for value in ("0", "1", "default", "310.2", "4.0.1", "1.0.1.41314"):
+        for value in ("0", "1", "default", "0.9.4", "0.7.7.1"):
             with self.subTest(value=value):
                 self.assertEqual(
-                    _check([("PROTON_DLSS_UPGRADE", value)], "dxvk", "nvidia"),
+                    _check([("PROTON_USE_OPTISCALER", value)], "dxvk", "nvidia"),
                     [],
                 )
 
+    def test_a_nightly_is_accepted_by_name_or_by_date(self):
+        for value in ("nightly", "nightly-20260906"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _check([("PROTON_USE_OPTISCALER", value)], "dxvk"), []
+                )
+
     def test_a_word_is_rejected_because_the_fallback_is_silent(self):
-        issues = _check([("PROTON_XESS_UPGRADE", "latest")], "dxvk")
+        for value in ("latest", "newest", "stable", "nightlies"):
+            with self.subTest(value=value):
+                issues = _check([("PROTON_USE_OPTISCALER", value)], "dxvk")
 
-        self.assertEqual(_marks(issues), {("Invalid value", "PROTON_XESS_UPGRADE")})
-        self.assertIn("falls back", _reasons(issues, "PROTON_XESS_UPGRADE")[0])
+                self.assertEqual(
+                    _marks(issues), {("Invalid value", "PROTON_USE_OPTISCALER")}
+                )
+                self.assertIn(
+                    "falls back", _reasons(issues, "PROTON_USE_OPTISCALER")[0]
+                )
 
-    def test_frame_generation_needs_a_new_enough_pinned_fsr4(self):
+    def test_a_malformed_nightly_tag_is_refused_rather_than_replaced(self):
+        """optiscaler_nightly.resolve() raises on these; nothing falls back."""
+        for value in ("nightly-2026", "nightly-", "nightly-latest"):
+            with self.subTest(value=value):
+                issues = _check([("PROTON_USE_OPTISCALER", value)], "dxvk")
+
+                self.assertEqual(
+                    _marks(issues), {("Invalid value", "PROTON_USE_OPTISCALER")}
+                )
+                reason = _reasons(issues, "PROTON_USE_OPTISCALER")[0]
+                self.assertIn("nightly-YYYYMMDD", reason)
+                self.assertNotIn("falls back", reason)
+
+    def test_the_upscaler_upgrade_is_a_switch_and_not_a_version(self):
+        """upscalers/__init__.py:75 compares against the string "1"."""
+        for value in ("0", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _check([("PROTON_UPSCALER_UPGRADE", value)], "dxvk"), []
+                )
+        for value in ("310.2", "true", "default", "4.0.1"):
+            with self.subTest(value=value):
+                issues = _check([("PROTON_UPSCALER_UPGRADE", value)], "dxvk")
+
+                self.assertEqual(
+                    _marks(issues),
+                    {("Invalid value", "PROTON_UPSCALER_UPGRADE")},
+                )
+                self.assertIn("exact value 1", issues[0].reason)
+
+    def test_frame_generation_needs_something_to_supply_the_fsr_provider(self):
+        issues = _check([("PROTON_MLFG_UPGRADE", "1")], "dxvk", "amd")
+
+        self.assertEqual(
+            _marks(issues), {("Missing prerequisite", "PROTON_MLFG_UPGRADE")}
+        )
+        self.assertIn("PROTON_UPSCALER_UPGRADE=1", issues[0].reason)
+
+    def test_any_of_the_three_provider_sources_settles_it(self):
+        for source in (
+            ("PROTON_UPSCALER_UPGRADE", "1"),
+            ("PROTON_USE_OPTISCALER", "1"),
+            ("WINE_FSR4_PROVIDER", "/opt/fsr/amdxcffx64.dll"),
+        ):
+            with self.subTest(source=source[0]):
+                issues = _check(
+                    [source, ("PROTON_MLFG_UPGRADE", "1")], "dxvk", "amd"
+                )
+
+                self.assertEqual(issues, [])
+
+    def test_a_retired_fsr4_pin_is_not_what_frame_generation_asks_for(self):
+        """The old prerequisite was PROTON_FSR4_UPGRADE, with a version floor.
+
+        That name is retired, so it neither satisfies the prerequisite nor
+        gets its version compared against anything.
+        """
         issues = _check(
             [("PROTON_FSR4_UPGRADE", "4.0.2"), ("PROTON_MLFG_UPGRADE", "1")],
             "dxvk",
@@ -920,27 +1016,319 @@ class UpgradeVersionRuleTests(unittest.TestCase):
         self.assertEqual(
             _marks(issues),
             {
-                ("Frame generation version", "PROTON_FSR4_UPGRADE"),
-                ("Frame generation version", "PROTON_MLFG_UPGRADE"),
+                ("Unsupported option", "PROTON_FSR4_UPGRADE"),
+                ("Missing prerequisite", "PROTON_MLFG_UPGRADE"),
             },
         )
 
-    def test_a_switch_or_a_prefix_pin_is_never_called_too_old(self):
-        # "1" is the switch and "4" is a prefix Proton resolves newest-first,
-        # so neither can pin an older build than the floor.
-        for value in ("1", "4", "4.0", "4.0.3", "4.1.0"):
+
+class RetiredSalkimNameTests(unittest.TestCase):
+    """A retired name is one finding, and the finding says where to go."""
+
+    def test_the_per_vendor_upgrades_point_at_the_unified_switch(self):
+        for key in (
+            "PROTON_DLSS_UPGRADE", "PROTON_FSR3_UPGRADE", "PROTON_FSR4_UPGRADE",
+            "PROTON_XESS_UPGRADE", "PROTON_FFX3_UPGRADE", "PROTON_FFX4_UPGRADE",
+        ):
+            for value in ("1", "310.2"):
+                with self.subTest(key=key, value=value):
+                    issues = _check([(key, value)], "dxvk")
+
+                    self.assertEqual(
+                        _marks(issues), {("Unsupported option", key)}
+                    )
+                    self.assertEqual(issues[0].severity, CONFLICT)
+                    self.assertIn("PROTON_UPSCALER_UPGRADE=1", issues[0].reason)
+
+    def test_the_per_vendor_indicators_point_at_the_unified_one(self):
+        for key in ("PROTON_DLSS_INDICATOR", "PROTON_FSR4_INDICATOR"):
+            with self.subTest(key=key):
+                issues = _check([(key, "1")], "dxvk")
+
+                self.assertEqual(_marks(issues), {("Unsupported option", key)})
+                self.assertIn("PROTON_UPSCALER_INFO=1", issues[0].reason)
+
+    def test_a_retired_upgrade_is_not_also_blamed_on_the_gpu_vendor(self):
+        """The old names were NVIDIA-only and AMD-only. A name with no reader
+        does not have a GPU requirement to miss."""
+        for key, vendor in (
+            ("PROTON_DLSS_UPGRADE", "amd"),
+            ("PROTON_DLSS_INDICATOR", "amd"),
+            ("PROTON_FSR4_UPGRADE", "nvidia"),
+            ("PROTON_FSR4_INDICATOR", "nvidia"),
+        ):
+            with self.subTest(key=key, vendor=vendor):
+                self.assertEqual(
+                    _marks(_check([(key, "1")], "dxvk", vendor)),
+                    {("Unsupported option", key)},
+                )
+
+    def test_the_move_hack_is_retired(self):
+        issues = _check([("WINE_MOVE_HACK", "1")], "dxvk")
+
+        self.assertEqual(_marks(issues), {("Unsupported option", "WINE_MOVE_HACK")})
+        self.assertIn("no reader in the installed build", issues[0].reason)
+
+    def test_the_replacements_are_accepted_where_the_old_names_were_used(self):
+        self.assertEqual(
+            _check(
+                [("PROTON_UPSCALER_UPGRADE", "1"), ("PROTON_UPSCALER_INFO", "1")],
+                "vkd3d",
+                "nvidia",
+            ),
+            [],
+        )
+
+
+class NativeSteamOverlayTests(unittest.TestCase):
+    """The Wayland overlay bridge does nothing in a WinSteam session.
+
+    WinSteam always exports PROTON_NATIVE_STEAM=1, and wineland-11.0-20261124
+    answers that with an assignment (proton:1677-1680):
+
+        self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
+
+    so neither value set in the editor survives, and the two names that are
+    only read while the bridge is on never are.
+    """
+
+    CATEGORY = "No effect with the Windows Steam client"
+
+    def _check(self, pairs, renderer="dxvk", wayland=None):
+        return validate_environment(
+            _entries(pairs), renderer, "nvidia", wayland=wayland
+        )
+
+    def test_the_overlay_switch_is_inert_whichever_way_it_is_set(self):
+        for value in ("0", "1"):
+            with self.subTest(value=value):
+                issues = self._check([("PROTON_WAYLAND_STEAM_OVERLAY", value)])
+
+                self.assertEqual(
+                    _marks(issues),
+                    {(self.CATEGORY, "PROTON_WAYLAND_STEAM_OVERLAY")},
+                )
+                self.assertEqual(issues[0].severity, CONFLICT)
+
+    def test_the_reason_names_the_switch_that_overrides_it(self):
+        reason = self._check([("PROTON_WAYLAND_STEAM_OVERLAY", "1")])[0].reason
+
+        self.assertIn("PROTON_NATIVE_STEAM=1", reason)
+        self.assertIn("PROTON_WAYLAND_STEAM_OVERLAY=0", reason)
+        self.assertIn("no effect", reason)
+        self.assertIn("Windows client draws its own overlay", reason)
+
+    def test_it_is_inert_under_either_display_backend_and_any_renderer(self):
+        """Under XWayland the bridge is not even looked at, so it is no less
+        inert there. The finding does not depend on what the caller knows."""
+        for backend in (True, False, None):
+            for renderer in ("dxvk", "vkd3d", "vulkan", "opengl", ""):
+                with self.subTest(backend=backend, renderer=renderer):
+                    issues = self._check(
+                        [("PROTON_WAYLAND_STEAM_OVERLAY", "1")],
+                        renderer, backend,
+                    )
+
+                    self.assertEqual(
+                        _marks(issues),
+                        {(self.CATEGORY, "PROTON_WAYLAND_STEAM_OVERLAY")},
+                    )
+
+    def test_the_opengl_half_of_the_bridge_is_inert_too(self):
+        issues = self._check(
+            [("PROTON_WAYLAND_OPENGL_OVERLAY", "1")], "opengl", True
+        )
+
+        self.assertEqual(
+            _marks(issues), {(self.CATEGORY, "PROTON_WAYLAND_OPENGL_OVERLAY")}
+        )
+        self.assertIn("never loaded", issues[0].reason)
+
+    def test_the_layer_order_marker_is_proton_s_own(self):
+        issues = self._check([("PROTON_WAYLAND_VULKAN_LAYER_ORDER", "1")])
+
+        self.assertEqual(
+            _marks(issues),
+            {(self.CATEGORY, "PROTON_WAYLAND_VULKAN_LAYER_ORDER")},
+        )
+
+    def test_the_whole_bridge_set_together_is_one_category(self):
+        issues = self._check([
+            ("PROTON_WAYLAND_STEAM_OVERLAY", "1"),
+            ("PROTON_WAYLAND_OPENGL_OVERLAY", "1"),
+        ])
+
+        self.assertEqual({issue.category for issue in issues}, {self.CATEGORY})
+
+    def test_the_steam_overlay_layer_switches_are_known_and_left_alone(self):
+        """Both clients ship a layer keyed on these, and WinSteam's renderer
+        staging sets the enable half for the Windows one."""
+        for key in (
+            "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
+            "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self._check([(key, "1")], "vulkan"), [])
+
+    def test_the_other_wayland_switches_are_not_caught_by_it(self):
+        self.assertEqual(
+            self._check([("PROTON_WAYLAND_CURSOR_SCALE", "2")], wayland=True),
+            [],
+        )
+
+
+class SalkimSwitchRuleTests(unittest.TestCase):
+    """Values and pairings of the switches salkim added."""
+
+    def test_the_hud_level_is_one_of_the_five_presets(self):
+        for value in ("1", "5", "3,hide", "3,scale=1.25,-gpu.temp", "0"):
+            with self.subTest(value=value):
+                self.assertEqual(_check([("PROTON_HUD", value)], "dxvk"), [])
+        for value in ("6", "high", "fps", ",hide", "10"):
+            with self.subTest(value=value):
+                issues = _check([("PROTON_HUD", value)], "dxvk")
+
+                self.assertEqual(_marks(issues), {("Invalid value", "PROTON_HUD")})
+
+    def test_the_hud_reaches_directx_12_and_not_native_vulkan(self):
+        self.assertEqual(_check([("PROTON_HUD", "3")], "vkd3d"), [])
+        self.assertEqual(_check([("PROTON_HUD", "3")], "d7vk"), [])
+        self.assertEqual(
+            _marks(_check([("PROTON_HUD", "3")], "vulkan")),
+            {("Renderer mismatch", "PROTON_HUD")},
+        )
+
+    def test_an_explicit_dxvk_hud_wins_over_the_preset(self):
+        """proton:1988 only writes DXVK_HUD when it is not in the environment."""
+        for hud in ("fps,frametimes", "0"):
+            with self.subTest(hud=hud):
+                issues = _check(
+                    [("PROTON_HUD", "3"), ("DXVK_HUD", hud)], "dxvk"
+                )
+
+                self.assertEqual(
+                    _marks(issues),
+                    {
+                        ("HUD preset override", "PROTON_HUD"),
+                        ("HUD preset override", "DXVK_HUD"),
+                    },
+                )
+        self.assertEqual(_check([("PROTON_HUD", "3")], "dxvk"), [])
+        self.assertEqual(_check([("DXVK_HUD", "fps")], "dxvk"), [])
+
+    def test_the_cursor_scale_is_a_factor_the_wayland_driver_accepts(self):
+        for value in ("0.25", "1", "1.5", "2", "8"):
             with self.subTest(value=value):
                 self.assertEqual(
-                    _check(
-                        [
-                            ("PROTON_FSR4_UPGRADE", value),
-                            ("PROTON_MLFG_UPGRADE", "1"),
-                        ],
-                        "dxvk",
-                        "amd",
-                    ),
-                    [],
+                    _check([("PROTON_WAYLAND_CURSOR_SCALE", value)], "dxvk"), []
                 )
+        for value in ("0.1", "8.5", "big", "nan", "inf", "2x", "-1"):
+            with self.subTest(value=value):
+                issues = _check([("PROTON_WAYLAND_CURSOR_SCALE", value)], "dxvk")
+
+                self.assertEqual(
+                    _marks(issues),
+                    {("Invalid value", "PROTON_WAYLAND_CURSOR_SCALE")},
+                )
+
+    def test_the_bundled_radv_is_an_exact_switch_for_an_amd_gpu(self):
+        self.assertEqual(_check([("PROTON_RADV", "1")], "vkd3d", "amd"), [])
+        self.assertEqual(
+            _marks(_check([("PROTON_RADV", "true")], "vkd3d", "amd")),
+            {("Invalid value", "PROTON_RADV")},
+        )
+        self.assertEqual(
+            _marks(_check([("PROTON_RADV", "1")], "vkd3d", "nvidia")),
+            {("GPU requirement", "PROTON_RADV")},
+        )
+
+    def test_user_queues_are_an_amd_setting_with_either_value(self):
+        for value in ("0", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    _check([("AMD_USERQ", value)], "vulkan", "amd"), []
+                )
+        self.assertEqual(
+            _marks(_check([("AMD_USERQ", "1")], "vulkan", "nvidia")),
+            {("GPU requirement", "AMD_USERQ")},
+        )
+
+    def test_an_added_driver_keeps_the_bundled_radv_from_being_selected(self):
+        """mesa.py:139 refuses rather than merge the two."""
+        issues = _check(
+            [("PROTON_RADV", "1"), ("VK_ADD_DRIVER_FILES", "/opt/icd.json")],
+            "vkd3d",
+            "amd",
+        )
+
+        self.assertEqual(
+            _marks(issues),
+            {
+                ("Bundled RADV conflict", "PROTON_RADV"),
+                ("Bundled RADV conflict", "VK_ADD_DRIVER_FILES"),
+            },
+        )
+        self.assertEqual(
+            _check([("VK_ADD_DRIVER_FILES", "/opt/icd.json")], "vkd3d", "amd"),
+            [],
+        )
+
+    def test_hiding_the_amd_cpu_is_an_exact_switch(self):
+        self.assertEqual(_check([("WINE_HIDE_AMD_CPU", "1")], "dxvk"), [])
+        self.assertEqual(
+            _marks(_check([("WINE_HIDE_AMD_CPU", "yes")], "dxvk")),
+            {("Invalid value", "WINE_HIDE_AMD_CPU")},
+        )
+
+    def test_the_graphics_driver_is_the_display_backend_setting_s_to_choose(self):
+        for value in ("wayland", "x11"):
+            with self.subTest(value=value):
+                issues = _check([("WINE_GRAPHICS_DRIVER", value)], "dxvk")
+
+                self.assertEqual(
+                    _marks(issues),
+                    {("Duplicate setting", "WINE_GRAPHICS_DRIVER")},
+                )
+                self.assertIn("Display backend", issues[0].reason)
+
+    def test_names_proton_fills_in_itself_are_accepted_when_set_by_hand(self):
+        for pair in (
+            ("PROTON_BUILD_NAME", "my-build"),
+            ("WINE_FSR4_LITE", "1"),
+            ("WINE_FSR4_PROVIDER", "/opt/fsr/amdxcffx64.dll"),
+            ("WINE_FFX_PROVIDER", "/opt/ffx"),
+            ("WINE_XESS_PROVIDER", "/opt/xess"),
+            ("PROTON_WAYLAND_SLICING", "0"),
+        ):
+            with self.subTest(key=pair[0]):
+                self.assertEqual(_check([pair], "vkd3d", "amd"), [])
+
+
+class HdrOverrideTests(unittest.TestCase):
+    """HDR is automatic; the two DXVK names are what is left to set by hand."""
+
+    def test_the_retired_proton_switch_explains_automatic_hdr(self):
+        issues = _check([("PROTON_ENABLE_HDR", "1")], "dxvk")
+
+        self.assertEqual(
+            _marks(issues), {("Unsupported option", "PROTON_ENABLE_HDR")}
+        )
+        self.assertIn("desktop HDR state", issues[0].reason)
+        self.assertIn("launcher's HDR setting", issues[0].reason)
+
+    def test_either_override_alone_is_accepted_for_dxgi_renderers(self):
+        for key in ("DXVK_HDR", "DXVK_NO_HDR"):
+            for renderer in ("dxvk", "vkd3d"):
+                with self.subTest(key=key, renderer=renderer):
+                    self.assertEqual(_check([(key, "1")], renderer), [])
+
+    def test_asking_for_both_overrides_at_once_is_still_a_conflict(self):
+        issues = _check([("DXVK_HDR", "1"), ("DXVK_NO_HDR", "1")], "dxvk")
+
+        self.assertEqual(
+            _marks(issues),
+            {("HDR conflict", "DXVK_HDR"), ("HDR conflict", "DXVK_NO_HDR")},
+        )
 
 
 class UpstreamRelationRuleTests(unittest.TestCase):
@@ -961,10 +1349,10 @@ class UpstreamRelationRuleTests(unittest.TestCase):
             },
         )
 
-    def test_the_fsr4_indicator_already_sets_both_watermarks(self):
+    def test_the_upscaler_indicator_already_sets_both_watermarks(self):
         issues = _check(
             [
-                ("PROTON_FSR4_INDICATOR", "1"),
+                ("PROTON_UPSCALER_INFO", "1"),
                 ("FSR_WATERMARK", "1"),
                 ("FSR_FG_WATERMARK", "1"),
             ],
@@ -975,28 +1363,38 @@ class UpstreamRelationRuleTests(unittest.TestCase):
         self.assertEqual(
             _marks(issues),
             {
-                ("Duplicate watermark setting", "PROTON_FSR4_INDICATOR"),
+                ("Duplicate watermark setting", "PROTON_UPSCALER_INFO"),
                 ("Duplicate watermark setting", "FSR_WATERMARK"),
                 ("Duplicate watermark setting", "FSR_FG_WATERMARK"),
             },
         )
 
-    def test_the_dlss_upgrade_says_when_its_presets_are_replaced(self):
-        issues = _check(
-            [
-                ("PROTON_DLSS_UPGRADE", "1"),
-                ("DXVK_NVAPI_DRS_SETTINGS", "ngx_dlss_sr_override=on"),
-            ],
-            "dxvk",
-            "nvidia",
-        )
+    def test_the_indicator_is_not_tied_to_one_gpu_vendor(self):
+        """It replaced an AMD-only and an NVIDIA-only switch with one."""
+        for vendor in ("amd", "nvidia", "intel"):
+            with self.subTest(vendor=vendor):
+                self.assertEqual(
+                    _check([("PROTON_UPSCALER_INFO", "1")], "dxvk", vendor), []
+                )
+
+    def test_dlss_presets_are_no_longer_tied_to_an_upgrade_switch(self):
+        """Nothing in the build writes DXVK_NVAPI_DRS_SETTINGS for you now.
+
+        The old DLSS upgrade filled it in unless it was set, which was worth a
+        word. The switch is retired and its replacement leaves the presets
+        alone, so setting them is not a finding beside either one.
+        """
+        presets = ("DXVK_NVAPI_DRS_SETTINGS", "ngx_dlss_sr_override=on")
 
         self.assertEqual(
-            _marks(issues),
-            {
-                ("DLSS preset override", "PROTON_DLSS_UPGRADE"),
-                ("DLSS preset override", "DXVK_NVAPI_DRS_SETTINGS"),
-            },
+            _check([("PROTON_UPSCALER_UPGRADE", "1"), presets], "dxvk", "nvidia"),
+            [],
+        )
+        self.assertEqual(
+            _marks(_check(
+                [("PROTON_DLSS_UPGRADE", "1"), presets], "dxvk", "nvidia"
+            )),
+            {("Unsupported option", "PROTON_DLSS_UPGRADE")},
         )
 
     def test_the_local_shader_cache_says_which_of_its_names_were_taken(self):
@@ -1161,8 +1559,8 @@ class DriverValueRuleTests(unittest.TestCase):
 
     def test_the_amd_message_separates_rdna4_from_the_rest_of_mesa(self):
         rdna4 = _reasons(
-            _check([("PROTON_FSR4_UPGRADE", "1")], "dxvk", "nvidia"),
-            "PROTON_FSR4_UPGRADE",
+            _check([("PROTON_MLFG_UPGRADE", "1")], "dxvk", "nvidia"),
+            "PROTON_MLFG_UPGRADE",
         )
         mesa = _reasons(
             _check([("RADV_PERFTEST", "gpl")], "vulkan", "nvidia"),
@@ -1271,19 +1669,21 @@ class DerivedRendererScopeTests(unittest.TestCase):
 
     def test_the_message_names_the_shorter_side_of_the_split(self):
         one_renderer = _reasons(
-            _check([("PROTON_VKD3D_LOWLATENCY", "1")], "dxvk"),
-            "PROTON_VKD3D_LOWLATENCY",
+            _check([("ENABLE_LAYER_MESA_ANTI_LAG", "1")], "dxvk"),
+            "ENABLE_LAYER_MESA_ANTI_LAG",
         )[0]
         one_exception = _reasons(
             _check([("ENABLE_VKBASALT", "1")], "opengl"), "ENABLE_VKBASALT"
         )[0]
 
-        self.assertIn("VKD3D", one_renderer)
+        self.assertIn("only read by native Vulkan", one_renderer)
         self.assertIn("every renderer except", one_exception)
 
     def test_turning_a_switch_off_where_it_was_never_read_is_not_a_finding(self):
         """It asks for nothing, so there is nothing to warn about."""
-        self.assertEqual(_check([("LOW_LATENCY_LAYER", "0")], "dxvk"), [])
+        self.assertEqual(
+            _check([("ENABLE_LAYER_MESA_ANTI_LAG", "0")], "dxvk"), []
+        )
         self.assertEqual(_check([("ENABLE_VKBASALT", "0")], "opengl"), [])
 
     def test_a_switch_whose_purpose_is_the_off_state_still_reports(self):

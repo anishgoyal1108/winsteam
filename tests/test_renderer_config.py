@@ -516,13 +516,9 @@ class RendererConfigTests(unittest.TestCase):
         from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         for key in (
-            "VKD3D_LOW_LATENCY_OFFSET",
             "VKD3D_SWAPCHAIN_LATENCY_FRAMES",
             "VKD3D_SWAPCHAIN_PRESENT_MODE",
             "VKD3D_SWAPCHAIN_IMAGES",
-            "LOW_LATENCY_LAYER_REFLEX",
-            "LOW_LATENCY_LAYER_FORCE_DECOUPLED",
-            "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
         ):
             with self.subTest(key=key):
                 self.assertIn(key, ENV_OPTION_BY_KEY)
@@ -699,15 +695,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
             key for key in ENV_OPTION_BY_KEY
             if key.startswith("LOW_LATENCY_LAYER")
         }
-        self.assertEqual(
-            low_latency,
-            {
-                "LOW_LATENCY_LAYER",
-                "LOW_LATENCY_LAYER_REFLEX",
-                "LOW_LATENCY_LAYER_FORCE_DECOUPLED",
-                "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
-            },
-        )
+        self.assertEqual(low_latency, set())
         self.assertFalse(
             [o for o in RENDERER_OPTIONS if o.key.startswith("LOW_LATENCY")]
         )

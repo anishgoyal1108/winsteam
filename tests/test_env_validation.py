@@ -278,15 +278,37 @@ class EnvironmentValidationTests(unittest.TestCase):
 
     def test_current_global_environment_is_valid_for_vkd3d(self):
         entries = parse_environment(
-            "DXVK_HDR=1 PROTON_CLOAK_OCCLUDERS=cover "
-            "PROTON_VKD3D_LOWLATENCY=1",
+            "DXVK_HDR=1 PROTON_UPSCALER_UPGRADE=1 "
+            "VKD3D_SWAPCHAIN_LATENCY_FRAMES=2",
             "global",
         ).entries
 
         self.assertEqual(validate_environment(entries, "vkd3d", "nvidia"), [])
 
+    def test_the_previous_global_environment_names_two_removed_settings(self):
+        """What was valid on cachyos-wineland-11.0-20260713.2rc is not now.
+
+        Neither name has a reader in wineland-11.0-20261124, and DXVK_HDR,
+        which sat beside them, is still fine.
+        """
+        entries = parse_environment(
+            "DXVK_HDR=1 PROTON_CLOAK_OCCLUDERS=cover "
+            "PROTON_VKD3D_LOWLATENCY=1",
+            "global",
+        ).entries
+
+        issues = validate_environment(entries, "vkd3d", "nvidia")
+
+        self.assertEqual(
+            {(issue.category, issue.entry.key) for issue in issues},
+            {
+                ("Unsupported option", "PROTON_CLOAK_OCCLUDERS"),
+                ("Unsupported option", "PROTON_VKD3D_LOWLATENCY"),
+            },
+        )
+
     def test_renderer_specific_global_is_checked_for_each_game(self):
-        entry = EnvEntry("PROTON_VKD3D_LOWLATENCY", "1", "global")
+        entry = EnvEntry("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "2", "global")
 
         issues = validate_environment([entry], "dxvk", "nvidia")
 
@@ -496,7 +518,9 @@ class EnvironmentValidationTests(unittest.TestCase):
 
         async_issues = [i for i in issues if i.entry.key == "DXVK_ASYNC"]
         self.assertEqual([i.category for i in async_issues], ["Unsupported option"])
-        self.assertIn("DXVK_DISABLE_DYASYNC", async_issues[0].reason)
+        self.assertIn("graphics pipeline libraries", async_issues[0].reason)
+        # The Sarek off switch it used to point at is gone from the build too.
+        self.assertNotIn("DXVK_DISABLE_DYASYNC", async_issues[0].reason)
 
     def test_dxvk_hud_is_known_in_the_installed_build(self):
         entry = EnvEntry("DXVK_HUD", "1", "game", 0)
@@ -550,7 +574,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         ))
 
     def test_sarek_specific_options_require_sarek(self):
-        option = EnvEntry("DXVK_DISABLE_DYASYNC", "1", "game", 0)
+        option = EnvEntry("DXVK_ALL_CORES", "1", "game", 0)
 
         issues = validate_environment([option], "dxvk", "amd")
         self.assertTrue(any(issue.category == "Missing Sarek" for issue in issues))
@@ -792,11 +816,11 @@ class EnvironmentValidationTests(unittest.TestCase):
         panel.load(
             EnvironmentContext("dxvk", "amd", "DXVK_HDR=1",
                                show_unsupported=True),
-            "PROTON_VKD3D_LOWLATENCY=1",
+            "VKD3D_SWAPCHAIN_IMAGES=3",
         )
 
         inherited = panel._boxes["DXVK_HDR=1"][0]
-        unsupported = panel._boxes["PROTON_VKD3D_LOWLATENCY=1"][0]
+        unsupported = panel._boxes["VKD3D_SWAPCHAIN_IMAGES=3"][0]
         self.assertEqual(inherited.property("tone"), "inherited")
         self.assertEqual(unsupported.property("tone"), "unknown")
         self.assertFalse(inherited.isEnabled())

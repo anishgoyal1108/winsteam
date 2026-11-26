@@ -1,8 +1,9 @@
 """Validate game environment settings against the installed Wineland stack.
 
-The catalogue is based on the installed CachyOS Proton script, its DXVK and
-vkd3d binaries, and the Wine-Wineland source used by WinSteam.  A name being
-known does not mean it is useful for every renderer or GPU.
+The catalogue is based on the installed proton-salkim launcher and the modules
+it imports, its DXVK and vkd3d binaries, and the Wine-Wineland source used by
+WinSteam.  A name being known does not mean it is useful for every renderer or
+GPU.
 """
 
 from collections import defaultdict
@@ -28,6 +29,7 @@ from winsteam.game_env.catalog import (
     DXVK_ONLY,
     KNOWN_NAMES,
     MANAGED_GPU_NAMES,
+    NATIVE_STEAM_INERT,
     NVIDIA_ONLY,
     RDNA4_ONLY,
     RENDERER_MANAGED_NAMES,
@@ -211,6 +213,7 @@ def _enabled(*names: str) -> "Callable[[EnvEntry], bool]":
 _POLICY_MESSAGE_TABLES = (
     (RETIRED, "Unsupported option"),
     (APP_MANAGED_NAMES, "Duplicate setting"),
+    (NATIVE_STEAM_INERT, "No effect with the Windows Steam client"),
 )
 
 _POLICY_RULES = (
@@ -242,7 +245,7 @@ _POLICY_RULES = (
     _PolicyRule(
         _named("VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH"),
         "Vulkan layer conflict",
-        "Proton appends its own bundled layer directories to this variable. Replacing it here can hide the Reflex, low latency and vkBasalt layers that the switches above turn on.",
+        "Proton appends its own bundled layer directories to this variable. Replacing it here can hide the Reflex, vkBasalt and Pyroveil layers that the switches above turn on.",
     ),
 )
 
@@ -350,10 +353,6 @@ def _validate_renderer_special(
             "Duplicate setting",
             f"The renderer selector already sets {key} for a {managed[1]} game, and WinSteam appends its copy after this one when the game starts, so the value here is discarded. Remove it and use the renderer above.",
         )
-    if key.startswith("LOW_LATENCY_LAYER"):
-        if renderer != "vulkan" and _is_enabled(entry.value):
-            collector.add(entry, CONFLICT, "Renderer mismatch", f"{key} is intended for native Vulkan games. This game is set to {target}, which has its own renderer-specific pacing path.")
-        return
     for rule in _RENDERER_SPECIAL_RULES:
         if rule.matches(key) and renderer not in rule.allowed:
             collector.add(entry, CONFLICT, rule.title, rule.reason(key, target))
@@ -495,6 +494,11 @@ def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
 
 
 VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+# protonfixes/optiscaler_nightly.py: "nightly", or one nightly by its date.
+NIGHTLY_PATTERN = re.compile(r"nightly(?:-[0-9]{8})?")
+# proton:1967-1991. The level has to be one of the five presets or Proton
+# writes no DXVK_HUD at all; whatever follows the first comma is passed on.
+PROTON_HUD_PATTERN = re.compile(r"(?:0|[1-5](?:,.*)?)")
 AUDIO_DRIVERS = frozenset({"pipewire", "pulse", "alsa"})
 VIDEO_ORIENTATIONS = frozenset({
     "none", "clockwise", "rotate-180", "counterclockwise",
@@ -513,9 +517,9 @@ def _validate_upgrade_value(
     value: str,
     collector: _IssueCollector,
 ) -> None:
-    """The upgrade switches double as a request for one library version.
+    """The OptiScaler switch doubles as a request for one release.
 
-    protonfixes reads them with get_version(), which treats anything other than
+    protonfixes reads it with get_version(), which treats anything other than
     0 or 1 as the version to download, so an accidental word here does not
     fail: it quietly fetches whatever the manifest lists last.
     """
@@ -523,14 +527,30 @@ def _validate_upgrade_value(
         return
     if value in {"0", "1", "default"} or VERSION_PATTERN.fullmatch(value):
         return
+    if NIGHTLY_PATTERN.fullmatch(value):
+        return
+    if value.startswith("nightly-"):
+        # The same test optiscaler_nightly.is_nightly() makes. Its resolve()
+        # then raises on a tag that is not eight digits, so this one fails
+        # outright instead of falling back.
+        collector.add(
+            entry,
+            CONFLICT,
+            "Invalid value",
+            f"{entry.key} names a nightly as nightly, or as nightly-YYYYMMDD "
+            "to pin one, such as nightly-20260906. Proton refuses any other "
+            "nightly tag, so this value does not install the build it asks "
+            "for.",
+        )
+        return
     collector.add(
         entry,
         CONFLICT,
         "Invalid value",
-        f"{entry.key} takes 0, 1, or the version to download, such as 4.0.1. "
-        "Proton matches the version as a prefix and silently falls back to the "
-        "newest build when nothing matches, so a value like this downloads "
-        "something you did not ask for.",
+        f"{entry.key} takes 0, 1, nightly, or the version to download, such "
+        "as 0.9.4. Proton matches a version as a fragment and silently falls "
+        "back to the newest build when nothing matches, so a value like this "
+        "downloads something you did not ask for.",
     )
 
 
@@ -623,6 +643,48 @@ _VALUE_LIST_RULES = (
 )
 
 
+def _is_cursor_scale(value: str) -> bool:
+    # winewayland.drv get_cursor_size(): strtod over the whole string, finite,
+    # and from 0.25 through 8. Anything else is logged and read as 1.
+    try:
+        scale = float(value)
+    except ValueError:
+        return False
+    return math.isfinite(scale) and 0.25 <= scale <= 8.0
+
+
+# Value grammars of the switches the salkim builds added. The first three are
+# compared against the exact string "1" by their readers, so a "true" or a
+# version number reads as off without a word.
+_SALKIM_VALUE_RULES = (
+    _ValueRule(
+        lambda key: key == "PROTON_UPSCALER_UPGRADE",
+        _is_bit,
+        lambda entry: "PROTON_UPSCALER_UPGRADE is only switched on by the exact value 1. A version number no longer selects anything, because each build pins the library versions it downloads, so this value leaves the upgrade off.",
+    ),
+    _ValueRule(
+        lambda key: key == "PROTON_RADV",
+        _is_bit,
+        lambda entry: "PROTON_RADV is only switched on by the exact value 1. Any other value leaves the system driver in place.",
+    ),
+    _ValueRule(
+        lambda key: key == "WINE_HIDE_AMD_CPU",
+        _is_bit,
+        lambda entry: "WINE_HIDE_AMD_CPU is only switched on by the exact value 1.",
+    ),
+    _ValueRule(
+        lambda key: key == "PROTON_HUD",
+        lambda value: bool(PROTON_HUD_PATTERN.fullmatch(value)),
+        lambda entry: "PROTON_HUD needs a level from 1 through 5, optionally followed by a comma and more DXVK_HUD items, such as 3,scale=1.25. With any other level Proton shows no HUD at all.",
+    ),
+    _ValueRule(
+        lambda key: key == "PROTON_WAYLAND_CURSOR_SCALE",
+        _is_cursor_scale,
+        lambda entry: "PROTON_WAYLAND_CURSOR_SCALE needs a number from 0.25 through 8, such as 1.5. The Wayland driver ignores anything else and draws the cursor at its normal size.",
+    ),
+)
+
+
 def _validate_audio_value(
     entry: EnvEntry,
     value: str,
@@ -642,6 +704,9 @@ def _validate_driver_value(
 ) -> None:
     if entry.key == "PROTON_OPTISCALER_CONFIG":
         _optiscaler_config_errors(entry, value, collector)
+    for rule in _SALKIM_VALUE_RULES:
+        if rule.applies(entry.key) and not rule.valid(value):
+            collector.add(entry, CONFLICT, "Invalid value", rule.message(entry))
 
 
 def _validate_renderer_config_value(
@@ -656,14 +721,6 @@ def _validate_renderer_config_value(
 
 _PACING_VALUE_RULES = (
     _ValueRule(
-        lambda key: key == "PROTON_CLOAK_OCCLUDERS",
-        lambda value: value.strip().lower() in {
-            "off", "never", "none", "stock", "disable", "0", "cover", "auto",
-            "on", "1", "true", "fs", "fullscreen", "always", "all", "force",
-        },
-        lambda entry: "Wine-Wineland does not recognize this cloaking value. Use off, cover, fs, or always.",
-    ),
-    _ValueRule(
         lambda key: key == "DXVK_FRAME_PACE",
         lambda value: bool(re.fullmatch(
             r"(?:low-latency|max-frame-latency|min-latency|low-latency-vrr-[1-9][0-9]*)",
@@ -677,19 +734,9 @@ _PACING_VALUE_RULES = (
         lambda entry: f"{entry.key} needs a non-negative frame rate. A value of 0 disables its limiter.",
     ),
     _ValueRule(
-        lambda key: key == "VKD3D_LOW_LATENCY_OFFSET",
-        _int_in_range(0, 500),
-        lambda entry: "VKD3D_LOW_LATENCY_OFFSET must be a whole number from 0 through 500 microseconds.",
-    ),
-    _ValueRule(
         lambda key: key == "VKD3D_SWAPCHAIN_LATENCY_FRAMES",
         _int_in_range(1, 16),
         lambda entry: "VKD3D_SWAPCHAIN_LATENCY_FRAMES must be a whole number from 1 through 16.",
-    ),
-    _ValueRule(
-        lambda key: key.startswith("LOW_LATENCY_LAYER_"),
-        _is_bit,
-        lambda entry: f"{entry.key} needs 0 or 1.",
     ),
     _ValueRule(
         lambda key: key == "VKD3D_SWAPCHAIN_PRESENT_MODE",
@@ -972,7 +1019,7 @@ def _validate_smooth_motion(active, collector, game_bitness):
             smooth,
             CONFLICT,
             "Smooth Motion guidance",
-            "Smooth Motion is intended for games without native DLSS Frame Generation. Do not use both at once because that can reduce performance and create visual artifacts. If the game provides DLSS Frame Generation, enable it in the game's settings instead. A non-DirectX 12 title may also need PROTON_DLSS_UPGRADE=1. Smooth Motion requires a 64-bit DirectX 11, DirectX 12, or Vulkan game. DXVK and VKD3D are supported.",
+            "Smooth Motion is intended for games without native DLSS Frame Generation. Do not use both at once because that can reduce performance and create visual artifacts. If the game provides DLSS Frame Generation, enable it in the game's settings instead. A non-DirectX 12 title may also need PROTON_UPSCALER_UPGRADE=1. Smooth Motion requires a 64-bit DirectX 11, DirectX 12, or Vulkan game. DXVK and VKD3D are supported.",
         )
         if game_bitness == 32:
             collector.add(
@@ -1147,16 +1194,6 @@ STEAM_INPUT_NAMES = frozenset({
 })
 SDL_INPUT_NAMES = frozenset({"PROTON_PREFER_SDL", "PROTON_USE_SDL"})
 
-# The three names Proton deletes when it turns Steam Input off, taken from the
-# two `del` blocks in the installed script and confirmed by reading them back
-# out of a running prefix. PROTON_SPOOF_STEAMINPUT_VIDPID is deliberately not
-# here: winebus reads it, but Proton never deletes it.
-STEAM_INPUT_DELETED = frozenset({
-    "SDL_GAMECONTROLLER_IGNORE_DEVICES",
-    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
-    "SteamVirtualGamepadInfo",
-})
-
 
 def _validate_sdl_input_override(
     sdl: EnvEntry,
@@ -1223,52 +1260,15 @@ def _validate_sdl_input_override(
         collector.add(ignore, CONFLICT, "Controller filter conflict", reason)
 
 
-def _validate_wayland_steam_input(
-    active: dict[str, EnvEntry],
-    effective: dict[str, EnvEntry],
-    collector: _IssueCollector,
-) -> None:
-    """Report Steam Input names the Wayland default deletes when unanswered."""
-    on_wayland = sorted(
-        key for key in effective
-        if key in STEAM_INPUT_DELETED and _is_enabled(effective[key].value)
-    )
-    if not on_wayland:
-        return
-    reason = (
-        "The native Wayland driver is selected in Settings, and Proton "
-        "defaults PROTON_NO_STEAMINPUT to 1 under it and then deletes "
-        f"{_join_names(on_wayland)}, so nothing set here reaches the "
-        "game. Add PROTON_NO_STEAMINPUT=0 to keep Steam Input on: it is "
-        "a default rather than a restriction, and setting it explicitly "
-        "leaves all of these in place."
-    )
-    # The deletion happens before Proton consults PROTON_EMULATE_STEAMINPUT, so
-    # it does not rescue them here the way it does on the SDL path. Measured,
-    # and surprising enough to say.
-    emulating = active.get("PROTON_EMULATE_STEAMINPUT")
-    if emulating and _is_enabled(emulating.value):
-        reason += (
-            " PROTON_EMULATE_STEAMINPUT does not cover this: Proton "
-            "runs the Wayland deletions before it looks at that option."
-        )
-    for key in on_wayland:
-        collector.add(
-            effective[key], CONFLICT,
-            "Steam Input off by default on Wayland", reason,
-        )
-
-
 def _validate_controller_conflicts(
     active: dict[str, EnvEntry],
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
-    wayland: bool | None,
 ) -> None:
     """Which controller path actually runs, and what it silently switches off.
 
-    Two mechanisms that look alike and are not. Selecting SDL input assigns over
-    the other controller settings, so nothing set here survives it:
+    Selecting SDL input assigns over the other controller settings, so nothing
+    set here survives it:
 
         if "sdlinput" in self.compat_config:
             self.env["PROTON_DISABLE_HIDRAW"] = "1"
@@ -1278,11 +1278,10 @@ def _validate_controller_conflicts(
                 del SteamVirtualGamepadInfo
                 del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
 
-    The Wayland path only defaults, so it can be answered. That difference is
-    the whole reason the two are checked separately below, and it is measured
-    from a running prefix rather than taken from Proton's comment, which says
-    Steam Input does not work under Wayland when what the code does is turn it
-    off unless asked otherwise.
+    The native Wayland driver is not a second such path. salkim has defaulted
+    PROTON_NO_STEAMINPUT to 0 under it since
+    cachyos-wineland-11.0-20260713.3 (proton:2344), so Steam Input is on under
+    both Display backends unless it is switched off here.
     """
     sdl = next(
         (active[key] for key in sorted(SDL_INPUT_NAMES) if key in active), None
@@ -1311,24 +1310,6 @@ def _validate_controller_conflicts(
         collector.add(
             no_steam_input, CONFLICT, "Steam Input conflict", reason
         )
-
-    # The comment above this code in Proton reads "Steam input does not work on
-    # wayland", and that is not what the code does:
-    #
-    #     self.env.setdefault("PROTON_NO_STEAMINPUT", "1")
-    #     if nonzero(self.env["PROTON_NO_STEAMINPUT"]):
-    #         del SDL_GAMECONTROLLER_IGNORE_DEVICES
-    #         del SteamVirtualGamepadInfo
-    #         del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
-    #
-    # setdefault, so an explicit 0 survives it and none of the deletions run.
-    # Measured by reading the environment back out of the running prefix under
-    # Wayland: with nothing set all three names are gone, and with
-    # PROTON_NO_STEAMINPUT=0 all three arrive intact. Wayland turns Steam Input
-    # off by default, it does not make it unavailable, so this fires only when
-    # nothing here has answered the default -- never when it is set to 0.
-    if wayland and no_steam_input is None:
-        _validate_wayland_steam_input(active, effective, collector)
 
 
 # Variables whose only job is to switch on an implicit Vulkan layer. Each is
@@ -1433,7 +1414,6 @@ LAYER_SWITCHES = {
     "ENABLE_VKBASALT": "vkBasalt",
     "ENABLE_VKSUMI": "vkSumi",
     "ENABLE_HDR_WSI": "the HDR WSI layer",
-    "LOW_LATENCY_LAYER": "the low latency layer",
     "PYROVEIL": "Pyroveil",
     "ENABLE_GAMESCOPE_WSI": "the gamescope WSI layer",
 }
@@ -1470,12 +1450,6 @@ def _validate_prerequisites(
     collector: _IssueCollector,
 ) -> None:
     prerequisites = (
-        ("VKD3D_LOW_LATENCY_OFFSET", "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the offset."),
-        ("VKD3D_SWAPCHAIN_LATENCY_FRAMES", "PROTON_VKD3D_LOWLATENCY", "The internal swapchain queue exists only in the low-latency VKD3D fork. Add PROTON_VKD3D_LOWLATENCY=1 or remove the frame count."),
-        ("LOW_LATENCY_LAYER_REFLEX", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_REFLEX only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the Reflex option."),
-        ("LOW_LATENCY_LAYER_FORCE_DECOUPLED", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_FORCE_DECOUPLED only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the debugging option."),
-        ("LOW_LATENCY_LAYER_SPOOF_NVIDIA", "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_SPOOF_NVIDIA only changes an enabled low latency Vulkan layer. Add LOW_LATENCY_LAYER=1 or remove the GPU spoofing option."),
-        ("PROTON_MLFG_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE requires the FSR4 upgrade path. Add PROTON_FSR4_UPGRADE or remove MLFG."),
         ("PROTON_OPTISCALER_CONFIG", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_CONFIG is only used when PROTON_USE_OPTISCALER is enabled."),
         ("PROTON_OPTISCALER_NAME", "PROTON_USE_OPTISCALER", "PROTON_OPTISCALER_NAME is only used when PROTON_USE_OPTISCALER is enabled."),
         ("WINE_FULLSCREEN_FSR_CUSTOM_MODE", "WINE_FULLSCREEN_FSR", "The custom virtual resolution is only added when WINE_FULLSCREEN_FSR is enabled."),
@@ -1491,6 +1465,16 @@ def _validate_prerequisites(
         "PROTON_DXVK_LOWLATENCY", "PROTON_DXVK_SAREK",
     }.intersection(active):
         collector.add(frame_pace, CONFLICT, "Missing prerequisite", "DXVK_FRAME_PACE is implemented by the low latency DXVK and Sarek builds. Add PROTON_DXVK_LOWLATENCY=1 or PROTON_DXVK_SAREK=1, or remove this pacing option.")
+
+    # upscalers/fsr.py: the frame generation switch is only passed on to Wine
+    # once an FSR provider is active, and a provider comes from the upgrade
+    # switch, from OptiScaler, or from a path given by hand.
+    mlfg = active.get("PROTON_MLFG_UPGRADE")
+    if mlfg and not {
+        "PROTON_UPSCALER_UPGRADE", "PROTON_USE_OPTISCALER",
+        "WINE_FSR4_PROVIDER",
+    }.intersection(active):
+        collector.add(mlfg, CONFLICT, "Missing prerequisite", "PROTON_MLFG_UPGRADE only takes effect once Proton has an FSR provider to hand to Wine. Add PROTON_UPSCALER_UPGRADE=1, or name one with WINE_FSR4_PROVIDER, or remove this option.")
 
     no_32_bit = active.get("PROTON_NVIDIA_LIBS_NO_32BIT")
     library_keys = {
@@ -1586,24 +1570,41 @@ def _check_wow64_nvidia_libs(active, collector):
         _report_all(wow64, nvidia_libs, "NVIDIA library conflict", reason, collector)
 
 
-def _check_mlfg_fsr4_version(active, collector):
-    mlfg = active.get("PROTON_MLFG_UPGRADE")
-    fsr4 = active.get("PROTON_FSR4_UPGRADE")
-    if mlfg and fsr4 and _version_below(fsr4.value, (4, 0, 3)):
-        reason = f"Machine-learning frame generation needs FSR 4.0.3 or newer, but PROTON_FSR4_UPGRADE pins {fsr4.value!r}. Raise the pinned version or remove it so the newest build is fetched."
-        _report_all(mlfg, [fsr4], "Frame generation version", reason, collector)
-
-
-def _check_fsr4_indicator_watermarks(active, collector):
-    indicator = active.get("PROTON_FSR4_INDICATOR")
+def _check_upscaler_info_watermarks(active, collector):
+    indicator = active.get("PROTON_UPSCALER_INFO")
     watermarks = [
         active[key] for key in ("FSR_WATERMARK", "FSR_FG_WATERMARK")
         if key in active
     ]
     if indicator and watermarks:
         names = " and ".join(entry.key for entry in watermarks)
-        reason = f"PROTON_FSR4_INDICATOR already sets FSR_WATERMARK=1 and FSR_FG_WATERMARK=1. Setting {names} as well says the same thing twice. Keep the indicator switch alone."
+        reason = f"PROTON_UPSCALER_INFO already sets FSR_WATERMARK=1 and FSR_FG_WATERMARK=1. Setting {names} as well says the same thing twice. Keep the indicator switch alone."
         _report_all(indicator, watermarks, "Duplicate watermark setting", reason, collector)
+
+
+def _check_proton_hud(active, effective, collector):
+    """PROTON_HUD is a shorthand for DXVK_HUD, and loses to the real thing.
+
+        if "DXVK_HUD" not in self.env and hud_level in hud_presets:
+            self.env["DXVK_HUD"] = hud_presets[hud_level]         # proton:1988
+
+    A DXVK_HUD that is set at all, even to 0, keeps the preset from being
+    written.
+    """
+    preset = active.get("PROTON_HUD")
+    hud = effective.get("DXVK_HUD")
+    if preset and hud:
+        reason = f"PROTON_HUD only fills in DXVK_HUD when that variable is not set, and DXVK_HUD={hud.value} is set here, so the preset level is ignored. Keep one of the two."
+        _report_all(preset, [hud], "HUD preset override", reason, collector)
+
+
+def _check_bundled_radv(active, effective, collector):
+    """mesa.py:139: the bundled driver is not selected over an explicit one."""
+    radv = active.get("PROTON_RADV")
+    added = effective.get("VK_ADD_DRIVER_FILES")
+    if radv and added:
+        reason = "Proton does not switch to its bundled RADV while VK_ADD_DRIVER_FILES is set: it keeps the drivers that variable names and logs that it could not enable the bundled one, so PROTON_RADV does nothing here. Remove one of the two."
+        _report_all(radv, [added], "Bundled RADV conflict", reason, collector)
 
 
 def _check_proton_log_winedebug(active, effective, collector):
@@ -1626,14 +1627,6 @@ def _check_local_shader_cache(active, effective, collector):
         _report_all(shader_cache, overridden, "Shader cache override", reason, collector)
 
 
-def _check_dlss_presets(active, collector):
-    dlss = active.get("PROTON_DLSS_UPGRADE")
-    presets = active.get("DXVK_NVAPI_DRS_SETTINGS")
-    if dlss and presets:
-        reason = "PROTON_DLSS_UPGRADE normally selects the latest DLSS presets through DXVK_NVAPI_DRS_SETTINGS, but only when that variable is unset. The value here replaces those presets entirely, so the upgraded libraries run on whatever this string asks for."
-        _report_all(dlss, [presets], "DLSS preset override", reason, collector)
-
-
 def _validate_feature_conflicts(
     active: dict[str, EnvEntry],
     effective: dict[str, EnvEntry],
@@ -1645,13 +1638,13 @@ def _validate_feature_conflicts(
     nothing, or does something else, once the other half is present.
     """
     _check_wow64_nvidia_libs(active, collector)
-    _check_mlfg_fsr4_version(active, collector)
-    _check_fsr4_indicator_watermarks(active, collector)
+    _check_upscaler_info_watermarks(active, collector)
+    _check_proton_hud(active, effective, collector)
+    _check_bundled_radv(active, effective, collector)
     _validate_audio_driver_conflicts(effective, collector)
     _validate_default_values(effective, collector)
     _check_proton_log_winedebug(active, effective, collector)
     _check_local_shader_cache(active, effective, collector)
-    _check_dlss_presets(active, collector)
 
 
 def _validate_default_values(
@@ -1726,37 +1719,18 @@ def _validate_audio_driver_conflicts(
         )
 
 
-def _version_below(value: str, floor: tuple[int, ...]) -> bool:
-    """Whether a pinned upgrade version is older than a required one.
-
-    A blank pin, a plain switch, or anything that is not a dotted number means
-    Proton fetches the newest build, which is never too old. A short pin is a
-    prefix rather than a version: Proton walks the manifest newest first, so
-    "4" and "4.0" resolve to the newest build that starts that way and only a
-    pin that is short *and* lower is worth a word.
-    """
-    value = value.strip()
-    if value in {"0", "1"} or not VERSION_PATTERN.fullmatch(value):
-        return False
-    parts = tuple(int(part) for part in value.split("."))
-    return parts < floor[:len(parts)]
-
-
 def _validate_active_conflicts(
     active: dict[str, EnvEntry],
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
     game_bitness: int | None,
-    wayland: bool | None = None,
 ) -> None:
     groups = (
         (("DXVK_HDR", "DXVK_NO_HDR"), "HDR conflict", "DXVK_HDR enables HDR while DXVK_NO_HDR disables it. Keep only the setting that matches the result you want."),
         (("PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI"), "NVAPI conflict", "PROTON_DISABLE_NVAPI disables NVAPI while PROTON_FORCE_NVAPI forces it on. These settings request opposite behavior."),
         (("PROTON_USE_WINED3D", "PROTON_DXVK_LOWLATENCY"), "Renderer conflict", "PROTON_USE_WINED3D replaces DXVK with WineD3D, while PROTON_DXVK_LOWLATENCY selects a DXVK build. Only one renderer can handle the game."),
         (("PROTON_USE_WINED3D", "PROTON_DXVK_SAREK"), "Renderer conflict", "PROTON_USE_WINED3D replaces DXVK with WineD3D, while PROTON_DXVK_SAREK selects the Sarek DXVK build. Only one renderer can handle the game."),
-        (("PROTON_USE_WINED3D", "PROTON_VKD3D_LOWLATENCY"), "Renderer conflict", "PROTON_USE_WINED3D selects WineD3D while PROTON_VKD3D_LOWLATENCY selects a VKD3D build. Only one renderer can handle the game."),
         (("PROTON_DXVK_SAREK", "PROTON_DXVK_LOWLATENCY"), "DXVK build conflict", "PROTON_DXVK_SAREK and PROTON_DXVK_LOWLATENCY select different DXVK builds for the same DLLs. Choose the build this game needs."),
-        (("PROTON_DXVK_LOWLATENCY", "PROTON_VKD3D_LOWLATENCY", "LOW_LATENCY_LAYER"), "Low latency renderer conflict", "These options select low-latency paths for different renderers. Keep the option for this game's selected renderer so one Steam session does not install or enable unrelated pacing paths."),
         (("DXVK_FRAME_RATE", "VKD3D_FRAME_RATE", "PROTON_FRAME_RATE"), "Frame limiter conflict", "These variables are different frame-cap inputs. The installed protonfixes code gives DXVK_FRAME_RATE first priority, then VKD3D_FRAME_RATE, then PROTON_FRAME_RATE. Keep only the cap for the selected renderer."),
         (("WINE_ENABLE_HARDWARE_SCHEDULING", "WINE_DISABLE_HARDWARE_SCHEDULING"), "Hardware scheduling conflict", "One variable enables hardware scheduling while the other disables it. Keep only the behavior this game needs."),
         (("PROTON_ENABLE_HIDRAW", "PROTON_DISABLE_HIDRAW"), "Controller input conflict", "One variable enables raw HID while the other disables it. Keep only the behavior this game needs."),
@@ -1770,7 +1744,7 @@ def _validate_active_conflicts(
     _validate_frame_limiter_conflict(active, collector)
     _validate_fullscreen_hack_conflicts(active, collector)
     _validate_feature_conflicts(active, effective, collector)
-    _validate_controller_conflicts(active, effective, collector, wayland)
+    _validate_controller_conflicts(active, effective, collector)
 
     low_latency = active.get("PROTON_DXVK_LOWLATENCY")
     config_entry = active.get("DXVK_CONFIG")
@@ -2045,7 +2019,12 @@ def validate_environment(
     wayland: bool | None = None,
     installed_layers: Container[str] | None = None,
 ) -> list[EnvIssue]:
-    """Return precise issues for a combined global and per-game environment."""
+    """Return precise issues for a combined global and per-game environment.
+
+    `wayland` is the Display backend the session will use. No rule depends on
+    it at the moment: the one that did described a Proton default salkim has
+    since reversed. It stays in the signature because the launcher passes it.
+    """
     if renderer not in VALID_RENDERERS:
         raise ValueError(f"unsupported renderer: {renderer!r}")
     collector = _IssueCollector()
@@ -2060,9 +2039,7 @@ def validate_environment(
         if _is_enabled(entry.value)
     }
     _validate_nvapi_gpu(active, collector, gpu_vendor)
-    _validate_active_conflicts(
-        active, effective, collector, game_bitness, wayland
-    )
+    _validate_active_conflicts(active, effective, collector, game_bitness)
     _validate_missing_layers(active, collector, installed_layers)
     _validate_sandbox(effective, sandbox, collector)
     return collector.issues

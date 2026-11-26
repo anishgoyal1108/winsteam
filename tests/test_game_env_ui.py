@@ -473,18 +473,34 @@ class SetAssignmentTests(unittest.TestCase):
         self.assertEqual(panel.syntax_issues(), [])
 
     def test_a_switch_hidden_by_the_renderer_filter_falls_back_to_text(self):
-        # PROTON_VKD3D_LOWLATENCY is curated but not offered while the game
-        # renders through DXVK, so there is no box to tick.
+        # ENABLE_LAYER_MESA_ANTI_LAG is curated but only offered to native
+        # Vulkan games, so while the game renders through DXVK there is no box
+        # to tick.
         panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
+
+        panel.set_assignment("ENABLE_LAYER_MESA_ANTI_LAG", "1")
+
+        self.assertNotIn("ENABLE_LAYER_MESA_ANTI_LAG=1", panel._boxes)
+        self.assertEqual(
+            panel.custom.toPlainText(), "ENABLE_LAYER_MESA_ANTI_LAG=1"
+        )
+        self.assertEqual(
+            _pairs(panel.entries()), ["ENABLE_LAYER_MESA_ANTI_LAG=1"]
+        )
+
+    def test_a_retired_switch_has_no_box_and_lands_in_the_custom_editor(self):
+        """A retired name is not offered, so it cannot be ticked back on.
+
+        PROTON_VKD3D_LOWLATENCY used to have a checkbox for DirectX 12 games.
+        On the right renderer it now goes where its warning can be read.
+        """
+        panel = self._panel("", "vkd3d", "amd", "", allow_custom=True)
 
         panel.set_assignment("PROTON_VKD3D_LOWLATENCY", "1")
 
         self.assertNotIn("PROTON_VKD3D_LOWLATENCY=1", panel._boxes)
         self.assertEqual(
             panel.custom.toPlainText(), "PROTON_VKD3D_LOWLATENCY=1"
-        )
-        self.assertEqual(
-            _pairs(panel.entries()), ["PROTON_VKD3D_LOWLATENCY=1"]
         )
 
 
@@ -569,9 +585,10 @@ if __name__ == "__main__":
 class ValuedOptionRowTests(unittest.TestCase):
     """Some switches carry a value of their own, such as a library version.
 
-    PROTON_DLSS_UPGRADE=310.2 is the same switch as PROTON_DLSS_UPGRADE=1 with
-    a version attached, so it has to stay a checkbox rather than fall through
-    into the free-form box, which is where a pair-keyed lookup would put it.
+    PROTON_USE_OPTISCALER=0.9.4 is the same switch as PROTON_USE_OPTISCALER=1
+    with a version attached, so it has to stay a checkbox rather than fall
+    through into the free-form box, which is where a pair-keyed lookup would
+    put it.
     """
 
     @classmethod
@@ -592,40 +609,47 @@ class ValuedOptionRowTests(unittest.TestCase):
 
     def test_a_pinned_version_is_kept_on_the_switch_and_not_in_the_custom_box(self):
         panel = self._panel(
-            "PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "", allow_custom=True
+            "PROTON_USE_OPTISCALER=0.9.4", "dxvk", "nvidia", "",
+            allow_custom=True,
         )
 
-        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.2"])
+        self.assertEqual(
+            _pairs(panel.entries()), ["PROTON_USE_OPTISCALER=0.9.4"]
+        )
         self.assertEqual(panel.custom.toPlainText(), "")
 
     def test_editing_the_field_changes_the_saved_value(self):
-        panel = self._panel("PROTON_DLSS_UPGRADE=1", "dxvk", "nvidia", "")
-        field = panel._value_fields["PROTON_DLSS_UPGRADE=1"]
+        panel = self._panel("PROTON_USE_OPTISCALER=1", "dxvk", "nvidia", "")
+        field = panel._value_fields["PROTON_USE_OPTISCALER=1"]
 
-        field.setText("310.5")
+        field.setText("nightly")
 
-        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.5"])
+        self.assertEqual(
+            _pairs(panel.entries()), ["PROTON_USE_OPTISCALER=nightly"]
+        )
 
     def test_clearing_the_field_falls_back_to_the_plain_switch(self):
-        panel = self._panel("PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "")
+        panel = self._panel("PROTON_USE_OPTISCALER=0.9.4", "dxvk", "nvidia", "")
 
-        panel._value_fields["PROTON_DLSS_UPGRADE=1"].setText("")
+        panel._value_fields["PROTON_USE_OPTISCALER=1"].setText("")
 
-        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=1"])
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_USE_OPTISCALER=1"])
 
     def test_a_pinned_version_survives_a_renderer_change(self):
-        panel = self._panel("PROTON_DLSS_UPGRADE=310.2", "dxvk", "nvidia", "")
+        panel = self._panel("PROTON_USE_OPTISCALER=0.9.4", "dxvk", "nvidia", "")
 
         panel.load(EnvironmentContext("vkd3d", "nvidia", ""))
 
-        self.assertEqual(_pairs(panel.entries()), ["PROTON_DLSS_UPGRADE=310.2"])
+        self.assertEqual(
+            _pairs(panel.entries()), ["PROTON_USE_OPTISCALER=0.9.4"]
+        )
 
     def test_setting_an_assignment_fills_the_field_rather_than_the_custom_box(self):
         panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
 
-        panel.set_assignment("PROTON_FSR4_UPGRADE", "4.0.1")
+        panel.set_assignment("PROTON_HUD", "3,hide")
 
-        self.assertIn("PROTON_FSR4_UPGRADE=4.0.1", _pairs(panel.entries()))
+        self.assertIn("PROTON_HUD=3,hide", _pairs(panel.entries()))
         self.assertEqual(panel.custom.toPlainText(), "")
 
     def test_the_long_form_warning_reaches_the_checkbox_as_a_tooltip(self):
@@ -637,12 +661,121 @@ class ValuedOptionRowTests(unittest.TestCase):
 
     def test_an_inherited_value_is_shown_and_left_alone(self):
         panel = self._panel(
-            "", "dxvk", "nvidia", "PROTON_DLSS_UPGRADE=310.2"
+            "", "dxvk", "nvidia", "PROTON_USE_OPTISCALER=0.9.4"
         )
-        field = panel._value_fields["PROTON_DLSS_UPGRADE=1"]
-        box = panel._boxes["PROTON_DLSS_UPGRADE=1"][0]
+        field = panel._value_fields["PROTON_USE_OPTISCALER=1"]
+        box = panel._boxes["PROTON_USE_OPTISCALER=1"][0]
 
-        self.assertEqual(field.text(), "310.2")
+        self.assertEqual(field.text(), "0.9.4")
         self.assertTrue(box.isChecked())
         self.assertFalse(box.isEnabled())
         self.assertEqual(_pairs(panel.entries()), [])
+
+
+class SalkimBuildOptionRowTests(unittest.TestCase):
+    """What the editor offers for wineland-11.0-20261124, and what it stopped."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _panel(self, renderer, vendor, text="", **context_kwargs):
+        panel = GameEnvironmentPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load(
+            EnvironmentContext(renderer, vendor, "", **context_kwargs), text
+        )
+        return panel
+
+    def test_the_unified_upscaler_switches_are_offered_to_either_vendor(self):
+        for vendor in ("nvidia", "amd"):
+            with self.subTest(vendor=vendor):
+                panel = self._panel("vkd3d", vendor)
+
+                self.assertIn("PROTON_UPSCALER_UPGRADE=1", panel._boxes)
+                self.assertIn("PROTON_UPSCALER_INFO=1", panel._boxes)
+
+    def test_the_per_vendor_switches_they_replaced_have_no_row(self):
+        panel = self._panel("vkd3d", "nvidia", show_unsupported=True)
+        offered = {pair.partition("=")[0] for pair in panel._boxes}
+
+        for key in (
+            "PROTON_DLSS_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_XESS_UPGRADE",
+            "PROTON_FFX3_UPGRADE", "PROTON_FFX4_UPGRADE",
+            "PROTON_DLSS_INDICATOR", "PROTON_FSR4_INDICATOR",
+            "PROTON_VKD3D_LOWLATENCY", "LOW_LATENCY_LAYER",
+            "LOW_LATENCY_LAYER_REFLEX", "VKD3D_LOW_LATENCY_OFFSET",
+            "PROTON_CLOAK_OCCLUDERS",
+        ):
+            with self.subTest(key=key):
+                self.assertNotIn(key, offered)
+
+    def test_the_bundled_radv_switches_are_amd_only(self):
+        amd = self._panel("vkd3d", "amd")
+        nvidia = self._panel("vkd3d", "nvidia")
+
+        for pair in ("PROTON_RADV=1", "AMD_USERQ=0"):
+            with self.subTest(pair=pair):
+                self.assertIn(pair, amd._boxes)
+                self.assertNotIn(pair, nvidia._boxes)
+
+    def test_the_hud_level_is_an_editable_value(self):
+        panel = self._panel("dxvk", "nvidia", "PROTON_HUD=4")
+
+        self.assertEqual(panel._value_fields["PROTON_HUD=1"].text(), "4")
+        self.assertEqual(_pairs(panel.entries()), ["PROTON_HUD=4"])
+
+    def test_the_cursor_scale_is_an_editable_value(self):
+        panel = self._panel("dxvk", "nvidia", "PROTON_WAYLAND_CURSOR_SCALE=1.5")
+
+        field = panel._value_fields["PROTON_WAYLAND_CURSOR_SCALE=2"]
+        self.assertEqual(field.text(), "1.5")
+        self.assertEqual(
+            _pairs(panel.entries()), ["PROTON_WAYLAND_CURSOR_SCALE=1.5"]
+        )
+
+    def test_the_overlay_bridge_switches_are_not_offered(self):
+        """They are inert under WinSteam, so a checkbox would be a decoration."""
+        panel = self._panel("vulkan", "nvidia", show_unsupported=True)
+        offered = {pair.partition("=")[0] for pair in panel._boxes}
+
+        for key in (
+            "PROTON_WAYLAND_STEAM_OVERLAY", "PROTON_WAYLAND_OPENGL_OVERLAY",
+            "PROTON_WAYLAND_VULKAN_LAYER_ORDER", "WINE_GRAPHICS_DRIVER",
+            "PROTON_BUILD_NAME",
+        ):
+            with self.subTest(key=key):
+                self.assertNotIn(key, offered)
+
+    def test_the_new_names_complete_in_the_custom_editor(self):
+        panel = self._panel("dxvk", "nvidia", allow_custom=True)
+        offered = set(panel.custom.completer.model().stringList())
+
+        for key in (
+            "PROTON_UPSCALER_UPGRADE", "PROTON_WAYLAND_STEAM_OVERLAY",
+            "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
+            "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "WINE_HIDE_AMD_CPU",
+            "WINE_GRAPHICS_DRIVER", "PROTON_BUILD_NAME", "AMD_USERQ",
+        ):
+            with self.subTest(key=key):
+                self.assertIn(key, offered)
+        self.assertNotIn("PROTON_TRACE_EXEC", offered)
+        self.assertNotIn("PROTON_DLSS_UPGRADE", offered)
+
+    def test_the_hdr_switch_says_hdr_is_automatic_and_names_both_overrides(self):
+        panel = self._panel("dxvk", "nvidia")
+        tooltip = panel._boxes["DXVK_HDR=1"][0].toolTip()
+
+        self.assertIn("automatic", tooltip)
+        self.assertIn("launcher's HDR setting", tooltip)
+        self.assertIn("DXVK_NO_HDR=1", tooltip)
+
+    def test_the_proton_config_file_is_mentioned_where_variables_are_edited(self):
+        """salkim's own store is said out loud, and so is that it is not read."""
+        panel = self._panel("dxvk", "nvidia", allow_custom=True)
+
+        for widget in (panel.search, panel.custom_label):
+            with self.subTest(widget=type(widget).__name__):
+                self.assertIn("proton/config.ini", widget.toolTip())
+                self.assertIn("does not read or write", widget.toolTip())
+                self.assertIn("[global]", widget.toolTip())

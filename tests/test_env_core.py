@@ -30,6 +30,7 @@ from winsteam.game_env.catalog import (
     DXVK_ONLY,
     KNOWN_NAMES,
     MANAGED_GPU_NAMES,
+    NATIVE_STEAM_INERT,
     NVAPI_NAMES,
     NVIDIA_ONLY,
     PROTON_NAMES,
@@ -48,6 +49,7 @@ from winsteam.game_env.options import (
     ENV_OPTIONS,
     OPTION_BY_KEY,
     OPTION_BY_PAIR,
+    PROTON_CONFIG_NOTE,
     VALUED_KEYS,
     is_curated,
     option_supported,
@@ -87,14 +89,30 @@ def make_steam_root(home, relative, games=0):
     return apps.parent
 
 
-def make_compat_tool(compat_dir, name, patched=False, mtime=None):
+# What patches/10-proton-native-steam.sh leaves in a proton script: the log
+# line that winsteam.env.PATCHED_PROTON_MARKER looks for.
+PATCHED_PROTON = (
+    "#!/usr/bin/env python3\n"
+    'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
+)
+# What stock proton-salkim carries on its own (proton:1675-1680 in
+# wineland-11.0-20261124). It names the same variable and is not the patch.
+STOCK_SALKIM_PROTON = (
+    "#!/usr/bin/env python3\n"
+    'if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":\n'
+    '    self.dlloverrides.pop("steam.exe", None)\n'
+    '    self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"\n'
+)
+
+
+def make_compat_tool(compat_dir, name, patched=False, mtime=None,
+                     launcher_text=None):
     directory = compat_dir / name
     directory.mkdir(parents=True)
     launcher = directory / "proton"
-    launcher.write_text(
-        "#!/usr/bin/env python3\nPROTON_NATIVE_STEAM = 1\n"
-        if patched else "#!/usr/bin/env python3\n"
-    )
+    if launcher_text is None:
+        launcher_text = PATCHED_PROTON if patched else "#!/usr/bin/env python3\n"
+    launcher.write_text(launcher_text)
     if mtime is not None:
         os.utime(directory, (mtime, mtime))
     return directory
@@ -122,7 +140,7 @@ class EnvResolutionTests(unittest.TestCase):
                 "from/environment",
             )
             self.assertEqual(
-                build_env(home).repo, "nanomatters/proton-cachyos"
+                build_env(home).repo, "nanomatters/proton-salkim"
             )
 
     def test_config_is_read_from_the_xdg_location_by_default(self):
@@ -315,6 +333,61 @@ class CompatToolSelectionTests(unittest.TestCase):
             make_compat_tool(compat, "newer", mtime=2_000)
 
             self.assertEqual(build_env(home).tool, "newer")
+
+    def test_the_patch_marker_is_what_the_fixture_writes(self):
+        """The fixture has to stay the thing the detector looks for.
+
+        Stock proton-salkim names PROTON_NATIVE_STEAM without being patched,
+        so the two launcher texts below are only worth anything while the
+        marker tells them apart.
+        """
+        marker = winsteam.env.PATCHED_PROTON_MARKER
+
+        self.assertTrue(marker.search(PATCHED_PROTON))
+        self.assertTrue(marker.search(
+            'log("PROTON_NATIVE_STEAM: bypassing the builtin steam.exe stub")'
+        ))
+        self.assertIn("PROTON_NATIVE_STEAM", STOCK_SALKIM_PROTON)
+        self.assertFalse(marker.search(STOCK_SALKIM_PROTON))
+
+    def test_stock_salkim_naming_the_variable_does_not_count_as_patched(self):
+        """A newer stock salkim must not displace an older patched build.
+
+        The stock launcher reads PROTON_NATIVE_STEAM itself now, so a detector
+        keyed on that string picked whichever build was newest and called it
+        patched.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            make_compat_tool(compat, "patched-old", patched=True, mtime=1_000)
+            make_compat_tool(
+                compat, "stock-salkim-new", mtime=2_000,
+                launcher_text=STOCK_SALKIM_PROTON,
+            )
+
+            resolved = build_env(home)
+
+            self.assertEqual(resolved.tool, "patched-old")
+            self.assertEqual(resolved.tool_dir, compat / "patched-old")
+
+    def test_the_newest_build_is_the_fallback_when_only_stock_salkim_exists(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
+            make_compat_tool(
+                compat, "stock-salkim-old", mtime=1_000,
+                launcher_text=STOCK_SALKIM_PROTON,
+            )
+            make_compat_tool(compat, "plain-middle", mtime=1_500)
+            make_compat_tool(
+                compat, "stock-salkim-new", mtime=2_000,
+                launcher_text=STOCK_SALKIM_PROTON,
+            )
+
+            self.assertEqual(build_env(home).tool, "stock-salkim-new")
 
     def test_a_directory_without_a_proton_launcher_is_not_a_compat_tool(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -769,6 +842,180 @@ class EnvironmentCatalogTests(unittest.TestCase):
         self.assertTrue(MANAGED_GPU_NAMES - KNOWN_NAMES)
 
 
+class SalkimBuildCatalogTests(unittest.TestCase):
+    """The catalog as rebuilt from proton-salkim wineland-11.0-20261124.
+
+    Every name here was read off that build: the `proton` launcher and the
+    modules beside it for the PROTON_ ones, and the Wine and Mesa binaries it
+    ships for the rest. The retired ones were confirmed absent from all of it.
+    """
+
+    ADDED = (
+        "PROTON_UPSCALER_UPGRADE", "PROTON_UPSCALER_INFO", "PROTON_HUD",
+        "PROTON_RADV", "AMD_USERQ", "PROTON_WAYLAND_STEAM_OVERLAY",
+        "PROTON_WAYLAND_OPENGL_OVERLAY", "PROTON_WAYLAND_CURSOR_SCALE",
+        "PROTON_WAYLAND_VULKAN_LAYER_ORDER",
+        "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
+        "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "WINE_HIDE_AMD_CPU",
+        "WINE_GRAPHICS_DRIVER", "PROTON_BUILD_NAME",
+        # Found by the scan of the sibling modules and binaries.
+        "PROTON_WAYLAND_SLICING", "WINE_FSR4_LITE", "WINE_FSR4_PROVIDER",
+        "WINE_FFX_PROVIDER", "WINE_DLSS_PROVIDER", "WINE_XESS_PROVIDER",
+        "VK_ADD_DRIVER_FILES", "VK_LAYER_PATH", "VK_ADD_LAYER_PATH",
+        "DRIRC_CONFIGDIR", "AMDGPU_ASIC_ID_TABLE_PATHS",
+    )
+    # Name, then the name its retirement message has to point at.
+    REPLACED = (
+        ("PROTON_DLSS_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_FSR3_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_FSR4_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_XESS_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_FFX3_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_FFX4_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_FSR4_RDNA3_UPGRADE", "PROTON_UPSCALER_UPGRADE"),
+        ("PROTON_ENABLE_NGX_UPDATER", "PROTON_UPSCALER_UPGRADE"),
+        ("FSR4_UPGRADE", "WINE_FSR4_PROVIDER"),
+        ("WINE_UPSCALER_REPLACE", "WINE_DLSS_PROVIDER"),
+        ("PROTON_DLSS_INDICATOR", "PROTON_UPSCALER_INFO"),
+        ("PROTON_FSR4_INDICATOR", "PROTON_UPSCALER_INFO"),
+    )
+    # Removed with nothing to move to.
+    REMOVED = (
+        "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET",
+        "LOW_LATENCY_LAYER", "LOW_LATENCY_LAYER_REFLEX",
+        "LOW_LATENCY_LAYER_FORCE_DECOUPLED", "LOW_LATENCY_LAYER_SPOOF_NVIDIA",
+        "DISABLE_LOW_LATENCY_LAYER", "WINE_MOVE_HACK", "PROTON_CLOAK_OCCLUDERS",
+        "WINE_LOADDLL_REDIRECT", "DXIL_SPIRV_GRAPHVIZ_PATH",
+        "DXVK_DISABLE_DYASYNC",
+    )
+
+    def test_every_added_name_is_known(self):
+        for name in self.ADDED:
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+                self.assertNotIn(name, RETIRED)
+
+    def test_the_user_facing_additions_are_offered_with_a_description(self):
+        for key, category in (
+            ("PROTON_UPSCALER_UPGRADE", "Display and scaling"),
+            ("PROTON_UPSCALER_INFO", "Display and scaling"),
+            ("PROTON_HUD", "Monitoring"),
+            ("PROTON_RADV", "AMD features"),
+            ("AMD_USERQ", "AMD features"),
+            ("PROTON_WAYLAND_CURSOR_SCALE", "Display and scaling"),
+            ("WINE_HIDE_AMD_CPU", "Compatibility"),
+        ):
+            with self.subTest(key=key):
+                option = OPTION_BY_KEY[key]
+                self.assertEqual(option.category, category)
+                self.assertTrue(option.description)
+                self.assertTrue(option.detail)
+
+    def test_every_replaced_name_says_what_replaced_it(self):
+        for name, replacement in self.REPLACED:
+            with self.subTest(name=name):
+                self.assertNotIn(name, KNOWN_NAMES)
+                self.assertNotIn(name, OPTION_BY_KEY)
+                self.assertIn(replacement, RETIRED[name])
+                self.assertIn(replacement, KNOWN_NAMES)
+
+    def test_every_removed_name_is_retired_and_no_longer_offered(self):
+        for name in self.REMOVED:
+            with self.subTest(name=name):
+                self.assertIn(name, RETIRED)
+                self.assertNotIn(name, KNOWN_NAMES)
+                self.assertNotIn(name, OPTION_BY_KEY)
+
+    def test_the_low_latency_removals_name_the_release_that_made_them(self):
+        for name in (
+            "PROTON_VKD3D_LOWLATENCY", "VKD3D_LOW_LATENCY_OFFSET",
+            "LOW_LATENCY_LAYER",
+        ):
+            with self.subTest(name=name):
+                self.assertIn("wineland-11.0-20261022", RETIRED[name])
+
+    def test_the_low_latency_dxvk_build_is_still_a_known_switch(self):
+        """Kept on purpose: wineland-11.0-20261124 still ships that build.
+
+        The 20261022 notes say the separate DXVK Low Latency was removed, but
+        files/lib/wine/dxvk-low-latency is in the archive and proton:2012
+        still reads the switch.
+        """
+        self.assertIn("PROTON_DXVK_LOWLATENCY", KNOWN_NAMES)
+        self.assertIn("PROTON_DXVK_LOWLATENCY", OPTION_BY_KEY)
+        self.assertIn("PROTON_MLFG_UPGRADE", KNOWN_NAMES)
+
+    def test_the_debug_trace_switch_is_not_a_name_at_all(self):
+        """It was a WinSteam debug hunk in the proton patch, never Proton's."""
+        self.assertNotIn("PROTON_TRACE_EXEC", KNOWN_NAMES)
+        self.assertNotIn("PROTON_TRACE_EXEC", RETIRED)
+
+        issues = validate_environment(
+            [EnvEntry("PROTON_TRACE_EXEC", "1", "game")], ""
+        )
+
+        self.assertEqual(
+            [(issue.severity, issue.category) for issue in issues],
+            [(UNKNOWN, "Unknown variable")],
+        )
+
+    def test_hdr_advice_follows_the_desktop_and_keeps_both_overrides(self):
+        message = RETIRED["PROTON_ENABLE_HDR"]
+
+        self.assertIn("desktop HDR state", message)
+        self.assertIn("launcher's HDR setting", message)
+        self.assertIn("DXVK_HDR=1", message)
+        self.assertIn("DXVK_NO_HDR=1", message)
+        self.assertNotIn("Use DXVK_HDR for", message)
+        self.assertIn("DXVK_HDR", SHARED_DXGI)
+        self.assertIn("DXVK_NO_HDR", SHARED_DXGI)
+
+    def test_the_overlay_bridge_names_are_inert_and_never_offered(self):
+        self.assertEqual(
+            set(NATIVE_STEAM_INERT),
+            {
+                "PROTON_WAYLAND_STEAM_OVERLAY",
+                "PROTON_WAYLAND_OPENGL_OVERLAY",
+                "PROTON_WAYLAND_VULKAN_LAYER_ORDER",
+            },
+        )
+        for name, reason in NATIVE_STEAM_INERT.items():
+            with self.subTest(name=name):
+                self.assertIn(name, KNOWN_NAMES)
+                self.assertNotIn(name, OPTION_BY_KEY)
+                self.assertIn("PROTON_NATIVE_STEAM=1", reason)
+                self.assertTrue(reason.endswith("."))
+
+    def test_the_graphics_driver_belongs_to_the_display_backend_setting(self):
+        self.assertIn("WINE_GRAPHICS_DRIVER", APP_MANAGED_NAMES)
+        self.assertIn("Display backend", APP_MANAGED_NAMES["WINE_GRAPHICS_DRIVER"])
+
+    def test_only_optiscaler_still_takes_a_version(self):
+        self.assertEqual(VERSIONED_UPGRADES, frozenset({"PROTON_USE_OPTISCALER"}))
+        self.assertFalse(OPTION_BY_KEY["PROTON_UPSCALER_UPGRADE"].value_label)
+
+    def test_the_bundled_radv_names_are_amd_names(self):
+        for name in ("PROTON_RADV", "AMD_USERQ"):
+            with self.subTest(name=name):
+                self.assertIn(name, AMD_ONLY)
+        self.assertIn("AMD_USERQ", MESA_NAMES)
+
+    def test_the_steam_overlay_layer_pair_is_catalogued_as_a_layer(self):
+        for name in (
+            "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
+            "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, LAYER_NAMES)
+
+    def test_the_config_file_note_says_where_it_is_and_that_it_is_unused(self):
+        self.assertIn("$XDG_CONFIG_HOME/proton/config.ini", PROTON_CONFIG_NOTE)
+        self.assertIn("[steam:<appid>]", PROTON_CONFIG_NOTE)
+        self.assertIn("does not read or write", PROTON_CONFIG_NOTE)
+        # No more than the sentence or two it was asked to be.
+        self.assertLessEqual(PROTON_CONFIG_NOTE.count(". "), 1)
+
+
 class EnvironmentIssueGroupingTests(unittest.TestCase):
     def test_unknown_groups_are_listed_after_conflicts(self):
         conflict = EnvEntry("PROTON_NO_ESYNC", "1", "global")
@@ -858,7 +1105,10 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
             with self.subTest(pair=pair):
                 self.assertTrue(is_curated(option.key, pair))
         self.assertFalse(is_curated("MANGOHUD", "MANGOHUD=0"))
-        self.assertTrue(is_curated("PROTON_DLSS_UPGRADE", "PROTON_DLSS_UPGRADE=310.2"))
+        self.assertTrue(is_curated("PROTON_USE_OPTISCALER", "PROTON_USE_OPTISCALER=0.9.4"))
+        # A retired upgrade switch is no longer one of the offered ones, so a
+        # saved copy lands in the custom box where its warning can be seen.
+        self.assertFalse(is_curated("PROTON_DLSS_UPGRADE", "PROTON_DLSS_UPGRADE=310.2"))
 
     def test_a_version_pin_reaches_the_editor_as_a_switch_and_a_value(self):
         for key in VALUED_KEYS:
