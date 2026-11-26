@@ -199,10 +199,14 @@ fi
 rm -f "$OLD_PROTON_BACKUP"
 
 # Install the loader-order ddraw.dll, keeping the build's own as the backup.
-# A backup matching the retired fork is useless for restore; refresh it from
-# the current stock file instead of preserving it.
-if [ ! -f "$DDRAW_BACKUP" ] || [ "$(sha "$DDRAW_BACKUP")" = "$OLD_DDRAW_SHA" ]; then
-    current=$(sha "$DDRAW")
+# A backup matching the retired fork is useless for restore, and so is one
+# carried over from another build when the installed file is stock: every
+# build ships different stock bytes, so a stock file that differs from the
+# backup is fresher than it. Refresh from the file on disk in both cases.
+current=$(sha "$DDRAW")
+if [ ! -f "$DDRAW_BACKUP" ] || [ "$(sha "$DDRAW_BACKUP")" = "$OLD_DDRAW_SHA" ] \
+   || { [ "$current" != "$DDRAW_SHA" ] && [ "$current" != "$OLD_DDRAW_SHA" ] \
+        && [ "$current" != "$(sha "$DDRAW_BACKUP")" ]; }; then
     if [ "$current" = "$OLD_DDRAW_SHA" ] || [ "$current" = "$DDRAW_SHA" ]; then
         echo "ERROR: no stock ddraw.dll to back up; reinstall the tool" >&2
         exit 1
