@@ -14,6 +14,14 @@
 # under /usr belong to pacman, and replacing them behind its back leaves the
 # package database describing files that no longer exist. In that case this
 # reports what is available and points at the releases page instead.
+#
+# Neither is a git checkout: unpacking a release over one would leave a tree
+# git no longer describes, and the working copy's history is not this
+# script's to touch. A checkout is updated with git.
+#
+# `install` only ever moves forward: the newest release is installed when it
+# is newer than what is here. WINSTEAM_FORCE=1 installs it regardless (to
+# repair a damaged copy of the same version).
 set -u
 
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -35,8 +43,21 @@ package_managed() {
     have pacman && pacman -Qo "$WINSTEAM_HOME/winsteam_launcher.py" >/dev/null 2>&1
 }
 
+# True when these files are a git working copy (a worktree's .git is a file).
+git_checkout() {
+    [ -e "$WINSTEAM_HOME/.git" ]
+}
+
 die() { echo "ERROR: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# The download and what it unpacks to. Whatever ends the script takes it away.
+TMP=
+cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; return 0; }
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 installed_version() {
     [ -r "$VERSION_FILE" ] && head -1 "$VERSION_FILE" | tr -d ' \n' || printf '0.0.0'
@@ -74,6 +95,11 @@ cmd_check() {
             echo "This copy was installed as a package, so update it with pacman"
             echo "rather than from here. Download the package from:"
             echo "  $RELEASES_URL"
+        elif git_checkout; then
+            echo
+            echo "This copy is a git checkout, so update it with git rather than"
+            echo "from here:"
+            echo "  git -C \"$WINSTEAM_HOME\" pull"
         fi
         return 10
     fi
@@ -87,39 +113,85 @@ cmd_install() {
     have curl || die "curl is required"
     have tar || die "tar is required"
 
+    # Forward only. The feed's newest release is not always newer than what
+    # is installed (a copy made from the development branch is ahead of it),
+    # and this used to install it all the same and call that "updated".
+    _cur=$(installed_version)
+    if [ "${WINSTEAM_FORCE:-0}" != 1 ] && ! version_gt "${_new#v}" "$_cur"; then
+        echo "WinSteam $_cur is installed and the newest release is $_new: nothing to install."
+        return 0
+    fi
+
     if package_managed; then
         echo "$WINSTEAM_HOME belongs to a package, so it is not replaced here."
         echo "Install $_new with pacman instead. The package is attached to:"
         echo "  $RELEASES_URL/tag/$_new"
         exit 3
     fi
+    if git_checkout; then
+        echo "$WINSTEAM_HOME is a git checkout, so it is not replaced here."
+        echo "Update it to $_new with git instead:"
+        echo "  git -C \"$WINSTEAM_HOME\" pull"
+        exit 3
+    fi
 
-    _tmp="$WINSTEAM_CACHE/selfupdate"
-    rm -rf "$_tmp"; mkdir -p "$_tmp" || die "cannot create $_tmp"
+    TMP="$WINSTEAM_CACHE/selfupdate"
+    rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
     _url="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/archive/refs/tags/$_new.tar.gz"
     echo "downloading $_url"
-    curl -fL -m 300 -o "$_tmp/pkg.tar.gz" "$_url" || die "download failed"
-    tar -xzf "$_tmp/pkg.tar.gz" -C "$_tmp" || die "could not unpack the release"
+    curl -fL -m 300 -o "$TMP/pkg.tar.gz" "$_url" || die "download failed; nothing was changed"
+    mkdir "$TMP/x" || die "cannot create $TMP/x"
+    tar -xzf "$TMP/pkg.tar.gz" -C "$TMP/x" \
+        || die "could not unpack the release; nothing was changed"
 
     # The tag archive unpacks into a single directory named for the tag.
-    _src=$_tmp
-    for _d in "$_tmp"/*/; do
+    _src=$TMP/x
+    for _d in "$TMP"/x/*/; do
         [ -f "$_d/winsteam_launcher.py" ] && { _src=${_d%/}; break; }
     done
-    [ -f "$_src/winsteam_launcher.py" ] || die "release does not look like WinSteam"
+    [ -f "$_src/winsteam_launcher.py" ] \
+        || die "release does not look like WinSteam; nothing was changed"
+    rm -rf "$_src/.git"
 
-    # Keep the previous tree so a bad release can be rolled back by hand, and
-    # never copy a .git directory in even if one is in the archive.
+    # Keep the previous tree so a bad release can be rolled back by hand.
+    # Nothing is replaced unless that copy is complete: a copy that failed
+    # used to go unnoticed, and the update went ahead without one.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk" || die "cannot create $_bk"
-    cp -a "$WINSTEAM_HOME"/. "$_bk"/ 2>/dev/null
-    rm -rf "$_bk/.git"
+    cp -a "$WINSTEAM_HOME"/. "$_bk"/ || {
+        rm -rf "$_bk"
+        die "could not keep a copy of the current files in $WINSTEAM_STATE; nothing was changed"
+    }
+    _undo="The files as they were are in $_bk; put them back with:
+  cp -a \"$_bk\"/. \"$WINSTEAM_HOME\"/"
 
-    (cd "$_src" && rm -rf .git && tar cf - .) | (cd "$WINSTEAM_HOME" && tar xf -) \
-        || die "could not install the new files"
-    rm -rf "$WINSTEAM_HOME/.git"
-    rm -rf "$_tmp"
+    # A directory the release ships replaces the installed one; it is not
+    # merged into it. A file a release dropped would otherwise stay, and two
+    # kinds of leftover are not inert: the patch runner runs every module it
+    # finds in patches/, and Python prefers a leftover package directory to
+    # the module that replaced it. Files beside the directories are only
+    # ever added or overwritten, so a file of the user's there stays.
+    : > "$TMP/gone"
+    for _e in "$_src"/* "$_src"/.[!.]*; do
+        [ -d "$_e" ] && [ ! -L "$_e" ] || continue
+        _n=${_e##*/}
+        [ -d "$WINSTEAM_HOME/$_n" ] || continue
+        (cd "$WINSTEAM_HOME" && find "$_n" -type f ! -path '*/__pycache__/*') \
+            | while IFS= read -r _f; do
+                  [ -e "$_src/$_f" ] || printf '  %s\n' "$_f"
+              done >> "$TMP/gone"
+        rm -rf "${WINSTEAM_HOME:?}/$_n" \
+            || die "could not replace $WINSTEAM_HOME/$_n. $_undo"
+    done
+    # tar, not cp: it writes each file under a new inode, and this script is
+    # one of the files being replaced while the shell is still reading it.
+    (cd "$_src" && tar cf - .) | (cd "$WINSTEAM_HOME" && tar xf -) \
+        || die "could not install the new files, and $WINSTEAM_HOME may be incomplete. $_undo"
     echo "updated to $_new"
+    if [ -s "$TMP/gone" ]; then
+        echo "no longer installed, because $_new does not have them:"
+        cat "$TMP/gone"
+    fi
     echo "previous version kept at $_bk"
 }
 

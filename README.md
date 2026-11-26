@@ -153,6 +153,12 @@ setup wizard takes it from there: it installs the Proton build, builds the wine
 prefix, installs the Windows Steam client, and connects your existing Steam
 library so your installed games show up without downloading anything again.
 
+Updating WinSteam itself: **Settings → Check for WinSteam updates** says when
+a newer release is published. A package is then updated with `pacman -U`, and
+a git checkout with `git pull`; WinSteam replaces its own files only when
+they are neither (a release unpacked by hand), and keeps the previous ones
+under `~/.local/state/winsteam/winsteam-previous-<date>`.
+
 Upgrading from 0.1.0: see [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 
 ## Configuration

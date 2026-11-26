@@ -155,6 +155,12 @@ client_exe() {
     return 1
 }
 
+# A Windows program starts with the two letters "MZ". Not proof of a good
+# installer, but a page of text or an empty file never passes.
+is_windows_program() {
+    [ "$(dd if="$1" bs=2 count=1 2>/dev/null)" = MZ ]
+}
+
 say()  { printf '%s\n' "$*"; printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$SETUP_LOG" 2>/dev/null; }
 step() { STEP=$((STEP + 1)); printf '@@STEP %d %d %s\n' "$STEP" "$TOTAL" "$1"; say "== $1"; }
 pct()  { printf '@@PCT %s\n' "$1"; }
@@ -317,14 +323,29 @@ run_setup() {
     else
         _ss="$WINSTEAM_CACHE/SteamSetup.exe"
         [ -f "$WINSTEAM_HOME/SteamSetup.exe" ] && cp "$WINSTEAM_HOME/SteamSetup.exe" "$_ss"
+        # What an earlier run left under this name is only the installer if
+        # it is a Windows program. Anything else is fetched again.
+        is_windows_program "$_ss" || rm -f "$_ss"
         if [ ! -f "$_ss" ]; then
             say "downloading SteamSetup.exe"
             # Valve's installer. WINSTEAM_STEAMSETUP_URL names another
             # place to fetch it from; a SteamSetup.exe beside these scripts
             # is used without any download (above).
-            curl -fL --retry 3 -o "$_ss" \
-                 "${WINSTEAM_STEAMSETUP_URL:-https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe}" \
-                 || die "could not download SteamSetup.exe"
+            _ss_url="${WINSTEAM_STEAMSETUP_URL:-https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe}"
+            # Under another name until it is whole: a transfer that broke
+            # half way used to stay in the cache as SteamSetup.exe, and every
+            # later run then ran that half without asking the network again.
+            rm -f "$_ss.part"
+            curl -fL --retry 3 -o "$_ss.part" "$_ss_url" \
+                || { rm -f "$_ss.part"; die "could not download SteamSetup.exe from $_ss_url"; }
+            # A network that answers every address with its own sign-in page
+            # sends a page, with success. Running that got two minutes of
+            # waiting and "Steam did not install".
+            is_windows_program "$_ss.part" || {
+                rm -f "$_ss.part"
+                die "$_ss_url did not send a Windows program (a network sign-in page, perhaps); nothing was installed"
+            }
+            mv "$_ss.part" "$_ss" || die "cannot write $_ss"
         fi
         # Run it from inside drive_c. $WINSTEAM_CACHE is on the host and is
         # not part of the sandbox's filesystem list, so passing that path
@@ -340,7 +361,13 @@ run_setup() {
             _n=$((_n + 1)); sleep 2
         done
         rm -f "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe"
-        client_exe >/dev/null || die "Steam did not install (see $SETUP_LOG)"
+        # The installer that did not install is not kept for the next run:
+        # nothing here can tell a damaged one from a good one that failed
+        # for another reason, and it is a small download.
+        client_exe >/dev/null || {
+            rm -f "$_ss"
+            die "Steam did not install (see $SETUP_LOG)"
+        }
     fi
     fi
     pct 70

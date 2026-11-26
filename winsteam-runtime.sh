@@ -73,6 +73,48 @@ describe() {
     printf '%s%s' "$1" "${_v:+ ($_v)}"
 }
 
+# An install is staged beside the destination, and the stage is a whole
+# runtime (700 MB): whatever ends this script, a failure, Ctrl-C or the
+# launcher being closed, takes the stage away again. Without this each
+# interrupted install left one behind for good, under a name with its process
+# id in it that no later run looked for.
+STAGE=
+cleanup() {
+    # Only a run that began an install has anything to take back; `status`
+    # and `path` write nothing, on the way out either.
+    [ -n "$STAGE" ] || return 0
+    rm -rf "$STAGE" "$STAGE.x"
+    restore_previous
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# install_tree moves the working copy aside for the instant between its two
+# renames. A run that ended exactly there left no runtime under the real name
+# and a complete one under the other: that one is the runtime.
+restore_previous() {
+    if [ ! -e "$WINSTEAM_RUNTIME_DIR" ] && [ -e "$WINSTEAM_RUNTIME_DIR.previous" ]; then
+        mv "$WINSTEAM_RUNTIME_DIR.previous" "$WINSTEAM_RUNTIME_DIR"
+    fi
+}
+
+# Stages a run left that could not clean up after itself (killed outright, a
+# power cut, or a version of this script from before it did). The name ends
+# in the process id of the run that made it; one whose process is still
+# there is another install in progress and is left alone.
+sweep_stale_stages() {
+    for _old in "$WINSTEAM_RUNTIME_DIR".new.*; do
+        [ -e "$_old" ] || continue
+        _pid=${_old##*.new.}
+        _pid=${_pid%%.*}
+        case "$_pid" in ''|*[!0-9]*) continue ;; esac
+        kill -0 "$_pid" 2>/dev/null && continue
+        rm -rf "$_old"
+    done
+}
+
 # Staged beside the destination so the final rename is atomic and on the same
 # filesystem. A failure leaves the previous private copy exactly as it was.
 install_tree() {
@@ -95,22 +137,22 @@ install_tree() {
     fi
 }
 
-stage_dir() {
-    _stage="$WINSTEAM_RUNTIME_DIR.new.$$"
-    rm -rf "$_stage"
-    mkdir -p "$(dirname "$_stage")" || die "cannot create $(dirname "$_stage")"
-    printf '%s' "$_stage"
+# Sets STAGE (and so what cleanup removes) before anything is written to it.
+begin_stage() {
+    sweep_stale_stages
+    STAGE="$WINSTEAM_RUNTIME_DIR.new.$$"
+    rm -rf "$STAGE" "$STAGE.x"
+    mkdir -p "$(dirname "$STAGE")" || die "cannot create $(dirname "$STAGE")"
 }
 
 snapshot_library() {
-    _stage=$(stage_dir) || exit 1
+    begin_stage
     say "copying the Steam library's runtime"
     # var/ is the runtime's own scratch space (unpacked copies it regenerates
     # on demand); copying it would only carry over another session's state.
-    cp -a "$WINSTEAM_LIBRARY_RUNTIME_DIR" "$_stage" \
-        || { rm -rf "$_stage"; die "copy failed"; }
-    rm -rf "$_stage/var"
-    install_tree "$_stage"
+    cp -a "$WINSTEAM_LIBRARY_RUNTIME_DIR" "$STAGE" || die "copy failed"
+    rm -rf "$STAGE/var"
+    install_tree "$STAGE"
 }
 
 download() {
@@ -119,7 +161,6 @@ download() {
     _base="$WINSTEAM_RUNTIME_URL/$WINSTEAM_RUNTIME_CHANNEL"
     _cache="$WINSTEAM_CACHE/runtime"
     mkdir -p "$_cache" || die "cannot create $_cache"
-    say "downloading $ARCHIVE ($WINSTEAM_RUNTIME_CHANNEL)"
     curl -fsSL --retry 3 -o "$_cache/SHA256SUMS" "$_base/SHA256SUMS" \
         || die "could not fetch $_base/SHA256SUMS"
     # "<sha256> *<name>": the name is matched exactly, the star is optional.
@@ -129,22 +170,25 @@ download() {
     # An archive already in the cache with the right checksum is the download.
     _got=$(sha256sum "$_cache/$ARCHIVE" 2>/dev/null | awk '{print $1}')
     if [ "$_got" != "$_want" ]; then
+        say "downloading $ARCHIVE ($WINSTEAM_RUNTIME_CHANNEL)"
         curl -fL --retry 3 -o "$_cache/$ARCHIVE" "$_base/$ARCHIVE" \
-            || die "download failed"
+            || die "download of $_base/$ARCHIVE failed"
         _got=$(sha256sum "$_cache/$ARCHIVE" | awk '{print $1}')
+    else
+        say "$ARCHIVE is already in the cache ($WINSTEAM_RUNTIME_CHANNEL); not downloading it again"
     fi
     # Refused, not warned about: this archive is what every game then runs in.
     [ "$_got" = "$_want" ] || die "sha256 mismatch for $ARCHIVE; not installing it"
     say "checksum OK"
-    _stage=$(stage_dir) || exit 1
-    mkdir -p "$_stage.x" || die "cannot create $_stage.x"
+    begin_stage
+    mkdir -p "$STAGE.x" || die "cannot create $STAGE.x"
     say "extracting"
-    tar -xJf "$_cache/$ARCHIVE" -C "$_stage.x" \
-        || { rm -rf "$_stage.x"; die "extract failed"; }
-    mv "$_stage.x/$WINSTEAM_RUNTIME_NAME" "$_stage" \
-        || { rm -rf "$_stage.x"; die "the archive holds no $WINSTEAM_RUNTIME_NAME"; }
-    rm -rf "$_stage.x"
-    install_tree "$_stage"
+    tar -xJf "$_cache/$ARCHIVE" -C "$STAGE.x" || die "extract failed"
+    [ -d "$STAGE.x/$WINSTEAM_RUNTIME_NAME" ] \
+        || die "the archive holds no $WINSTEAM_RUNTIME_NAME"
+    mv "$STAGE.x/$WINSTEAM_RUNTIME_NAME" "$STAGE" || die "cannot stage the runtime"
+    rm -rf "$STAGE.x"
+    install_tree "$STAGE"
 }
 
 cmd_status() {
@@ -176,6 +220,7 @@ cmd_status() {
 }
 
 cmd_ensure() {
+    restore_previous
     if winsteam_runtime_healthy "$WINSTEAM_RUNTIME_DIR"; then
         return 0
     fi
@@ -189,6 +234,7 @@ cmd_ensure() {
 }
 
 cmd_update() {
+    restore_previous
     download
     say "installed $(describe "$WINSTEAM_RUNTIME_DIR")"
 }

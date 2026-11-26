@@ -38,8 +38,9 @@ class FeedTestCase(unittest.TestCase):
         (self.home / "VERSION").write_text("1.0.0\n")
         self.feed = self.base / "feed"
 
-    def publish(self, tag, version=None):
-        """Lay a release out the way GitHub serves one."""
+    def publish(self, tag, version=None, files=()):
+        """Lay a release out the way GitHub serves one. `files` adds
+        (path, text) pairs to the three every release here has."""
         latest = self.feed / "api" / "repos" / REPO / "releases" / "latest"
         latest.parent.mkdir(parents=True, exist_ok=True)
         latest.write_text(json.dumps({"tag_name": tag, "name": tag}))
@@ -52,6 +53,7 @@ class FeedTestCase(unittest.TestCase):
                 ("winsteam_launcher.py", f"# release {tag}\n"),
                 ("VERSION", f"{version or tag.lstrip('v')}\n"),
                 ("new-in-this-release.sh", "#!/bin/sh\n"),
+                *files,
             ):
                 data = text.encode()
                 info = tarfile.TarInfo(f"{top}/{name}")
@@ -168,6 +170,196 @@ class SelfUpdateTests(FeedTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("download failed", result.stderr)
         self.assertEqual((self.home / "VERSION").read_text(), "1.0.0\n")
+
+    def kept_copies(self):
+        return list((self.base / "state").glob("winsteam-previous-*"))
+
+    def assert_untouched(self):
+        self.assertEqual((self.home / "VERSION").read_text(), "1.0.0\n")
+        self.assertEqual((self.home / "winsteam_launcher.py").read_text(),
+                         "# installed copy\n")
+        self.assertEqual(self.kept_copies(), [])
+
+    def test_install_does_not_go_back_to_an_older_release(self):
+        # Measured before this existed: a 0.2.0 tree and a feed whose newest
+        # release was older ended as that older release, "updated to" it.
+        self.publish("v0.9.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("nothing to install", result.stdout)
+        self.assertNotIn("updated to", result.stdout)
+        self.assert_untouched()
+
+    def test_install_does_nothing_when_the_release_is_the_installed_one(self):
+        self.publish("v1.0.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("nothing to install", result.stdout)
+        self.assert_untouched()
+
+    def test_force_installs_the_same_release_again(self):
+        self.publish("v1.0.0")
+
+        result = self.selfupdate("install", WINSTEAM_FORCE="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("updated to v1.0.0", result.stdout)
+        self.assertEqual((self.home / "winsteam_launcher.py").read_text(),
+                         "# release v1.0.0\n")
+        self.assertEqual(len(self.kept_copies()), 1)
+
+    def make_checkout(self):
+        (self.home / ".git" / "objects").mkdir(parents=True)
+        (self.home / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (self.home / ".git" / "objects" / "work").write_text("not pushed\n")
+
+    def test_a_git_checkout_is_not_replaced(self):
+        # Measured before this existed: install removed .git from the tree
+        # and from the copy it kept, and with it every commit made there.
+        self.make_checkout()
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("is a git checkout", result.stdout)
+        self.assertIn("pull", result.stdout)
+        self.assertEqual((self.home / ".git" / "objects" / "work").read_text(),
+                         "not pushed\n")
+        self.assert_untouched()
+        self.assertFalse((self.base / "cache" / "selfupdate").exists())
+
+    def test_a_git_checkout_is_not_replaced_when_forced_either(self):
+        self.make_checkout()
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("install", WINSTEAM_FORCE="1")
+
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertTrue((self.home / ".git" / "HEAD").is_file())
+        self.assert_untouched()
+
+    def test_check_tells_a_git_checkout_to_use_git(self):
+        self.make_checkout()
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("check")
+
+        self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
+        self.assertIn("git checkout", result.stdout)
+        self.assertIn(f'git -C "{self.home}" pull', result.stdout)
+
+    def test_check_says_nothing_about_git_to_a_plain_copy(self):
+        self.publish("v1.2.0")
+
+        self.assertNotIn("git", self.selfupdate("check").stdout)
+
+    def shim(self, name, script):
+        """A command of that name that the script finds first."""
+        directory = self.base / "shim"
+        directory.mkdir(exist_ok=True)
+        (directory / name).write_text(script)
+        (directory / name).chmod(0o755)
+        return f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+    def test_nothing_is_replaced_when_the_copy_of_the_current_files_fails(self):
+        # Measured before this existed: cp's failure was sent to /dev/null,
+        # the update went ahead, and "previous version kept at" named an
+        # empty directory.
+        self.publish("v1.2.0")
+        path = self.shim("cp", "#!/bin/sh\necho 'cp: no space left' >&2\nexit 1\n")
+
+        result = self.selfupdate("install", PATH=path)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not keep a copy of the current files",
+                      result.stderr)
+        self.assertIn("nothing was changed", result.stderr)
+        self.assertIn("no space left", result.stderr)
+        self.assert_untouched()
+
+    def test_a_directory_of_the_release_replaces_the_installed_one(self):
+        # Measured before this existed: a patch module a release had dropped
+        # stayed in patches/, where the patch runner runs whatever it finds.
+        dropped = self.home / "patches" / "20-dropped-module.sh"
+        dropped.write_text("#!/bin/sh\n")
+        (self.home / "patches" / "__pycache__").mkdir()
+        (self.home / "patches" / "__pycache__" / "x.pyc").write_text("")
+        (self.home / "my-notes.txt").write_text("mine\n")
+        (self.home / ".github" / "workflows").mkdir(parents=True)
+        (self.home / ".github" / "workflows" / "dropped.yml").write_text("")
+        self.publish("v1.2.0", files=(
+            ("patches/10-kept-module.sh", "#!/bin/sh\n"),
+            ("patches/data/payload", "new\n"),
+            (".github/workflows/tests.yml", "on: push\n"),
+        ))
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            sorted(path.relative_to(self.home / "patches").as_posix()
+                   for path in (self.home / "patches").rglob("*")
+                   if path.is_file()),
+            ["10-kept-module.sh", "data/payload"])
+        self.assertEqual(
+            [path.name for path in (self.home / ".github" / "workflows").iterdir()],
+            ["tests.yml"])
+        # Said, and still in the copy that was kept.
+        self.assertIn("no longer installed", result.stdout)
+        self.assertIn("  patches/20-dropped-module.sh\n", result.stdout)
+        self.assertIn("  patches/compat-index.json\n", result.stdout)
+        self.assertNotIn("__pycache__", result.stdout)
+        kept, = self.kept_copies()
+        self.assertTrue((kept / "patches" / "20-dropped-module.sh").is_file())
+        # Beside the directories nothing is taken away.
+        self.assertEqual((self.home / "my-notes.txt").read_text(), "mine\n")
+        self.assertTrue((self.home / "winsteam-env.sh").is_file())
+
+    def test_a_release_without_that_directory_leaves_it_alone(self):
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("no longer installed", result.stdout)
+        self.assertTrue((self.home / "patches" / "compat-index.json").is_file())
+
+    def test_the_updater_survives_being_replaced_while_it_runs(self):
+        # The release carries the updater itself. Written in place it would
+        # change under the shell that is reading it, and the shell would go
+        # on at its old position in the new text: here, into "exit 99".
+        self.publish("v1.2.0", files=(
+            ("winsteam-selfupdate.sh", "#!/bin/sh\n" + "exit 99\n" * 8000),
+        ))
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("previous version kept at", result.stdout)
+        self.assertIn("updated to v1.2.0", result.stdout)
+        self.assertTrue((self.home / "winsteam-selfupdate.sh").read_text()
+                        .startswith("#!/bin/sh\nexit 99\n"))
+
+    def test_nothing_temporary_is_left_after_an_install_or_a_failure(self):
+        self.publish("v1.2.0")
+        self.selfupdate("install")
+        self.assertFalse((self.base / "cache" / "selfupdate").exists())
+
+        (self.home / "VERSION").write_text("1.0.0\n")
+        archive = (self.feed / "web" / REPO / "archive" / "refs" / "tags"
+                   / "v1.2.0.tar.gz")
+        archive.write_bytes(archive.read_bytes()[:40])
+
+        result = self.selfupdate("install")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not unpack the release", result.stderr)
+        self.assertFalse((self.base / "cache" / "selfupdate").exists())
 
     def test_the_default_hosts_are_githubs(self):
         result = self.selfupdate("releases", WINSTEAM_GITHUB="",

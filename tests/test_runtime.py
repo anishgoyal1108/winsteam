@@ -13,6 +13,7 @@ as gutted instead of being trusted because the directory is still there.
 
 import hashlib
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -295,6 +296,117 @@ class EnsureTests(RuntimeTestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("4.0.1", (self.private / "VERSIONS.txt").read_text())
+
+
+class InterruptedInstallTests(RuntimeTestCase):
+    """An install is staged beside the private copy, as a whole runtime.
+
+    Measured 2026-11-26 on the real one: a run stopped after the archive was
+    unpacked, or after the library's copy was made, left 700 MB under
+    `<runtime>.new.<pid>` for good; the next run used another name.
+    """
+
+    _published = EnsureTests._published
+
+    def stop_after(self, command):
+        """PATH with a `command` that does its work and then ends the script
+        that called it, the way closing the launcher or Ctrl-C would."""
+        directory = self.home / "shim"
+        directory.mkdir(exist_ok=True)
+        shim = directory / command
+        shim.write_text(f'#!/bin/sh\n{shutil.which(command)} "$@"\n'
+                        'kill -TERM "$PPID"\n')
+        shim.chmod(0o755)
+        return f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+    def beside_the_private_copy(self):
+        return sorted(path.name for path in self.private.parent.iterdir())
+
+    def test_a_download_stopped_after_unpacking_leaves_no_stage(self):
+        make_runtime(self.private, version="4.0.1")
+
+        result = self.runtime("update", PATH=self.stop_after("tar"),
+                              WINSTEAM_RUNTIME_URL=self._published("4.0.8"))
+
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertIn("extracting", result.stdout)
+        self.assertEqual(self.beside_the_private_copy(), ["SteamLinuxRuntime_4"])
+        self.assertIn("4.0.1", (self.private / "VERSIONS.txt").read_text())
+
+    def test_a_library_copy_stopped_half_way_leaves_no_stage(self):
+        make_runtime(self.library, version="4.0.7")
+
+        result = self.runtime("ensure", PATH=self.stop_after("cp"))
+
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertIn("copying", result.stdout)
+        self.assertEqual(self.beside_the_private_copy(), [])
+
+    def test_stages_a_killed_install_left_are_removed_by_the_next(self):
+        make_runtime(self.private, version="4.0.1")
+        # No process has this id: it is above the kernel's highest.
+        dead = int(Path("/proc/sys/kernel/pid_max").read_text()) + 7
+        left = [self.private.parent / f"SteamLinuxRuntime_4.new.{dead}",
+                self.private.parent / f"SteamLinuxRuntime_4.new.{dead}.x"]
+        for directory in left:
+            make_runtime(directory / "SteamLinuxRuntime_4")
+        # This one belongs to a process that is still there (this test).
+        running = self.private.parent / f"SteamLinuxRuntime_4.new.{os.getpid()}"
+        running.mkdir()
+
+        result = self.runtime("update",
+                              WINSTEAM_RUNTIME_URL=self._published("4.0.8"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.beside_the_private_copy(),
+                         ["SteamLinuxRuntime_4", running.name])
+
+    def test_a_failed_download_leaves_nothing_beside_the_private_copy(self):
+        make_runtime(self.private, version="4.0.1")
+
+        self.runtime("update",
+                     WINSTEAM_RUNTIME_URL=self._published(corrupt=True))
+
+        self.assertEqual(self.beside_the_private_copy(), ["SteamLinuxRuntime_4"])
+
+    def test_a_copy_moved_aside_by_a_killed_install_is_the_runtime(self):
+        # Killed between the two renames: nothing under the real name, the
+        # working copy under the other. Nothing else is reachable here.
+        previous = Path(f"{self.private}.previous")
+        make_runtime(previous, version="4.0.1")
+
+        result = self.runtime(
+            "ensure", WINSTEAM_RUNTIME_URL="http://127.0.0.1:1/unreachable")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("4.0.1", (self.private / "VERSIONS.txt").read_text())
+        self.assertEqual(self.beside_the_private_copy(), ["SteamLinuxRuntime_4"])
+
+    def test_status_and_path_never_move_anything(self):
+        previous = Path(f"{self.private}.previous")
+        make_runtime(previous, version="4.0.1")
+
+        self.runtime("status")
+        self.runtime("path")
+
+        self.assertTrue(previous.is_dir())
+        self.assertFalse(self.private.exists())
+
+    def test_an_archive_already_downloaded_is_said_and_not_fetched_again(self):
+        url = self._published("4.0.8")
+        first = self.runtime("update", WINSTEAM_RUNTIME_URL=url)
+        self.assertIn("downloading SteamLinuxRuntime_4.tar.xz", first.stdout)
+        # Only the checksum list is left to ask for.
+        (self.home / "repo" / "latest-container-runtime-depot"
+         / "SteamLinuxRuntime_4.tar.xz").unlink()
+
+        second = self.runtime("update", WINSTEAM_RUNTIME_URL=url)
+
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertNotIn("  downloading ", second.stdout)
+        self.assertIn("already in the cache", second.stdout)
+        self.assertIn("checksum OK", second.stdout)
 
 
 class StatusTests(RuntimeTestCase):

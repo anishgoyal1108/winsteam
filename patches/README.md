@@ -133,6 +133,12 @@ setup run it too, and `update` replaces the copy with Valve's current build.
 a platform image with its file manifest. An emptied runtime directory still
 exists and still has subdirectories.
 
+An install is put together beside the copy, under
+`SteamLinuxRuntime_4.new.<process id>`, and takes the copy's place only once
+it is complete and intact. A failed or interrupted install removes that
+directory again and leaves the working copy as it was; one left by a run that
+was killed outright is removed by the next install.
+
 This protects WinSteam. It does not stop the Windows client doing the same to
 the other Linux-only tools in the library (Proton builds, the other
 runtimes); the Linux client restores those when it next validates them. See
