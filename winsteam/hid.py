@@ -4,11 +4,21 @@ PROTON_ENABLE_HIDRAW list can be chosen from what is actually plugged in rather
 than typed from memory.
 
 Why this is a per-user setting and not a constant: which controller needs raw
-HID depends on the hardware. Scoping it matters, too. PROTON_ENABLE_HIDRAW=1
-turns *every* HID device into raw HID, and a game that enumerates HID at startup
-then has to walk all of them -- on this machine that meant a controller puck's
-seven interfaces plus a wireless receiver, mouse, headset and RGB node, and one
-title stalled for 26 seconds before its own watchdog fired.
+HID depends on the hardware. A Steam Controller on its puck (0x28DE/0x1304)
+does. Without it the Windows client sees only the puck's control interface, and
+the controller reaches games as a plain XInput pad with no Steam Input; with it
+the client reads the controller slots and Steam Input works (measured
+2026-11-26 on wineland-11.0-20261124; the comment in run-winsteam-safe.sh has
+the details).
+
+Scoping it matters, too. PROTON_ENABLE_HIDRAW=1 turns *every* HID device into
+raw HID, and a game that enumerates HID at startup then has to walk all of them
+-- on this machine the puck plus a wireless receiver, mouse, headset and RGB
+node.
+
+The interface count listed for a device is its number of entries under
+/sys/bus/hid/devices, which is not always its number of USB interfaces: with
+hid-steam bound, the puck's five interfaces are listed as nine.
 
     winsteam_hid.py            human-readable list
     winsteam_hid.py --json     machine-readable, for the GUI

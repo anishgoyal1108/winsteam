@@ -123,29 +123,46 @@ winsteam_run_shell '
       unset _cur
     done
   fi
-  # Steam Controller puck (28de:1304): force raw HID on ALL its interfaces.
+  # Raw HID for chosen controllers: WINSTEAM_HIDRAW becomes PROTON_ENABLE_HIDRAW.
   #
-  # The puck exposes one USB interface per controller slot (MI_02..MI_05) plus a
-  # vendor control interface (MI_06). Each slot interface has Mouse/Keyboard as
-  # its top-level usage (lizard mode), so winebus.sys hands it to mouhid/kbdhid
-  # and never surfaces it as raw HID -- "Ignoring unsupported %04X:%04X hidraw
-  # mouse/keyboard" in dlls/winebus.sys/main.c. Net effect: Linux Steam opens
-  # five devices (hidraw5,6,8,10,11), Windows Steam opens only MI_06, so it can
-  # talk to the puck but cannot read controller reports from any slot.
+  # For a Steam Controller on its puck (28de:1304) this decides whether the
+  # Windows client gets Steam Input at all. Measured 2026-11-26 on
+  # wineland-11.0-20261124, host hid-steam bound to every puck interface,
+  # controller out of its dock and on (Sekiro, appid 814380):
   #
-  # PROTON_ENABLE_HIDRAW takes either a VID/PID list (the syntax proton:2169 uses
-  # for PROTON_DISABLE_HIDRAW) or "1" for every device. Scoped to the puck, NOT 1.
-  # With 1, every HID device becomes raw HID -- the 7 puck interfaces plus the
-  # Logitech receiver, mouse, headset and RGB node -- and a game that enumerates
-  # HID at startup must walk all of them. No Mans Sky hung 26s in and its own
-  # watchdog wrote a *-HANG dump (2026-08-08 10:29). Feature reports on this
-  # hardware have been seen to block for 20s, so a stalled probe is credible.
-  # The controller only ever needed this VID/PID anyway.
+  #   unset          The client opens only the vendor interface MI_06, logs
+  #                  "Docked slot = true" and keeps controller 0 disconnected.
+  #                  No layout, no Steam button, virtualgamepadinfo.txt stays
+  #                  empty. The game still gets a gamepad, because winebus
+  #                  registers the controller itself as a plain XInput device
+  #                  ("Wine XInput compatible device"): sticks and buttons
+  #                  work, nothing of Steam Input does.
+  #   0x28DE/0x1304  Each slot interface MI_02..MI_05 reaches Windows as three
+  #                  HID collections. The client opens the vendor one (COL03)
+  #                  of each plus MI_06, logs wireless_established, fills slot
+  #                  0 of virtualgamepadinfo.txt, loads the per-game layout,
+  #                  and the Steam button opens the overlay.
+  #
+  # Why unset hides the slots: each slot interface has Mouse and Keyboard as
+  # top-level usages (the firmware lizard mode), and winebus.sys does not hand
+  # a hidraw mouse or keyboard to Windows as raw HID unless told to ("Ignoring
+  # unsupported %04X:%04X hidraw mouse/keyboard", dlls/winebus.sys/main.c).
+  #
+  # Nothing is needed on the host side. winedevice.exe opens all five puck
+  # hidraw nodes with or without the setting, and hid-steam withdraws its own
+  # gamepad and motion-sensor input nodes while they are open and registers
+  # them again once the session is gone.
+  #
+  # The value is a VID/PID list (the syntax the proton script uses for
+  # PROTON_DISABLE_HIDRAW) or "1" for every device. Scope it to the
+  # controller, NOT 1: with 1 every HID device becomes raw HID (here the puck
+  # plus a receiver, mouse, headset and RGB node), and a game that enumerates
+  # HID at startup has to walk all of them. The controller only ever needed
+  # its own VID/PID.
   # NOTE: no apostrophes in this block -- it lives inside a single-quoted
   # sh -c string, where one would end the quote early.
   # The device list is a user setting (WINSTEAM_HIDRAW): which controller needs
-  # raw HID depends on the hardware, and turning it on for everything has a real
-  # cost. Unset means leave proton alone.
+  # raw HID depends on the hardware. Unset means leave proton alone.
   [ -n "$HIDRAW" ] && export PROTON_ENABLE_HIDRAW="$HIDRAW"
   n=0
   while [ $n -lt 6 ]; do
