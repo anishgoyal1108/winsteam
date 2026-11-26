@@ -1,23 +1,37 @@
 #!/bin/sh
-# Install the Wine side of wine-wineland PR 2 for external-host CEF surfaces.
+# Install two Wine unix libraries that present the Steam client's own UI
+# (CEF) across GPUs through system memory.
 #
-# OPTIONAL. The payload lets the Steam client's own UI (CEF) render on a GPU
-# that is not the one driving the display. WinSteam runs without it -- the
-# client UI then renders in software -- so a build the payload does not fit is
-# skipped, not refused. Builds from wineland-11.0-20261124 on do not need it:
-# their own winewayland identifies the compositor GPU, and the client UI was
-# measured to render on another GPU with nothing replaced.
+# OPTIONAL. The payload lets the Steam client's UI render on a GPU that is
+# not the one the desktop is shown on, without loading the desktop
+# compositor. WinSteam runs without it: a build the payload does not fit is
+# skipped, not refused, and winsteam-cef.sh then keeps GPU acceleration to a
+# GPU the desktop is shown on (or to software rendering).
+#
+# Why it exists. Wine hands the compositor the client UI's frames as
+# dma-bufs of the GPU that rendered them. A compositor on another GPU cannot
+# always import those (an NVIDIA GPU rendering for a desktop on an AMD or
+# Intel GPU is such a pair), and KWin then burns more than twenty CPU cores
+# for as long as the window is up. Builds from wineland-11.0-20261124 on
+# draw the UI in that situation by themselves, and still do that to the
+# compositor. The payload makes the rendering GPU write into system memory
+# and gives the compositor that memory, as a udmabuf where /dev/udmabuf can
+# be opened and as a wl_shm buffer otherwise. Sources: patches/source/
+# wine-cross-gpu-host-memory-*.patch; how it was built: data/
+# wine-cross-gpu-cef/provenance; what was measured: patches/README.md.
 #
 #   apply   fits: install the payload.   does not fit: say so, exit 0
-#           ("not needed" on a build that does without it, else "skipped").
+#           ("not installed" on a build that draws the UI across GPUs by
+#           itself, else "skipped").
 #   check   fits: the payload must be installed, else exit 1.
 #           does not fit: nothing to verify, exit 0.
 #   active  exit 0 only when the payload is installed in this build; it
 #           prints nothing on success.
-#   usable  exit 0 when GPU acceleration can take effect in this build: the
-#           payload is installed, or the build does not need it. This is the
-#           question winsteam-cef.sh asks on every client start; it prints
-#           nothing.
+#   usable  exit 0 when GPU acceleration can take effect in this build at
+#           all: the payload is installed, or the build draws the UI from
+#           any GPU by itself. winsteam-cef.sh asks this on every client
+#           start, and then `active` to decide whether a GPU the desktop is
+#           not shown on may be used; it prints nothing.
 #
 # What never changes: a payload is never installed into a build it was not
 # measured to fit, and a build that cannot be measured at all is an error.
@@ -112,7 +126,7 @@ case "$fits" in
         if is_native; then
             # Nothing to install and nothing lost: this Wine does what the
             # payload was written to add.
-            echo "    not needed: ${actual_tag:-this build} identifies the compositor GPU itself; the Steam UI can use GPU acceleration without the cross-GPU CEF payload"
+            echo "    not installed: the cross-GPU CEF payload was not built for ${actual_tag:-this build}; the Steam UI can use GPU acceleration on a GPU the desktop is shown on"
             exit 0
         fi
         echo "    skipped: cross-GPU CEF payload does not fit ${actual_tag:-this build}; Steam UI will use software CEF"
@@ -133,8 +147,8 @@ done
 
 verify_payload() {
     (cd "$PAYLOAD" && printf '%s  %s\n' \
-        '241e15f2bdfb7532ac2d2ca7be8461d635c84016a61a2876a19bcd2b9985a76c' win32u.so \
-        'c969d523f45a7146ce05fc03d5019902dd232dacf7453cc7068d369cf8443c01' winewayland.so \
+        '39633aa1c7d8b653e54a10ff887b824f2a04295eac3effcc8a9d530185c7dec2' win32u.so \
+        'fe2b78e00861c3d8d4845bb27066ee35cdb0ad0e4d6ec32a427d8cd9aea4e194' winewayland.so \
         | sha256sum -c - >/dev/null)
 }
 
@@ -161,7 +175,7 @@ done
 if mv -f "$WIN32U.winsteam-new" "$WIN32U" \
    && mv -f "$WAYLAND.winsteam-new" "$WAYLAND" \
    && is_applied; then
-    echo "    installed Wine libraries built from wine-wineland PR 2"
+    echo "    installed the cross-GPU presentation libraries (built for $BUILT_AGAINST)"
 else
     rm -f "$WIN32U.winsteam-new" "$WAYLAND.winsteam-new"
     cp -f "$WIN32U.winsteam-orig" "$WIN32U"

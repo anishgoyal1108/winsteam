@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Anish Goyal <anishgoyal1108@gmail.com>
+Date: Thu, 26 Nov 2026 15:26:02 -0500
+Subject: [PATCH] win32u: Offer B8G8R8A8 only where a window is shown across
+ devices through wl_shm.
+
+KWin announces no RGBA-ordered 8-bit wl_shm formats. Hide R8G8B8A8 from the
+surface formats of such a window so the client picks B8G8R8A8 and no channel
+swap is needed on the CPU. WINE_MANAGED_HOST_MEMORY=0 or =shm selects the
+layout for diagnosis.
+
+
+---
+ dlls/win32u/vulkan.c | 124 ++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 116 insertions(+), 8 deletions(-)
+
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index f5492f3..36585c7 100644
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -2728,18 +2728,65 @@ static void win32u_vkGetPhysicalDeviceProperties2KHR( VkPhysicalDevice client_ph
+     get_physical_device_properties2( physical_device, properties2, physical_device->instance->p_vkGetPhysicalDeviceProperties2KHR );
+ }
+ 
++static BOOL managed_surface_needs_bgra( struct vulkan_physical_device *physical_device, HWND hwnd );
++
+ static VkResult win32u_vkGetPhysicalDeviceSurfaceFormatsKHR( VkPhysicalDevice client_physical_device, VkSurfaceKHR client_surface,
+                                                              uint32_t *format_count, VkSurfaceFormatKHR *formats )
+ {
+     struct vulkan_physical_device *physical_device = vulkan_physical_device_from_handle( client_physical_device );
+     struct surface *surface = surface_from_handle( client_surface );
+     struct vulkan_instance *instance = physical_device->instance;
++    VkSurfaceFormatKHR *host_formats;
++    uint32_t host_count = 0, count = 0, i;
++    BOOL have_bgra = FALSE;
+     VkResult res;
+ 
++    if (!managed_surface_needs_bgra( physical_device, surface->hwnd ))
++    {
++        pthread_mutex_lock( &surface->host_lock );
++        res = instance->p_vkGetPhysicalDeviceSurfaceFormatsKHR( physical_device->host.physical_device,
++                                                                surface_host_handle( surface ), format_count, formats );
++        pthread_mutex_unlock( &surface->host_lock );
++        return res;
++    }
++
++    /* The window is shown across devices through wl_shm, and the compositor
++     * takes no R8G8B8A8 buffers that way. Offer B8G8R8A8 only, so the client
++     * lays its pixels out the way the compositor reads them and nobody has
++     * to swap channels on the CPU. */
+     pthread_mutex_lock( &surface->host_lock );
+     res = instance->p_vkGetPhysicalDeviceSurfaceFormatsKHR( physical_device->host.physical_device,
+-                                                            surface_host_handle( surface ), format_count, formats );
++                                                            surface_host_handle( surface ), &host_count, NULL );
++    if (!res && host_count && !(host_formats = malloc( host_count * sizeof(*host_formats) )))
++        res = VK_ERROR_OUT_OF_HOST_MEMORY;
++    else if (!res && host_count)
++        res = instance->p_vkGetPhysicalDeviceSurfaceFormatsKHR( physical_device->host.physical_device,
++                                                                surface_host_handle( surface ), &host_count, host_formats );
++    else host_formats = NULL;
+     pthread_mutex_unlock( &surface->host_lock );
++    if (res < 0)
++    {
++        if (res != VK_ERROR_OUT_OF_HOST_MEMORY) free( host_formats );
++        return res;
++    }
++
++    for (i = 0; i < host_count; i++)
++        if (host_formats[i].format == VK_FORMAT_B8G8R8A8_UNORM || host_formats[i].format == VK_FORMAT_B8G8R8A8_SRGB)
++            have_bgra = TRUE;
++    for (i = 0; i < host_count; i++)
++    {
++        if (have_bgra && (host_formats[i].format == VK_FORMAT_R8G8B8A8_UNORM ||
++                          host_formats[i].format == VK_FORMAT_R8G8B8A8_SRGB))
++            continue;
++        if (formats && count < *format_count) formats[count] = host_formats[i];
++        count++;
++    }
++    free( host_formats );
++    TRACE( "hwnd %p: offering %u of %u surface formats, R8G8B8A8 %s\n", surface->hwnd, count, host_count,
++           have_bgra ? "hidden" : "kept (the host offers no B8G8R8A8)" );
++
++    res = (formats && count > *format_count) ? VK_INCOMPLETE : VK_SUCCESS;
++    if (!formats || count < *format_count) *format_count = count;
+     return res;
+ }
+ 
+@@ -2752,13 +2799,16 @@ static VkResult win32u_vkGetPhysicalDeviceSurfaceFormats2KHR( VkPhysicalDevice c
+     struct vulkan_instance *instance = physical_device->instance;
+     VkResult res;
+ 
+-    if (!instance->p_vkGetPhysicalDeviceSurfaceFormats2KHR)
++    BOOL filtered = managed_surface_needs_bgra( physical_device, surface->hwnd );
++
++    if (!instance->p_vkGetPhysicalDeviceSurfaceFormats2KHR || filtered)
+     {
+         VkSurfaceFormatKHR *surface_formats;
+         UINT i;
+ 
+-        /* Until the loader version exporting this function is common, emulate it using the older non-2 version. */
+-        if (has_non_fullscreen_surface_info( surface_info_host.pNext ))
++        /* Until the loader version exporting this function is common, emulate it using the older non-2 version.
++         * A surface whose format list is filtered goes the same way, so there is one filter. */
++        if (!filtered && has_non_fullscreen_surface_info( surface_info_host.pNext ))
+             FIXME( "Emulating vkGetPhysicalDeviceSurfaceFormats2KHR, ignoring pNext.\n" );
+         if (!formats) return win32u_vkGetPhysicalDeviceSurfaceFormatsKHR( client_physical_device, surface_info->surface, format_count, NULL );
+ 
+@@ -4307,9 +4357,8 @@ struct managed_drm_properties
+ 
+ /* Whether the device renders on another DRM device than the compositor's
+  * main one. FALSE whenever that cannot be told. */
+-static BOOL managed_is_cross_device( struct vulkan_device *device, unsigned int caps_flags )
++static BOOL managed_is_cross_device( struct vulkan_physical_device *physical_device, unsigned int caps_flags )
+ {
+-    struct vulkan_physical_device *physical_device = device->physical_device;
+     struct vulkan_instance *instance = physical_device->instance;
+     struct managed_drm_properties drm =
+     {
+@@ -4445,6 +4494,64 @@ static unsigned int managed_host_dmabuf_fourcc( HWND hwnd, VkFormat format, BOOL
+     return found;
+ }
+ 
++enum managed_host_memory_mode
++{
++    MANAGED_HOST_MEMORY_AUTO,   /* udmabuf where possible, else wl_shm */
++    MANAGED_HOST_MEMORY_SHM,    /* never udmabuf */
++    MANAGED_HOST_MEMORY_OFF,    /* always the render device's dma-bufs */
++};
++
++/* WINE_MANAGED_HOST_MEMORY=0 switches presentation from host memory off,
++ * =shm keeps it to wl_shm. Meant for telling the layouts apart when
++ * something looks wrong, not as a setting. */
++static enum managed_host_memory_mode managed_host_memory_mode(void)
++{
++    static LONG cached = -1;
++    LONG mode = ReadNoFence( &cached );
++    const char *env;
++
++    if (mode >= 0) return mode;
++    mode = MANAGED_HOST_MEMORY_AUTO;
++    if ((env = getenv( "WINE_MANAGED_HOST_MEMORY" )))
++    {
++        if (!strcmp( env, "0" ) || !strcmp( env, "off" )) mode = MANAGED_HOST_MEMORY_OFF;
++        else if (!strcmp( env, "shm" )) mode = MANAGED_HOST_MEMORY_SHM;
++    }
++    WriteNoFence( &cached, mode );
++    return mode;
++}
++
++/* Whether a window is presented across devices with wl_shm as the only way
++ * to hand over host memory, to a compositor that takes no RGBA-ordered
++ * 8-bit shm buffers. The surface then offers the BGRA formats only. */
++static BOOL managed_surface_needs_bgra( struct vulkan_physical_device *physical_device, HWND hwnd )
++{
++    hwnd_dmabuf_host_caps_t caps = {0};
++    UINT count = 0;
++
++    UINT status;
++
++    if (managed_host_memory_mode() == MANAGED_HOST_MEMORY_OFF) return FALSE;
++    if (!physical_device->extensions.has_VK_EXT_external_memory_host)
++    {
++        TRACE( "hwnd %p: no host memory extension\n", hwnd );
++        return FALSE;
++    }
++    if ((status = hwnd_dmabuf_get_caps( hwnd, &caps, NULL, 0, &count )) != HWND_DMABUF_OK)
++    {
++        TRACE( "hwnd %p: no bridge caps, status %u\n", hwnd, status );
++        return FALSE;
++    }
++    TRACE( "hwnd %p: caps %#x\n", hwnd, caps.flags );
++    if (!(caps.flags & HWND_DMABUF_HOST_CAP_SHM) || (caps.flags & HWND_DMABUF_HOST_CAP_SHM_BGR))
++        return FALSE;
++    if (!managed_is_cross_device( physical_device, caps.flags )) return FALSE;
++    if (managed_host_memory_mode() == MANAGED_HOST_MEMORY_AUTO && managed_udmabuf_available() &&
++        managed_host_dmabuf_fourcc( hwnd, VK_FORMAT_R8G8B8A8_UNORM, TRUE ))
++        return FALSE;
++    return TRUE;
++}
++
+ /* Whether the host can bind a linear image of this format to host memory. */
+ static BOOL managed_host_shm_supported( struct vulkan_device *device, VkFormat format,
+                                         VkImageUsageFlags usage )
+@@ -4929,12 +5036,13 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
+      * pair), and retrying a failing import every frame is expensive. Give it
+      * system memory in that case. */
+     if (hwnd_dmabuf_get_caps( surface->hwnd, &probe_caps, NULL, 0, &probe_count ) == HWND_DMABUF_OK &&
+-        managed_is_cross_device( device, probe_caps.flags ))
++        managed_host_memory_mode() != MANAGED_HOST_MEMORY_OFF &&
++        managed_is_cross_device( device->physical_device, probe_caps.flags ))
+     {
+         if (managed_host_shm_supported( device, create_info->imageFormat,
+                                         usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ))
+         {
+-            if (managed_udmabuf_available())
++            if (managed_host_memory_mode() == MANAGED_HOST_MEMORY_AUTO && managed_udmabuf_available())
+                 host_dmabuf_fourcc = managed_host_dmabuf_fourcc( surface->hwnd, create_info->imageFormat,
+                                                                  opaque_alpha );
+             shm_fourcc = managed_host_shm_fourcc( create_info->imageFormat, opaque_alpha, probe_caps.flags );

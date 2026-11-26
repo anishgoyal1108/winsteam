@@ -316,6 +316,7 @@ export WINSTEAM_CLIENT_ARGS
 # software in three cases: the build can present across GPUs neither by
 # itself nor with the cross-GPU CEF payload, the client starts in Big
 # Picture, or the interface would not render on a GPU the desktop is shown on.
+# The last two do not apply to a build with the payload installed.
 # The configured mode is left as it is for run-winsteam-safe.sh, which logs
 # why it fell back.
 CEF_EFFECTIVE=$WINSTEAM_CEF_MODE
@@ -332,6 +333,10 @@ if [ "$CEF_EFFECTIVE" = gpu ]; then
         CEF_EFFECTIVE=software
         echo "  cef: the Steam interface is software-rendered ($WINSTEAM_CEF_GPU: $WINSTEAM_CEF_CROSS_WHY)"
         log "gpu: interface GPU acceleration on $WINSTEAM_CEF_GPU is not used ($WINSTEAM_CEF_CROSS_WHY); the game keeps its own GPU"
+    elif [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ]; then
+        # Accelerated, with the installed payload carrying the frames across.
+        echo "  cef: the Steam interface is GPU-accelerated on $WINSTEAM_CEF_GPU and shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
+        log "gpu: interface GPU acceleration on $WINSTEAM_CEF_GPU is shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
     fi
 fi
 case "$CEF_EFFECTIVE" in
@@ -425,6 +430,23 @@ if [ -x "$DIR/winsteam_renderer.py" ]; then
     [ -n "$RENDER_OUT" ] && GAME_ENV="$GAME_ENV $(printf '%s' "$RENDER_OUT" | tr '\n' ' ')"
 fi
 
+# A game asks Windows whether HDR is on for the monitor it is on, and on this
+# build an HDR10 swapchain only comes up as HDR10 on Wine's primary monitor
+# (measured 2026-11-26 with a D3D11 test program: on the other monitor of two
+# the swapchain was sRGB although Windows reported HDR for it). So the first
+# output ticked for HDR is made Wine's primary monitor for this session,
+# which is also where a fullscreen game opens. An explicit
+# WAYLANDDRV_PRIMARY_MONITOR, per game, global or from the caller, wins.
+if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
+    case " $GAME_ENV ${WINSTEAM_GLOBAL_ENV:-} " in
+        *" WAYLANDDRV_PRIMARY_MONITOR="*) ;;
+        *)  _hdr_primary=${GAME_HDR%%,*}
+            GAME_ENV="$GAME_ENV WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary"
+            echo "  hdr: $_hdr_primary is the primary monitor for this session"
+            log "hdr: WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary (first HDR output)"
+            unset _hdr_primary ;;
+    esac
+fi
 hdr enable
 
 # --- start the client with this game's environment, if needed ---

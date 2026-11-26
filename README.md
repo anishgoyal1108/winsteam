@@ -83,20 +83,23 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   puck under Settings, "Controllers (raw HID)". Gyro was not verified. The
   controller wired or over Bluetooth, and DirectDraw games, were not
   measured.
-- **GPU acceleration of the Steam interface is used only on a GPU your
-  desktop is shown on, and never in Big Picture.** The interface renders on
-  the CPU by default. If you turn acceleration on, WinSteam still renders on
-  the CPU when the selected GPU has no monitor of the desktop on it, when
-  Steam's Flatpak overrides pin rendering to another GPU, or when the client
-  starts in Big Picture, and says why in the log and in Settings. The reason:
-  with the interface drawn on one GPU and the monitors on another, the
-  desktop compositor used 26 to 29 of 32 CPU cores for as long as the Steam
-  window was up. Games are not affected. Not measured: acceleration on the
-  display GPU of a two-GPU machine, and any two-GPU machine other than the
-  one this was found on. `WINSTEAM_CEF_FORCE_GPU=1` switches the three rules
-  off, for measuring.
-- **Switching to Big Picture from inside the client** is not covered by the
-  Big Picture rule. It applies when the client is started in Big Picture.
+- **GPU acceleration of the Steam interface across two GPUs is not free.**
+  The interface renders on the CPU by default. If you turn acceleration on
+  and pick a GPU that none of your monitors is on, the supported build
+  (`wineland-11.0-20261124`, with WinSteam's cross-GPU patch, module 30)
+  hands each frame to the other GPU through system memory. The desktop stays
+  smooth (the compositor used 11 to 15 % of one CPU core where it used 26 of
+  32 cores without the patch), Big Picture included, but the GPU that drives
+  your monitors works harder while the Steam window is animating, and
+  Settings says so. On a build the patch was not made for, WinSteam renders
+  on the CPU in that situation and in Big Picture, and says why. Measured on
+  one machine (RTX 5090 rendering, RX 9060 XT displaying, KDE Plasma);
+  `patches/README.md` has the numbers.
+- **In-game HDR works on the monitor ticked for it.** WinSteam makes the
+  first monitor ticked under HDR the game's primary monitor for the session,
+  because on this build a game only gets an HDR10 picture on its primary
+  monitor. Checked with a test program and by the game's own request for
+  HDR10, not by eye.
 - **Steam's Flatpak overrides beat a game's GPU choice.** If Steam is a
   Flatpak and its overrides set GPU variables such as `DRI_PRIME`, every game
   renders on the GPU they name, whatever the game is set to. WinSteam warns

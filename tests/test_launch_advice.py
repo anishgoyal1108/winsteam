@@ -250,6 +250,8 @@ class LaunchAdviceTests(unittest.TestCase):
                 patch.object(gpu, "gpus", return_value=DEVICES),
                 patch.object(launcher, "cef_gpu_usable", return_value=True),
                 patch.object(launcher, "cef_cross_gpu", return_value=False),
+                patch("winsteam.compat.cef_payload_active",
+                      return_value=False),
                 patch.dict(os.environ),
             ):
                 os.environ.pop("WINSTEAM_CEF_FORCE_GPU", None)

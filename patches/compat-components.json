@@ -1,7 +1,7 @@
 {
   "cross_driver_demand": "1a7eb88de1e5f84138d4f4d21fac3ecdf8f6b41acb7e97c5e037be52a7c23115",
-  "fingerprint": "302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779",
-  "ntdll_exports": "05837dff2a42df7edb4bdf77d60b05e1d18d7122aa9c8cedf698c7c3d7f9937a",
-  "pe_syscalls": "2723d8a3365248d7fe1358c416f3b7bbedb1dd6847702ad842beaa4582f36343",
-  "win32u_exports": "693bb94cdb5a63b68dbe031ae2307c964c429742a1365a1e0a92e14adcd96fac"
+  "fingerprint": "6b34013a1dde4df8d762e2228b5b14dfb8dbe05bb863b6b9f862abe4c5c5ca64",
+  "ntdll_exports": "c4bce1f887a334c9950b8bcbb9ff2ac2e491271baa16e8138dfb7481d86d4d76",
+  "pe_syscalls": "80a38286ce4141abe435549ec16404787bd7bc2e3200552be14760c201eda23d",
+  "win32u_exports": "e156d34d55328063fa588412ad08ff994e7dd0d1afcd03ae8100b6e3fd463394"
 }

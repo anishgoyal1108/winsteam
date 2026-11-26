@@ -97,6 +97,16 @@ winsteam_cef_gpu_usable() {
         "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
 }
 
+# Whether the cross-GPU payload is installed in the configured build. With it
+# an interface rendered on one GPU reaches a desktop shown on another through
+# system memory, which the desktop's GPU can always read, so neither rule
+# below applies. Measured 2026-11-26 on wineland-11.0-20261124, the interface
+# on an RTX 5090 and the desktop on an RX 9060 XT: see patches/README.md.
+winsteam_cef_bridged() {
+    sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" active \
+        "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
+}
+
 # Whether a client started with these arguments comes up in Big Picture.
 # Defaults to WINSTEAM_CLIENT_ARGS; winsteam-game.sh passes the arguments it
 # is about to export.
@@ -115,7 +125,9 @@ winsteam_cef_big_picture() {
 # by winsteam-game.sh before it ties a game's GPU to the interface GPU.
 winsteam_cef_big_picture_software() {
     [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 1
-    winsteam_cef_big_picture "$@"
+    winsteam_cef_big_picture "$@" || return 1
+    winsteam_cef_bridged && return 1
+    return 0
 }
 
 # Whether a configured "gpu" is dropped to software because the interface
@@ -123,6 +135,18 @@ winsteam_cef_big_picture_software() {
 # the reason in WINSTEAM_CEF_CROSS_WHY. Exit status 1 from drives-display is
 # the only "known not"; 3 is "cannot be told".
 winsteam_cef_cross_gpu() {
+    winsteam_cef_off_display || return 1
+    # Known to be off the display, and the build bridges that: not dropped.
+    # WINSTEAM_CEF_CROSS_WHY stays set, so the caller can say how the
+    # interface gets to the screen.
+    winsteam_cef_bridged && return 1
+    return 0
+}
+
+# Whether the interface is known not to render on a GPU the desktop is shown
+# on, whatever the build does about it. The reason is left in
+# WINSTEAM_CEF_CROSS_WHY, empty when this returns 1.
+winsteam_cef_off_display() {
     WINSTEAM_CEF_CROSS_WHY=""
     [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 1
     [ -n "${WINSTEAM_CEF_GPU:-}" ] || return 1
@@ -186,6 +210,10 @@ winsteam_cef_resolve() {
             fi
             if [ -n "$WINSTEAM_CEF_ENV" ]; then
                 WINSTEAM_CEF_RESOLVED="GPU acceleration, $_cef_gpu"
+                # Not an error and not a fallback: say that the frames take
+                # the longer way, so a log shows which path was measured.
+                [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ] && \
+                    WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED, shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
                 unset _cef_mode _cef_gpu
                 return 0
             else

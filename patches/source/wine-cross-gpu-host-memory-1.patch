@@ -1,0 +1,817 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Anish Goyal <anishgoyal1108@gmail.com>
+Date: Thu, 26 Nov 2026 15:17:58 -0500
+Subject: [PATCH] win32u, winewayland: Present managed swapchains from host
+ memory across devices.
+
+A managed (cross-process) swapchain exports its images as dma-bufs of the
+device that renders. When the compositor runs on another device it may be
+unable to import them: an NVIDIA producer under a compositor on an AMD or
+Intel GPU is such a pair, and KWin then spends more than twenty CPU cores
+per frame stream on it.
+
+Tell the producer which DRM device the compositor uses (linux-dmabuf main
+device, packed into the caps flags because the caps structure is shared
+with PE callers). When the render device differs, back the images with a
+sealed memfd imported through VK_EXT_external_memory_host, so the GPU
+renders straight into system memory, and give the compositor that memory:
+
+ - as a udmabuf where /dev/udmabuf can be opened and the compositor takes
+   the linear format, which its device imports without a copy, with the
+   usual explicit synchronization;
+ - otherwise as a wl_shm buffer, through the SHM frame support the bridge
+   already has, for the formats the compositor announced.
+
+The same-device path and normal toplevel windows are unchanged. There is no
+change to the wineserver protocol.
+
+
+---
+ dlls/win32u/vulkan.c                   | 500 ++++++++++++++++++++++++-
+ dlls/winewayland.drv/vulkan.c          |  23 ++
+ dlls/winewayland.drv/wayland.c         |  24 ++
+ dlls/winewayland.drv/wayland_surface.c |  14 +
+ dlls/winewayland.drv/waylanddrv.h      |  14 +
+ include/wine/hwnd_dmabuf.h             |  26 ++
+ 6 files changed, 598 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index 4613311..f5492f3 100644
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -40,6 +40,8 @@
+ #endif
+ #include <sys/socket.h>
+ #include <sys/stat.h>
++#include <sys/mman.h>
++#include <fcntl.h>
+ #include <poll.h>
+ #include <errno.h>
+ 
+@@ -362,8 +364,28 @@ enum wine_managed_image_layout
+ {
+     WINE_MANAGED_IMAGE_LAYOUT_MODIFIER,
+     WINE_MANAGED_IMAGE_LAYOUT_LINEAR,
++    /* The image lives in a memfd imported with VK_EXT_external_memory_host.
++     * Used when the device that renders is not the compositor's: the
++     * compositor cannot always import that device's dma-bufs, but it can
++     * read system memory. HOST_DMABUF wraps the memfd in a udmabuf, which
++     * the compositor's device imports without a copy; HOST_SHM hands the
++     * memfd over as a wl_shm buffer where no udmabuf can be made. */
++    WINE_MANAGED_IMAGE_LAYOUT_HOST_DMABUF,
++    WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM,
+ };
+ 
++static const char *managed_layout_name( enum wine_managed_image_layout layout )
++{
++    switch (layout)
++    {
++    case WINE_MANAGED_IMAGE_LAYOUT_MODIFIER: return "modifier";
++    case WINE_MANAGED_IMAGE_LAYOUT_LINEAR: return "linear";
++    case WINE_MANAGED_IMAGE_LAYOUT_HOST_DMABUF: return "host-dmabuf";
++    case WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM: return "host-shm";
++    }
++    return "?";
++}
++
+ /* The server reuses one SOCK_SEQPACKET channel while swapchains overlap.
+  * Serialize reverse reads and route producer-tagged responses locally. */
+ struct wine_managed_consumer
+@@ -389,6 +411,8 @@ struct wine_managed_image
+     VkImage image;                  /* raw host VkImage handle (no client wrapper) */
+     VkDeviceMemory memory;          /* dedicated exportable host VkDeviceMemory */
+     int dmabuf_fd;                  /* cached exported dmabuf fd, dup()'d on publish */
++    void *host_map;                 /* host layouts: mapping of the memfd the image is bound to */
++    size_t host_map_size;
+     int completion_fd;              /* last explicit render-completion sync_file */
+     hwnd_dmabuf_frame_desc_t desc;  /* cached per-image frame descriptor */
+     UINT64 release_token;           /* token handed to the compositor for this frame */
+@@ -1382,6 +1406,15 @@ static VkResult convert_device_create_info( struct vulkan_physical_device *physi
+         physical_device->extensions.has_VK_EXT_swapchain_maintenance1)
+         device->extensions.has_VK_EXT_swapchain_maintenance1 = 1;
+ 
++    /* A managed producer on another GPU than the compositor's renders into
++     * host memory, see WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM. */
++    if (device->extensions.has_VK_KHR_swapchain &&
++        physical_device->extensions.has_VK_EXT_external_memory_host)
++    {
++        device->extensions.has_VK_KHR_external_memory = 1;
++        device->extensions.has_VK_EXT_external_memory_host = 1;
++    }
++
+     /* Force-enable the extensions the cross-process producer needs so we can
+      * interpose a managed swapchain even when the app did not request them.
+      * Only meaningful for swapchain devices. */
+@@ -4160,6 +4193,7 @@ static void managed_destroy_image( struct vulkan_device *device, struct wine_man
+     if (image->dmabuf_fd >= 0) { close( image->dmabuf_fd ); image->dmabuf_fd = -1; }
+     if (image->image) { device->p_vkDestroyImage( device->host.device, image->image, NULL ); image->image = VK_NULL_HANDLE; }
+     if (image->memory) { device->p_vkFreeMemory( device->host.device, image->memory, NULL ); image->memory = VK_NULL_HANDLE; }
++    if (image->host_map) { munmap( image->host_map, image->host_map_size ); image->host_map = NULL; }
+     image->valid = FALSE;
+     image->acquired = image->busy = FALSE;
+ }
+@@ -4257,6 +4291,408 @@ static BOOL managed_fd_is_dmabuf( int fd )
+ #endif
+ }
+ 
++/* VK_EXT_physical_device_drm is not exposed to Win32 clients, so its
++ * property structure is not generated. */
++struct managed_drm_properties
++{
++    VkStructureType sType;
++    void *pNext;
++    VkBool32 hasPrimary;
++    VkBool32 hasRender;
++    int64_t primaryMajor;
++    int64_t primaryMinor;
++    int64_t renderMajor;
++    int64_t renderMinor;
++};
++
++/* Whether the device renders on another DRM device than the compositor's
++ * main one. FALSE whenever that cannot be told. */
++static BOOL managed_is_cross_device( struct vulkan_device *device, unsigned int caps_flags )
++{
++    struct vulkan_physical_device *physical_device = device->physical_device;
++    struct vulkan_instance *instance = physical_device->instance;
++    struct managed_drm_properties drm =
++    {
++        .sType = 1000353000 /* VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT */,
++    };
++    VkPhysicalDeviceProperties2 props =
++    {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++        .pNext = &drm,
++    };
++    int64_t main_major, main_minor;
++
++    if (!(caps_flags & HWND_DMABUF_HOST_CAP_MAIN_DEVICE)) return FALSE;
++    main_major = (caps_flags & HWND_DMABUF_HOST_MAIN_DEVICE_MAJOR_MASK) >>
++                 HWND_DMABUF_HOST_MAIN_DEVICE_MAJOR_SHIFT;
++    main_minor = (caps_flags & HWND_DMABUF_HOST_MAIN_DEVICE_MINOR_MASK) >>
++                 HWND_DMABUF_HOST_MAIN_DEVICE_MINOR_SHIFT;
++
++    instance->p_vkGetPhysicalDeviceProperties2( physical_device->host.physical_device, &props );
++    if (!drm.hasPrimary && !drm.hasRender) return FALSE;
++    if (drm.hasPrimary && drm.primaryMajor == main_major && drm.primaryMinor == main_minor)
++        return FALSE;
++    if (drm.hasRender && drm.renderMajor == main_major && drm.renderMinor == main_minor)
++        return FALSE;
++
++    TRACE( "render device %d:%d/%d:%d is not the compositor device %d:%d\n",
++           (int)drm.primaryMajor, (int)drm.primaryMinor, (int)drm.renderMajor,
++           (int)drm.renderMinor, (int)main_major, (int)main_minor );
++    return TRUE;
++}
++
++/* The wl_shm format code for a host-shm image of the given format, or 0 if
++ * the consumer did not announce it. The codes are the DRM fourccs. */
++static unsigned int managed_host_shm_fourcc( VkFormat format, BOOL opaque, unsigned int caps_flags )
++{
++    unsigned int fourcc = vk_format_to_drm_fourcc( format, opaque );
++
++    if (!(caps_flags & HWND_DMABUF_HOST_CAP_SHM)) return 0;
++    switch (fourcc)
++    {
++    case HWND_DMABUF_SHM_FORMAT_XRGB8888:
++    case HWND_DMABUF_SHM_FORMAT_ARGB8888:
++        return fourcc;
++    case HWND_DMABUF_SHM_FORMAT_XBGR8888:
++    case HWND_DMABUF_SHM_FORMAT_ABGR8888:
++        return (caps_flags & HWND_DMABUF_HOST_CAP_SHM_BGR) ? fourcc : 0;
++    case HWND_DMABUF_SHM_FORMAT_XBGR2101010:
++    case HWND_DMABUF_SHM_FORMAT_ABGR2101010:
++    case HWND_DMABUF_SHM_FORMAT_XRGB2101010:
++    case HWND_DMABUF_SHM_FORMAT_ARGB2101010:
++    case HWND_DMABUF_SHM_FORMAT_ABGR16161616F:
++        return (caps_flags & HWND_DMABUF_HOST_CAP_SHM_DEEP) ? fourcc : 0;
++    default:
++        return 0;
++    }
++}
++
++/* linux/udmabuf.h, spelled out so the build does not depend on the header. */
++struct managed_udmabuf_create
++{
++    unsigned int memfd;
++    unsigned int flags;
++    UINT64 offset;
++    UINT64 size;
++};
++#define MANAGED_UDMABUF_FLAGS_CLOEXEC 0x01
++#define MANAGED_UDMABUF_CREATE _IOW( 'u', 0x42, struct managed_udmabuf_create )
++
++/* A dma-buf of the pages of a sealed memfd, or -1. */
++static int managed_udmabuf_create( int memfd, size_t size )
++{
++#ifdef __linux__
++    struct managed_udmabuf_create create =
++    {
++        .memfd = memfd,
++        .flags = MANAGED_UDMABUF_FLAGS_CLOEXEC,
++        .size = size,
++    };
++    int dev, fd;
++
++    if ((dev = open( "/dev/udmabuf", O_RDWR | O_CLOEXEC )) < 0) return -1;
++    fd = ioctl( dev, MANAGED_UDMABUF_CREATE, &create );
++    close( dev );
++    return fd;
++#else
++    return -1;
++#endif
++}
++
++static BOOL managed_udmabuf_available(void)
++{
++#ifdef __linux__
++    return !access( "/dev/udmabuf", R_OK | W_OK );
++#else
++    return FALSE;
++#endif
++}
++
++/* The fourcc under which the compositor takes a linear dma-buf of this
++ * format, or 0. Like the modifier path, the variant matching the alpha
++ * mode is tried first. */
++static unsigned int managed_host_dmabuf_fourcc( HWND hwnd, VkFormat format, BOOL opaque )
++{
++    hwnd_dmabuf_format_modifier_t *caps_mods;
++    hwnd_dmabuf_host_caps_t caps = {0};
++    unsigned int fourcc[2], found = 0;
++    UINT caps_count = 0, i, j;
++
++    fourcc[0] = vk_format_to_drm_fourcc( format, opaque );
++    fourcc[1] = vk_format_to_drm_fourcc( format, !opaque );
++    if (!fourcc[0] && !fourcc[1]) return 0;
++
++    if (hwnd_dmabuf_get_caps( hwnd, &caps, NULL, 0, &caps_count ) != HWND_DMABUF_OK || !caps_count)
++        return 0;
++    if (!(caps_mods = calloc( caps_count, sizeof(*caps_mods) ))) return 0;
++    memset( &caps, 0, sizeof(caps) );
++    if (hwnd_dmabuf_get_caps( hwnd, &caps, caps_mods, caps_count, &caps_count ) == HWND_DMABUF_OK)
++    {
++        caps_count = caps.format_modifier_count;
++        for (j = 0; j < ARRAY_SIZE(fourcc) && !found; j++)
++        {
++            if (!fourcc[j]) continue;
++            for (i = 0; i < caps_count; i++)
++            {
++                if (caps_mods[i].fourcc != fourcc[j]) continue;
++                if (caps_mods[i].modifier != 0 /* DRM_FORMAT_MOD_LINEAR */) continue;
++                found = fourcc[j];
++                break;
++            }
++        }
++    }
++    free( caps_mods );
++    return found;
++}
++
++/* Whether the host can bind a linear image of this format to host memory. */
++static BOOL managed_host_shm_supported( struct vulkan_device *device, VkFormat format,
++                                        VkImageUsageFlags usage )
++{
++#ifdef HAVE_MEMFD_CREATE
++    struct vulkan_physical_device *physical_device = device->physical_device;
++    struct vulkan_instance *instance = physical_device->instance;
++    VkPhysicalDeviceExternalImageFormatInfo external_info =
++    {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
++        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++    };
++    VkPhysicalDeviceImageFormatInfo2 format_info =
++    {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
++        .pNext = &external_info,
++        .format = format,
++        .type = VK_IMAGE_TYPE_2D,
++        .tiling = VK_IMAGE_TILING_LINEAR,
++        .usage = usage,
++    };
++    VkExternalImageFormatProperties external_props =
++    {
++        .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
++    };
++    VkImageFormatProperties2 format_props =
++    {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
++        .pNext = &external_props,
++    };
++
++    if (!device->extensions.has_VK_EXT_external_memory_host ||
++        !device->p_vkGetMemoryHostPointerPropertiesEXT)
++        return FALSE;
++    if (instance->p_vkGetPhysicalDeviceImageFormatProperties2( physical_device->host.physical_device,
++                                                               &format_info, &format_props ))
++        return FALSE;
++    return !!(external_props.externalMemoryProperties.externalMemoryFeatures &
++              VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
++#else
++    return FALSE;
++#endif
++}
++
++/* Create one image whose memory is a memfd that the compositor gets as a
++ * udmabuf or attaches as a wl_shm buffer. The GPU writes the pages directly:
++ * nothing is copied here. */
++static VkResult managed_create_host_image( struct vulkan_device *device,
++                                           struct wine_managed_swapchain *managed,
++                                           struct wine_managed_image *image )
++{
++#ifdef HAVE_MEMFD_CREATE
++    struct vulkan_physical_device *physical_device = device->physical_device;
++    struct vulkan_instance *instance = physical_device->instance;
++    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host_props =
++    {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT,
++    };
++    VkPhysicalDeviceProperties2 props =
++    {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++        .pNext = &host_props,
++    };
++    VkExternalMemoryImageCreateInfo external_image =
++    {
++        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++    };
++    VkImageCreateInfo image_info =
++    {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++        .pNext = &external_image,
++        .imageType = VK_IMAGE_TYPE_2D,
++        .format = managed->format,
++        .extent = { managed->extents.width, managed->extents.height, 1 },
++        .mipLevels = 1,
++        .arrayLayers = 1,
++        .samples = VK_SAMPLE_COUNT_1_BIT,
++        .tiling = VK_IMAGE_TILING_LINEAR,
++        .usage = managed->usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++    };
++    VkImportMemoryHostPointerInfoEXT import_info =
++    {
++        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++    };
++    VkMemoryHostPointerPropertiesEXT pointer_props =
++    {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT,
++    };
++    VkImageMemoryRequirementsInfo2 req_info = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2 };
++    VkMemoryRequirements2 req = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
++    VkMemoryAllocateInfo alloc_info = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &import_info };
++    VkImageSubresource subresource = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT };
++    VkSubresourceLayout layout = {0};
++    const VkPhysicalDeviceMemoryProperties *memory_properties = &physical_device->memory_properties;
++    VkDeviceSize align, size;
++    uint32_t type_bits, i, mem_type_index = UINT32_MAX;
++    long page_size = sysconf( _SC_PAGESIZE );
++    void *map = MAP_FAILED;
++    int fd = -1;
++    VkResult res;
++
++    image->dmabuf_fd = -1;
++    image->completion_fd = -1;
++    image->host_map = NULL;
++
++    instance->p_vkGetPhysicalDeviceProperties2( physical_device->host.physical_device, &props );
++    align = host_props.minImportedHostPointerAlignment;
++    /* mmap only promises page alignment. */
++    if (!align || page_size <= 0 || align > (VkDeviceSize)page_size || (page_size % align))
++    {
++        WARN( "unsupported host pointer alignment %s\n", wine_dbgstr_longlong(align) );
++        return VK_ERROR_FEATURE_NOT_PRESENT;
++    }
++
++    if ((res = device->p_vkCreateImage( device->host.device, &image_info, NULL, &image->image )))
++    {
++        WARN( "host-shm vkCreateImage failed, res %d\n", res );
++        return res;
++    }
++
++    req_info.image = image->image;
++    device->p_vkGetImageMemoryRequirements2( device->host.device, &req_info, &req );
++    size = (req.memoryRequirements.size + page_size - 1) & ~((VkDeviceSize)page_size - 1);
++    if (!size || size > INT_MAX || req.memoryRequirements.alignment > (VkDeviceSize)page_size)
++    {
++        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++        goto failed;
++    }
++
++    if ((fd = memfd_create( "wine-managed-host-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING )) < 0 ||
++        ftruncate( fd, size ) < 0)
++    {
++        WARN( "host-shm memfd failed, error %d\n", errno );
++        res = VK_ERROR_OUT_OF_HOST_MEMORY;
++        goto failed;
++    }
++    /* The compositor maps this file: it must never get smaller under it. */
++    fcntl( fd, F_ADD_SEALS, F_SEAL_SHRINK );
++    if ((map = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 )) == MAP_FAILED)
++    {
++        WARN( "host-shm mmap failed, error %d\n", errno );
++        res = VK_ERROR_OUT_OF_HOST_MEMORY;
++        goto failed;
++    }
++    image->host_map = map;
++    image->host_map_size = size;
++    image->dmabuf_fd = fd;
++    fd = -1;
++
++    if ((res = device->p_vkGetMemoryHostPointerPropertiesEXT( device->host.device,
++            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, map, &pointer_props )))
++    {
++        WARN( "host-shm vkGetMemoryHostPointerPropertiesEXT failed, res %d\n", res );
++        goto failed;
++    }
++    type_bits = req.memoryRequirements.memoryTypeBits & pointer_props.memoryTypeBits;
++    for (i = 0; i < memory_properties->memoryTypeCount; i++)
++    {
++        if (!(type_bits & (1u << i))) continue;
++        mem_type_index = i;
++        break;
++    }
++    if (mem_type_index == UINT32_MAX)
++    {
++        WARN( "no memory type for a host-shm image, image %#x host %#x\n",
++              req.memoryRequirements.memoryTypeBits, pointer_props.memoryTypeBits );
++        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++        goto failed;
++    }
++
++    import_info.pHostPointer = map;
++    alloc_info.allocationSize = size;
++    alloc_info.memoryTypeIndex = mem_type_index;
++    if ((res = device->p_vkAllocateMemory( device->host.device, &alloc_info, NULL, &image->memory )))
++    {
++        WARN( "host-shm vkAllocateMemory failed, res %d\n", res );
++        goto failed;
++    }
++    if ((res = device->p_vkBindImageMemory( device->host.device, image->image, image->memory, 0 )))
++    {
++        WARN( "host-shm vkBindImageMemory failed, res %d\n", res );
++        goto failed;
++    }
++
++    device->p_vkGetImageSubresourceLayout( device->host.device, image->image, &subresource, &layout );
++    if (!layout.rowPitch || layout.offset > UINT_MAX || layout.rowPitch > UINT_MAX ||
++        layout.offset + layout.rowPitch * managed->extents.height > size)
++    {
++        WARN( "host-shm image has unsupported offset/stride %s/%s\n",
++              wine_dbgstr_longlong(layout.offset), wine_dbgstr_longlong(layout.rowPitch) );
++        res = VK_ERROR_FORMAT_NOT_SUPPORTED;
++        goto failed;
++    }
++
++    memset( &image->desc, 0, sizeof(image->desc) );
++    image->desc.version = HWND_DMABUF_DESC_VERSION_V1;
++    image->desc.flags = HWND_DMABUF_FLAG_STABLE_SLOT;
++    if (managed->layout == WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM)
++        image->desc.flags |= HWND_DMABUF_FLAG_SHM;
++    else
++    {
++        int dmabuf_fd = managed_udmabuf_create( image->dmabuf_fd, size );
++
++        if (dmabuf_fd < 0)
++        {
++            WARN( "udmabuf creation failed, error %d\n", errno );
++            res = VK_ERROR_INVALID_EXTERNAL_HANDLE;
++            goto failed;
++        }
++        /* The udmabuf and the mapping keep the pages. */
++        close( image->dmabuf_fd );
++        image->dmabuf_fd = dmabuf_fd;
++    }
++    image->desc.width = managed->extents.width;
++    image->desc.height = managed->extents.height;
++    image->desc.fourcc = managed->fourcc;
++    image->desc.plane_count = 1;
++    image->desc.plane_offsets[0] = (unsigned int)layout.offset;
++    image->desc.plane_strides[0] = (unsigned int)layout.rowPitch;
++    image->desc.stride = image->desc.plane_strides[0];
++    image->desc.offset = image->desc.plane_offsets[0];
++    image->desc.modifier = 0;
++    image->desc.alpha_mode = managed->alpha_mode;
++    if (managed->has_color_space)
++    {
++        image->desc.flags |= HWND_DMABUF_FLAG_COLOR_SPACE;
++        image->desc.color_space = managed->color_space;
++    }
++    image->desc.sync_fd_kind = HWND_DMABUF_SYNC_NONE;
++
++    managed->realized_modifier = 0;
++    image->valid = TRUE;
++    image->acquired = image->busy = FALSE;
++    return VK_SUCCESS;
++
++failed:
++    if (fd >= 0) close( fd );
++    managed_destroy_image( device, image );
++    return res;
++#else
++    return VK_ERROR_FEATURE_NOT_PRESENT;
++#endif
++}
++
+ /* Create one exportable image + dedicated exportable memory, export its dmabuf
+  * fd and cache the realized modifier + per-plane layouts. */
+ static VkResult managed_create_image( struct vulkan_device *device, struct wine_managed_swapchain *managed,
+@@ -4478,11 +4914,49 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
+     VkImageUsageFlags usage;
+     VkResult res;
+     unsigned int status;
++    hwnd_dmabuf_host_caps_t probe_caps = {0};
++    unsigned int shm_fourcc = 0, host_dmabuf_fourcc = 0;
++    UINT probe_count = 0;
++    BOOL host_shm = FALSE, host_dmabuf = FALSE;
+ 
+     *out = NULL;
+ 
+     opaque_alpha = create_info->compositeAlpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+     usage = create_info->imageUsage;
++
++    /* The compositor may be unable to import dma-bufs of another device (an
++     * NVIDIA producer under a compositor on another vendor's GPU is one such
++     * pair), and retrying a failing import every frame is expensive. Give it
++     * system memory in that case. */
++    if (hwnd_dmabuf_get_caps( surface->hwnd, &probe_caps, NULL, 0, &probe_count ) == HWND_DMABUF_OK &&
++        managed_is_cross_device( device, probe_caps.flags ))
++    {
++        if (managed_host_shm_supported( device, create_info->imageFormat,
++                                        usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ))
++        {
++            if (managed_udmabuf_available())
++                host_dmabuf_fourcc = managed_host_dmabuf_fourcc( surface->hwnd, create_info->imageFormat,
++                                                                 opaque_alpha );
++            shm_fourcc = managed_host_shm_fourcc( create_info->imageFormat, opaque_alpha, probe_caps.flags );
++        }
++        host_dmabuf = host_dmabuf_fourcc != 0;
++        host_shm = shm_fourcc != 0;
++        if (!host_dmabuf && !host_shm)
++            WARN( "hwnd %p is presented across devices, but host memory images are unavailable "
++                  "(format %u, caps %#x); the compositor gets the render device's dma-bufs\n",
++                  surface->hwnd, create_info->imageFormat, probe_caps.flags );
++    }
++
++retry:
++    if (host_dmabuf || host_shm)
++    {
++        layout = host_dmabuf ? WINE_MANAGED_IMAGE_LAYOUT_HOST_DMABUF : WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM;
++        fourcc = host_dmabuf ? host_dmabuf_fourcc : shm_fourcc;
++        caps_flags = probe_caps.flags;
++        modifier_count = 0;
++    }
++    else
++    {
+     layout = device->extensions.has_VK_EXT_image_drm_format_modifier ?
+              WINE_MANAGED_IMAGE_LAYOUT_MODIFIER : WINE_MANAGED_IMAGE_LAYOUT_LINEAR;
+ 
+@@ -4506,6 +4980,7 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
+                surface->hwnd, create_info->imageFormat, usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT );
+         return VK_ERROR_FORMAT_NOT_SUPPORTED;
+     }
++    }
+ 
+     if ((res = managed_swapchain_alloc( device, surface, create_info, &managed )))
+         return res;
+@@ -4546,8 +5021,22 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
+ 
+     for (i = 0; i < count; i++)
+     {
+-        if ((res = managed_create_image( device, managed, modifiers, wire_modifiers,
+-                                         modifier_count, &managed->images[i] )))
++        if (host_dmabuf || host_shm)
++            res = managed_create_host_image( device, managed, &managed->images[i] );
++        else
++            res = managed_create_image( device, managed, modifiers, wire_modifiers,
++                                        modifier_count, &managed->images[i] );
++        if (res && (host_dmabuf || host_shm))
++        {
++            WARN( "failed to create %s image %u for hwnd %p, res %d; trying the next layout\n",
++                  managed_layout_name( layout ), i, surface->hwnd, res );
++            managed->image_count = i;
++            managed_free( device, managed );
++            if (host_dmabuf) host_dmabuf = FALSE;
++            else host_shm = FALSE;
++            goto retry;
++        }
++        if (res)
+         {
+             WARN( "failed to create managed image %u, res %d, falling back to host swapchain\n", i, res );
+             managed->image_count = i;
+@@ -4593,8 +5082,13 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
+     *out = managed;
+     TRACE( "created managed swapchain %p: %u images %ux%u fourcc %#x layout %s modifier 0x%s\n",
+            managed, managed->image_count, managed->extents.width, managed->extents.height,
+-           managed->fourcc, managed->layout == WINE_MANAGED_IMAGE_LAYOUT_LINEAR ? "linear" : "modifier",
++           managed->fourcc, managed_layout_name( managed->layout ),
+            wine_dbgstr_longlong( managed->realized_modifier ) );
++    if (managed->layout == WINE_MANAGED_IMAGE_LAYOUT_HOST_DMABUF ||
++        managed->layout == WINE_MANAGED_IMAGE_LAYOUT_HOST_SHM)
++        WARN( "hwnd %p is presented across devices through host memory (%s): %u images %ux%u format %u fourcc %#x\n",
++              surface->hwnd, managed_layout_name( managed->layout ), managed->image_count,
++              managed->extents.width, managed->extents.height, managed->format, managed->fourcc );
+     return VK_SUCCESS;
+ }
+ 
+diff --git a/dlls/winewayland.drv/vulkan.c b/dlls/winewayland.drv/vulkan.c
+index 5ee8abf..1002e2d 100644
+--- a/dlls/winewayland.drv/vulkan.c
++++ b/dlls/winewayland.drv/vulkan.c
+@@ -27,6 +27,7 @@
+ #include <dlfcn.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/sysmacros.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -668,10 +669,32 @@ static UINT wayland_vulkan_get_hwnd_dmabuf_caps(HWND hwnd, void *caps_ptr, void
+         format_modifiers[copied].modifier = entry->modifier;
+         copied++;
+     }
++    if (process_wayland.dmabuf_default_feedback.has_main_device)
++    {
++        dev_t dev = process_wayland.dmabuf_default_feedback.main_device;
++        unsigned int dev_major = major(dev), dev_minor = minor(dev);
++
++        /* Lets a producer on another GPU avoid handing the compositor
++         * buffers its device cannot import. */
++        if (dev_major <= 0xfff && dev_minor <= 0xfff)
++            caps->flags |= HWND_DMABUF_HOST_CAP_MAIN_DEVICE |
++                           (dev_major << HWND_DMABUF_HOST_MAIN_DEVICE_MAJOR_SHIFT) |
++                           (dev_minor << HWND_DMABUF_HOST_MAIN_DEVICE_MINOR_SHIFT);
++    }
+     pthread_mutex_unlock(&process_wayland.dmabuf_mutex);
+ 
+     caps->format_modifier_count = copied;
+     caps->flags |= HWND_DMABUF_HOST_CAP_CONSUMER_STATE;
++    if (process_wayland.wl_shm)
++    {
++        unsigned int shm_formats = ReadNoFence((LONG *)&process_wayland.wl_shm_formats);
++
++        caps->flags |= HWND_DMABUF_HOST_CAP_SHM;
++        if ((shm_formats & WAYLAND_SHM_HAS_BGR) == WAYLAND_SHM_HAS_BGR)
++            caps->flags |= HWND_DMABUF_HOST_CAP_SHM_BGR;
++        if ((shm_formats & WAYLAND_SHM_HAS_DEEP) == WAYLAND_SHM_HAS_DEEP)
++            caps->flags |= HWND_DMABUF_HOST_CAP_SHM_DEEP;
++    }
+     if (wayland_syncobj_available() || process_wayland.zwp_linux_explicit_synchronization_v1)
+         caps->flags |= HWND_DMABUF_HOST_CAP_EXPLICIT_SYNC;
+     if (process_wayland.wp_presentation)
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index 7b8523e..b5f65f6 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -582,6 +582,29 @@ BOOL wayland_dmabuf_format_supported(uint32_t format, uint64_t modifier)
+     return supported;
+ }
+ 
++static void wl_shm_handle_format(void *data, struct wl_shm *wl_shm, uint32_t format)
++{
++    unsigned int bit = 0;
++
++    switch (format)
++    {
++    case WL_SHM_FORMAT_XBGR8888: bit = WAYLAND_SHM_HAS_XBGR8888; break;
++    case WL_SHM_FORMAT_ABGR8888: bit = WAYLAND_SHM_HAS_ABGR8888; break;
++    case WL_SHM_FORMAT_XBGR2101010: bit = WAYLAND_SHM_HAS_XBGR2101010; break;
++    case WL_SHM_FORMAT_ABGR2101010: bit = WAYLAND_SHM_HAS_ABGR2101010; break;
++    case WL_SHM_FORMAT_XRGB2101010: bit = WAYLAND_SHM_HAS_XRGB2101010; break;
++    case WL_SHM_FORMAT_ARGB2101010: bit = WAYLAND_SHM_HAS_ARGB2101010; break;
++    case WL_SHM_FORMAT_ABGR16161616F: bit = WAYLAND_SHM_HAS_ABGR16161616F; break;
++    default: return;
++    }
++    InterlockedOr((LONG *)&process_wayland.wl_shm_formats, bit);
++}
++
++static const struct wl_shm_listener wl_shm_listener =
++{
++    wl_shm_handle_format,
++};
++
+ BOOL wayland_dmabuf_get_main_device_pci_id(struct pci_id *pci_id)
+ {
+     *pci_id = (struct pci_id){.revision = PCI_REVISION_UNKNOWN};
+@@ -658,6 +681,7 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+     else if (strcmp(interface, "wl_shm") == 0)
+     {
+         process_wayland.wl_shm = wl_registry_bind(registry, id, &wl_shm_interface, 1);
++        wl_shm_add_listener(process_wayland.wl_shm, &wl_shm_listener, NULL);
+     }
+     else if (strcmp(interface, "wl_seat") == 0)
+     {
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index bb41dcd..700d698 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -4978,6 +4978,8 @@ static BOOL wayland_hwnd_dmabuf_desc_is_shm(const hwnd_dmabuf_frame_desc_t *desc
+ 
+ static BOOL wayland_hwnd_shm_format_from_fourcc(unsigned int fourcc, uint32_t *format)
+ {
++    unsigned int have;
++
+     switch (fourcc)
+     {
+     case HWND_DMABUF_SHM_FORMAT_XRGB8888:
+@@ -4986,9 +4988,21 @@ static BOOL wayland_hwnd_shm_format_from_fourcc(unsigned int fourcc, uint32_t *f
+     case HWND_DMABUF_SHM_FORMAT_ARGB8888:
+         if (format) *format = WL_SHM_FORMAT_ARGB8888;
+         return TRUE;
++    /* The optional formats carry their DRM fourcc as the wl_shm code. A
++     * producer only sends them after the caps said they were announced. */
++    case HWND_DMABUF_SHM_FORMAT_XBGR8888: have = WAYLAND_SHM_HAS_XBGR8888; break;
++    case HWND_DMABUF_SHM_FORMAT_ABGR8888: have = WAYLAND_SHM_HAS_ABGR8888; break;
++    case HWND_DMABUF_SHM_FORMAT_XBGR2101010: have = WAYLAND_SHM_HAS_XBGR2101010; break;
++    case HWND_DMABUF_SHM_FORMAT_ABGR2101010: have = WAYLAND_SHM_HAS_ABGR2101010; break;
++    case HWND_DMABUF_SHM_FORMAT_XRGB2101010: have = WAYLAND_SHM_HAS_XRGB2101010; break;
++    case HWND_DMABUF_SHM_FORMAT_ARGB2101010: have = WAYLAND_SHM_HAS_ARGB2101010; break;
++    case HWND_DMABUF_SHM_FORMAT_ABGR16161616F: have = WAYLAND_SHM_HAS_ABGR16161616F; break;
+     default:
+         return FALSE;
+     }
++    if (!(ReadNoFence((LONG *)&process_wayland.wl_shm_formats) & have)) return FALSE;
++    if (format) *format = fourcc;
++    return TRUE;
+ }
+ 
+ static struct wl_buffer *wayland_hwnd_dmabuf_create_shm_wl_buffer(
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 60584bc..fabfb3f 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -316,6 +316,18 @@ struct wayland_dmabuf_feedback_format
+     uint64_t modifier;
+ };
+ 
++#define WAYLAND_SHM_HAS_XBGR8888       0x01
++#define WAYLAND_SHM_HAS_ABGR8888       0x02
++#define WAYLAND_SHM_HAS_XBGR2101010    0x04
++#define WAYLAND_SHM_HAS_ABGR2101010    0x08
++#define WAYLAND_SHM_HAS_XRGB2101010    0x10
++#define WAYLAND_SHM_HAS_ARGB2101010    0x20
++#define WAYLAND_SHM_HAS_ABGR16161616F  0x40
++#define WAYLAND_SHM_HAS_BGR  (WAYLAND_SHM_HAS_XBGR8888 | WAYLAND_SHM_HAS_ABGR8888)
++#define WAYLAND_SHM_HAS_DEEP (WAYLAND_SHM_HAS_XBGR2101010 | WAYLAND_SHM_HAS_ABGR2101010 | \
++                              WAYLAND_SHM_HAS_XRGB2101010 | WAYLAND_SHM_HAS_ARGB2101010 | \
++                              WAYLAND_SHM_HAS_ABGR16161616F)
++
+ struct wayland_dmabuf_feedback
+ {
+     struct zwp_linux_dmabuf_feedback_v1 *zwp_linux_dmabuf_feedback_v1;
+@@ -339,6 +351,8 @@ struct wayland
+     struct wl_compositor *wl_compositor;
+     struct xdg_wm_base *xdg_wm_base;
+     struct wl_shm *wl_shm;
++    /* WAYLAND_SHM_HAS_* bits for the optional wl_shm formats announced. */
++    unsigned int wl_shm_formats;
+     struct wp_viewporter *wp_viewporter;
+     struct wp_presentation *wp_presentation;
+     clockid_t presentation_clock_id;
+diff --git a/include/wine/hwnd_dmabuf.h b/include/wine/hwnd_dmabuf.h
+index dfc71e4..ef00e2b 100644
+--- a/include/wine/hwnd_dmabuf.h
++++ b/include/wine/hwnd_dmabuf.h
+@@ -23,6 +23,23 @@
+ #define HWND_DMABUF_HOST_CAP_EXPLICIT_SYNC     0x00000001
+ #define HWND_DMABUF_HOST_CAP_CONSUMER_STATE    0x00000002
+ #define HWND_DMABUF_HOST_CAP_PRESENTATION_FEEDBACK 0x00000004
++/* The consumer takes CPU-backed SHM frames from a managed producer, in the
++ * mandatory XRGB8888/ARGB8888 formats. */
++#define HWND_DMABUF_HOST_CAP_SHM               0x00000008
++/* The compositor's main DRM device is packed into the flags, see below. */
++#define HWND_DMABUF_HOST_CAP_MAIN_DEVICE       0x00000010
++/* The compositor also takes XBGR8888/ABGR8888 SHM buffers. */
++#define HWND_DMABUF_HOST_CAP_SHM_BGR           0x00000020
++/* ... and the 10-bit and half-float SHM formats (XB30/AB30/XR30/AR30/AB4H). */
++#define HWND_DMABUF_HOST_CAP_SHM_DEEP          0x00000040
++
++/* dev_t major/minor of the compositor's main device. The caps structure is
++ * shared with PE callers and cannot grow, so the device lives in the upper
++ * flag bits. Valid only with HWND_DMABUF_HOST_CAP_MAIN_DEVICE. */
++#define HWND_DMABUF_HOST_MAIN_DEVICE_MAJOR_SHIFT 8
++#define HWND_DMABUF_HOST_MAIN_DEVICE_MAJOR_MASK  0x000fff00
++#define HWND_DMABUF_HOST_MAIN_DEVICE_MINOR_SHIFT 20
++#define HWND_DMABUF_HOST_MAIN_DEVICE_MINOR_MASK  0xfff00000
+ 
+ enum hwnd_dmabuf_consumer_state
+ {
+@@ -55,6 +72,15 @@ enum hwnd_dmabuf_wake_flags
+  * protocol formats where needed. */
+ #define HWND_DMABUF_SHM_FORMAT_XRGB8888        0x34325258 /* 'XR24' */
+ #define HWND_DMABUF_SHM_FORMAT_ARGB8888        0x34325241 /* 'AR24' */
++/* Only sent to a consumer that advertised HWND_DMABUF_HOST_CAP_SHM_BGR. */
++#define HWND_DMABUF_SHM_FORMAT_XBGR8888        0x34324258 /* 'XB24' */
++#define HWND_DMABUF_SHM_FORMAT_ABGR8888        0x34324241 /* 'AB24' */
++/* Only sent to a consumer that advertised HWND_DMABUF_HOST_CAP_SHM_DEEP. */
++#define HWND_DMABUF_SHM_FORMAT_XBGR2101010     0x30334258 /* 'XB30' */
++#define HWND_DMABUF_SHM_FORMAT_ABGR2101010     0x30334241 /* 'AB30' */
++#define HWND_DMABUF_SHM_FORMAT_XRGB2101010     0x30335258 /* 'XR30' */
++#define HWND_DMABUF_SHM_FORMAT_ARGB2101010     0x30335241 /* 'AR30' */
++#define HWND_DMABUF_SHM_FORMAT_ABGR16161616F   0x48344241 /* 'AB4H' */
+ 
+ enum hwnd_dmabuf_channel_result
+ {

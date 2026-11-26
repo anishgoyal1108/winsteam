@@ -12,6 +12,7 @@ a renumbered syscall must change the verdict, and an unrelated library must not.
 """
 
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -484,14 +485,18 @@ class ShippedDataTests(unittest.TestCase):
                               or tag in self.NATIVE_CEF_GPU)
 
     def test_the_build_winsteam_targets_accelerates_the_interface(self):
-        # Without the payload: it does not fit that build, and is not needed.
+        # With the payload: it is built for that build, so the interface can
+        # be accelerated on a GPU the desktop is not shown on as well.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
         tag = (ROOT / "patches" / "supported-tag").read_text().strip()
         entry = index["builds"][tag]
 
         self.assertIs(entry["cef_gpu"], True)
-        self.assertNotIn(entry["fingerprint"],
-                         compat.expected_fingerprints(ROOT / "patches"))
+        self.assertIn(entry["fingerprint"],
+                      compat.expected_fingerprints(ROOT / "patches"))
+        self.assertEqual(
+            (ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+             / "built-against").read_text().strip(), tag)
 
     def test_the_patch_module_looks_for_the_same_marker(self):
         # Two spellings, one in python and one in sh, because the module has
@@ -502,13 +507,41 @@ class ShippedDataTests(unittest.TestCase):
             f"NATIVE_MARKER='{compat.NATIVE_CROSS_GPU_MARKER.decode()}'",
             module)
 
-    def test_the_payload_itself_is_not_a_native_build(self):
-        # Otherwise "the payload is installed" and "the build does without
-        # it" could not be told apart.
+    def test_the_payload_is_told_from_a_native_build_by_its_bytes(self):
+        # The payload is built from the release's own source, so it carries
+        # the marker a native build has. "Installed" is therefore a byte
+        # comparison (`active`, cef_payload_active), never the marker.
         payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
 
-        self.assertNotIn(compat.NATIVE_CROSS_GPU_MARKER,
-                         (payload / "winewayland.so").read_bytes())
+        self.assertIn(compat.NATIVE_CROSS_GPU_MARKER,
+                      (payload / "winewayland.so").read_bytes())
+        for name in compat.REPLACED:
+            self.assertIn(b"presented across devices through host memory"
+                          if name == "win32u.so" else b"wl_shm",
+                          (payload / name).read_bytes())
+
+    def test_the_payload_ships_its_source_and_how_it_was_built(self):
+        patches = ROOT / "patches"
+        provenance = (patches / "data" / "wine-cross-gpu-cef"
+                      / "provenance").read_text()
+        values = dict(line.split("=", 1) for line in provenance.splitlines()
+                      if "=" in line and not line.startswith("#"))
+        payload = patches / "data" / "wine-cross-gpu-cef"
+        module = (patches / "30-wine-cross-gpu-cef.sh").read_text()
+
+        for name, key in (("win32u.so", "WIN32U_SHA256"),
+                          ("winewayland.so", "WINEWAYLAND_SHA256")):
+            digest = hashlib.sha256((payload / name).read_bytes()).hexdigest()
+            self.assertEqual(values[key], digest)
+            self.assertIn(f"'{digest}' {name}", module)
+        listed = values["WINE_PATCHES"].strip("'").split()
+        self.assertTrue(listed)
+        for relative in listed:
+            self.assertTrue((patches / relative).is_file(), relative)
+        self.assertEqual(
+            sorted(str(p.relative_to(patches)) for p in
+                   (patches / "source").glob("wine-cross-gpu-host-memory-*.patch")),
+            sorted(listed))
 
     def test_every_index_entry_is_one_of_the_two_verdicts(self):
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
@@ -561,7 +594,7 @@ class ShippedDataTests(unittest.TestCase):
 
         # The payload still does not fit it, and that is said in words the
         # other two outcomes do not use.
-        self.assertIn("payload is not needed", written.stdout)
+        self.assertIn("payload was not built for it", written.stdout)
         self.assertIs(index_reader.cef_gpu_of(entries, "a-native-tag"), True)
 
     def test_a_build_the_required_patches_do_not_fit_stays_off_the_whitelist(self):
@@ -748,22 +781,34 @@ class IndexReaderTests(unittest.TestCase):
     def test_big_picture_drops_gpu_acceleration_unless_waived(self):
         from winsteam import compat as reader
 
-        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
+        with (patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}),
+              patch.object(reader, "cef_payload_active", return_value=False)):
             self.assertTrue(reader.cef_big_picture_software("bigpicture"))
             self.assertFalse(reader.cef_big_picture_software("desktop"))
             self.assertFalse(reader.cef_big_picture_software(""))
             self.assertFalse(reader.cef_big_picture_software(None))
-        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
+        with (patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}),
+              patch.object(reader, "cef_payload_active", return_value=False)):
+            self.assertFalse(reader.cef_big_picture_software("bigpicture"))
+        # With the cross-GPU payload installed Big Picture is accelerated:
+        # it was measured clean across GPUs that way.
+        with (patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}),
+              patch.object(reader, "cef_payload_active", return_value=True)):
             self.assertFalse(reader.cef_big_picture_software("bigpicture"))
 
     def test_an_interface_gpu_off_the_display_drops_acceleration(self):
         from winsteam import compat as reader
         from winsteam import gpu
 
-        def reason(on_display, pinned=False, selector="0000:01:00.0"):
+        def reason(on_display, pinned=False, selector="0000:01:00.0",
+                   payload=False, state=False):
             with (patch.object(gpu, "drives_display", return_value=on_display),
                   patch.object(gpu, "resolve", return_value=object()),
-                  patch.object(gpu, "pinned_elsewhere", return_value=pinned)):
+                  patch.object(gpu, "pinned_elsewhere", return_value=pinned),
+                  patch.object(reader, "cef_payload_active",
+                               return_value=payload)):
+                if state:
+                    return reader.cef_cross_gpu_state(selector)
                 return reader.cef_cross_gpu_reason(selector)
 
         with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
@@ -775,7 +820,17 @@ class IndexReaderTests(unittest.TestCase):
             # Steam's Flatpak overrides send it elsewhere whatever is picked.
             self.assertEqual(reason(True, pinned=True), reader.PINNED_ELSEWHERE)
             self.assertEqual(reason(False, pinned=True), reader.OFF_DISPLAY)
+            # The installed payload carries the frames across: nothing is
+            # dropped, and the state says how they get to the screen.
+            self.assertEqual(reason(False, payload=True), "")
+            self.assertEqual(reason(True, pinned=True, payload=True), "")
+            self.assertEqual(reason(False, payload=True, state=True),
+                             reader.BRIDGED)
+            self.assertEqual(reason(True, payload=True, state=True), "")
+            self.assertEqual(reason(None, payload=True, state=True), "")
+            self.assertEqual(reason(False, state=True), reader.OFF_DISPLAY)
             with (patch.object(gpu, "drives_display", return_value=False),
+                  patch.object(reader, "cef_payload_active", return_value=False),
                   patch.object(gpu, "pinned_elsewhere", return_value=False)):
                 self.assertTrue(reader.cef_cross_gpu("0000:01:00.0"))
             with (patch.object(gpu, "drives_display", return_value=True),
@@ -892,7 +947,7 @@ class PatchModuleTests(unittest.TestCase):
                 self.assertEqual(
                     list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
 
-    def test_a_build_that_does_without_the_payload_says_not_needed(self):
+    def test_a_build_that_draws_by_itself_says_the_payload_is_not_installed(self):
         for mode in ("apply", "check"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 tool = make_native(make_tree(
@@ -902,8 +957,13 @@ class PatchModuleTests(unittest.TestCase):
                 result = self._run(mode, tool)
 
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("not needed: wineland-11.0-99999999 identifies "
-                              "the compositor GPU itself", result.stdout)
+                self.assertIn("not installed: the cross-GPU CEF payload was "
+                              "not built for wineland-11.0-99999999",
+                              result.stdout)
+                # Not "not needed": without the payload such a build keeps
+                # acceleration to a GPU the desktop is shown on.
+                self.assertNotIn("not needed", result.stdout)
+                self.assertIn("a GPU the desktop is shown on", result.stdout)
                 self.assertNotIn("software CEF", result.stdout)
                 # Still nothing installed: the payload does not fit it.
                 self.assertEqual(self._libraries(tool), before)
@@ -1095,7 +1155,8 @@ class CefCapabilityTests(unittest.TestCase):
                 for tool in (native, plain)]
 
         self.assertEqual([r.returncode for r in results], [0, 1])
-        self.assertIn("not needed", results[0].stdout)
+        self.assertIn("without the cross-GPU CEF payload", results[0].stdout)
+        self.assertNotIn("not needed", results[0].stdout)
 
     def test_digests_alone_say_nothing_about_the_builds_own_winewayland(self):
         # Without a tree there is nothing to read the marker from, so the

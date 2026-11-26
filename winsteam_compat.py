@@ -222,8 +222,14 @@ def native_cross_gpu(tool_dir: str | Path) -> bool:
     """Whether the build presents the client UI from any GPU by itself.
 
     Read from the winewayland.so that is installed, not the kept original:
-    what matters is the library a session will load. With the payload swapped
-    in this is False, and the payload being active is what answers instead.
+    what matters is the library a session will load. The payload is built
+    from such a build's own source and carries the marker too, so this says
+    nothing about whether the payload is installed: that is a byte
+    comparison (`30-wine-cross-gpu-cef.sh active`, cef_payload_active).
+
+    "By itself" is about drawing only. Such a build hands the compositor the
+    render GPU's dma-bufs, which a compositor on another GPU may be unable
+    to import; the payload exists to give it system memory instead.
     """
     try:
         data = (Path(tool_dir) / UNIX_DIR / "winewayland.so").read_bytes()
@@ -626,7 +632,8 @@ def main(argv: list[str]) -> int:
         if command == "native":
             native = native_cross_gpu(argv[2])
             print("this build's winewayland identifies the compositor GPU; "
-                  "the cross-GPU CEF payload is not needed" if native else
+                  "it draws an accelerated Steam interface without the "
+                  "cross-GPU CEF payload, on a GPU the desktop is shown on" if native else
                   "this build's winewayland does not identify the "
                   "compositor GPU")
             return 0 if native else 1
@@ -673,7 +680,7 @@ def main(argv: list[str]) -> int:
             if digests["fingerprint"] in expected_fingerprints(patches):
                 cef = "fits"
             elif entry["cef_gpu"]:
-                cef = "is not needed"
+                cef = "was not built for it (the build draws by itself)"
             else:
                 cef = "does not fit"
             print(f"{entry_tag}: {entry['status']}{detail}; cross-GPU CEF "

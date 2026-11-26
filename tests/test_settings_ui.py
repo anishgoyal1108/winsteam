@@ -512,6 +512,28 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         section.acceleration.setChecked(False)
         self.assertTrue(section.cross_note.isHidden())
 
+    def test_a_bridged_gpu_is_used_and_says_it_is_not_native(self):
+        # The warning for "works, but not natively": acceleration is in
+        # effect on a card the desktop is not shown on, through the payload.
+        off_display = GPU_DEVICES[0].pci_slot
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected=off_display,
+            cross_gpu=lambda selector: (
+                "bridged" if selector == off_display else ""),
+            big_picture_accelerated=True,
+        )
+        note = section.cross_note.text()
+        self.assertFalse(section.cross_note.isHidden())
+        self.assertIn("Used, but not natively", note)
+        self.assertIn("system memory", note)
+        self.assertNotIn("CPU rendering", note)
+        # Big Picture is accelerated on such a build, so the fixed note must
+        # not say otherwise.
+        self.assertNotIn("Big Picture", section.note.text())
+
+        section.gpu.setCurrentIndex(1)
+        self.assertTrue(section.cross_note.isHidden())
+
     def test_a_gpu_the_flatpak_overrides_pin_away_from_says_so(self):
         section = GpuAccelerationSection(
             GPU_DEVICES, enabled=True, selected=GPU_DEVICES[1].pci_slot,

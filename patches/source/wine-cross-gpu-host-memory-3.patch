@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Anish Goyal <anishgoyal1108@gmail.com>
+Date: Thu, 26 Nov 2026 15:33:29 -0500
+Subject: [PATCH] winewayland: Do not report HDR for an SDR output that is
+ merely dimmed.
+
+An output counted as being in HDR mode whenever its target peak was above
+its reference white. KWin describes an SDR output with the reference white
+scaled by the brightness setting and the peak at the SDR nominal (200), so
+any SDR output below full brightness was reported to Windows as HDR enabled,
+and games switched to HDR10 on an SDR desktop.
+
+Where the EDID gives the panel's HDR peak, a gamma-encoded output whose
+target stops short of that peak is in SDR mode. KWin in HDR mode targets the
+EDID peak, so that case is unchanged.
+
+
+---
+ dlls/winewayland.drv/display.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/dlls/winewayland.drv/display.c b/dlls/winewayland.drv/display.c
+index 41632d0..1e4c3a0 100644
+--- a/dlls/winewayland.drv/display.c
++++ b/dlls/winewayland.drv/display.c
+@@ -345,6 +345,21 @@ static void wayland_add_device_monitor(const struct gdi_device_manager *device_m
+ 
+     monitor.hdr_supported = panel_hdr_supported && wayland_color_manager_can_present_bt2100();
+     desktop_hdr_enabled = output->supports_hdr;
++    /* Headroom over the reference white is not evidence of HDR mode on its
++     * own. KWin lowers the reference white of an SDR output with its
++     * brightness setting and keeps the target peak at the SDR nominal, so
++     * every dimmed SDR output has headroom. An output in HDR mode targets
++     * the panel's HDR peak; a gamma-encoded one that stops short of it is
++     * showing SDR. Only applied where the EDID gives that peak. */
++    if (desktop_hdr_enabled && edid_max_luminance &&
++        output->tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ &&
++        output->tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_HLG &&
++        output->max_target_lum + 1 < edid_max_luminance)
++    {
++        TRACE("Not treating %s as HDR: target %u is below the EDID peak %u (reference %u)\n",
++              output->name, output->max_target_lum, edid_max_luminance, output->ref_lum);
++        desktop_hdr_enabled = FALSE;
++    }
+     /* With no headroom, a BT.2020 container targeting the EDID's HDR peak is
+      * additional evidence of HDR mode. This is a heuristic: wide-gamut SDR
+      * can also use BT.2020. Require the real EDID peak and allow one nit for

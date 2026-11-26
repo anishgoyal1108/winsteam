@@ -11,4 +11,4 @@
 # which is why one entry covers them. The .2 release does not: it inserted a
 # field mid-struct in client_surface (include/wine/gdi_driver.h), so the
 # payload must be rebuilt against it, not waved through.
-302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779  # built against cachyos-wineland-11.0-20260713.1-slr
+6b34013a1dde4df8d762e2228b5b14dfb8dbe05bb863b6b9f862abe4c5c5ca64  # built against wineland-11.0-20261124

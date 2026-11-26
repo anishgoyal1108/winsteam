@@ -1,7 +1,7 @@
 {
   "builds": {
     "cachyos-wineland-11.0-20260713.1-slr": {
-      "cef_gpu": true,
+      "cef_gpu": false,
       "epoch": 1786619576,
       "fingerprint": "302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779",
       "reason": "its D7VK is d849777d4a, and the overlay payload was built from ff123cb08f",
@@ -15,7 +15,7 @@
       "status": "incompatible"
     },
     "cachyos-wineland-11.0-20260713.2rc-slr": {
-      "cef_gpu": true,
+      "cef_gpu": false,
       "epoch": 1786978764,
       "fingerprint": "302df0fcdcbac672c76c58d0786a87330972cbf73c58c4e65670822f2c27c779",
       "reason": "its D7VK is d849777d4a, and the overlay payload was built from ff123cb08f",
@@ -29,6 +29,6 @@
       "status": "supported"
     }
   },
-  "payload_built_against": "cachyos-wineland-11.0-20260713.1-slr",
+  "payload_built_against": "wineland-11.0-20261124",
   "schema": 1
 }

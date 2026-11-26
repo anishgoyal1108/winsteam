@@ -356,17 +356,20 @@ class GameEditorSection(SettingsSection):
 
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None,
-                 parent=None, unavailable="", cross_gpu=None):
+                 parent=None, unavailable="", cross_gpu=None,
+                 big_picture_accelerated=False):
         """`unavailable` is why acceleration cannot take effect in the
         configured Proton build, or empty when it can. The saved preference
         is still shown -- checked or not -- but greyed out, with the reason
         beside it, instead of being offered and silently ignored.
 
-        `cross_gpu` answers, for a selector, why acceleration on that GPU is
-        dropped although the build can do it -- "display", "sandbox" or ""
-        (winsteam.compat.cef_cross_gpu_reason). The choice stays available:
-        it is a property of the selected card, not of the build, and a note
-        says what will happen while such a card is selected."""
+        `cross_gpu` answers, for a selector, how acceleration on that GPU
+        relates to the display -- "display" or "sandbox" when it is dropped
+        although the build can do it, "bridged" when it is used and its
+        frames cross to another GPU, or "" (winsteam.compat
+        .cef_cross_gpu_state). The choice stays available: it is a property
+        of the selected card, not of the build, and a note says what will
+        happen while such a card is selected."""
         super().__init__("Steam interface rendering", parent)
         self.unavailable = unavailable
         self._cross_gpu = cross_gpu
@@ -417,13 +420,15 @@ class GpuAccelerationSection(SettingsSection):
             "When disabled, the Steam interface uses CPU rendering. When "
             "enabled, Steam and its games share the selected GPU. A game set "
             "to another GPU will ask you to align the two choices before it "
-            "starts. Big Picture always uses CPU rendering, and a game "
-            "started in it keeps its own GPU.",
+            "starts." + (
+                "" if big_picture_accelerated else
+                " Big Picture always uses CPU rendering, and a game "
+                "started in it keeps its own GPU."),
             secondary=True,
         )
         self.cross_note = self.add_description("")
         self.cross_note.setAccessibleName(
-            "Why GPU acceleration is not used with this graphics processor")
+            "How GPU acceleration works with this graphics processor")
         self.acceleration.toggled.connect(self._sync_enabled)
         self.gpu.currentIndexChanged.connect(self._sync_cross_note)
         self._sync_enabled(self.acceleration.isChecked())
@@ -446,6 +451,16 @@ class GpuAccelerationSection(SettingsSection):
             "a different graphics processor, so the Steam interface would "
             "not be drawn on this one. The Steam interface uses CPU "
             "rendering while that is so, and games keep their own GPU."
+        ),
+        # Acceleration is in effect here; the note says what it costs.
+        "bridged": (
+            "Used, but not natively: your desktop is shown on another "
+            "graphics processor than the one drawing the Steam interface, "
+            "so every frame is handed over through system memory. This "
+            "works and does not disturb the desktop, but the graphics "
+            "processor that drives your monitors does more work while the "
+            "Steam window is animating. Choose the graphics processor "
+            "marked (display) to avoid that."
         ),
     }
 

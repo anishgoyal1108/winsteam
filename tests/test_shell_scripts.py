@@ -572,6 +572,58 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("configured on 0000:01:00.0", report["decision"])
         self.assertIn("the desktop is shown on another GPU", report["decision"])
 
+    def test_the_payload_keeps_acceleration_on_a_gpu_off_the_display(self):
+        # With the payload the frames reach the desktop's GPU through system
+        # memory: kwin_wayland at 13 % (median) where it was 2600 % without
+        # (measured 2026-11-26, same pair of GPUs). Not a fallback, and the
+        # decision says which way the frames go.
+        self._install_payload()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertIn("STAND_IN_GPU=0000:01:00.0", report["env"])
+        self.assertIn("GPU acceleration, 0000:01:00.0", report["decision"])
+        self.assertIn("shown through system memory", report["decision"])
+        self.assertIn("the desktop is shown on another GPU", report["decision"])
+
+    def test_the_payload_keeps_acceleration_where_the_overrides_pin_elsewhere(self):
+        self._install_payload()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="0",
+                               STAND_IN_PINNED_ELSEWHERE="0")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertIn("shown through system memory", report["decision"])
+        self.assertIn("Flatpak overrides", report["decision"])
+
+    def test_the_payload_says_nothing_extra_on_a_display_gpu(self):
+        self._install_payload()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="0")
+
+        self.assertEqual(report["decision"].strip(),
+                         "GPU acceleration, 0000:01:00.0")
+
+    def test_the_payload_accelerates_big_picture(self):
+        # 7 % of one core for kwin_wayland in Big Picture with the payload,
+        # 2888 % without (same measurement).
+        self._install_payload()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1",
+                               WINSTEAM_CLIENT_ARGS="-gamepadui")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertIn("GPU acceleration", report["decision"])
+
     def test_a_selection_the_flatpak_overrides_disagree_with_is_software(self):
         # The sandbox has the last word on the GPU variables, so the
         # interface renders on the pinned card whatever is selected: picking
@@ -1135,6 +1187,51 @@ class ConfFieldTests(unittest.TestCase):
         # The anchor is the start of a line, so ENV= inside another value is
         # not mistaken for the ENV key.
         self.assertEqual(self.field("ENV", "NAME=game with ENV=trap"), "")
+
+
+class HdrPrimaryMonitorTests(unittest.TestCase):
+    """An HDR10 swapchain only comes up as HDR10 on Wine's primary monitor on
+    the supported build, so the first output ticked for HDR becomes the
+    session's primary monitor unless something already chose one."""
+
+    def _run(self, hdr, game_env="", **environment):
+        source = (ROOT / "winsteam-game.sh").read_text()
+        start = source.index("if [ -n \"$GAME_HDR\" ] && [ -z \"${WAYLANDDRV_PRIMARY_MONITOR+set}\" ]")
+        end = source.index("\nhdr enable\n", start)
+        script = (
+            "log() { :; }\n"
+            f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\n"
+            + source[start:end]
+            + "\nprintf 'ENV=%s\\n' \"$GAME_ENV\"\n")
+        env = {"PATH": os.environ["PATH"]}
+        env.update(environment)
+        result = subprocess.run(["sh", "-c", script], capture_output=True,
+                                text=True, timeout=30, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_the_first_hdr_output_becomes_the_primary_monitor(self):
+        out = self._run("DP-2,HDMI-A-1")
+
+        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2\n", out)
+        self.assertIn("hdr: DP-2 is the primary monitor for this session", out)
+
+    def test_no_hdr_output_changes_nothing(self):
+        out = self._run("")
+
+        self.assertEqual(out, "ENV=\n")
+
+    def test_an_explicit_primary_monitor_wins(self):
+        for kwargs in (
+                {"game_env": "A=1 WAYLANDDRV_PRIMARY_MONITOR=DP-1"},
+                {"WINSTEAM_GLOBAL_ENV": "WAYLANDDRV_PRIMARY_MONITOR=DP-1"},
+                {"WAYLANDDRV_PRIMARY_MONITOR": "DP-1"},
+                {"WAYLANDDRV_PRIMARY_MONITOR": ""}):
+            with self.subTest(**kwargs):
+                out = self._run("DP-2", **kwargs)
+
+                self.assertNotIn("WAYLANDDRV_PRIMARY_MONITOR=DP-2", out)
+                self.assertNotIn("is the primary monitor", out)
 
 
 class GamemodePreloadTests(unittest.TestCase):

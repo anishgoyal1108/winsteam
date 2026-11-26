@@ -130,219 +130,179 @@ the README's known issues.
 
 ## Module 30: the cross-GPU CEF payload (optional)
 
-The payload is the Wine side of
-[`nanomatters/wine-salkim#2`](https://github.com/nanomatters/wine-salkim/pull/2)
-(filed as `wine-wineland#2`, closed upstream without being merged) at commits
-`043c70099bc` and `f231fff7fdc`: a `win32u.so` and a `winewayland.so` that
-replace the release's own. With them the Steam client's UI (CEF,
-`steamwebhelper`) can render on a GPU other than the one driving the display,
-on a build whose own Wine cannot present it from there. Without them WinSteam
-still runs; on such a build the client UI renders in software and nothing
-else changes. That is why the module skips a build the payload does not fit
-instead of refusing it.
+The payload is a `win32u.so` and a `winewayland.so` that replace the
+release's own. With them the Steam client's UI (CEF, `steamwebhelper`) can be
+GPU-accelerated on a GPU other than the one the desktop is shown on without
+loading the desktop compositor. Without them WinSteam still runs, and keeps
+acceleration to a GPU the desktop is shown on. That is why the module skips
+a build the payload does not fit instead of refusing it.
 
-`wineland-11.0-20261124` draws the interface from another GPU without the
-payload, and the module reports `not needed` for it. "Not needed" is about
-drawing. What that costs the desktop, and why WinSteam still renders the
-interface in software when its GPU is not one the desktop is shown on, is
-under
-[The compositor load and the display-GPU rule](#the-compositor-load-and-the-display-gpu-rule).
-The payload is not obsolete: it presents in a different way from that build
-(see [Builds that draw without the payload](#builds-that-draw-without-the-payload)),
-and it is the one known candidate for making cross-GPU acceleration usable.
+### What it changes
 
-The libraries were built for `cachyos-wineland-11.0-20260713.1-slr`, recorded
-in `data/wine-cross-gpu-cef/built-against`. That file is not `supported-tag`.
-`supported-tag` names the build WinSteam as a whole targets, which stopped
-being the build the payload was made for when the payload became optional;
-`built-against` is used in diagnostics only. The generic x86-64 build of the
-payload is also valid in the x86-64-v3 and wow64 release layouts.
+Wine shows a window that belongs to another process (the Steam interface is
+one: `steamwebhelper` draws into `steam.exe`'s window) by passing each frame
+to the window's process as a dma-buf of the GPU that rendered it. A
+compositor running on another GPU has to import that buffer, and it cannot
+always: an NVIDIA GPU rendering for a desktop on an AMD or Intel GPU is such
+a pair. `wineland-11.0-20261124` draws the interface correctly in that
+situation, and KWin spends more than twenty CPU cores on it for as long as
+the window is up.
+
+With the payload, when the GPU that renders is not the compositor's (the
+compositor's device comes from the linux-dmabuf main device, the renderer's
+from `VK_EXT_physical_device_drm`), the swapchain images live in a sealed
+memfd imported through `VK_EXT_external_memory_host`. The GPU renders
+straight into system memory; nothing is copied on the CPU. The compositor is
+given that memory in one of two ways:
+
+| Layout | When | How the compositor gets the frame |
+|---|---|---|
+| `host-dmabuf` | `/dev/udmabuf` can be opened and the compositor takes the format as a linear dma-buf | a udmabuf of the same pages, which its GPU imports without a copy; explicit synchronization as for any dma-buf |
+| `host-shm` | otherwise | the memfd as a `wl_shm` buffer, committed once the render fence has signalled |
+
+`/dev/udmabuf` usually belongs to the `kvm` group, so most users get
+`host-shm`. KWin takes no RGBA-ordered 8-bit `wl_shm` buffers; for a window
+that will go that way the surface offers the BGRA formats only, the client
+(DXVK here) lays its pixels out accordingly, and nobody swaps channels on
+the CPU. The 10-bit and half-float formats are passed where the compositor
+announces them.
+
+Same-GPU presentation and ordinary game windows are untouched: a game's own
+top-level window presents through the driver as before. The wineserver
+protocol is unchanged, so `ntdll.so` and `wineserver` stay the release's.
+
+`WINE_MANAGED_HOST_MEMORY=0` switches the feature off and `=shm` keeps it to
+`wl_shm`. Both exist to tell the layouts apart when something looks wrong.
+With `WINEDEBUG=warn+vulkan` each affected window logs one line, `hwnd …
+is presented across devices through host memory (host-dmabuf|host-shm)`.
+
+The same `winewayland.so` carries one more fix, for HDR: an SDR output that
+is merely dimmed is no longer reported to Windows as HDR
+([HDR](#hdr-what-the-payload-fixes-and-what-winsteam-does)).
+
+### What was measured
+
+2026-11-26, `wineland-11.0-20261124`, the interface on an RTX 5090, both
+monitors (240 Hz) on an RX 9060 XT, KDE Plasma 6.8 on Wayland, Steam as a
+Flatpak. Client only, three page changes, 45 s (Big Picture 40 s), sampled
+once a second. `kwin_wayland` in percent of one core; the machine has 32.
+
+| Interface | `kwin_wayland` median / highest second | Interface frames per second (median) | RX 9060 XT busy (median) |
+|---|---|---|---|
+| Software rendering | 17 % / 36 % | not measured | 33 % |
+| GPU, stock libraries | about 2500 % from the first frame; stopped by the watchdog after 8 s | | 16 % |
+| GPU, payload, `host-dmabuf` | 11–15 % / 18–28 % (four runs) | 234–270 | 23–70 % |
+| GPU, payload, `host-shm` | 8 % / 13 % | 236 | 42 % |
+| Big Picture, GPU, payload, `host-dmabuf` | 7 % / 10 % | 236 | 38 % |
+| Big Picture, GPU, payload, `host-shm` | 7 % / 11 % | 239 | 38 % |
+
+What the payload does not make free: every frame crosses from one GPU to
+the other, and the GPU that drives the monitors does that work. The
+interface draws at the monitor's refresh rate while it animates, so on a
+240 Hz desktop the display GPU is noticeably busier than with software
+rendering. A reference for scale: a native window on the display GPU
+itself, drawing at the same rate, left it at its idle 18 %. Settings says so
+when the selected GPU is not one the desktop is shown on ("Used, but not
+natively").
+
+Not measured: other pairs of GPUs, other compositors, a single-GPU machine
+(where the payload's path is never taken), and how the interface feels to a
+person; the numbers above are rates and loads.
 
 ### Which builds get the payload
 
-Which releases the payload may be applied to is measured, not assumed. Wine's
-internal ABIs are not stable between builds, but they also do not move on
-every build, and comparing release tags rejected every sibling of the one the
-payload was built on. `winsteam_compat.py` fingerprints the four crossings
-the payload makes into the tree around it (`win32u.dll`'s syscall table,
-`win32u.so`'s exports, the `win32u` symbols the untouched unix drivers
-import, and `ntdll.so`'s exports), and the module installs the payload only
-into a build whose fingerprint is listed in `compat-fingerprint`.
+It was built for `wineland-11.0-20261124`, recorded in
+`data/wine-cross-gpu-cef/built-against`; `data/wine-cross-gpu-cef/provenance`
+has the base commit, the container image, the flags and the checksums, and
+`source/wine-cross-gpu-host-memory-*.patch` is the change itself, on top of
+the release's own Wine source. It is the generic x86-64 build, valid in the
+x86-64-v3 layout as well. `built-against` is not `supported-tag`: the first
+names what the libraries were built from, the second the build WinSteam as a
+whole targets. Today they are the same build.
 
-The `11.0-20260713` releases through `.2rc` (including `.beta10`) all measure
-the same. The older `11.0-20260703` build and the newer `11.0-20260713.2` do
-not. `.2` changed the layout of `struct client_surface` itself (a field
-inserted mid-struct in `include/wine/gdi_driver.h`), which no symbol table
-shows, so it needs a payload rebuilt from the PR branch rebased onto its Wine
-tree, not a fingerprint waiver. `wineland-11.0-20261124` does not match
-either: it measures `6b34013a1dde4df8`, with `ntdll_exports`, `pe_syscalls`
-and `win32u_exports` all different from the recorded build. It gets no
-payload, and to draw the interface it needs none (below). The payload was not
-rebuilt for it.
+A release gets the payload only if it measures the same as that build.
+`winsteam_compat.py` fingerprints four crossings the two libraries make into
+the release around them:
 
-That is a fingerprint, not a proof: struct *layouts* crossing those interfaces
-appear in no symbol table. It is therefore an equality test against a recorded
-measurement rather than a compatibility heuristic. A build earns the payload
-by matching what was tested, not by looking close enough.
+| Component | What is hashed |
+|---|---|
+| `pe_syscalls` | name, ordinal and syscall number of every `win32u.dll` export |
+| `win32u_exports` | what the stock `win32u.so` defines |
+| `cross_driver_demand` | what every other unix library takes from `win32u.so` |
+| `ntdll_exports` | what `ntdll.so` defines |
 
-The PR names one new status and flag in the existing server wire structures;
-it adds no request or structure field. The protocol-version handshake lives in
-`ntdll.so` and `wineserver`, so those two files intentionally remain the
-matching originals from the installed release while the patched driver pair
-continues to use the unchanged wire layout.
-
-### Builds that draw without the payload
-
-Upstream wine-salkim `915c504286` ("winewayland.drv: Identify the compositor
-GPU", 2026-09-01) makes Wine look up which GPU the compositor runs on. A
-build that has it was measured to draw the client UI from another GPU with
-nothing replaced: `wineland-11.0-20261124` on 2026-11-26, with the interface
-on an RTX 5090 and the monitors on an RX 9060 XT. The client reported
-hardware compositing and every page was drawn correctly.
-
-The module recognises such a build by a string that commit added to
-`winewayland.so`, `compositor main device PCI identity unavailable`.
-`winsteam_compat.py native TOOL_DIR` answers the same question (exit 0 or 1)
-from the same bytes, `NATIVE_CROSS_GPU_MARKER`, and a test keeps the two
-spellings equal. The string marks the Wine generation that was measured;
-that the commit is the cause was not isolated. It is read from the installed
-`winewayland.so`, so with the payload swapped in the answer is no, and the
-payload being installed answers instead.
-
-The build and the payload do it differently. Upstream's change identifies
-the compositor GPU, and the compositor still receives the render GPU's
-buffers. The payload, when the render GPU is not the compositor's, hands the
-compositor shared-memory buffers instead, and keeps dma-buf presentation
-when both are the same GPU. That is read from the payload's source. The
-compositor was never sampled with the payload installed, on any build.
-
-So `not needed` says that the build draws without the payload, and nothing
-about what drawing that way costs. Whether the payload avoids the load
-described under
-[The compositor load and the display-GPU rule](#the-compositor-load-and-the-display-gpu-rule)
-is not measured.
+`compat-fingerprint` holds the one value the payload fits
+(`6b34013a1dde4df8…`), and `compat-components.json` its breakdown, so a
+mismatch can name what moved. A newer release whose fingerprint differs is
+skipped; the payload is then rebuilt from the patches on that release's
+source (the whitelist-wineland skill has the commands) and both files are
+updated. The `cachyos-wineland-11.0-20260713.*` builds measure differently
+and are not supported any more.
 
 ### Modes
 
-| Mode | The payload fits the build | It does not fit; the build draws across GPUs itself | It does not fit; the build does not |
-|---|---|---|---|
-| `apply` | installs the payload, keeping the originals as `*.winsteam-orig` | prints the `not needed` line, exits 0 | prints the `skipped` line, exits 0 |
-| `check` | the payload must be installed, else exit 1 | nothing to verify, prints the same `not needed` line, exits 0 | nothing to verify, prints the same `skipped` line, exits 0 |
+| Mode | What it does |
+|---|---|
+| `apply` | Fits: installs the two libraries, keeping the release's as `*.winsteam-orig`. Does not fit: prints `not installed` (the build draws the interface across GPUs by itself) or `skipped` (it does not), exit 0 |
+| `check` | Fits: the payload must be installed, else exit 1. Does not fit: exit 0 |
+| `active` | Exit 0 only when the two installed libraries are byte-identical to the payload. Prints nothing |
+| `usable` | Exit 0 when GPU acceleration can take effect in the build at all: the payload is installed, or the build draws the interface from any GPU by itself. Prints nothing |
 
-The two lines:
+A payload found in a build it does not fit is an error, whichever mode asks.
+"Installed" is always the byte comparison: the payload is built from the
+release's source and carries every string the release's library has.
 
-    not needed: <tag> identifies the compositor GPU itself; the Steam UI can use GPU acceleration without the cross-GPU CEF payload
-    skipped: cross-GPU CEF payload does not fit <tag>; Steam UI will use software CEF
+### What reads `usable` and `active`
 
-The `skipped` line is followed by one naming the build the payload was built
-against and what the fingerprint check found.
+`winsteam-cef.sh` resolves how the interface is rendered on every client
+start, and `winsteam-game.sh`, the launcher's GPU alignment and Settings ask
+the same questions (`winsteam/compat.py` is the Python spelling). With
+`WINSTEAM_CEF_MODE=gpu`:
 
-`check` therefore answers "is this build in the state the module would leave
-it in", and exits 0 for a build that correctly has no payload. Two other
-questions have their own modes, and neither prints anything:
+1. **`usable` fails**: software, "the cross-GPU CEF payload is not installed
+   in … and that build cannot do without it".
+2. **Big Picture** (`-gamepadui`, `-bigpicture`, `-tenfoot`) **and `active`
+   fails**: software. The 2888 % that Big Picture cost the compositor was
+   this same cross-GPU import, measured before the payload existed for this
+   build; without the payload the rule stays, because the same-GPU case was
+   never measured.
+3. **The interface GPU is known not to be one the desktop is shown on**
+   (`winsteam_gpu.py drives-display`), or Steam's Flatpak overrides pin
+   rendering to another GPU than the selected one (`pinned-elsewhere`),
+   **and `active` fails**: software, with the reason.
+4. Otherwise GPU acceleration. If case 3 applied and `active` succeeded, the
+   decision line ends "shown through system memory (…)".
 
-    30-wine-cross-gpu-cef.sh active TOOL_DIR
-    30-wine-cross-gpu-cef.sh usable TOOL_DIR
+`WINSTEAM_CEF_FORCE_GPU=1` waives rules 1 to 3, for measuring them. Do not
+set it on a build without the payload unless a watchdog is running: the
+desktop stutters within a second (`e2e` tool `x-run.sh` is the pattern).
 
-`active` exits 0 only when both payload libraries are installed in that
-build. `usable` exits 0 when the payload is installed or the build draws
-across GPUs itself: "can GPU acceleration take effect in this build".
-`usable` is asked on every client start, so both modes compare two files,
-`usable` also searches one library, and neither measures the build.
+### HDR: what the payload fixes and what WinSteam does
 
-Two things did not change when the module became optional. The payload is
-never installed into a build it was not measured to fit, and the payload
-found sitting in a build it does not fit is an error in both `apply` and
-`check`. A build that cannot be measured at all (unreadable tree, missing
-`winsteam_compat.py`) is also an error, not a skip.
+Measured with a small D3D11 program that lists what Windows reports for each
+monitor and creates an HDR10 and an scRGB swapchain, with `WAYLAND_DEBUG` and
+Wine's traces on:
 
-### What reads `usable`
+- **Windows was told HDR was on for an SDR monitor.** The release counts an
+  output as HDR when its peak is above its reference white, and KWin lowers
+  an SDR output's reference white with the brightness setting, so any SDR
+  monitor below full brightness looked like HDR and a game switched to HDR10
+  on an SDR desktop. The payload's `winewayland.so` compares the output's
+  target peak with the panel's EDID peak instead. After it: desktop in SDR,
+  both monitors report sRGB, 8 bit; HDR on for one, that one reports HDR10,
+  10 bit, and the other does not.
+- **An HDR10 swapchain is HDR10 only on Wine's primary monitor.** On the
+  other monitor of two it came up sRGB although Windows reported HDR there
+  and the call succeeded. Not fixed in Wine; `winsteam-game.sh` makes the
+  first output ticked for HDR the session's primary monitor
+  (`WAYLANDDRV_PRIMARY_MONITOR`), which is also where a fullscreen game
+  opens. A value set by the user wins.
+- With both in place the compositor received a PQ, BT.2020 image description
+  for the HDR10 swapchain (primaries 6, transfer function 11, the
+  application's mastering metadata) and an scRGB one for the half-float
+  swapchain, from the NVIDIA driver's own presentation path.
 
-`winsteam-cef.sh` resolves the client UI's rendering mode.
-`WINSTEAM_CEF_MODE` is `software` by default (`-cef-disable-gpu`). A
-configured `gpu` resolves to software as well in four cases, each with its
-reason in the `cef:` line of the launch log:
-
-1. The build can present across GPUs neither by itself nor with the payload
-   (`usable` fails).
-2. The client starts in Big Picture (`UIMODE=bigpicture`, or `-gamepadui`,
-   `-bigpicture` or `-tenfoot` among the client arguments).
-3. The selected GPU is known not to be one the desktop is shown on
-   (`winsteam_gpu.py drives-display SELECTOR` exits 1). WinSteam asks the
-   compositor for its outputs (KDE, Hyprland and Sway are supported), or sees
-   that only one card has a display attached. Where it cannot tell (exit 3),
-   acceleration is kept.
-4. Steam is a Flatpak and its overrides pin rendering to another GPU than
-   the selected one (`winsteam_gpu.py pinned-elsewhere SELECTOR` exits 0).
-   The sandbox has the last word on the GPU variables, so the selection then
-   says nothing about where the interface is drawn.
-
-The resolver checks them in that order. The saved preference is never
-rewritten, and it takes effect wherever none of the four applies. A machine
-with one GPU is unaffected.
-
-Run the resolver directly to see the decision; it starts nothing. On a
-machine with the interface GPU and the monitors on different cards:
-
-    $ sh winsteam-cef.sh
-    mode:     gpu
-    args:     <none>
-    gpu:      0000:01:00.0
-    decision: software (GPU acceleration is configured on 0000:01:00.0, but the desktop is shown on another GPU: accelerating the interface from a GPU the desktop is not shown on overloads the desktop compositor)
-    flag:     -cef-disable-gpu
-    env:      <none>
-
-`WINSTEAM_CLIENT_ARGS=-gamepadui sh winsteam-cef.sh` shows the Big Picture
-case.
-
-The same rules are applied in three other places, so they cannot disagree
-with the resolver. `winsteam-game.sh` and the launcher stop tying a game's
-GPU to the interface GPU when acceleration is not in effect. Settings shows
-the checkbox and the GPU picker as usable on a build where `usable` holds;
-while acceleration is ticked and the selected GPU falls under case 3 or 4, a
-note beside the picker says it is not used and why, and the description says
-Big Picture always uses CPU rendering. On a build where `usable` fails,
-Settings shows the row as unavailable with the reason, and a save leaves
-`WINSTEAM_CEF_MODE` and `WINSTEAM_CEF_GPU` on disk as they were, so the
-preference applies again on a build that can use it.
-
-`WINSTEAM_CEF_FORCE_GPU=1` switches all four cases off and passes the GPU
-selection through. It is for measuring, and on a two-GPU machine it
-reproduces the load described below. It is an environment override, not a
-setting, and nothing saves it.
-
-### The compositor load and the display-GPU rule
-
-Cases 2, 3 and 4 exist because drawing correctly turned out to be half of
-it. With the interface on one GPU and the monitors on the other, the desktop
-compositor (`kwin_wayland`) took most of the machine for as long as the
-Steam window was up. Measured 2026-11-26 on `wineland-11.0-20261124`, the
-interface on an RTX 5090 and both monitors on an RX 9060 XT, KDE Plasma on
-Wayland, Steam as a Flatpak. Client only, no game, sampled once a second on
-a 32-core machine; CPU is in percent of one core:
-
-| Client start | `kwin_wayland` CPU | System CPU |
-|---|---|---|
-| Big Picture, GPU acceleration, 30 s | 2888 % median | 93 % |
-| Big Picture, software, 30 s | 3 % median | 6 % |
-| Desktop mode, GPU acceleration | about 2600 % from one second after the first frame, for the four seconds until a watchdog stopped the client | 91 to 95 % |
-| Desktop mode, `gpu` configured, with the four cases in place | 19 % median, 30 % at most | 4 % |
-
-The whole desktop stutters while it lasts, and it ends the second the client
-stops. Games presenting across the same two GPUs do not cause it.
-
-Not known: why the compositor does this (the kernel, KWin and CEF log
-nothing, and nothing sampled KWin's threads); whether it happens with the
-interface on the display GPU of a two-GPU machine, which is why the Big
-Picture case has no exception; whether it happens on other two-GPU machines.
-Not covered: switching to Big Picture from inside a client that was started
-in desktop mode with acceleration in effect.
-
-The payload is the one known candidate for a fix, for the reason under
-[Builds that draw without the payload](#builds-that-draw-without-the-payload).
-Measuring it needs a payload rebuilt for the release's Wine tree. If a
-rebuilt payload measures clean, case 3 becomes "unless the payload is
-installed" (`active`).
+Whether the picture looks right on the panel was not judged by anyone.
 
 ## The whitelist
 
@@ -360,7 +320,7 @@ presented as installable. It records two separate verdicts per build.
 does not keep it off. `wineland-11.0-20261124` is `supported` with
 `cef_gpu: true`: the payload does not fit it and it draws without one.
 `cef_gpu` is about the build. Whether acceleration is used on a given machine
-is decided at each start (see [What reads `usable`](#what-reads-usable)). The
+is decided at each start (see [What reads `usable` and `active`](#what-reads-usable-and-active)). The
 three indexed `cachyos-wineland-11.0-20260713` builds
 are `incompatible` in this release although the CEF payload fits two of them:
 their D7VK is v2.0 (`d849777d4a`) and the module 40 payload is now built from
@@ -368,7 +328,7 @@ v2.3.
 
 New releases are measured case by case with the `whitelist-wineland` procedure,
 skill (`winsteam_compat.py index-add INDEX TAG TOOL_DIR` writes the entry and
-prints the verdict, with the payload as "fits", "is not needed" or "does not
+prints the verdict, with the payload as "fits", "was not built for it" or "does not
 fit").
 The index is a hint and nothing more: the patch modules ignore it and
 measure whatever tree they were actually pointed at.
@@ -494,8 +454,10 @@ patch and their tests were deleted in 0.2.0.
 ## `source/`
 
 `source/` keeps the source form of the patches whose runtime form ships in
-`data/`: the two D7VK patches the module 40 payload is built with, and the
-upstream submission of the native-Steam proton change. Setup applies the
+`data/`: the two D7VK patches the module 40 payload is built with, the
+`wine-cross-gpu-host-memory-*.patch` series the module 30 payload is built
+with (on the Wine commit named in `data/wine-cross-gpu-cef/provenance`), and
+the upstream submission of the native-Steam proton change. Setup applies the
 runtime forms because the compatibility tool is installed as a prebuilt
 release rather than built from source on the user's machine. `source/` is
 not installed by the package.

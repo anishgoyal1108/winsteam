@@ -115,22 +115,52 @@ def cef_big_picture_software(uimode: str | None) -> bool:
     client started in Big Picture is software-rendered, because with GPU
     acceleration it kept the desktop compositor at about 29 of 32 cores
     (measured 2026-11-26, the UI on one GPU and the display on another).
-    WINSTEAM_CEF_FORCE_GPU=1 waives it.
+    WINSTEAM_CEF_FORCE_GPU=1 waives it, and so does the cross-GPU payload:
+    with it installed Big Picture was measured clean on the same pair.
     """
     import os
 
     if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
         return False
-    return (uimode or "") == "bigpicture"
+    if (uimode or "") != "bigpicture":
+        return False
+    return not cef_payload_active()
 
 
 OFF_DISPLAY = "display"
 PINNED_ELSEWHERE = "sandbox"
+# Not a reason to drop anything: the interface renders on a GPU the desktop
+# is not shown on, and the installed payload carries its frames across.
+BRIDGED = "bridged"
+
+
+def cef_cross_gpu_state(selector: str | None) -> str:
+    """How an accelerated interface on this GPU relates to the display: ""
+    when it is drawn on a GPU the desktop is shown on (or that cannot be
+    told), BRIDGED when it is not and the payload carries it across, else
+    the reason acceleration is dropped (see cef_cross_gpu_reason).
+
+    Settings shows a note for every non-empty answer; only the last two mean
+    software rendering.
+    """
+    raw = _cef_off_display(selector)
+    if raw and cef_payload_active():
+        return BRIDGED
+    return raw
 
 
 def cef_cross_gpu_reason(selector: str | None) -> str:
     """Why a configured GPU acceleration is dropped for this interface GPU:
-    OFF_DISPLAY, PINNED_ELSEWHERE, or "" when it is not dropped.
+    OFF_DISPLAY, PINNED_ELSEWHERE, or "" when it is not dropped. With the
+    cross-GPU payload installed it never is: see cef_cross_gpu_state.
+    """
+    state = cef_cross_gpu_state(selector)
+    return "" if state == BRIDGED else state
+
+
+def _cef_off_display(selector: str | None) -> str:
+    """Whether the interface is known not to render on a display GPU:
+    OFF_DISPLAY, PINNED_ELSEWHERE or "".
 
     The same rule as winsteam_cef_cross_gpu in winsteam-cef.sh. With the
     interface on one GPU and the display on another, the Steam window kept the

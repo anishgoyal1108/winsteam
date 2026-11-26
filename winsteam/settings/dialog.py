@@ -116,8 +116,8 @@ class SettingsDialog(SettingsActionsBase):
                 "Unavailable with this Proton build "
                 f"({env.installed_tag() or env.tool or 'none installed'}): "
                 "it cannot show a GPU-rendered Steam interface on its own, "
-                "and WinSteam's cross-GPU rendering patch does not fit it, so "
-                "the Steam interface uses CPU rendering. Games are not "
+                "and WinSteam's cross-GPU rendering patch was not built for "
+                "it, so the Steam interface uses CPU rendering. Games are not "
                 "affected. Your saved choice is kept and applies again on a "
                 "build that supports it."
             )
@@ -127,7 +127,8 @@ class SettingsDialog(SettingsActionsBase):
             selected=cfg.get("WINSTEAM_CEF_GPU", ""),
             display_card=display.card if display else None,
             unavailable=cef_unavailable,
-            cross_gpu=compat_mod.cef_cross_gpu_reason,
+            cross_gpu=compat_mod.cef_cross_gpu_state,
+            big_picture_accelerated=compat_mod.cef_payload_active(),
         )
         self.content_layout.addWidget(self.gpu_section)
 
