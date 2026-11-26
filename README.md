@@ -18,17 +18,54 @@ catch has always been that you give up the Steam overlay and Steam Input to get
 it. WinSteam gives you both at once.
 
 Steam Input works with current hardware too, including the Steam Controller 2
-released earlier this year. Big Picture mode works, and so does the in-game
+released earlier this year, once its puck is ticked under Settings,
+"Controllers (raw HID)". Big Picture mode works, and so does the in-game
 overlay inside Big Picture.
 
-It runs on the [Wineland fork of
-proton-cachyos](https://github.com/nanomatters/proton-cachyos), plus some custom
-DXVK modifications, wrapped in a setup process that does the whole thing for
-you.
+It runs on [proton-salkim](https://github.com/nanomatters/proton-salkim)
+(formerly Wineland, `nanomatters/proton-cachyos`), wrapped in a setup process
+that does the whole thing for you.
 
 <p align="center">
   <img src="assets/wizard-welcome.png" width="820" alt="The setup wizard">
 </p>
+
+## What upstream does, and what WinSteam adds
+
+Two things WinSteam used to carry are upstream now. proton-salkim supports
+running the Windows Steam client itself (`PROTON_NATIVE_STEAM=1`) in its
+stable releases since `wineland-11.0-20261119` and `20261124`. DXVK has built
+its DXGI entry points hot-patchable since 3.1
+([doitsujin/dxvk#5832](https://github.com/doitsujin/dxvk/pull/5832),
+contributed from this project), which is what the overlay hooks in D3D10, 11
+and 12 games, so WinSteam no longer modifies DXVK.
+
+What WinSteam adds over a stock proton-salkim build:
+
+- **Setup.** A wizard that installs the build, creates the prefix, installs
+  the Windows client and adopts your existing library.
+- **The launch path.** WinSteam starts the client through the Steam Linux
+  Runtime, where stock `proton` still overwrites the client's `steam.exe`,
+  routes the launch through its builtin Steam stub, and switches off the
+  Windows client's Vulkan overlay layer. A small patch to the `proton` script
+  completes `PROTON_NATIVE_STEAM` there. WinSteam also keeps its own copy of
+  the runtime, because the Windows client deletes the one in the shared
+  library whenever Valve updates it.
+- **Per-game settings in one launcher**, with environment variables
+  validated against the renderer each game uses.
+- **HDR switching.** proton-salkim enables HDR in a game when the monitor's
+  desktop HDR is on. WinSteam turns desktop HDR on for the chosen output when
+  the game starts and back off when it exits.
+- **The overlay in DirectDraw and Direct3D 3-7 games**, through D7VK. No
+  upstream build has this. Native Vulkan games get the overlay through a
+  staged Khronos loader.
+- **Per-game Steam Input.** Each game runs under its real AppID inside the
+  Windows client, so its controller layout applies. A Steam Controller on its
+  wireless puck needs the puck enabled as a raw HID device in Settings first;
+  without that the game only sees a plain gamepad, with no layout and no
+  Steam button.
+- **Older games.** Renderer detection, per-game renderer configs and
+  DirectX wrapper staging.
 
 ## Worth knowing
 
@@ -36,6 +73,46 @@ you.
 - The overlay may not work in some 32-bit games.
 
 Everything else should just work.
+
+## Known issues
+
+As of 0.2.0 on `wineland-11.0-20261124`. The measurements behind each one are
+in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
+
+- **Steam Input for a Steam Controller is off until you enable it.** Tick the
+  puck under Settings, "Controllers (raw HID)". Gyro was not verified. The
+  controller wired or over Bluetooth, and DirectDraw games, were not
+  measured.
+- **GPU acceleration of the Steam interface is used only on a GPU your
+  desktop is shown on, and never in Big Picture.** The interface renders on
+  the CPU by default. If you turn acceleration on, WinSteam still renders on
+  the CPU when the selected GPU has no monitor of the desktop on it, when
+  Steam's Flatpak overrides pin rendering to another GPU, or when the client
+  starts in Big Picture, and says why in the log and in Settings. The reason:
+  with the interface drawn on one GPU and the monitors on another, the
+  desktop compositor used 26 to 29 of 32 CPU cores for as long as the Steam
+  window was up. Games are not affected. Not measured: acceleration on the
+  display GPU of a two-GPU machine, and any two-GPU machine other than the
+  one this was found on. `WINSTEAM_CEF_FORCE_GPU=1` switches the three rules
+  off, for measuring.
+- **Switching to Big Picture from inside the client** is not covered by the
+  Big Picture rule. It applies when the client is started in Big Picture.
+- **Steam's Flatpak overrides beat a game's GPU choice.** If Steam is a
+  Flatpak and its overrides set GPU variables such as `DRI_PRIME`, every game
+  renders on the GPU they name, whatever the game is set to. WinSteam warns
+  at launch when an override steers a game to another GPU than the one
+  chosen.
+- **The game editor's Warnings tab lists those Flatpak overrides for every
+  game**, including when they select the GPU the game would use anyway.
+- **Two Steam clients share one library.** The Windows client removes the
+  files of Linux-only tools in it (Steam Linux Runtimes, Proton builds) when
+  it is the first to see an update for them. WinSteam keeps its own copy of
+  the runtime it starts through, so WinSteam keeps working; the Linux Steam
+  client needs those tools validated again before it can use them.
+- **In-game HDR output is unverified.** WinSteam switches desktop HDR on for
+  the chosen monitor when a game starts and off when it exits, and that was
+  measured. Whether a game then outputs HDR was not: the one game checked had
+  its own HDR option off. The launcher no longer offers to add `DXVK_HDR=1`.
 
 ## Install
 
@@ -57,6 +134,8 @@ Then run `winsteam`, or open **WinSteam** from your application menu, and the
 setup wizard takes it from there: it installs the Proton build, builds the wine
 prefix, installs the Windows Steam client, and connects your existing Steam
 library so your installed games show up without downloading anything again.
+
+Upgrading from 0.1.0: see [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 
 ## Configuration
 

@@ -1,6 +1,6 @@
 # Maintainer: WinSteam
 pkgname=winsteam
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Run the Windows Steam client under a patched Proton build so the Steam overlay and Steam Input work on Wayland"
 arch=('any')
@@ -13,6 +13,7 @@ depends=(
     'sh'
     'patch'
     'coreutils'
+    'diffutils'
     'grep'
     'sed'
     'gawk'
@@ -51,6 +52,7 @@ _commands=(
     "winsteam-migrate:winsteam_migrate.py"
     "winsteam-library:winsteam_library.py"
     "winsteam-update:winsteam-update.sh"
+    "winsteam-runtime:winsteam-runtime.sh"
     "winsteam-hdr:winsteam_hdr.py"
     "winsteam-gpu:winsteam_gpu.py"
     "winsteam-url-handler:winsteam-url-handler.sh"
@@ -72,6 +74,7 @@ package() {
         winsteam-env.sh
         winsteam-game.sh
         winsteam-run-in-prefix.sh
+        winsteam-runtime.sh
         winsteam-selfupdate.sh
         winsteam-setup.sh
         winsteam-stop.sh
@@ -107,7 +110,8 @@ package() {
     done
 
     # Data the scripts read at run time, including the auto-discovered patch
-    # modules and their payloads.
+    # modules and their payloads. Documentation (*.md) and the source form of
+    # the patches (patches/source) are not read by anything and stay out.
     [ -e VERSION ] && install -Dm644 VERSION "$pkgdir$_libdir/VERSION"
     if [ -d patches ]; then
         local mode
@@ -117,7 +121,7 @@ package() {
             install -Dm"$mode" "$f" "$pkgdir$_libdir/$f"
         done < <(find patches -type f \
             ! -path 'patches/source/*' \
-            ! -path 'patches/README.md' \
+            ! -name '*.md' \
             ! -path '*/__pycache__/*' -print0)
     fi
     for f in icons/*.svg; do
