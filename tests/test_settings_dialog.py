@@ -167,6 +167,12 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.devices = []
         self.display = None
         self.hid = []
+        # Whether the cross-GPU CEF payload is installed in the configured
+        # build. Read from the fabricated tool otherwise, which has none.
+        self.cef_usable = True
+        self.enter(mock.patch.object(
+            dialog_module.compat_mod, "cef_gpu_usable",
+            lambda *_args: self.cef_usable))
         self.enter(mock.patch.object(
             dialog_module, "gpus", lambda: list(self.devices)))
         self.enter(mock.patch.object(
@@ -607,6 +613,66 @@ class GpuSaveTests(SettingsDialogTestCase):
         self.assertEqual(self.config_path.read_text(), before)
         self.assertFalse(dialog.isVisible())
         self.informed.assert_not_called()
+
+
+class GpuUnavailableTests(SettingsDialogTestCase):
+    """On a Proton build the cross-GPU CEF payload does not fit, acceleration
+    cannot take effect. The dialog says so instead of offering a switch that
+    does nothing, and a save leaves the stored preference exactly as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.devices = GPU_DEVICES
+        self.display = GPU_DEVICES[1]
+        self.cef_usable = False
+        self.install_build("wineland-11.0-20261124")
+
+    def test_the_switch_is_shown_but_cannot_be_changed(self):
+        self.write_config(
+            "WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n")
+        dialog = self.build()
+        section = dialog.gpu_section
+        # Still reflects what is saved, so the user can see their choice.
+        self.assertTrue(section.acceleration.isChecked())
+        self.assertFalse(section.acceleration.isEnabled())
+        self.assertFalse(section.gpu.isEnabled())
+
+    def test_the_reason_names_the_build_and_the_consequence(self):
+        dialog = self.build()
+        text = dialog.gpu_section.unavailable_note.text()
+        self.assertIn("wineland-11.0-20261124", text)
+        self.assertIn("CPU rendering", text)
+        self.assertIn(text, self.labels(dialog))
+
+    def test_a_save_keeps_an_accelerated_preference_untouched(self):
+        self.write_config(
+            "WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n")
+        dialog = self.build()
+        dialog.save()
+        stored = self.stored_config()
+        self.assertEqual(stored["WINSTEAM_CEF_MODE"], "gpu")
+        self.assertEqual(stored["WINSTEAM_CEF_GPU"], "0000:02:00.0")
+        self.warned.assert_not_called()
+
+    def test_a_save_keeps_a_gpu_the_picker_could_not_show(self):
+        # Not rewritten to a "stable selector", not dropped: nothing in this
+        # section was editable, so nothing in it is rewritten.
+        self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=card7\n")
+        dialog = self.build()
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_GPU"], "card7")
+
+    def test_a_save_keeps_cpu_rendering_as_cpu_rendering(self):
+        self.write_config("WINSTEAM_CEF_MODE=software\n")
+        dialog = self.build()
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_MODE"], "software")
+
+    def test_where_the_payload_is_installed_nothing_is_said(self):
+        self.cef_usable = True
+        dialog = self.build()
+        self.assertIsNone(dialog.gpu_section.unavailable_note)
+        self.assertTrue(dialog.gpu_section.acceleration.isEnabled())
 
 
 class HidSaveTests(SettingsDialogTestCase):

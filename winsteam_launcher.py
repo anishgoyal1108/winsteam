@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from winsteam.compat import cef_gpu_usable
 from winsteam.env import env, steam_client_running
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
@@ -1667,6 +1668,12 @@ class Launcher(QMainWindow):
         self._restart_for_gpu_alignment = False
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
+            return True
+        # Acceleration that cannot take effect ties nothing together: on a
+        # Proton build the cross-GPU CEF payload does not fit, the interface
+        # renders in software and the game keeps its own GPU. Same rule as
+        # winsteam-cef.sh and winsteam-game.sh.
+        if not cef_gpu_usable():
             return True
 
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()

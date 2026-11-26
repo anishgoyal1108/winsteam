@@ -274,7 +274,19 @@ case "$WINSTEAM_CEF_MODE" in
     unmanaged) WINSTEAM_CEF_MODE=gpu ;;
     auto) WINSTEAM_CEF_MODE=software ;;
 esac
-case "$WINSTEAM_CEF_MODE" in
+# Acceleration that cannot take effect ties nothing together. On a build the
+# cross-GPU CEF payload does not fit, winsteam-cef.sh renders the interface in
+# software, so the game keeps whatever GPU it was given. The configured mode
+# is left as it is for run-winsteam-safe.sh, which logs why it fell back.
+CEF_EFFECTIVE=$WINSTEAM_CEF_MODE
+if [ "$CEF_EFFECTIVE" = gpu ]; then
+    . "$DIR/winsteam-cef.sh"
+    if ! winsteam_cef_gpu_usable; then
+        CEF_EFFECTIVE=software
+        log "gpu: interface GPU acceleration is unavailable in $WINSTEAM_TOOL (cross-GPU CEF payload not installed); the game keeps its own GPU"
+    fi
+fi
+case "$CEF_EFFECTIVE" in
     gpu)
         if [ -z "$WINSTEAM_CEF_GPU" ] ||
            ! python3 "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
@@ -337,8 +349,7 @@ trap cleanup EXIT INT TERM HUP
 #                D7VK build tries that name first)
 #   dxwrapper    the wrapper converts legacy calls to the system DXVK D3D9 path
 #   d3d9         nothing, it always worked
-#   dxvk/vkd3d   the dxgi.dll hookfix, which is global (in the Proton dist), so
-#                this only verifies it and warns if a new build lost it
+#   dxvk/vkd3d   nothing: DXVK 3.1+ ships hot-patchable DXGI entry points
 #   vulkan       the real Khronos loader next to the game exe, plus
 #                WINEDLLOVERRIDES=vulkan-1=n,b and the layer's enable_environment
 #                key -- wine's builtin loader never reads the Windows implicit

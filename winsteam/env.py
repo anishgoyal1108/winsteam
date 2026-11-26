@@ -13,7 +13,12 @@ same config file.
 """
 import copy
 import os
+import re
 from pathlib import Path
+
+# What patches/10-proton-native-steam.sh leaves in a proton script, and the
+# expression its own check greps for. winsteam-env.sh uses the same one.
+PATCHED_PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
 
 
 def config_path() -> Path:
@@ -177,10 +182,13 @@ class Env:
                 cands = []
             # A patched build first: a stock proton starts but cannot run the
             # Windows client, so choosing one silently produces a broken setup.
+            # Keyed on the marker patches/10-proton-native-steam.sh leaves,
+            # not on the PROTON_NATIVE_STEAM string, which stock proton-salkim
+            # and proton-cachyos now contain too.
             def patched(d):
                 try:
-                    return "PROTON_NATIVE_STEAM" in (d / "proton").read_text(
-                        errors="replace")
+                    return bool(PATCHED_PROTON_MARKER.search(
+                        (d / "proton").read_text(errors="replace")))
                 except OSError:
                     return False
             tool = next((d.name for d in cands if patched(d)),
@@ -201,7 +209,7 @@ class Env:
             Path(x.strip()) for x in raw.split(":") if x.strip()
         ]
 
-        self.repo = get("WINSTEAM_REPO", "nanomatters/proton-cachyos")
+        self.repo = get("WINSTEAM_REPO", "nanomatters/proton-salkim")
 
     def _derive_prefix(self) -> None:
         """Everything that follows from where the prefix root is."""

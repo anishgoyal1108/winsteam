@@ -40,9 +40,31 @@ NTDLL_EXPORTS = ["NtClose", "RtlAllocateHeap", "__wine_unix_call_dispatcher"]
 DRIVER_IMPORTS = ["client_surface_create", "malloc"]
 
 
+# What patches/10-proton-native-steam.sh leaves in a proton script, plus the
+# D7VK switch module 40 requires: a proton WinSteam's required patches fit.
+PATCHED_PROTON = (
+    '#!/usr/bin/env python3\n'
+    'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
+    'if "d7vkddraw" in compat_config: pass\n')
+# Stock upstream today: it knows PROTON_NATIVE_STEAM, but has none of the
+# lines the module-10 patch hooks, so the patch cannot apply to it.
+UNPATCHABLE_PROTON = (
+    '#!/usr/bin/env python3\n'
+    'if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1": pass\n'
+    'if "d7vkddraw" in compat_config: pass\n')
+
+
+def shipped_d7vk_commit():
+    return compat._provenance(ROOT / "patches")["D7VK_BASE_COMMIT"]
+
+
 def make_tree(where, *, syscalls=None, win32u_exports=None, ntdll_exports=None,
-              driver_imports=None, filler=b"", version="testing-1.0"):
-    """A Proton tree with only the four files a fingerprint reads."""
+              driver_imports=None, filler=b"", version="testing-1.0",
+              proton=PATCHED_PROTON, d7vk=None):
+    """A Proton tree with only the files the measurements read: the four a
+    fingerprint needs, and the proton script and D7VK stamp works() needs.
+    By default the required patches fit it; pass proton=/d7vk= to break
+    that, or proton=None for a tree that is not a Proton build at all."""
     tool = Path(where)
     unix = tool / compat.UNIX_DIR
     win = tool / compat.WIN_DIR
@@ -63,6 +85,11 @@ def make_tree(where, *, syscalls=None, win32u_exports=None, ntdll_exports=None,
     (win / "win32u.dll").write_bytes(build_syscall_dll(
         syscalls if syscalls is not None else SYSCALLS))
     (tool / "version").write_text(f"1700000000 {version}\n")
+    if proton is not None:
+        (tool / "proton").write_text(proton)
+        stamp = tool / "files" / "lib" / "wine" / "d7vk" / "version"
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(f" {d7vk or shipped_d7vk_commit()} extras/d7vk (test)\n")
     return tool
 
 
@@ -400,7 +427,9 @@ class ShippedDataTests(unittest.TestCase):
         self.assertEqual(recorded["fingerprint"],
                          compat.expected_fingerprints(ROOT / "patches")[0])
 
-    def test_the_build_the_payload_was_made_for_is_listed_as_supported(self):
+    def test_the_build_winsteam_targets_is_whitelisted(self):
+        # supported-tag names the build setup installs by default, so it has
+        # to be one the index offers.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
         tag = (ROOT / "patches" / "supported-tag").read_text().strip()
 
@@ -408,8 +437,31 @@ class ShippedDataTests(unittest.TestCase):
 
         self.assertIsNotNone(entry, f"{tag} is not in the index")
         self.assertEqual(entry["status"], "supported")
+        self.assertEqual(compat.whitelisted(index["builds"])[0], tag)
+
+    def test_the_build_the_cef_payload_was_made_for_is_recorded_as_fitting(self):
+        # A separate question from the whitelist since 0.2.0: the payload's
+        # own build still measures as fitting it, whether or not WinSteam's
+        # required patches still fit that build.
+        index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
+        tag = (ROOT / "patches" / "data" / "wine-cross-gpu-cef" /
+               "built-against").read_text().strip()
+
+        entry = index["builds"].get(tag)
+
+        self.assertIsNotNone(entry, f"{tag} is not in the index")
+        self.assertEqual(index["payload_built_against"], tag)
+        self.assertIs(entry["cef_gpu"], True)
         self.assertEqual(entry["fingerprint"],
                          compat.expected_fingerprints(ROOT / "patches")[0])
+
+    def test_cef_gpu_agrees_with_the_recorded_fingerprints(self):
+        index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
+        wanted = compat.expected_fingerprints(ROOT / "patches")
+
+        for tag, entry in index["builds"].items():
+            with self.subTest(tag=tag):
+                self.assertIs(entry["cef_gpu"], entry["fingerprint"] in wanted)
 
     def test_every_index_entry_is_one_of_the_two_verdicts(self):
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
@@ -436,13 +488,36 @@ class ShippedDataTests(unittest.TestCase):
 
             entries = index_reader.merge_indexes([index])
 
-        # The synthetic tree is not the build the payload was made for, so the
-        # verdict is "incompatible" -- what is under test is that the verdict
-        # survives the trip at all, and that the whitelist accordingly keeps
-        # the build off the dropdowns.
+        # The synthetic tree takes WinSteam's required patches, so it is
+        # whitelisted -- and it is not the build the CEF payload was made
+        # for, so that capability is recorded as absent. What is under test
+        # is that both verdicts survive the trip, separately.
         self.assertEqual(index_reader.status(entries, "a-measured-tag"),
-                         index_reader.INCOMPATIBLE)
-        self.assertNotIn("a-measured-tag", index_reader.whitelist(entries))
+                         index_reader.SUPPORTED)
+        self.assertIn("a-measured-tag", index_reader.whitelist(entries))
+        self.assertIs(index_reader.cef_gpu_of(entries, "a-measured-tag"),
+                      False)
+
+    def test_a_build_the_required_patches_do_not_fit_stays_off_the_whitelist(self):
+        from winsteam import compat as index_reader
+
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "compat-index.json"
+            for tag, extra in (("other-d7vk", {"d7vk": "0" * 40}),
+                               ("unpatchable", {"proton": UNPATCHABLE_PROTON})):
+                tool = make_tree(Path(tmp) / tag, **extra)
+                written = subprocess.run(
+                    [sys.executable, str(ROOT / "winsteam_compat.py"),
+                     "index-add", str(index), tag, str(tool)],
+                    capture_output=True, text=True, cwd=ROOT)
+                self.assertEqual(written.returncode, 0, written.stderr)
+            document = json.loads(index.read_text())
+            entries = index_reader.merge_indexes([index])
+
+        self.assertEqual(index_reader.whitelist(entries), [])
+        self.assertIn("D7VK", document["builds"]["other-d7vk"]["reason"])
+        self.assertIn("does not apply",
+                      document["builds"]["unpatchable"]["reason"])
 
 
 class IndexReaderTests(unittest.TestCase):
@@ -555,6 +630,45 @@ class IndexReaderTests(unittest.TestCase):
         self.assertEqual(sorted(reader.whitelist(index)),
                          ["corrupt", "dated", "undated"])
 
+    def _tool_with_libraries(self, payload_installed):
+        payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+        tool = self.tmp / "tool"
+        unix = tool / compat.UNIX_DIR
+        unix.mkdir(parents=True)
+        for name in compat.REPLACED:
+            (unix / name).write_bytes(
+                (payload / name).read_bytes() if payload_installed
+                else b"the release's own " + name.encode())
+        return tool
+
+    def test_the_payload_is_active_only_where_its_libraries_are_installed(self):
+        from winsteam import compat as reader
+
+        self._use(ROOT)
+
+        self.assertTrue(reader.cef_payload_active(
+            self._tool_with_libraries(payload_installed=True)))
+
+    def test_a_build_with_its_own_libraries_has_no_active_payload(self):
+        from winsteam import compat as reader
+
+        self._use(ROOT)
+
+        self.assertFalse(reader.cef_payload_active(
+            self._tool_with_libraries(payload_installed=False)))
+        self.assertFalse(reader.cef_payload_active(self.tmp / "no-such-tool"))
+
+    def test_gpu_acceleration_is_usable_only_with_the_payload_or_a_waiver(self):
+        from winsteam import compat as reader
+
+        self._use(ROOT)
+        tool = self._tool_with_libraries(payload_installed=False)
+
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
+            self.assertFalse(reader.cef_gpu_usable(tool))
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
+            self.assertTrue(reader.cef_gpu_usable(tool))
+
     def test_nothing_is_fetched_unless_this_install_was_told_where(self):
         from winsteam import compat as reader
 
@@ -591,19 +705,28 @@ class IndexReaderTests(unittest.TestCase):
 
 
 class PatchModuleTests(unittest.TestCase):
-    """The shell module refuses on anything short of a match."""
+    """The shell module never installs the payload on anything short of a
+    match -- and a build it does not fit is skipped, not failed, because
+    WinSteam runs without the payload (the client UI renders in software)."""
 
     def _run(self, mode, target):
         return subprocess.run(
             ["sh", str(ROOT / "patches" / "30-wine-cross-gpu-cef.sh"), mode,
              str(target)], capture_output=True, text=True, cwd=ROOT)
 
-    def test_a_build_that_cannot_be_fingerprinted_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = self._run("apply", tmp)
+    def _libraries(self, tool):
+        unix = Path(tool) / compat.UNIX_DIR
+        return {name: (unix / name).read_bytes() for name in compat.REPLACED}
 
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not one the bundled payload fits", result.stderr)
+    def test_a_build_that_cannot_be_measured_is_an_error(self):
+        # Not a Proton tree at all. "Does not fit" is a measurement; this is
+        # the absence of one, and it must not pass as a skip.
+        for mode in ("apply", "check"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                result = self._run(mode, tmp)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("could not be measured", result.stderr)
 
     def test_a_missing_fingerprint_reader_refuses_rather_than_patches_blind(self):
         # Swapping the libraries in on the assumption that a build is fine is
@@ -611,10 +734,11 @@ class PatchModuleTests(unittest.TestCase):
         # the module with no python beside it and no WINSTEAM_HOME to find any.
         with tempfile.TemporaryDirectory() as tmp:
             elsewhere = Path(tmp) / "elsewhere" / "patches"
-            elsewhere.mkdir(parents=True)
+            payload = elsewhere / "data" / "wine-cross-gpu-cef"
+            payload.mkdir(parents=True)
             shutil.copy2(ROOT / "patches" / "30-wine-cross-gpu-cef.sh",
                          elsewhere)
-            (elsewhere / "supported-tag").write_text("some-build\n")
+            (payload / "built-against").write_text("some-build\n")
             tool = make_tree(Path(tmp) / "build")
 
             result = subprocess.run(
@@ -627,17 +751,182 @@ class PatchModuleTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refusing to patch blind", result.stderr)
 
-    def test_the_refusal_names_the_build_and_what_the_payload_wants(self):
+    def test_a_build_the_payload_does_not_fit_is_skipped_not_failed(self):
+        for mode in ("apply", "check"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                tool = make_tree(Path(tmp) / "build",
+                                 version="wineland-11.0-99999999")
+                before = self._libraries(tool)
+
+                result = self._run(mode, tool)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(
+                    "skipped: cross-GPU CEF payload does not fit "
+                    "wineland-11.0-99999999; Steam UI will use software CEF",
+                    result.stdout)
+                # Names what the payload was built against, for whoever has
+                # to rebuild it.
+                self.assertIn(
+                    (ROOT / "patches" / "data" / "wine-cross-gpu-cef" /
+                     "built-against").read_text().strip(), result.stdout)
+                # Skipped means untouched: no payload, no backup copies.
+                self.assertEqual(self._libraries(tool), before)
+                self.assertEqual(
+                    list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
+
+    def test_active_is_false_wherever_the_payload_is_not_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tool = make_tree(Path(tmp) / "build",
-                             version="cachyos-wineland-11.0-99999999-slr")
-            result = self._run("apply", tool)
+            tool = make_tree(Path(tmp) / "build")
+            self._run("apply", tool)
+
+            result = self._run("active", tool)
+            nowhere = self._run("active", Path(tmp) / "no-such-build")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(nowhere.returncode, 1)
+        self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_active_is_true_once_the_payload_libraries_are_the_installed_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = make_tree(Path(tmp) / "build")
+            payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+            for name in compat.REPLACED:
+                shutil.copy2(payload / name, tool / compat.UNIX_DIR / name)
+
+            result = self._run("active", tool)
+
+        self.assertEqual(result.returncode, 0)
+
+    def test_the_payload_found_in_a_build_it_does_not_fit_is_an_error(self):
+        # However it got there, it must not pass quietly: those are two Wine
+        # libraries from another ABI sitting in the tree. The release's own
+        # copies are kept beside them, as the module leaves them, so the
+        # tree still measures as the mismatch it is.
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = make_tree(Path(tmp) / "build")
+            payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+            for name in compat.REPLACED:
+                installed = tool / compat.UNIX_DIR / name
+                shutil.copy2(installed,
+                             installed.with_name(name + ".winsteam-orig"))
+                shutil.copy2(payload / name, installed)
+
+            result = self._run("check", tool)
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("cachyos-wineland-11.0-99999999-slr", result.stderr)
-        self.assertIn(
-            (ROOT / "patches" / "supported-tag").read_text().strip(),
-            result.stderr)
+        self.assertIn("installed in a build it does not fit", result.stderr)
+
+
+class WorksTests(unittest.TestCase):
+    """works() is the whitelist verdict: do the patches WinSteam cannot run
+    without fit this build. The CEF payload is deliberately not part of it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+
+    def test_a_patched_build_with_the_payloads_d7vk_works(self):
+        tool = make_tree(self.tmp / "build")
+
+        self.assertEqual(compat.works(tool, ROOT / "patches"), (True, ""))
+
+    def test_a_build_with_another_d7vk_does_not(self):
+        tool = make_tree(self.tmp / "build", d7vk="1" * 40)
+
+        ok, why = compat.works(tool, ROOT / "patches")
+
+        self.assertFalse(ok)
+        self.assertIn("1111111111", why)
+        self.assertIn(shipped_d7vk_commit()[:10], why)
+
+    def test_a_proton_the_native_steam_patch_cannot_apply_to_does_not(self):
+        # Carrying the PROTON_NATIVE_STEAM string is not being patched:
+        # stock upstream has it too.
+        tool = make_tree(self.tmp / "build", proton=UNPATCHABLE_PROTON)
+
+        ok, why = compat.works(tool, ROOT / "patches")
+
+        self.assertFalse(ok)
+        self.assertIn("does not apply", why)
+
+    def test_a_proton_without_d7vk_support_does_not(self):
+        tool = make_tree(
+            self.tmp / "build",
+            proton='log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n')
+
+        ok, why = compat.works(tool, ROOT / "patches")
+
+        self.assertFalse(ok)
+        self.assertIn("PROTON_D7VK_DDRAW", why)
+
+    def test_a_tree_with_no_proton_script_is_unreadable_not_unsupported(self):
+        tool = make_tree(self.tmp / "build", proton=None)
+
+        with self.assertRaises(compat.CompatError):
+            compat.works(tool, ROOT / "patches")
+
+    def test_the_wine_abi_is_not_part_of_the_verdict(self):
+        # Two builds that differ in every crossing the CEF payload makes are
+        # equally fine for WinSteam itself.
+        first = make_tree(self.tmp / "first")
+        second = make_tree(self.tmp / "second",
+                           syscalls=[("NtUserCreateWindowEx", 1)],
+                           ntdll_exports=["NtClose"])
+
+        self.assertNotEqual(compat.fingerprint(first),
+                            compat.fingerprint(second))
+        self.assertTrue(compat.works(first, ROOT / "patches")[0])
+        self.assertTrue(compat.works(second, ROOT / "patches")[0])
+
+    def test_the_command_line_reports_the_verdict_in_its_exit_status(self):
+        good = make_tree(self.tmp / "good")
+        bad = make_tree(self.tmp / "bad", d7vk="2" * 40)
+
+        results = [subprocess.run(
+            [sys.executable, str(ROOT / "winsteam_compat.py"), "works",
+             str(tool)], capture_output=True, text=True, cwd=ROOT)
+            for tool in (good, bad)]
+
+        self.assertEqual([r.returncode for r in results], [0, 1])
+        self.assertIn("D7VK", results[1].stdout)
+
+
+class CefCapabilityTests(unittest.TestCase):
+    """cef_gpu in the index, and the reason an entry gives for a refusal."""
+
+    def test_an_entry_says_whether_the_payload_fits(self):
+        index = {"fits": {"status": "supported", "cef_gpu": True},
+                 "does-not": {"status": "supported", "cef_gpu": False}}
+
+        self.assertIs(compat.cef_gpu_of(index, "fits"), True)
+        self.assertIs(compat.cef_gpu_of(index, "does-not"), False)
+
+    def test_an_entry_that_does_not_say_is_unknown_not_assumed(self):
+        index = {"old": {"status": "supported"},
+                 "odd": {"status": "supported", "cef_gpu": "yes"}}
+
+        for tag in ("old", "odd", "never-measured"):
+            with self.subTest(tag=tag):
+                self.assertIsNone(compat.cef_gpu_of(index, tag))
+
+    def test_index_reason_prints_why_a_build_is_not_whitelisted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "index.json"
+            index.write_text(json.dumps({"schema": compat.SCHEMA, "builds": {
+                "refused": {"status": "incompatible", "reason": "its D7VK moved"},
+                "fine": {"status": "supported", "reason": ""}}}))
+            out = {tag: subprocess.run(
+                [sys.executable, str(ROOT / "winsteam_compat.py"),
+                 "index-reason", tag, str(index)],
+                capture_output=True, text=True, cwd=ROOT)
+                for tag in ("refused", "fine", "unknown")}
+
+        self.assertEqual(out["refused"].stdout.strip(), "its D7VK moved")
+        self.assertEqual(out["fine"].stdout.strip(), "")
+        self.assertEqual(out["unknown"].stdout.strip(), "")
+        self.assertEqual({r.returncode for r in out.values()}, {0})
 
 
 if __name__ == "__main__":

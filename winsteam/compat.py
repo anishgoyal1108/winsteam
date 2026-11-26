@@ -32,8 +32,8 @@ from winsteam.env import env
 # cannot leave the two halves reading it differently. Both files sit in the
 # same directory in every layout -- the repo, and /usr/lib/winsteam -- so this
 # import works wherever the other one does.
-from winsteam_compat import (SCHEMA, merge_indexes, read_index, status_of,
-                             whitelisted)
+from winsteam_compat import (SCHEMA, cef_gpu_of, merge_indexes, read_index,
+                             status_of, whitelisted)
 
 SUPPORTED = "supported"
 INCOMPATIBLE = "incompatible"
@@ -66,6 +66,41 @@ def whitelist(index: dict[str, dict[str, str]]) -> list[str]:
     skill for how a new release earns an entry.
     """
     return whitelisted(index)
+
+
+CEF_PAYLOAD = ("win32u.so", "winewayland.so")
+
+
+def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
+    """Whether the cross-GPU CEF payload is installed in a build.
+
+    The Python spelling of `patches/30-wine-cross-gpu-cef.sh active`: the two
+    payload libraries are byte-identical to the build's own. Defaults to the
+    configured build.
+    """
+    import filecmp
+
+    tool = Path(tool_dir) if tool_dir is not None else Path(env.tool_dir)
+    payload = Path(env.home) / "patches" / "data" / "wine-cross-gpu-cef"
+    installed = tool / "files" / "lib" / "wine" / "x86_64-unix"
+    try:
+        return all(filecmp.cmp(payload / name, installed / name, shallow=False)
+                   for name in CEF_PAYLOAD)
+    except OSError:
+        return False
+
+
+def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
+    """Whether GPU acceleration of the Steam interface can take effect.
+
+    The same rule winsteam-cef.sh applies when it resolves the mode: the
+    payload is installed, or WINSTEAM_CEF_FORCE_GPU=1 waives the fallback.
+    """
+    import os
+
+    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
+        return True
+    return cef_payload_active(tool_dir)
 
 
 def refresh(timeout: int = 15) -> bool:

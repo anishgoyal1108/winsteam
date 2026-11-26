@@ -1,9 +1,10 @@
 #!/bin/sh
 # run-winsteam-safe.sh: Windows Steam on native Wayland through the configured
-# proton-cachyos-wineland build.
+# proton-salkim (Wineland) build.
 #
-# CEF rendering is a user preference. The Wine compatibility patch handles
-# cross-GPU presentation independently of the GPU selected here.
+# CEF rendering is a user preference, resolved by winsteam-cef.sh: GPU
+# acceleration takes effect only where the optional cross-GPU CEF payload is
+# installed, and falls back to software rendering everywhere else.
 
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
@@ -17,7 +18,9 @@ LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
 # An unpatched Proton build can replace steam.exe with SteamService.exe. Setup
 # and updates apply every required module, and this check prevents a manually
 # selected or partially updated build from reaching that destructive path.
-if ! "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check \
+# --tool-only: the prefix still holds the previous build's DLLs right after an
+# upgrade, and this launch is what replaces them.
+if ! "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check --tool-only \
         "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1; then
     echo "NOT LAUNCHING: compatibility patches are missing or do not match this Proton build." >&2
     echo "Run WinSteam Setup or reinstall the selected Proton build." >&2

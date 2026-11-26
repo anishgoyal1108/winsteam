@@ -350,12 +350,18 @@ class RendererConfigTests(unittest.TestCase):
         self.assertEqual(environment["PROTON_D7VK_DDRAW"], "1")
         self.assertIn("DXVK_CONFIG_FILE", environment)
 
-    def test_d7vk_removes_its_obsolete_managed_vulkan_loader(self):
+    def test_d7vk_keeps_its_managed_vulkan_loader(self):
+        # The D7VK overlay composites through Steam's Vulkan layer, which only
+        # the real Khronos loader staged as vulkan-1.dll inserts (module 40
+        # makes D7VK ask for that name first). So a loader WinSteam staged on
+        # an earlier launch is exactly what a D7VK launch needs: it stays,
+        # and the session is told to prefer it. An earlier seam removed it
+        # here; that seam is gone.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             executable, _loader = legacy_overlay_fixture(root)
             staged_loader = root / "vulkan-1.dll"
-            staged_loader.write_bytes(b"old managed loader")
+            staged_loader.write_bytes(b"managed loader")
             (root / renderer_helper.MARKER).write_text("managed")
             with (
                 patch.object(
@@ -372,9 +378,11 @@ class RendererConfigTests(unittest.TestCase):
                 environment = renderer_helper.prepare("6310", "d7vk")
 
             self.assertEqual(environment["PROTON_D7VK_DDRAW"], "1")
-            self.assertNotIn("WINEDLLOVERRIDES", environment)
-            self.assertFalse(staged_loader.exists())
-            self.assertFalse((root / renderer_helper.MARKER).exists())
+            self.assertIn("vulkan-1=n,b", environment["WINEDLLOVERRIDES"])
+            self.assertEqual(
+                environment["ENABLE_VK_LAYER_VALVE_steam_overlay_1"], "1")
+            self.assertEqual(staged_loader.read_bytes(), b"managed loader")
+            self.assertTrue((root / renderer_helper.MARKER).exists())
 
     def test_dxwrapper_uses_only_the_hookable_system_d3d9_backend(self):
         with tempfile.TemporaryDirectory() as directory:

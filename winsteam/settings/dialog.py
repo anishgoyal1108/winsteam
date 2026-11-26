@@ -6,6 +6,7 @@ assembles small section components and owns the current save workflow.
 from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
+import winsteam.compat as compat_mod
 from winsteam.env import config_path, env
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
@@ -103,11 +104,26 @@ class SettingsDialog(SettingsActionsBase):
         gpu_rows = gpus()
         display = display_gpu()
         cef_mode = cfg.get("WINSTEAM_CEF_MODE", "software")
+        # The cross-GPU CEF payload is optional and does not fit every Proton
+        # build. Where it is absent the client UI renders in software whatever
+        # is saved here, so say that rather than offer a switch that does
+        # nothing. The saved preference is kept for a build it does fit.
+        cef_unavailable = ""
+        if not compat_mod.cef_gpu_usable():
+            cef_unavailable = (
+                "Unavailable with this Proton build "
+                f"({env.installed_tag() or env.tool or 'none installed'}): "
+                "WinSteam's cross-GPU rendering patch does not fit it, so the "
+                "Steam interface uses CPU rendering. Games are not affected. "
+                "Your saved choice is kept and applies again on a build the "
+                "patch fits."
+            )
         self.gpu_section = GpuAccelerationSection(
             gpu_rows,
             enabled=cef_mode == "gpu",
             selected=cfg.get("WINSTEAM_CEF_GPU", ""),
             display_card=display.card if display else None,
+            unavailable=cef_unavailable,
         )
         self.content_layout.addWidget(self.gpu_section)
 
@@ -247,7 +263,14 @@ class SettingsDialog(SettingsActionsBase):
 
         acceleration = self.gpu_section.acceleration.isChecked()
         cef_gpu = self.gpu_section.stored_selector()
-        if acceleration and not cef_gpu:
+        if self.gpu_section.unavailable:
+            # Nothing here could be changed, so nothing here is rewritten:
+            # the preference on disk survives untouched, including a GPU the
+            # greyed-out picker could not show.
+            saved = read_config()
+            acceleration = saved.get("WINSTEAM_CEF_MODE", "software") == "gpu"
+            cef_gpu = saved.get("WINSTEAM_CEF_GPU", "")
+        elif acceleration and not cef_gpu:
             QMessageBox.warning(
                 self,
                 "Choose a Steam interface GPU",

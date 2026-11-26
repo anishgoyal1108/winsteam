@@ -215,8 +215,8 @@ def _classify_backend(
     mention of Vulkan proves nothing (trust_vulkan=False) and D3D11 is the
     default that Unity/UE runtime builds actually use (dxvk_before_vkd3d=True);
     a game executable naming vulkan-1.dll is strong evidence and vkd3d wins
-    there. The distinction is cosmetic anyway: dxvk and vkd3d share the dxgi.dll
-    hookfix, so prepare() treats them identically.
+    there. The distinction is cosmetic anyway: dxvk and vkd3d are both hooked
+    through dxgi.dll and need no setup, so prepare() treats them identically.
     """
     if trust_vulkan and "vulkan-1.dll" in found:
         return "vulkan"
@@ -330,8 +330,8 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # evidence. Declare RENDERER= explicitly to override.
     # D3D11 before D3D12 here: an engine runtime mentions both, and D3D11 is the
     # default backend for the Unity/UE builds that land in this branch. The
-    # distinction is cosmetic anyway -- dxvk and vkd3d both go through the same
-    # dxgi.dll hookfix, so prepare() treats them identically and a mislabel
+    # distinction is cosmetic anyway -- dxvk and vkd3d are both hooked through
+    # dxgi.dll and need no setup, so prepare() treats them identically and a mislabel
     # costs nothing. Declare RENDERER= if the label matters to you.
     for dll in _runtime_dlls(root):
         found = exe_imports(dll, names)

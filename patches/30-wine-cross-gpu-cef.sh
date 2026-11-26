@@ -1,5 +1,20 @@
 #!/bin/sh
 # Install the Wine side of wine-wineland PR 2 for external-host CEF surfaces.
+#
+# OPTIONAL. The payload lets the Steam client's own UI (CEF) render on a GPU
+# that is not the one driving the display. WinSteam runs without it -- the
+# client UI then renders in software -- so a build the payload does not fit is
+# skipped, not refused:
+#
+#   apply   fits: install the payload.   does not fit: say so, exit 0.
+#   check   fits: the payload must be installed, else exit 1.
+#           does not fit: nothing to verify, exit 0.
+#   active  exit 0 only when the payload is installed in this build. This is
+#           the question winsteam-cef.sh and the settings dialog ask before
+#           offering GPU acceleration; it prints nothing on success.
+#
+# What never changes: a payload is never installed into a build it was not
+# measured to fit, and a build that cannot be measured at all is an error.
 
 set -eu
 
@@ -12,30 +27,42 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 COMPAT="${WINSTEAM_HOME:-$(dirname -- "$ROOT")}/winsteam_compat.py"
 [ -f "$COMPAT" ] || COMPAT="$(dirname -- "$ROOT")/winsteam_compat.py"
 PAYLOAD="$ROOT/data/wine-cross-gpu-cef"
-# The build the prebuilt payload was built against. Named in diagnostics, and
-# what setup and the wizard offer by default -- but no longer what decides
-# whether a release may be patched. See the fingerprint check below.
-SUPPORTED_TAG=$(cat "$ROOT/supported-tag" 2>/dev/null || true)
-[ -n "$SUPPORTED_TAG" ] || { echo "ERROR: patches/supported-tag is missing" >&2; exit 1; }
+# The build the prebuilt payload was built against. Named in diagnostics only;
+# what decides whether a release gets the payload is the fingerprint below.
+# Not patches/supported-tag: that names the build WinSteam as a whole is
+# verified on, which stopped being this one when the payload became optional.
+BUILT_AGAINST=$(cat "$PAYLOAD/built-against" 2>/dev/null || true)
+[ -n "$BUILT_AGAINST" ] || {
+    echo "ERROR: $PAYLOAD/built-against is missing" >&2
+    exit 1
+}
 WINE_LIB="$TARGET/files/lib/wine/x86_64-unix"
 WIN32U="$WINE_LIB/win32u.so"
 WAYLAND="$WINE_LIB/winewayland.so"
 
-[ "$MODE" = apply ] || [ "$MODE" = check ] || {
+[ "$MODE" = apply ] || [ "$MODE" = check ] || [ "$MODE" = active ] || {
     echo "ERROR: unknown mode: $MODE" >&2
     exit 2
 }
+
+is_applied() {
+    cmp -s "$PAYLOAD/win32u.so" "$WIN32U" \
+        && cmp -s "$PAYLOAD/winewayland.so" "$WAYLAND"
+}
+
+# Asked on every client start, so it answers from two file comparisons and
+# never measures anything.
+if [ "$MODE" = active ]; then
+    is_applied && exit 0
+    exit 1
+fi
 
 # Whether the payload fits is decided by measuring the release, not by its
 # name. The payload replaces two Wine unix libraries wholesale, so what has to
 # match is the ABI they cross into the rest of the tree -- win32u.dll's syscall
 # numbering, win32u.so's exports, what the untouched drivers demand of it, and
 # ntdll.so's exports. Releases that differ only in ways the payload never
-# touches now install; the ones that would corrupt memory still do not.
-#
-# A tag comparison rejected every sibling build of the one it was built on,
-# which made first-time setup fail on any other release with nothing the user
-# could do about it.
+# touches install; the ones that would corrupt memory do not.
 actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
 # No reader, no verdict, no patch. Swapping the libraries in on the assumption
 # that a build is fine is the one outcome worse than refusing a good one.
@@ -44,14 +71,33 @@ actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
     echo "       checked against the payload; refusing to patch blind" >&2
     exit 1
 }
-if ! verdict=$(python3 "$COMPAT" check "$TARGET" 2>&1); then
-    echo "ERROR: this Wine build is not one the bundled payload fits" >&2
-    echo "       build   : ${actual_tag:-unknown}" >&2
-    echo "       payload : built against $SUPPORTED_TAG" >&2
-    printf '       %s\n' "$verdict" >&2
-    echo "       rebuild the payload against this release before applying it" >&2
-    exit 1
-fi
+fits=0
+verdict=$(python3 "$COMPAT" check "$TARGET" 2>&1) || fits=$?
+case "$fits" in
+    0) ;;
+    1)
+        # Measured, and it is a different Wine ABI. Nothing is installed and
+        # nothing is wrong: the client UI falls back to software rendering
+        # (winsteam-cef.sh), and everything else WinSteam does is unaffected.
+        if is_applied; then
+            # The payload sitting in a tree it does not fit is the one state
+            # that must not pass quietly, however it got there.
+            echo "ERROR: the cross-GPU CEF payload is installed in a build it does not fit" >&2
+            echo "       build   : ${actual_tag:-unknown}" >&2
+            printf '       %s\n' "$verdict" >&2
+            echo "       reinstall this Proton build" >&2
+            exit 1
+        fi
+        echo "    skipped: cross-GPU CEF payload does not fit ${actual_tag:-this build}; Steam UI will use software CEF"
+        echo "      payload built against $BUILT_AGAINST; $verdict"
+        exit 0 ;;
+    *)
+        echo "ERROR: this Wine build could not be measured against the payload" >&2
+        echo "       build   : ${actual_tag:-unknown}" >&2
+        echo "       payload : built against $BUILT_AGAINST" >&2
+        printf '       %s\n' "$verdict" >&2
+        exit 1 ;;
+esac
 
 for name in win32u.so winewayland.so; do
     [ -f "$PAYLOAD/$name" ] || { echo "ERROR: missing payload: $PAYLOAD/$name" >&2; exit 1; }
@@ -66,11 +112,6 @@ verify_payload() {
 }
 
 verify_payload || { echo "ERROR: Wine patch payload checksum failed" >&2; exit 1; }
-
-is_applied() {
-    cmp -s "$PAYLOAD/win32u.so" "$WIN32U" \
-        && cmp -s "$PAYLOAD/winewayland.so" "$WAYLAND"
-}
 
 if [ "$MODE" = check ]; then
     is_applied || { echo "    Wine cross-GPU CEF patch is missing" >&2; exit 1; }

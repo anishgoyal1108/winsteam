@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Decide whether the prebuilt Wine payload fits an installed Proton build.
+"""Decide whether the prebuilt Wine payload fits an installed Proton build,
+and record what was measured about each release.
+
+Two separate questions are answered here, and since WinSteam 0.2.0 they are
+kept apart in the index:
+
+    status   does WinSteam work on this build at all? That needs the
+             native-Steam proton patch (module 10) to apply and the build's
+             D7VK to be the one the overlay payload (module 40) was built
+             from. This is what puts a release on the whitelist.
+    cef_gpu  does the optional cross-GPU CEF payload (module 30) fit? When it
+             does not, the Steam client UI renders in software and nothing
+             else changes.
+
+The fingerprint below answers the second question only.
 
 `patches/30-wine-cross-gpu-cef.sh` does not patch anything: it replaces the
 release's own `win32u.so` and `winewayland.so` with two libraries built from
@@ -44,7 +58,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from collections.abc import Sequence
@@ -403,6 +419,20 @@ def status_of(index: dict[str, dict[str, str]], tag: str) -> str:
     return value if value in ("supported", "incompatible") else "unknown"
 
 
+def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
+    """Whether the cross-GPU CEF payload was measured to fit, None if unsaid.
+
+    Entries written before the two questions were separated carry no
+    `cef_gpu`. For those the old meaning of `status` still answers it: back
+    then a build was "supported" exactly when the payload fit.
+    """
+    entry = index.get(tag) or {}
+    value = entry.get("cef_gpu")
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def whitelisted(index: dict[str, dict[str, str]]) -> list[str]:
     """Tags the payload is measured to fit, newest build first.
 
@@ -424,15 +454,99 @@ def whitelisted(index: dict[str, dict[str, str]]) -> list[str]:
     return sorted(tags, key=order, reverse=True)
 
 
+# What patches/10-proton-native-steam.sh leaves behind, and greps for.
+PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
+
+
+def _provenance(patches_dir: str | Path) -> dict[str, str]:
+    """KEY=VALUE pairs from the D7VK overlay payload's provenance file."""
+    path = Path(patches_dir) / "data" / "d7vk-steam-overlay" / "provenance"
+    out: dict[str, str] = {}
+    try:
+        text = path.read_text()
+    except OSError as exc:
+        raise CompatError(f"cannot read {path}: {exc}") from exc
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        out[key.strip()] = value.strip().strip("'\"")
+    return out
+
+
+def works(tool_dir: str | Path, patches_dir: str | Path) -> tuple[bool, str]:
+    """(WinSteam runs on this build, why not). The whitelist verdict.
+
+    The same two things the required patch modules decide when they are
+    pointed at the tree, read ahead of time:
+
+      * module 10 must be applied already or must apply -- `patch --dry-run`
+        of the shipped payload against the stock proton script;
+      * the build's D7VK must be the commit the overlay payload (module 40)
+        was built from, because a ddraw.dll from another D7VK over this
+        build's D3D9 backend fails silently.
+
+    The cross-GPU CEF payload is deliberately not part of it; see cef_gpu.
+    """
+    tool = Path(tool_dir)
+    patches = Path(patches_dir)
+    proton = tool / "proton"
+    stock_proton = tool / "proton.orig"
+    try:
+        text = proton.read_text(errors="replace")
+    except OSError as exc:
+        raise CompatError(f"cannot read {proton}: {exc}") from exc
+    if not PROTON_MARKER.search(text):
+        source = stock_proton if stock_proton.is_file() else proton
+        payload = patches / "data" / "wineland-local-proton.patch"
+        try:
+            result = subprocess.run(
+                ["patch", "--dry-run", "-s", "-p0", "-F3", "-o", "/dev/null",
+                 str(source), "-i", str(payload)],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise CompatError(f"cannot run patch: {exc}") from exc
+        if result.returncode != 0:
+            return False, "the native-Steam proton patch does not apply"
+    if "d7vkddraw" not in text:
+        return False, "this proton has no PROTON_D7VK_DDRAW support"
+
+    wanted = _provenance(patches).get("D7VK_BASE_COMMIT", "")
+    if not wanted:
+        raise CompatError("the D7VK payload provenance names no commit")
+    version = tool / "files" / "lib" / "wine" / "d7vk" / "version"
+    try:
+        found = version.read_text().split()[0]
+    except (OSError, IndexError) as exc:
+        raise CompatError(f"cannot read the build's D7VK commit: "
+                          f"{version}") from exc
+    if found != wanted:
+        return False, (f"its D7VK is {found[:10]}, and the overlay payload "
+                       f"was built from {wanted[:10]}")
+    return True, ""
+
+
 def index_entry(patches_dir: str | Path, digests: dict[str, str],
-                epoch: int = 0) -> dict[str, str | int]:
-    """What the index records about one measured build."""
-    supported = digests["fingerprint"] in expected_fingerprints(patches_dir)
+                epoch: int = 0, tool_dir: str | Path | None = None,
+                ) -> dict[str, str | int | bool]:
+    """What the index records about one measured build.
+
+    `status` is whether WinSteam works on it (see works()); `cef_gpu` is
+    whether the optional cross-GPU CEF payload fits. Without a tree to
+    measure -- only the digests -- nothing can be said about the first, so
+    the entry is not whitelisted: an unmeasured build is never offered.
+    """
+    cef_gpu = digests["fingerprint"] in expected_fingerprints(patches_dir)
+    if tool_dir is None:
+        supported, reason = False, "the build was not measured"
+    else:
+        supported, reason = works(tool_dir, patches_dir)
     return {
         "fingerprint": digests["fingerprint"],
         "status": "supported" if supported else "incompatible",
-        "reason": "" if supported else
-                  "Wine ABI differs from the build the payload targets",
+        "reason": reason,
+        "cef_gpu": cef_gpu,
         "epoch": epoch,
     }
 
@@ -450,8 +564,10 @@ def main(argv: list[str]) -> int:
               "  describe    TOOL_DIR            each crossing separately\n"
               "  check       TOOL_DIR            does the payload fit it\n"
               "  record      TOOL_DIR [OUT_DIR]  save the breakdown\n"
+              "  works       TOOL_DIR            can WinSteam run on it\n"
               "  index-add   INDEX TAG TOOL_DIR  record one measured build\n"
               "  index-status TAG [INDEX ...]    what an index says about it\n"
+              "  index-reason TAG [INDEX ...]    why it is not whitelisted\n"
               "  index-whitelist [INDEX ...]     whitelisted tags, newest first",
               file=sys.stderr)
         return 2
@@ -472,6 +588,10 @@ def main(argv: list[str]) -> int:
                               payload if payload.is_dir() else None)
             print(why)
             return 0 if fits else 1
+        if command == "works":
+            ok, why = works(argv[2], patches)
+            print("WinSteam's required patches fit this build" if ok else why)
+            return 0 if ok else 1
         if command == "record":
             # Writes what a build measures, for the tree the payload was built
             # against. Deliberately not run by setup: recording a fingerprint
@@ -498,19 +618,30 @@ def main(argv: list[str]) -> int:
                 document = {}
             if document.get("schema") != SCHEMA:
                 document = {"schema": SCHEMA, "builds": {}}
-            document.setdefault("builds", {})[entry_tag] = index_entry(
-                patches, digests, build_epoch(argv[4]))
+            entry = index_entry(patches, digests, build_epoch(argv[4]),
+                                argv[4])
+            document.setdefault("builds", {})[entry_tag] = entry
+            # Which build the *CEF* payload came from; it is what cef_gpu is
+            # measured against, and no longer the build WinSteam targets.
             document["payload_built_against"] = (
-                (patches / "supported-tag").read_text().strip())
+                (payload / "built-against").read_text().strip())
             index_file.write_text(
                 json.dumps(document, indent=2, sort_keys=True) + "\n")
-            print(f"{entry_tag}: {document['builds'][entry_tag]['status']}")
+            detail = f" ({entry['reason']})" if entry["reason"] else ""
+            print(f"{entry_tag}: {entry['status']}{detail}; cross-GPU CEF "
+                  f"payload {'fits' if entry['cef_gpu'] else 'does not fit'}")
             return 0
         if command == "index-status":
             # For the shell half, which knows where its own index files are.
             # Prints one word and always exits 0: an unknown build is not an
             # error, it is the normal state of a release nobody has measured.
             print(status_of(merge_indexes(argv[3:]), argv[2]))
+            return 0
+        if command == "index-reason":
+            # Why the index does not whitelist a build. Empty for a supported
+            # or unknown one; always exits 0, like index-status.
+            print((merge_indexes(argv[3:]).get(argv[2]) or {})
+                  .get("reason", "") or "")
             return 0
         if command == "index-whitelist":
             # One tag per line, newest build first. This is the release list

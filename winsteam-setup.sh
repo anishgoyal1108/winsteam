@@ -1,6 +1,6 @@
 #!/bin/sh
 # winsteam-setup.sh: first-time deployment of Windows Steam under a patched
-# proton-cachyos-wineland build.
+# proton-salkim (Wineland) build.
 #
 #   winsteam-setup.sh preflight     check dependencies only, change nothing
 #   winsteam-setup.sh run           do the setup
@@ -207,7 +207,7 @@ run_setup() {
 
     # -- 1. the compatibility tool ------------------------------------------
     if [ "$DO_TOOL" = 1 ]; then
-    step "Installing proton-cachyos-wineland"
+    step "Installing proton-salkim (Wineland)"
     _have=$(cat "$WINSTEAM_TOOL_DIR/version" 2>/dev/null | awk '{print $2}')
     if [ -f "$WINSTEAM_TOOL_DIR/proton" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ] \
        && { [ -z "$TOOL_TAG" ] || [ "$_have" = "$TOOL_TAG" ]; }; then
@@ -644,7 +644,7 @@ verify_install() {
     _rc=0
     _chk() { printf '  %-42s %s\n' "$1" "$2"; [ "$2" = "OK" ] || _rc=1; }
     [ -f "$WINSTEAM_TOOL_DIR/proton" ] && _chk "compat tool installed" OK || _chk "compat tool installed" MISSING
-    "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1 \
+    "$WINSTEAM_HOME/reapply-wineland-patches.sh" --check --tool-only "$WINSTEAM_TOOL_DIR" >/dev/null 2>&1 \
         && _chk "compatibility patch modules" OK || _chk "compatibility patch modules" MISSING
     client_exe >/dev/null && _chk "Windows Steam client" OK || _chk "Windows Steam client" MISSING
     [ -d "$WINSTEAM_PREFIX/drive_c" ] && _chk "wine prefix" OK || _chk "wine prefix" MISSING

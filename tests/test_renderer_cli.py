@@ -759,78 +759,27 @@ class MergeTests(RendererTestCase):
         )
 
 
-class OverlayHookfixTests(RendererTestCase):
-    def stage_dxgi(self, build):
-        dll = (self.root / "wineland" / "files" / "lib" / "wine" / build
-               / "x86_64-windows" / "dxgi.dll")
-        dll.parent.mkdir(parents=True)
-        dll.write_bytes(b"\0")
-        return dll
-
-    def test_a_patched_build_reports_nothing_left_to_patch(self):
-        self.stage_dxgi("dxvk")
-        completed = subprocess.CompletedProcess([], 0, "sites to patch: 0\n", "")
-
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
-                patch.object(renderer.subprocess, "run",
-                             return_value=completed):
-            self.assertTrue(renderer.dxgi_overlay_ready())
-
-    def test_remaining_patch_sites_mean_the_overlay_will_not_render(self):
-        self.stage_dxgi("dxvk")
-        completed = subprocess.CompletedProcess([], 0, "sites to patch: 3\n", "")
-
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
-                patch.object(renderer.subprocess, "run",
-                             return_value=completed):
-            self.assertFalse(renderer.dxgi_overlay_ready())
-
-    def test_the_sarek_build_is_checked_when_sarek_is_selected(self):
-        self.stage_dxgi("dxvk-sarek")
-        self.set_environment(WINSTEAM_GLOBAL_ENV="PROTON_DXVK_SAREK=1")
-        completed = subprocess.CompletedProcess([], 0, "sites to patch: 0\n", "")
-
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
-                patch.object(renderer.subprocess, "run",
-                             return_value=completed) as run:
-            self.assertTrue(renderer.dxgi_overlay_ready())
-
-        self.assertIn("dxvk-sarek", run.call_args.args[0][-1])
-
-    def test_a_missing_library_or_a_failed_check_is_inconclusive(self):
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"):
-            self.assertIsNone(renderer.dxgi_overlay_ready())
-
-        self.stage_dxgi("dxvk")
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
-                patch.object(renderer.subprocess, "run",
-                             side_effect=OSError("no interpreter")):
-            self.assertIsNone(renderer.dxgi_overlay_ready())
-
-        with patch.object(renderer, "_wineland", lambda: self.root / "wineland"), \
-                patch.object(
-                    renderer.subprocess, "run",
-                    side_effect=subprocess.TimeoutExpired("hookfix", 15)):
-            self.assertIsNone(renderer.dxgi_overlay_ready())
-
-
 class D7vkComponentTests(RendererTestCase):
-    def stage(self, build, ddraw=True, d3d9=True, overlay=True):
+    def stage(self, build, ddraw=True, layer=True, overlay=True):
+        # What the Vulkan-layer seam needs: D7VK's ddraw.dll in the tool, and
+        # Steam's 32-bit Vulkan overlay layer plus the 32-bit overlay renderer
+        # it calls into, both in the client install. No D7VK d3d9.dll: the
+        # split D3D9 backend went away with the old seam (module 40).
         base = (self.root / "wineland" / "files" / "lib" / "wine" / build
                 / "i386-windows")
         base.mkdir(parents=True)
         if ddraw:
             (base / "ddraw.dll").write_bytes(b"\0")
-        if d3d9:
-            (base / "d3d9.dll").write_bytes(b"\0")
         steam = self.root / "pfx-steam"
         steam.mkdir(exist_ok=True)
+        if layer:
+            (steam / "SteamOverlayVulkanLayer.dll").write_bytes(b"\0")
         if overlay:
             (steam / "GameOverlayRenderer.dll").write_bytes(b"\0")
         return steam
 
-    def test_the_paired_libraries_and_the_32_bit_overlay_are_all_required(self):
-        for missing in ("ddraw", "d3d9", "overlay"):
+    def test_the_library_the_vulkan_layer_and_the_32_bit_overlay_are_all_required(self):
+        for missing in ("ddraw", "layer", "overlay"):
             with self.subTest(missing=missing):
                 workspace = tempfile.TemporaryDirectory()
                 self.addCleanup(workspace.cleanup)
@@ -1144,25 +1093,22 @@ class PrepareEngineTests(RendererTestCase):
 
         restore.assert_not_called()
 
-    def test_the_dxgi_renderers_only_report_on_the_overlay_hookfix(self):
-        for state, expected in (
-            (True, "hookfix present"),
-            (False, "NOT applied"),
-            (None, "could not check"),
-        ):
-            for engine in ("dxvk", "vkd3d"):
-                with self.subTest(state=state, engine=engine):
-                    with patch.object(renderer, "dxgi_overlay_ready",
-                                      return_value=state), \
-                            patch.object(renderer, "install_dir",
-                                         return_value=None), \
-                            patch.object(renderer, "prepare_renderer_config",
-                                         return_value={}), \
-                            contextlib.redirect_stderr(io.StringIO()) as err:
-                        environment = renderer.prepare("1", engine)
+    def test_the_dxgi_renderers_need_nothing_set_up(self):
+        # DXVK 3.1+ ships hot-patchable DXGI entry points, so there is no
+        # per-build hookfix left to verify: no environment, no subprocess.
+        for engine in ("dxvk", "vkd3d"):
+            with self.subTest(engine=engine):
+                with patch.object(renderer, "install_dir",
+                                  return_value=None), \
+                        patch.object(renderer, "prepare_renderer_config",
+                                     return_value={}), \
+                        patch.object(renderer.subprocess, "run") as run, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    environment = renderer.prepare("1", engine)
 
-                    self.assertEqual(environment, {})
-                    self.assertIn(expected, err.getvalue())
+                self.assertEqual(environment, {})
+                self.assertIn("DXGI needs nothing", err.getvalue())
+                run.assert_not_called()
 
     def test_leaving_dxwrapper_behind_cleans_up_its_staged_files(self):
         with patch.object(renderer, "install_dir",

@@ -33,10 +33,13 @@ door needed a different fix:
   vkd3d  D3D12 via vkd3d-proton.
          Both are hooked by GameOverlayRenderer64.dll inline-patching
          IDXGIFactory2::CreateSwapChainForHwnd in dxgi.dll. Valve's hot-patcher
-         cannot length-decode DXVK's Clang prologue there, so the hook silently
-         failed and nothing rendered. Fixed globally by steam-overlay-hookfix.py
-         against the Proton dist, so these two need no per-game setup, only a
-         check that it is applied.
+         could not length-decode the prologue DXVK's compiler emitted there, so
+         the hook silently failed and nothing rendered. DXVK 3.1 fixed that at
+         the source (doitsujin/dxvk#5832, reworked to ms_hook_prologue in
+         #5846): its DXGI entry points are built hot-patchable. Every build
+         WinSteam offers ships DXVK 3.1 or later, so these two need nothing.
+         WinSteam 0.1 patched the shipped dxgi.dll in place instead
+         (patches/20-dxvk-overlay-hookfix.sh, retired in 0.2.0).
 
   vulkan Native Vulkan. Completely different mechanism: the overlay does not
          hook Vulkan at all, it only *exports* VulkanSteamOverlayPresent() for
@@ -113,10 +116,6 @@ def _wineland() -> Path:
     return env.tool_dir
 
 
-def _hookfix() -> Path:
-    return env.home / "patches" / "data" / "steam-overlay-hookfix.py"
-
-
 def _steam_khronos_loader() -> dict[int, Path]:
     """CEF Vulkan loaders shipped with Steam, keyed by bitness.
 
@@ -149,28 +148,6 @@ def log(*a):
 # ---------------------------------------------------------------------------
 # preparation
 # ---------------------------------------------------------------------------
-def dxgi_overlay_ready():
-    """Is the selected DXVK build's DXGI overlay entry ready to hook?"""
-    build = (
-        "dxvk-sarek"
-        if effective_option_enabled("PROTON_DXVK_SAREK")
-        else "dxvk"
-    )
-    dll = _wineland() / f"files/lib/wine/{build}/x86_64-windows/dxgi.dll"
-    if not dll.exists():
-        return None
-    try:
-        result = subprocess.run(
-            [sys.executable, str(_hookfix()), "--check", str(dll)],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.returncode == 0 and "to patch: 0" in result.stdout
-
-
 def effective_option_enabled(key):
     """Apply global-then-game ordering to one environment switch."""
     value = None
@@ -453,17 +430,6 @@ def _prepare_d3d8(apply):
     return {"PROTON_DXVK_D3D8": "1"}
 
 
-def _log_dxgi_overlay_state():
-    st = dxgi_overlay_ready()
-    if st is False:
-        log("  WARNING: the DXVK dxgi.dll overlay hookfix is NOT applied: the "
-            "overlay will not render. Run ./reapply-wineland-patches.sh")
-    elif st is None:
-        log("  renderer: could not check the DXVK dxgi.dll hookfix")
-    else:
-        log("  renderer: dxgi.dll overlay hookfix present")
-
-
 def prepare(appid, engine=None, apply=True):
     """Set an engine up and return the environment to export.
 
@@ -500,7 +466,8 @@ def prepare(appid, engine=None, apply=True):
         return config_environment | _prepare_d3d8(apply)
 
     if engine in ("dxvk", "vkd3d"):
-        _log_dxgi_overlay_state()
+        log("  renderer: DXGI needs nothing: DXVK 3.1+ ships hot-patchable "
+            "entry points for the overlay")
         return config_environment
 
     if engine == "d3d9":
@@ -510,8 +477,8 @@ def prepare(appid, engine=None, apply=True):
     if engine == "opengl":
         # Steam's overlay reaches an OpenGL game by hooking wglSwapBuffers from
         # gameoverlayrenderer64.dll, the same injection used for D3D9. It does
-        # not go anywhere near DXGI, so the dxgi.dll hookfix is irrelevant here
-        # and there is nothing to place next to the executable the way native
+        # not go anywhere near DXGI, and there is nothing to place next to the
+        # executable the way native
         # Vulkan needs its loader. Nothing to set up.
         log("  renderer: OpenGL; the overlay hooks wglSwapBuffers, nothing to set up")
         return config_environment

@@ -355,11 +355,23 @@ class GameEditorSection(SettingsSection):
 
 
 class GpuAccelerationSection(SettingsSection):
-    def __init__(self, devices, enabled, selected, display_card=None, parent=None):
+    def __init__(self, devices, enabled, selected, display_card=None,
+                 parent=None, unavailable=""):
+        """`unavailable` is why acceleration cannot take effect in the
+        configured Proton build, or empty when it can. The saved preference
+        is still shown -- checked or not -- but greyed out, with the reason
+        beside it, instead of being offered and silently ignored."""
         super().__init__("Steam interface rendering", parent)
+        self.unavailable = unavailable
         self.acceleration = WrappingCheckBox("GPU acceleration")
         self.acceleration.setChecked(enabled)
         self.body.addWidget(self.acceleration)
+        self.unavailable_note = None
+        if unavailable:
+            self.acceleration.setEnabled(False)
+            self.unavailable_note = self.add_description(unavailable)
+            self.unavailable_note.setAccessibleName(
+                "Why GPU acceleration is unavailable")
 
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -405,7 +417,7 @@ class GpuAccelerationSection(SettingsSection):
         self._sync_enabled(self.acceleration.isChecked())
 
     def _sync_enabled(self, enabled):
-        self.gpu.setEnabled(enabled)
+        self.gpu.setEnabled(enabled and not self.unavailable)
 
     @staticmethod
     def _selected_index(devices, selected, display_card):

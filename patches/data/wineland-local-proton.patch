@@ -1,6 +1,6 @@
---- /home/anish/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/wineland-local/proton.orig	2026-08-07 21:50:32.000000000 -0400
-+++ /home/anish/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/wineland-local/proton	2026-08-07 23:24:36.786396251 -0400
-@@ -1083,23 +1083,33 @@
+--- proton.orig
++++ proton
+@@ -1105,23 +1105,33 @@
                  #copy steam files into place
                  steam_dir = "drive_c/Program Files (x86)/Steam/"
                  makedirs(self.prefix_dir + steam_dir)
@@ -49,30 +49,10 @@
 +                        if os.path.isfile(srcfile):
 +                            try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
  
-                 # CW Bug 19152. IL-2 Sturmovik: Cliffs of Dover Blitz Edition needs user's localconfig.vdf
-                 if os.environ.get("SteamGameId", 0) == "754530":
-@@ -2351,10 +2361,32 @@
-     def run_proc(self, args, local_env=None):
-         if local_env is None:
-             local_env = self.env
--        return subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
-+        if os.environ.get("PROTON_TRACE_EXEC", "0") == "1":
-+            try:
-+                with open("/home/anish/Downloads/SteamOverrides/proton-env-dump.txt", "w") as _f:
-+                    _f.write("ARGV\t" + repr(args) + "\n")
-+                    for _k in sorted(local_env):
-+                        _f.write("%s=%s\n" % (_k, local_env[_k]))
-+            except Exception as _e:
-+                log("TRACE dump failed: %r" % _e)
-+            log("TRACE argv=%r" % (args,))
-+            for k in ("PROTON_DISABLE_LSTEAMCLIENT", "PROTON_NATIVE_STEAM",
-+                      "PROTON_ENABLE_WAYLAND", "WINEDLLOVERRIDES",
-+                      "WINELOADERNOEXEC", "WINEPREFIX", "WINEDEBUG"):
-+                log("TRACE env %s=%r" % (k, local_env.get(k)))
-+        rc = subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
-+        if os.environ.get("PROTON_TRACE_EXEC", "0") == "1":
-+            log("TRACE rc=%d" % rc)
-+        return rc
+                 try:
+                     self.create_symlink(self.prefix_dir + steam_dir + 'appcache', steamdir + '/appcache')
+@@ -2513,7 +2523,13 @@
+         return subprocess.call(args, env=local_env, stderr=self.log_file, stdout=self.log_file)
  
      def run(self):
 -        if shutil.which('steam-runtime-launcher-interface-0') is not None:
@@ -86,20 +66,17 @@
              adverb = ['steam-runtime-launcher-interface-0', 'proton']
          else:
              adverb = []
-@@ -2395,7 +2427,18 @@
+@@ -2554,7 +2570,15 @@
          else:
              if "UMU_ID" in os.environ:
                  append_to_env_str(self.env, "WINEDLLOVERRIDES", "lsteamclient=d", ";")
 -            if g_proton.host_pe_arch == "x86_64-windows":
-+            # PROTON_NATIVE_STEAM: do NOT route through the builtin steam.exe
-+            # stub. The stub forwards to the native (Linux) Steam client and
-+            # exits, which spawns a second Steam inside the container instead of
-+            # running the real Windows Steam.exe we were asked to launch.
-+            native_steam = os.environ.get("PROTON_NATIVE_STEAM", "0") == "1"
-+            if native_steam:
-+                # Launch the real Windows Steam.exe directly through wine. Going
-+                # via the builtin stub makes it forward to the native (Linux)
-+                # Steam client and exit, spawning a second Steam in-container.
++            # PROTON_NATIVE_STEAM: launch the real Windows Steam.exe directly
++            # through wine. Going via the builtin system32 steam.exe stub makes
++            # it forward to the native (Linux) Steam client and exit, which
++            # spawns a second Steam inside the container instead of running the
++            # Windows client we were asked to launch.
++            if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":
 +                log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")
 +                argv = [g_proton.wine_bin]
 +            elif g_proton.host_pe_arch == "x86_64-windows":

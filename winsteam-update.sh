@@ -1,5 +1,5 @@
 #!/bin/sh
-# winsteam-update.sh: install and patch a whitelisted wineland release.
+# winsteam-update.sh: install and patch a whitelisted proton-salkim release.
 #
 #   winsteam-update.sh check         installed vs newest whitelisted build
 #   winsteam-update.sh update        install the newest whitelisted build
@@ -8,27 +8,25 @@
 #   winsteam-update.sh list --remote published releases (for triage only)
 #
 # Only whitelisted builds are offered or installed. A release enters the
-# whitelist by being measured against the bundled patch payload -- the
+# whitelist by being measured against the bundled patch modules -- the
 # whitelist-wineland procedure walks that process -- so everything this
-# script lists is a build the patches are known to fit, and listing it
-# needs no network at all.
+# script lists is a build WinSteam's required patches are known to fit, and
+# listing it needs no network at all.
 #
 # WHAT THIS DOES NOT DO, AND WHY
 # Releases are prebuilt tarballs produced by the fork's release.yml, not a tree
 # to clone and build. The asset name is mechanically derived from the tag:
 #
-#   tag    cachyos-wineland-11.0-20260713.beta9.1-slr
+#   tag    wineland-11.0-20261124
 #   asset  proton-<tag>-<variant>.tar.xz   (+ a .sha512sum beside it)
 #
-# so there is nothing to compile for Proton itself -- `proton` is a Python
+# (The same rule covers the fork's older cachyos-wineland-11.0-*-slr tags.)
+# So there is nothing to compile for Proton itself -- `proton` is a Python
 # script, and the patch that completes PROTON_NATIVE_STEAM is a text edit.
 #
-# DXVK is likewise NOT rebuilt here. The fork ships three separately patched
-# DXVK trees (dxvk, dxvk-low-latency, dxvk-sarek) whose source commits are not
-# published per release, and DXVK's dxgi.dll and d3d11.dll speak private COM
-# interfaces to each other -- a rebuild from a different DXVK revision fails at
-# QueryInterface rather than at load. The overlay hookfix therefore patches the
-# shipped dxgi.dll in place, which needs no toolchain and covers all variants.
+# DXVK is NOT rebuilt or patched here. Since DXVK 3.1 its DXGI entry points
+# are hot-patchable as shipped, which is what the Steam overlay needs; the
+# in-place dxgi.dll hookfix WinSteam 0.1 carried is gone.
 set -u
 
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -83,15 +81,35 @@ whitelist_status() {
         "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
 }
 
+# Why an entry is not whitelisted, in the index's own words; empty if unsaid.
+whitelist_reason() {
+    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-reason "$1" \
+        "$WINSTEAM_CACHE/compat-index.json" \
+        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
+}
+
 # Only accept the canonical asset for this tag+variant. The beta9.1 tag also
 # carries a hand-uploaded proton-...-beta10rc-slr.tar.xz with no arch suffix
 # and no checksum; a "newest asset" heuristic would install the wrong build.
+#
+# The API is asked first, and when it cannot be asked at all the file itself
+# is. Unauthenticated callers get 60 API requests an hour per address, shared
+# with everything else on the machine, and running out used to surface as
+# "no asset in release" for a release that was sitting right there. The
+# download URL is as mechanical as the asset name, so a HEAD request for it
+# answers the same question without the API.
 asset_url() {
     _tag=$1; _var=$2; _want="proton-$_tag-$_var.tar.xz"
-    api_get "$API/releases/tags/$_tag" \
-      | tr ',' '\n' | grep '"browser_download_url"' \
-      | sed 's/.*"browser_download_url"[^"]*"\([^"]*\)".*/\1/' \
-      | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done
+    if _json=$(api_get "$API/releases/tags/$_tag" 2>/dev/null) && [ -n "$_json" ]; then
+        printf '%s' "$_json" \
+          | tr ',' '\n' | grep '"browser_download_url"' \
+          | sed 's/.*"browser_download_url"[^"]*"\([^"]*\)".*/\1/' \
+          | while read -r u; do [ "$(basename "$u")" = "$_want" ] && printf '%s' "$u"; done
+        return
+    fi
+    _direct="https://github.com/$WINSTEAM_REPO/releases/download/$_tag/$_want"
+    curl -fsIL --max-time 30 -o /dev/null "$_direct" 2>/dev/null \
+        && printf '%s' "$_direct"
 }
 
 # The default listing is the whitelist: what the dropdowns offer and what
@@ -101,8 +119,14 @@ asset_url() {
 # triage input for whitelisting a new release, never something to install.
 cmd_list() {
     if [ "${1:-}" = "--remote" ]; then
-        api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" \
-          | grep '"tag_name"' \
+        _json=$(api_get "$API/releases?per_page=${WINSTEAM_LIST_COUNT:-20}" 2>/dev/null) || {
+            echo "could not list $WINSTEAM_REPO releases: the GitHub API did not answer." >&2
+            echo "Unauthenticated use is limited to 60 requests an hour per address;" >&2
+            echo "wait for the limit to reset or set GITHUB_TOKEN. Whitelisted builds" >&2
+            echo "still install without it." >&2
+            return 1
+        }
+        printf '%s\n' "$_json" | grep '"tag_name"' \
           | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
         return
     fi
@@ -139,10 +163,11 @@ cmd_update() {
     if [ "$_state" != supported ] && \
        [ "${WINSTEAM_IGNORE_COMPAT_INDEX:-0}" != "1" ]; then
         if [ "$_state" = incompatible ]; then
-            echo "$_tag is measured incompatible: its Wine ABI differs from" >&2
-            echo "the build the bundled patches were made for, so the patch" >&2
-            echo "step would refuse it after the download. It needs the" >&2
-            echo "cross-GPU CEF payload rebuilt against it first." >&2
+            _why=$(whitelist_reason "$_tag")
+            echo "$_tag is measured incompatible: a patch WinSteam cannot" >&2
+            echo "run without does not fit it, so the patch step would" >&2
+            echo "refuse it after the download." >&2
+            [ -n "$_why" ] && echo "  measured: $_why" >&2
         else
             echo "$_tag is not on the whitelist: nobody has measured it" >&2
             echo "against the bundled patches yet. Run the whitelist-wineland" >&2

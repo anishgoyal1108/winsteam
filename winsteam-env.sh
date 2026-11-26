@@ -96,12 +96,17 @@ export WINSTEAM_COMPAT_DIR
 # start, but only a patched one bypasses the steam.exe stub, so picking the
 # newest directory that merely looks like a compat tool can silently select a
 # stock build that cannot run the Windows client at all.
+#
+# "Patched" is the marker patches/10-proton-native-steam.sh leaves, the same
+# expression its own check uses. The string PROTON_NATIVE_STEAM is not one:
+# stock proton-salkim and proton-cachyos have shipped that variable since
+# late 2026, so every unpatched build contains it.
 if [ -z "${WINSTEAM_TOOL:-}" ]; then
     WINSTEAM_TOOL=$(ls -1t "$WINSTEAM_COMPAT_DIR" 2>/dev/null \
         | while read -r _d; do
               _p="$WINSTEAM_COMPAT_DIR/$_d/proton"
               [ -f "$_p" ] || continue
-              grep -q "PROTON_NATIVE_STEAM" "$_p" 2>/dev/null \
+              grep -qE 'bypassing (the )?builtin steam\.exe stub' "$_p" 2>/dev/null \
                   && { printf '%s\n' "$_d"; break; }
           done)
 fi
@@ -279,7 +284,10 @@ winsteam_library_list() {
 }
 
 # --- upstream ----------------------------------------------------------------
-: "${WINSTEAM_REPO:=nanomatters/proton-cachyos}"
+# proton-salkim is the fork formerly published as nanomatters/proton-cachyos
+# ("Wineland"). GitHub still redirects the old name, but the redirect is a
+# courtesy that ends the day someone reuses it.
+: "${WINSTEAM_REPO:=nanomatters/proton-salkim}"
 export WINSTEAM_REPO
 
 winsteam_env_dump() {

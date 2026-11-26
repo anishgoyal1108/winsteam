@@ -168,6 +168,23 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         # Refused before the release is even looked up, so this works offline.
         self.assertNotIn("downloading", result.stdout)
 
+    def test_the_refusal_repeats_what_was_measured(self):
+        # "Incompatible" used to mean one thing (the Wine ABI). It now means a
+        # required patch does not fit, and the index says which one.
+        index = self.home / "cache" / "compat-index.json"
+        index.write_text(json.dumps({
+            "schema": 1,
+            "builds": {"made-up-unpatchable-tag": {
+                "status": "incompatible", "fingerprint": "0" * 64,
+                "reason": "its D7VK is aaaaaaaaaa, and the overlay payload "
+                          "was built from bbbbbbbbbb"}},
+        }))
+
+        result = self._update("made-up-unpatchable-tag")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("its D7VK is aaaaaaaaaa", result.stderr)
+
     def test_the_refusal_names_the_switch_that_overrides_it(self):
         self._record("made-up-unpatchable-tag", "incompatible")
 
@@ -254,24 +271,228 @@ class UpdaterCompatibilityTests(unittest.TestCase):
 
 
 class WinelandPatchTagTests(unittest.TestCase):
-    """The cross-GPU CEF patch must read supported-tag from the same place
-    setup writes it. A stray ../ once sent it to a nonexistent repo-root copy,
-    so the check reported the tag missing and refused every game launch."""
+    """The tag files the shell half reads must be where it looks for them. A
+    stray ../ once sent the cross-GPU CEF patch to a nonexistent repo-root
+    copy, so the check reported the tag missing and refused every launch."""
 
     def test_the_shared_supported_tag_file_exists_and_is_not_empty(self):
         tag = (ROOT / "patches" / "supported-tag")
         self.assertTrue(tag.is_file(), "patches/supported-tag is missing")
         self.assertTrue(tag.read_text().strip())
 
-    def test_the_patch_check_does_not_report_supported_tag_missing(self):
-        # Run the real check against an empty tool dir. It fails later (no
-        # payload), but must get past reading the tag -- the exact bug.
+    def test_the_cef_payload_records_the_build_it_was_made_for(self):
+        tag = ROOT / "patches" / "data" / "wine-cross-gpu-cef" / "built-against"
+        self.assertTrue(tag.is_file(), f"{tag} is missing")
+        self.assertTrue(tag.read_text().strip())
+
+    def test_the_patch_check_does_not_report_its_tag_file_missing(self):
+        # Run the real check against an empty tool dir. It fails later (the
+        # tree cannot be measured), but must get past reading the tag.
         with tempfile.TemporaryDirectory() as tool:
             result = subprocess.run(
                 ["sh", str(ROOT / "patches" / "30-wine-cross-gpu-cef.sh"),
                  "check", tool],
                 capture_output=True, text=True, timeout=20)
-        self.assertNotIn("supported-tag is missing", result.stderr)
+        self.assertNotIn("built-against is missing", result.stderr)
+
+
+def _shell_environment(home, **extra):
+    environment = dict(os.environ)
+    for name in [key for key in environment if key.startswith("WINSTEAM_")]:
+        del environment[name]
+    environment.update({
+        "HOME": str(home),
+        "WINSTEAM_HOME": str(ROOT),
+        "WINSTEAM_CONFIG": str(Path(home) / "config"),
+        "WINSTEAM_STATE": str(Path(home) / "state"),
+        "WINSTEAM_STEAM_ROOT": str(Path(home) / "steam"),
+    })
+    environment.update(extra)
+    return environment
+
+
+# What patches/10-proton-native-steam.sh leaves in a proton script.
+PATCHED_PROTON = 'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
+# Stock proton-salkim: it ships PROTON_NATIVE_STEAM itself, unpatched.
+STOCK_SALKIM_PROTON = (
+    'if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":\n'
+    '    self.dlloverrides.pop("steam.exe", None)\n'
+    '    self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"\n')
+
+
+class ToolAutoDetectTests(unittest.TestCase):
+    """With no WINSTEAM_TOOL configured, winsteam-env.sh picks the build that
+    carries the module-10 marker. Keying on the PROTON_NATIVE_STEAM string
+    stopped working the day upstream shipped that variable: every stock
+    build matched, and a stock build cannot run the Windows client."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.tools = self.home / "steam" / "compatibilitytools.d"
+        self.tools.mkdir(parents=True)
+
+    def _tool(self, name, proton, mtime):
+        tool = self.tools / name
+        tool.mkdir()
+        (tool / "proton").write_text(proton)
+        os.utime(tool, (mtime, mtime))
+
+    def _resolved(self):
+        result = subprocess.run(
+            ["sh", "-c",
+             f". {ROOT / 'winsteam-env.sh'} && printf '%s' \"$WINSTEAM_TOOL\""],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home))
+        return result.stdout
+
+    def test_a_patched_build_wins_over_a_newer_stock_salkim_build(self):
+        self._tool("patched-older", PATCHED_PROTON, 1_700_000_000)
+        self._tool("stock-newer", STOCK_SALKIM_PROTON, 1_800_000_000)
+
+        self.assertEqual(self._resolved(), "patched-older")
+
+    def test_with_nothing_patched_the_newest_build_is_still_named(self):
+        # So the tooling can report what is wrong with it, rather than point
+        # at a directory that does not exist.
+        self._tool("stock-older", STOCK_SALKIM_PROTON, 1_700_000_000)
+        self._tool("stock-newer", STOCK_SALKIM_PROTON, 1_800_000_000)
+
+        self.assertEqual(self._resolved(), "stock-newer")
+
+    def test_the_default_repository_is_proton_salkim(self):
+        result = subprocess.run(
+            ["sh", "-c",
+             f". {ROOT / 'winsteam-env.sh'} && printf '%s' \"$WINSTEAM_REPO\""],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home))
+
+        self.assertEqual(result.stdout, "nanomatters/proton-salkim")
+
+
+class CefResolutionTests(unittest.TestCase):
+    """GPU acceleration of the client UI needs the cross-GPU CEF payload in
+    the configured build. Where it is absent the resolver falls back to
+    software and says why, instead of refusing to launch or pretending."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.tool = self.home / "steam" / "compatibilitytools.d" / "a-build"
+        self.libraries = self.tool / "files" / "lib" / "wine" / "x86_64-unix"
+        self.libraries.mkdir(parents=True)
+        (self.tool / "proton").write_text(PATCHED_PROTON)
+        for name in ("win32u.so", "winewayland.so"):
+            (self.libraries / name).write_bytes(b"this build's own " + name.encode())
+
+    def _install_payload(self):
+        payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+        for name in ("win32u.so", "winewayland.so"):
+            (self.libraries / name).write_bytes((payload / name).read_bytes())
+
+    def _resolve(self, **extra):
+        result = subprocess.run(
+            ["sh", str(ROOT / "winsteam-cef.sh")],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home, WINSTEAM_TOOL="a-build", **extra))
+        return dict(line.split(":", 1) for line in result.stdout.splitlines()
+                    if ":" in line)
+
+    def test_software_is_software_whatever_is_installed(self):
+        report = self._resolve(WINSTEAM_CEF_MODE="software")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertIn("configured", report["decision"])
+
+    def test_gpu_without_the_payload_falls_back_to_software_with_a_reason(self):
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertEqual(report["env"].strip(), "<none>")
+        self.assertIn("software", report["decision"])
+        self.assertIn("payload is not installed in a-build", report["decision"])
+
+    def test_the_fallback_does_not_need_a_valid_gpu_selection(self):
+        # Without the payload nothing is accelerated, so a missing or stale
+        # GPU choice is not a reason to refuse the launch.
+        result = subprocess.run(
+            ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
+             f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; echo rc=$?"],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home, WINSTEAM_TOOL="a-build",
+                                   WINSTEAM_CEF_MODE="gpu",
+                                   WINSTEAM_CEF_GPU=""))
+
+        self.assertIn("rc=0", result.stdout)
+
+    def test_gpu_with_the_payload_installed_is_not_downgraded(self):
+        self._install_payload()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="no-such-gpu")
+
+        # No GPU by that name on any machine, so resolution stops at the GPU
+        # lookup -- which is the point: it got past the payload question.
+        self.assertNotIn("payload is not installed", report["decision"])
+        self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
+
+    def test_the_fallback_can_be_waived_to_measure_a_build(self):
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="no-such-gpu",
+                               WINSTEAM_CEF_FORCE_GPU="1")
+
+        self.assertNotIn("payload is not installed", report["decision"])
+
+
+class CheckScopeTests(unittest.TestCase):
+    """reapply-wineland-patches.sh --check --tool-only asks about the build
+    alone. The launch gate uses it: right after an upgrade the prefix still
+    holds the previous build's DLLs, and the launch is what replaces them."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.patches = self.home / "patches"
+        self.patches.mkdir()
+        (self.patches / "50-prefix-probe.sh").write_text(
+            '#!/bin/sh\n'
+            '[ "${WINSTEAM_CHECK_TOOL_ONLY:-0}" = 1 ] && { echo "    tool only"; exit 0; }\n'
+            'echo "    prefix is stale" >&2; exit 1\n')
+        self.tool = self.home / "tool"
+        self.tool.mkdir()
+        (self.tool / "proton").write_text(PATCHED_PROTON)
+
+    def _check(self, *flags):
+        return subprocess.run(
+            ["sh", str(ROOT / "reapply-wineland-patches.sh"), *flags,
+             str(self.tool)],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home,
+                                   WINSTEAM_PATCH_DIR=str(self.patches)))
+
+    def test_a_full_check_reports_stale_prefix_state(self):
+        result = self._check("--check")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("prefix is stale", result.stderr)
+
+    def test_a_tool_only_check_does_not(self):
+        for flags in (("--check", "--tool-only"), ("--tool-only", "--check")):
+            with self.subTest(flags=flags):
+                result = self._check(*flags)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("check OK", result.stdout)
+
+    def test_the_launch_gate_asks_the_tool_only_question(self):
+        gate = (ROOT / "run-winsteam-safe.sh").read_text()
+
+        self.assertRegex(
+            gate, r'reapply-wineland-patches\.sh" --check --tool-only')
 
 
 class ClientRunningTests(unittest.TestCase):

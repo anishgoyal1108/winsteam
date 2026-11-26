@@ -470,6 +470,24 @@ class GameEditorSectionTests(QtSectionTestCase):
 
 
 class GpuAccelerationSectionTests(QtSectionTestCase):
+    def test_an_unavailable_section_greys_out_but_still_shows_the_choice(self):
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected="0000:02:00.0",
+            unavailable="Unavailable with this Proton build.",
+        )
+        self.assertTrue(section.acceleration.isChecked())
+        self.assertFalse(section.acceleration.isEnabled())
+        self.assertFalse(section.gpu.isEnabled())
+        self.assertEqual(section.unavailable_note.text(),
+                         "Unavailable with this Proton build.")
+        self.assertEqual(section.stored_selector(), "0000:02:00.0")
+
+    def test_an_available_section_has_no_unavailable_note(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertIsNone(section.unavailable_note)
+        self.assertTrue(section.acceleration.isEnabled())
+        self.assertTrue(section.gpu.isEnabled())
+
     def test_no_detected_gpu_offers_nothing_selectable(self):
         section = GpuAccelerationSection([], enabled=False, selected="")
         self.assertEqual(section.gpu.currentText(), "No GPU detected")
