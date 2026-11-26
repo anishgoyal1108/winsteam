@@ -4,8 +4,10 @@
 #
 # CEF rendering is a user preference, resolved by winsteam-cef.sh: GPU
 # acceleration takes effect where the build can present across GPUs (by
-# itself, or with the optional cross-GPU CEF payload installed), and falls
-# back to software rendering everywhere else.
+# itself, or with the optional cross-GPU CEF payload installed), the selected
+# GPU is one the desktop is shown on, and the client is not starting in Big
+# Picture. It falls back to software rendering everywhere else, and the line
+# this script prints as "cef:" says which rule decided.
 
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"

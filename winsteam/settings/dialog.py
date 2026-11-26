@@ -104,19 +104,22 @@ class SettingsDialog(SettingsActionsBase):
         gpu_rows = gpus()
         display = display_gpu()
         cef_mode = cfg.get("WINSTEAM_CEF_MODE", "software")
-        # The cross-GPU CEF payload is optional and does not fit every Proton
-        # build. Where it is absent the client UI renders in software whatever
-        # is saved here, so say that rather than offer a switch that does
-        # nothing. The saved preference is kept for a build it does fit.
+        # GPU acceleration needs a build that can present across GPUs: a
+        # current one, whose own winewayland does it, or an older one with
+        # the optional cross-GPU CEF payload, which does not fit every build.
+        # Where neither holds the client UI renders in software whatever is
+        # saved here, so say that rather than offer a switch that does
+        # nothing. The saved preference is kept for a build that can.
         cef_unavailable = ""
         if not compat_mod.cef_gpu_usable():
             cef_unavailable = (
                 "Unavailable with this Proton build "
                 f"({env.installed_tag() or env.tool or 'none installed'}): "
-                "WinSteam's cross-GPU rendering patch does not fit it, so the "
-                "Steam interface uses CPU rendering. Games are not affected. "
-                "Your saved choice is kept and applies again on a build the "
-                "patch fits."
+                "it cannot show a GPU-rendered Steam interface on its own, "
+                "and WinSteam's cross-GPU rendering patch does not fit it, so "
+                "the Steam interface uses CPU rendering. Games are not "
+                "affected. Your saved choice is kept and applies again on a "
+                "build that supports it."
             )
         self.gpu_section = GpuAccelerationSection(
             gpu_rows,
@@ -124,6 +127,7 @@ class SettingsDialog(SettingsActionsBase):
             selected=cfg.get("WINSTEAM_CEF_GPU", ""),
             display_card=display.card if display else None,
             unavailable=cef_unavailable,
+            cross_gpu=compat_mod.cef_cross_gpu_reason,
         )
         self.content_layout.addWidget(self.gpu_section)
 

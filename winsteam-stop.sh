@@ -1,7 +1,9 @@
 #!/bin/sh
 # winsteam-stop.sh: stop the Windows Steam session completely.
 #
-#   winsteam-stop.sh            stop it, waiting for a clean exit first
+#   winsteam-stop.sh            stop it, waiting for a clean exit first, then
+#                               for the launch that started it to put HDR and
+#                               the GPU profile back
 #   winsteam-stop.sh --force    skip the clean exit and kill straight away
 #   winsteam-stop.sh --status   report what is running, change nothing
 #
@@ -235,6 +237,51 @@ if [ -n "$_w$_c$_p" ]; then
     log "FAILED to stop everything: wrapper=[$_w] client=[$_c] prefix=[$_p] foreign=[$_foreign]"
     exit 1
 fi
+# 6. Let the launch that owns the session finish its own teardown.
+#    winsteam-game.sh switches things for the game -- HDR on the monitor, the
+#    Flatpak GPU profile -- and puts them back when it sees the client gone.
+#    It looks every ten seconds, so this script used to report "stopped" up to
+#    ten seconds before the display left HDR, and anything that checked the
+#    display straight afterwards saw the game's state. Its sleep is ended so
+#    it looks now, and its token going away is the sign that it has finished.
+#    Bounded: a launch that does not finish in time is reported, not waited
+#    on, and the session is stopped either way.
+OWNER_FILE="$WINSTEAM_STATE/session-owner"
+# Seconds to wait. The tests shorten it; nothing else sets it.
+OWNER_WAIT=${WINSTEAM_STOP_OWNER_WAIT:-15}
+
+# The pid of a live winsteam-game.sh that holds the token, if there is one to
+# wait for. Not this script's own caller: a launch that restarts the client
+# stops the old session from inside itself and is nowhere near its teardown.
+session_owner() {
+    _o=$(cat "$OWNER_FILE" 2>/dev/null) || return 1
+    case "$_o" in ""|*[!0-9]*) return 1 ;; esac
+    case "$ANCESTORS" in *" $_o "*) return 1 ;; esac
+    kill -0 "$_o" 2>/dev/null || return 1
+    # A stale token whose pid now belongs to something else is nobody to
+    # wait for.
+    tr '\0' '\n' < "/proc/$_o/cmdline" 2>/dev/null | head -3 |
+        grep -q 'winsteam-game\.sh$' || return 1
+    printf '%s\n' "$_o"
+}
+
+if _owner=$(session_owner); then
+    echo "restoring the display and GPU settings of the last launch..."
+    for p in $(pgrep -P "$_owner" -x sleep 2>/dev/null); do
+        kill "$p" 2>/dev/null
+    done
+    n=0
+    while [ "$n" -lt "$OWNER_WAIT" ] && [ "$(session_owner)" = "$_owner" ]; do
+        n=$((n + 1)); sleep 1
+    done
+    if [ "$(session_owner)" = "$_owner" ]; then
+        echo "  the launch (pid $_owner) has not finished restoring them yet; it will on its own."
+        log "owner pid $_owner still tearing down after ${OWNER_WAIT}s"
+    else
+        log "owner pid $_owner finished its teardown after ${n}s"
+    fi
+fi
+
 echo "Windows Steam is stopped."
 log "stopped cleanly"
 exit 0

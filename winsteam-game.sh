@@ -265,6 +265,35 @@ fi
 # GPUs is not forced into a two-way choice.
 GPU_PREV=""
 
+# `flatpak run` lays the app's own [Environment] overrides over what it
+# inherits, so a GPU pinned there (DRI_PRIME=..., the __NV_PRIME set) beats the
+# variables chosen for the game, and the game starts on the pinned card while
+# the log claims the other one. Measured 2026-11-26: GPU=card1 (AMD) logged
+# DRI_PRIME=pci-0000_07_00_0 and the game process had the override's
+# DRI_PRIME=10de:2b85. Say so.
+#
+# Only for a pin that steers somewhere else. Comparing the strings warned
+# twice on every launch of a game that had chosen the pinned card itself:
+# DRI_PRIME=10de:2b85 names the same card the game selected by its PCI slot,
+# and VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp* switches off drivers an NVIDIA
+# game never uses. winsteam_gpu.py pin-agrees compares what they select.
+flatpak_pin_warnings() {
+    _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
+          flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
+    for _k in DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME \
+              __VK_LAYER_NV_optimus VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE; do
+        _pin=$(printf '%s\n' "$_ov" | grep -m1 "^$_k=." || true)
+        [ -n "$_pin" ] || continue
+        case " $GPU_ENV " in *" $_pin "*) continue ;; esac
+        python3 "$DIR/winsteam_gpu.py" pin-agrees "$GAME_GPU" "$_pin" \
+            2>/dev/null && continue
+        echo "  WARNING: Steam's Flatpak overrides pin $_pin, which wins over this game's GPU choice." >&2
+        echo "           Remove it (flatpak override --user --unset-env=$_k $WINSTEAM_FLATPAK_APP) or set WINSTEAM_GPU_TOOL." >&2
+        log "gpu: WARNING flatpak override pins $_pin; it wins over '$GPU_ENV'"
+    done
+    unset _ov _k _pin
+}
+
 # GPU-accelerated CEF and games launched by Steam inherit the same graphics
 # environment. An unspecified game follows the interface GPU. A conflicting
 # explicit choice must be acknowledged, then the interface GPU is used for both
@@ -274,16 +303,35 @@ case "$WINSTEAM_CEF_MODE" in
     unmanaged) WINSTEAM_CEF_MODE=gpu ;;
     auto) WINSTEAM_CEF_MODE=software ;;
 esac
-# Acceleration that cannot take effect ties nothing together. On a build the
-# cross-GPU CEF payload does not fit, winsteam-cef.sh renders the interface in
-# software, so the game keeps whatever GPU it was given. The configured mode
-# is left as it is for run-winsteam-safe.sh, which logs why it fell back.
+# Which arguments the client starts with for this game's UI mode (the story
+# is under "client UI mode" below). Decided this early because Big Picture
+# changes how the interface renders, and that decides the block after this.
+case "${GAME_UIMODE:-desktop}" in
+    bigpicture) WINSTEAM_CLIENT_ARGS="-gamepadui" ;;
+    *)          WINSTEAM_CLIENT_ARGS="" ;;
+esac
+export WINSTEAM_CLIENT_ARGS
+# Acceleration that does not take effect ties nothing together, so the game
+# keeps whatever GPU it was given. winsteam-cef.sh renders the interface in
+# software in three cases: the build can present across GPUs neither by
+# itself nor with the cross-GPU CEF payload, the client starts in Big
+# Picture, or the interface would not render on a GPU the desktop is shown on.
+# The configured mode is left as it is for run-winsteam-safe.sh, which logs
+# why it fell back.
 CEF_EFFECTIVE=$WINSTEAM_CEF_MODE
 if [ "$CEF_EFFECTIVE" = gpu ]; then
     . "$DIR/winsteam-cef.sh"
     if ! winsteam_cef_gpu_usable; then
         CEF_EFFECTIVE=software
-        log "gpu: interface GPU acceleration is unavailable in $WINSTEAM_TOOL (cross-GPU CEF payload not installed); the game keeps its own GPU"
+        log "gpu: interface GPU acceleration is unavailable in $WINSTEAM_TOOL (the build cannot present across GPUs by itself and the cross-GPU CEF payload is not installed); the game keeps its own GPU"
+    elif winsteam_cef_big_picture_software; then
+        CEF_EFFECTIVE=software
+        echo "  cef: Big Picture is software-rendered; GPU acceleration of the Steam interface applies to desktop mode"
+        log "gpu: Big Picture is software-rendered, so interface GPU acceleration is not used; the game keeps its own GPU"
+    elif winsteam_cef_cross_gpu; then
+        CEF_EFFECTIVE=software
+        echo "  cef: the Steam interface is software-rendered ($WINSTEAM_CEF_GPU: $WINSTEAM_CEF_CROSS_WHY)"
+        log "gpu: interface GPU acceleration on $WINSTEAM_CEF_GPU is not used ($WINSTEAM_CEF_CROSS_WHY); the game keeps its own GPU"
     fi
 fi
 case "$CEF_EFFECTIVE" in
@@ -335,25 +383,8 @@ if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
         GAME_ENV="$GAME_ENV $GPU_ENV"
         echo "  gpu: $GAME_GPU via $GPU_ENV"
         log "gpu env: $GPU_ENV"
-        # `flatpak run` lays the app's own [Environment] overrides over what
-        # it inherits, so a GPU pinned there (DRI_PRIME=..., the __NV_PRIME
-        # set) beats the variables just chosen, and the game starts on the
-        # pinned card while this log claims the other one. Measured
-        # 2026-11-26: GPU=card1 (AMD) logged DRI_PRIME=pci-0000_07_00_0 and
-        # the game process had the override's DRI_PRIME=10de:2b85. Say so.
         if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
-            _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
-                  flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
-            for _k in DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME \
-                      __VK_LAYER_NV_optimus VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE; do
-                _pin=$(printf '%s\n' "$_ov" | grep -m1 "^$_k=." || true)
-                [ -n "$_pin" ] || continue
-                case " $GPU_ENV " in *" $_pin "*) continue ;; esac
-                echo "  WARNING: Steam's Flatpak overrides pin $_pin, which wins over this game's GPU choice." >&2
-                echo "           Remove it (flatpak override --user --unset-env=$_k $WINSTEAM_FLATPAK_APP) or set WINSTEAM_GPU_TOOL." >&2
-                log "gpu: WARNING flatpak override pins $_pin; it wins over '$GPU_ENV'"
-            done
-            unset _ov _k _pin
+            flatpak_pin_warnings
         fi
     fi
 fi
@@ -421,12 +452,8 @@ hdr enable
 # both carry it, alongside -bigpicture and -tenfoot). It is applied when the
 # client starts, needs no prefix access, and Steam cannot undo it by rewriting
 # its own config. run-winsteam-safe.sh appends WINSTEAM_CLIENT_ARGS to the
-# client's command line.
-case "${GAME_UIMODE:-desktop}" in
-    bigpicture) WINSTEAM_CLIENT_ARGS="-gamepadui" ;;
-    *)          WINSTEAM_CLIENT_ARGS="" ;;
-esac
-export WINSTEAM_CLIENT_ARGS
+# client's command line. The variable is set above the GPU selection, which
+# needs to know the mode.
 
 # The UI mode is decided when the client starts, so a session that is already up
 # keeps the mode it was started with. Say that plainly rather than printing

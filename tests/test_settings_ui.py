@@ -482,6 +482,52 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
                          "Unavailable with this Proton build.")
         self.assertEqual(section.stored_selector(), "0000:02:00.0")
 
+    def test_the_note_says_big_picture_is_not_accelerated(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertIn("Big Picture always uses CPU rendering",
+                      section.note.text())
+
+    def test_a_gpu_off_the_display_is_selectable_and_says_what_happens(self):
+        off_display = GPU_DEVICES[0].pci_slot
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected=off_display,
+            cross_gpu=lambda selector: (
+                "display" if selector == off_display else ""),
+        )
+        # Not greyed out: it is a property of the card, and another card
+        # can be picked.
+        self.assertTrue(section.acceleration.isEnabled())
+        self.assertTrue(section.gpu.isEnabled())
+        self.assertIn("uses CPU rendering while it is selected",
+                      section.cross_note.text())
+        self.assertIn(section.gpu.currentText(), section.cross_note.text())
+        self.assertFalse(section.cross_note.isHidden())
+
+        # The note follows the picker and the toggle.
+        section.gpu.setCurrentIndex(1)
+        self.assertEqual(section.cross_note.text(), "")
+        self.assertTrue(section.cross_note.isHidden())
+        section.gpu.setCurrentIndex(0)
+        self.assertFalse(section.cross_note.isHidden())
+        section.acceleration.setChecked(False)
+        self.assertTrue(section.cross_note.isHidden())
+
+    def test_a_gpu_the_flatpak_overrides_pin_away_from_says_so(self):
+        section = GpuAccelerationSection(
+            GPU_DEVICES, enabled=True, selected=GPU_DEVICES[1].pci_slot,
+            cross_gpu=lambda _selector: "sandbox",
+        )
+        self.assertIn("Flatpak overrides pin rendering to a different "
+                      "graphics processor", section.cross_note.text())
+        # Sending someone to the display GPU would not help here.
+        self.assertNotIn("(display) to use", section.cross_note.text())
+        self.assertFalse(section.cross_note.isHidden())
+
+    def test_without_the_question_there_is_no_such_note(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertEqual(section.cross_note.text(), "")
+        self.assertTrue(section.cross_note.isHidden())
+
     def test_an_available_section_has_no_unavailable_note(self):
         section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
         self.assertIsNone(section.unavailable_note)
@@ -658,6 +704,31 @@ class HidSectionTests(QtSectionTestCase):
         self.assertIn("3 interfaces", first)
         self.assertIn("gamepad", first)
         self.assertIn("1 interface]", second)
+
+    def test_the_description_says_who_needs_a_row_ticked(self):
+        # It used to say leaving everything unchecked is correct for most
+        # setups, which leaves a Steam Controller without Steam Input.
+        section = HidSection([], set())
+        text = section.description.text()
+        self.assertIn("Steam Controller on its wireless puck needs its row "
+                      "ticked", text)
+        self.assertIn("Steam Input", text)
+        self.assertNotIn("correct for most setups", text)
+
+    def test_the_steam_controller_puck_row_is_marked_and_left_unticked(self):
+        puck = {"vidpid": "0x28DE/0x1304", "name": "Valve Software Steam "
+                "Controller", "interfaces": 9, "kinds": ["gamepad"]}
+        section = HidSection([puck] + HID_DEVICES, set())
+        rows = [section.list.item(i) for i in range(section.list.count())]
+
+        self.assertIn("tick for Steam Input", rows[0].text())
+        self.assertEqual(rows[0].checkState(), Qt.CheckState.Unchecked)
+        self.assertEqual(rows[0].data(Qt.ItemDataRole.UserRole),
+                         "0x28DE/0x1304")
+        # Only what was measured carries the hint.
+        for row in rows[1:]:
+            self.assertNotIn("Steam Input", row.text())
+        self.assertEqual(section.value(), "")
 
     def test_rows_carry_the_device_id_rather_than_their_label(self):
         section = HidSection(HID_DEVICES, set())

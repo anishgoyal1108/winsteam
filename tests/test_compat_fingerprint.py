@@ -745,6 +745,47 @@ class IndexReaderTests(unittest.TestCase):
             self.assertFalse(reader.cef_payload_active(tool))
             self.assertTrue(reader.cef_gpu_usable(tool))
 
+    def test_big_picture_drops_gpu_acceleration_unless_waived(self):
+        from winsteam import compat as reader
+
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
+            self.assertTrue(reader.cef_big_picture_software("bigpicture"))
+            self.assertFalse(reader.cef_big_picture_software("desktop"))
+            self.assertFalse(reader.cef_big_picture_software(""))
+            self.assertFalse(reader.cef_big_picture_software(None))
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
+            self.assertFalse(reader.cef_big_picture_software("bigpicture"))
+
+    def test_an_interface_gpu_off_the_display_drops_acceleration(self):
+        from winsteam import compat as reader
+        from winsteam import gpu
+
+        def reason(on_display, pinned=False, selector="0000:01:00.0"):
+            with (patch.object(gpu, "drives_display", return_value=on_display),
+                  patch.object(gpu, "resolve", return_value=object()),
+                  patch.object(gpu, "pinned_elsewhere", return_value=pinned)):
+                return reader.cef_cross_gpu_reason(selector)
+
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
+            self.assertEqual(reason(False), reader.OFF_DISPLAY)
+            self.assertEqual(reason(True), "")
+            # Only when it is known: "cannot be told" drops nothing.
+            self.assertEqual(reason(None), "")
+            self.assertEqual(reason(False, selector=""), "")
+            # Steam's Flatpak overrides send it elsewhere whatever is picked.
+            self.assertEqual(reason(True, pinned=True), reader.PINNED_ELSEWHERE)
+            self.assertEqual(reason(False, pinned=True), reader.OFF_DISPLAY)
+            with (patch.object(gpu, "drives_display", return_value=False),
+                  patch.object(gpu, "pinned_elsewhere", return_value=False)):
+                self.assertTrue(reader.cef_cross_gpu("0000:01:00.0"))
+            with (patch.object(gpu, "drives_display", return_value=True),
+                  patch.object(gpu, "resolve", return_value=object()),
+                  patch.object(gpu, "pinned_elsewhere", return_value=False)):
+                self.assertFalse(reader.cef_cross_gpu("0000:01:00.0"))
+        with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
+            self.assertEqual(reason(False), "")
+            self.assertEqual(reason(True, pinned=True), "")
+
     def test_nothing_is_fetched_unless_this_install_was_told_where(self):
         from winsteam import compat as reader
 

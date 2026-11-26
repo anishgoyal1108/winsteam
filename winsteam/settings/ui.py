@@ -356,13 +356,20 @@ class GameEditorSection(SettingsSection):
 
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None,
-                 parent=None, unavailable=""):
+                 parent=None, unavailable="", cross_gpu=None):
         """`unavailable` is why acceleration cannot take effect in the
         configured Proton build, or empty when it can. The saved preference
         is still shown -- checked or not -- but greyed out, with the reason
-        beside it, instead of being offered and silently ignored."""
+        beside it, instead of being offered and silently ignored.
+
+        `cross_gpu` answers, for a selector, why acceleration on that GPU is
+        dropped although the build can do it -- "display", "sandbox" or ""
+        (winsteam.compat.cef_cross_gpu_reason). The choice stays available:
+        it is a property of the selected card, not of the build, and a note
+        says what will happen while such a card is selected."""
         super().__init__("Steam interface rendering", parent)
         self.unavailable = unavailable
+        self._cross_gpu = cross_gpu
         self.acceleration = WrappingCheckBox("GPU acceleration")
         self.acceleration.setChecked(enabled)
         self.body.addWidget(self.acceleration)
@@ -410,14 +417,47 @@ class GpuAccelerationSection(SettingsSection):
             "When disabled, the Steam interface uses CPU rendering. When "
             "enabled, Steam and its games share the selected GPU. A game set "
             "to another GPU will ask you to align the two choices before it "
-            "starts.",
+            "starts. Big Picture always uses CPU rendering, and a game "
+            "started in it keeps its own GPU.",
             secondary=True,
         )
+        self.cross_note = self.add_description("")
+        self.cross_note.setAccessibleName(
+            "Why GPU acceleration is not used with this graphics processor")
         self.acceleration.toggled.connect(self._sync_enabled)
+        self.gpu.currentIndexChanged.connect(self._sync_cross_note)
         self._sync_enabled(self.acceleration.isChecked())
 
     def _sync_enabled(self, enabled):
         self.gpu.setEnabled(enabled and not self.unavailable)
+        self._sync_cross_note()
+
+    CROSS_NOTES = {
+        "display": (
+            "Not used with {gpu}: your desktop is shown on another graphics "
+            "processor, and accelerating the Steam interface from this one "
+            "overloads the desktop compositor. The Steam interface uses CPU "
+            "rendering while it is selected, and games keep their own GPU. "
+            "Choose the graphics processor marked (display) to use "
+            "acceleration."
+        ),
+        "sandbox": (
+            "Not used with {gpu}: Steam's Flatpak overrides pin rendering to "
+            "a different graphics processor, so the Steam interface would "
+            "not be drawn on this one. The Steam interface uses CPU "
+            "rendering while that is so, and games keep their own GPU."
+        ),
+    }
+
+    def _sync_cross_note(self, *_args):
+        selector = self.stored_selector()
+        reason = ""
+        if (self._cross_gpu and not self.unavailable
+                and self.acceleration.isChecked() and selector):
+            reason = self._cross_gpu(selector) or ""
+        text = self.CROSS_NOTES.get(reason, "")
+        self.cross_note.setText(text.format(gpu=self.gpu.currentText()))
+        self.cross_note.setVisible(bool(text))
 
     @staticmethod
     def _selected_index(devices, selected, display_card):
@@ -453,13 +493,27 @@ class GpuAccelerationSection(SettingsSection):
         return ""
 
 
+# Devices whose row decides whether Windows Steam gets Steam Input at all,
+# and what the row says. Only what was measured is listed: the Steam
+# Controller puck, 2026-11-26 on wineland-11.0-20261124 (unticked, the client
+# kept the controller "disconnected"; ticked, it loaded the per-game layout
+# and the Steam button opened the overlay). The controller wired (0x1302) or
+# over Bluetooth was not measured, so it gets no hint.
+STEAM_INPUT_RAW_HID = {
+    "0X28DE/0X1304": "Steam Controller puck: tick for Steam Input",
+}
+
+
 class HidSection(SettingsSection):
     def __init__(self, devices, chosen, parent=None):
         super().__init__("Controllers (raw HID)", parent)
-        self.add_description(
-            "Select only controllers that need raw HID. Leaving everything "
-            "unchecked is correct for most setups. Enabling every device can "
-            "slow games that enumerate HID hardware during startup."
+        self.description = self.add_description(
+            "A Steam Controller on its wireless puck needs its row ticked: "
+            "without it Windows Steam does not see the controller, so there "
+            "is no Steam Input (no per-game layout, trackpads or Steam "
+            "button) and games get a plain gamepad. Other controllers "
+            "normally need nothing ticked. Enabling every device can slow "
+            "games that enumerate HID hardware during startup."
         )
         self.list = QListWidget()
         self.list.setAccessibleName("Raw HID controllers")
@@ -472,6 +526,9 @@ class HidSection(SettingsSection):
             label = (f"{vidpid}   {dev.get('name', '')[:44]}   "
                      f"[{interfaces} interface"
                      f"{'s' if interfaces != 1 else ''}{kinds}]")
+            hint = STEAM_INPUT_RAW_HID.get(vidpid.upper(), "")
+            if hint:
+                label += f"   ({hint})"
             item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(

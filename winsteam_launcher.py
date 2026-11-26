@@ -36,7 +36,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam.compat import cef_gpu_usable
+from winsteam.compat import (cef_big_picture_software, cef_cross_gpu,
+                             cef_gpu_usable)
 from winsteam.env import env, steam_client_running
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
@@ -1609,12 +1610,15 @@ class Launcher(QMainWindow):
         return True
 
     def hdr_advice(self):
-        """Warn about the combinations that produce washed-out or SDR output.
+        """Advise on the HDR combinations that cannot give an HDR picture.
 
-        Turning HDR on for the monitor only widens what the display can show.
-        The game still has to render into an HDR swapchain, and on DXVK and
-        vkd3d that is DXVK_HDR. Without it the picture is SDR content on an HDR
-        screen, which is the most common "HDR looks worse" report.
+        HDR is automatic on the builds WinSteam installs: under the native
+        Wayland backend DXVK and VKD3D follow the desktop HDR state of the
+        monitor the game is on, so ticking an HDR output above is all a
+        Direct3D game needs. This used to offer DXVK_HDR=1 whenever an output
+        was ticked without it. That variable is now only the override that
+        reports HDR as enabled whatever the desktop says, and offering it on
+        every launch asked people to add something they do not need.
 
         Returns True to continue, False if the user cancelled.
         """
@@ -1622,8 +1626,6 @@ class Launcher(QMainWindow):
                   for i in range(self.hdr.count())
                   if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
         envs = self._effective_env_pairs()
-        engine = self.renderer.currentData() or self._auto_renderer
-        is_dx = engine in ("dxvk", "vkd3d")
 
         # NVIDIA before native HDR WSI needs the layer, or the swapchain has
         # nowhere to go regardless of what else is set.
@@ -1631,28 +1633,16 @@ class Launcher(QMainWindow):
             if not self._advise_nvidia_hdr_layer(envs):
                 return False
 
-        if hdr_on and envs.get("DXVK_HDR") != "1" and is_dx:
-            r = QMessageBox.question(
-                self, "HDR is on, but the game is not rendering in HDR",
-                "Your HDR display is enabled, but this game is not set to "
-                "render HDR through DXVK or VKD3D. Add DXVK_HDR=1 for this "
-                "game?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                | QMessageBox.StandardButton.Cancel)
-            if r == QMessageBox.StandardButton.Cancel:
-                return False
-            if r == QMessageBox.StandardButton.Yes:
-                self._set_env("DXVK_HDR", "1")
-                envs["DXVK_HDR"] = "1"
-
-        # The reverse mistake: the game is told to render HDR but the monitor
-        # was never switched, so the compositor tone-maps it back down.
+        # The override without the monitor: the game is told HDR is on, the
+        # desktop is still SDR, so the compositor tone-maps it back down.
         if not hdr_on and envs.get("DXVK_HDR") == "1":
             QMessageBox.information(
-                self, "HDR is set for the game but not the monitor",
-                "DXVK_HDR=1 is set, but no HDR output is selected above. The "
-                "game will render HDR and the desktop will map it back to SDR."
-                "\n\nTick the monitors you want HDR on.")
+                self, "HDR is forced for the game but not on for the monitor",
+                "DXVK_HDR=1 makes this game render HDR whatever the desktop "
+                "says, but no HDR output is selected above. The game will "
+                "render HDR and the desktop will map it back to SDR."
+                "\n\nTick the monitors you want HDR on. The variable is not "
+                "needed once a monitor is ticked: HDR follows the desktop.")
         return True
 
     def _renderer_resolved(self):
@@ -1669,11 +1659,17 @@ class Launcher(QMainWindow):
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
             return True
-        # Acceleration that cannot take effect ties nothing together: on a
-        # Proton build the cross-GPU CEF payload does not fit, the interface
-        # renders in software and the game keeps its own GPU. Same rule as
-        # winsteam-cef.sh and winsteam-game.sh.
+        # Acceleration that does not take effect ties nothing together: the
+        # interface renders in software and the game keeps its own GPU. That
+        # is the case on a Proton build that can present across GPUs neither
+        # by itself nor with the cross-GPU CEF payload, for a client started
+        # in Big Picture, and for an interface GPU the desktop is not shown
+        # on. Same rules as winsteam-cef.sh and winsteam-game.sh.
         if not cef_gpu_usable():
+            return True
+        if cef_big_picture_software(self.uimode.currentData()):
+            return True
+        if cef_cross_gpu(cfg.get("WINSTEAM_CEF_GPU", "").strip()):
             return True
 
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()

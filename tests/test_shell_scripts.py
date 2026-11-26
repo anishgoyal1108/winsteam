@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -388,6 +389,37 @@ class CefResolutionTests(unittest.TestCase):
         for name in ("win32u.so", "winewayland.so"):
             (self.libraries / name).write_bytes(b"this build's own " + name.encode())
 
+        # The scripts ask winsteam_gpu.py about this machine's GPUs and its
+        # compositor. A home that is the real one except for that tool keeps
+        # these tests from depending on the machine they run on.
+        self.winsteam_home = self.home / "winsteam-home"
+        self.winsteam_home.mkdir()
+        for entry in ROOT.iterdir():
+            if entry.name == "winsteam_gpu.py":
+                continue
+            if entry.suffix in (".sh", ".py") or entry.name in (
+                    "patches", "winsteam", "VERSION"):
+                (self.winsteam_home / entry.name).symlink_to(entry)
+        stand_in = self.winsteam_home / "winsteam_gpu.py"
+        stand_in.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "command, selector = sys.argv[1], (sys.argv[2:] or [''])[0]\n"
+            "if command == 'drives-display':\n"
+            "    sys.exit(int(os.environ.get('STAND_IN_DRIVES_DISPLAY', '0')))\n"
+            "if command == 'pinned-elsewhere':\n"
+            "    sys.exit(int(os.environ.get('STAND_IN_PINNED_ELSEWHERE', '1')))\n"
+            "if command == 'env' and selector != 'no-such-gpu':\n"
+            "    print('STAND_IN_GPU=' + selector)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n")
+        stand_in.chmod(0o755)
+
+    def _environment(self, **extra):
+        return _shell_environment(self.home, WINSTEAM_TOOL="a-build",
+                                  WINSTEAM_HOME=str(self.winsteam_home),
+                                  **extra)
+
     def _install_payload(self):
         payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
         for name in ("win32u.so", "winewayland.so"):
@@ -397,7 +429,7 @@ class CefResolutionTests(unittest.TestCase):
         result = subprocess.run(
             ["sh", str(ROOT / "winsteam-cef.sh")],
             capture_output=True, text=True, timeout=30,
-            env=_shell_environment(self.home, WINSTEAM_TOOL="a-build", **extra))
+            env=self._environment(**extra))
         return dict(line.split(":", 1) for line in result.stdout.splitlines()
                     if ":" in line)
 
@@ -423,9 +455,8 @@ class CefResolutionTests(unittest.TestCase):
             ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
              f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; echo rc=$?"],
             capture_output=True, text=True, timeout=30,
-            env=_shell_environment(self.home, WINSTEAM_TOOL="a-build",
-                                   WINSTEAM_CEF_MODE="gpu",
-                                   WINSTEAM_CEF_GPU=""))
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU=""))
 
         self.assertIn("rc=0", result.stdout)
 
@@ -461,6 +492,207 @@ class CefResolutionTests(unittest.TestCase):
                                WINSTEAM_CEF_FORCE_GPU="1")
 
         self.assertNotIn("payload is not installed", report["decision"])
+
+    def _make_native(self):
+        library = self.libraries / "winewayland.so"
+        library.write_bytes(
+            library.read_bytes()
+            + b"\0compositor main device PCI identity unavailable\n\0")
+
+    def test_big_picture_is_software_even_where_gpu_acceleration_works(self):
+        # With GPU acceleration the Big Picture window kept kwin_wayland at
+        # about 29 of 32 cores for as long as it was up (measured 2026-11-26,
+        # UI on one GPU, display on another), so a client started in it never
+        # gets acceleration, on a build that can otherwise do it.
+        self._make_native()
+
+        for arguments in ("-gamepadui", "-bigpicture", "-tenfoot",
+                          "-silent -gamepadui", "-gamepadui -silent"):
+            with self.subTest(arguments=arguments):
+                report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                                       WINSTEAM_CEF_GPU="0000:01:00.0",
+                                       WINSTEAM_CLIENT_ARGS=arguments)
+
+                self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+                self.assertEqual(report["env"].strip(), "<none>")
+                self.assertIn("software", report["decision"])
+                self.assertIn("Big Picture", report["decision"])
+
+    def test_other_client_arguments_do_not_turn_acceleration_off(self):
+        self._make_native()
+
+        for arguments in ("", "-silent", "-nogamepadui", "-gamepaduix"):
+            with self.subTest(arguments=arguments):
+                report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                                       WINSTEAM_CEF_GPU="no-such-gpu",
+                                       WINSTEAM_CLIENT_ARGS=arguments)
+
+                self.assertNotIn("Big Picture", report["decision"])
+                self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
+
+    def test_big_picture_does_not_need_a_valid_gpu_selection(self):
+        # Nothing is accelerated, so a missing GPU choice is not a reason to
+        # refuse the launch.
+        self._make_native()
+        result = subprocess.run(
+            ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
+             f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; echo rc=$?"],
+            capture_output=True, text=True, timeout=30,
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU="",
+                                  WINSTEAM_CLIENT_ARGS="-gamepadui"))
+
+        self.assertIn("rc=0", result.stdout)
+
+    def test_the_big_picture_rule_can_be_waived_to_measure_it(self):
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="no-such-gpu",
+                               WINSTEAM_CLIENT_ARGS="-gamepadui",
+                               WINSTEAM_CEF_FORCE_GPU="1")
+
+        self.assertNotIn("Big Picture", report["decision"])
+        self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
+
+    def test_an_interface_gpu_off_the_display_is_software_with_a_reason(self):
+        # Drawn correctly across GPUs, and the compositor pays for it:
+        # kwin_wayland at about 2600 % of 3200 % from the first frame of the
+        # desktop-mode client (measured 2026-11-26, UI on an RTX 5090,
+        # display on an RX 9060 XT).
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertEqual(report["env"].strip(), "<none>")
+        self.assertIn("software", report["decision"])
+        self.assertIn("configured on 0000:01:00.0", report["decision"])
+        self.assertIn("the desktop is shown on another GPU", report["decision"])
+
+    def test_a_selection_the_flatpak_overrides_disagree_with_is_software(self):
+        # The sandbox has the last word on the GPU variables, so the
+        # interface renders on the pinned card whatever is selected: picking
+        # the display GPU does not put it there.
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:07:00.0",
+                               STAND_IN_DRIVES_DISPLAY="0",
+                               STAND_IN_PINNED_ELSEWHERE="0")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertEqual(report["env"].strip(), "<none>")
+        self.assertIn("configured on 0000:07:00.0", report["decision"])
+        self.assertIn("Flatpak overrides pin rendering to another GPU",
+                      report["decision"])
+
+    def test_an_interface_gpu_on_the_display_keeps_acceleration(self):
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:07:00.0",
+                               STAND_IN_DRIVES_DISPLAY="0")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertEqual(report["env"].strip(), "STAND_IN_GPU=0000:07:00.0")
+        self.assertIn("GPU acceleration", report["decision"])
+
+    def test_a_display_that_cannot_be_told_keeps_acceleration(self):
+        # Only a known mismatch drops it: a desktop that cannot be asked, or
+        # several cards with something plugged in, is not one.
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="3")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertNotIn("another GPU", report["decision"])
+
+    def test_the_display_rule_can_be_waived_to_measure_it(self):
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1",
+                               WINSTEAM_CEF_FORCE_GPU="1")
+
+        self.assertEqual(report["flag"].strip(), "<none>")
+        self.assertNotIn("another GPU", report["decision"])
+
+    def test_software_mode_is_unchanged_in_big_picture(self):
+        report = self._resolve(WINSTEAM_CEF_MODE="software",
+                               WINSTEAM_CLIENT_ARGS="-gamepadui")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertIn("configured", report["decision"])
+
+    def _game_gpu_decision(self, uimode, **extra):
+        """Run winsteam-game.sh's own block that decides whether the game is
+        tied to the interface GPU, and report what it decided."""
+        source = (ROOT / "winsteam-game.sh").read_text()
+        match = re.search(
+            r'^case "\$\{GAME_UIMODE:-desktop\}" in\n.*?'
+            r'^CEF_EFFECTIVE=\$WINSTEAM_CEF_MODE\nif .*?\n^fi$',
+            source, re.M | re.S)
+        assert match, "the UI-mode and CEF_EFFECTIVE block moved"
+        script = (
+            f'. {ROOT / "winsteam-env.sh"}\n'
+            f'DIR={ROOT}\n'
+            'log() { echo "LOG $*"; }\n'
+            f'GAME_UIMODE={uimode}\n'
+            f'{match.group(0)}\n'
+            'echo "EFFECTIVE=$CEF_EFFECTIVE"\n'
+            'echo "ARGS=[$WINSTEAM_CLIENT_ARGS]"\n')
+        return subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=30,
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU="0000:01:00.0",
+                                  **extra)).stdout
+
+    def test_a_big_picture_game_is_not_tied_to_the_interface_gpu(self):
+        # The game launcher has to reach the same verdict as the resolver,
+        # or it would steer the game to the interface GPU for an interface
+        # that is not using it.
+        self._make_native()
+
+        output = self._game_gpu_decision("bigpicture")
+
+        self.assertIn("EFFECTIVE=software", output)
+        self.assertIn("ARGS=[-gamepadui]", output)
+        self.assertIn("Big Picture is software-rendered", output)
+
+    def test_a_desktop_game_still_follows_the_interface_gpu(self):
+        self._make_native()
+
+        output = self._game_gpu_decision("desktop")
+
+        self.assertIn("EFFECTIVE=gpu", output)
+        self.assertIn("ARGS=[]", output)
+        self.assertNotIn("Big Picture", output)
+
+    def test_a_game_is_not_tied_to_an_interface_gpu_off_the_display(self):
+        self._make_native()
+
+        output = self._game_gpu_decision("desktop",
+                                         STAND_IN_DRIVES_DISPLAY="1")
+
+        self.assertIn("EFFECTIVE=software", output)
+        self.assertIn("software-rendered (0000:01:00.0: the desktop is shown "
+                      "on another GPU)", output)
+        self.assertIn("LOG gpu: interface GPU acceleration on 0000:01:00.0 "
+                      "is not used", output)
+
+    def test_the_game_launcher_honours_the_waiver_too(self):
+        self._make_native()
+
+        output = self._game_gpu_decision("bigpicture",
+                                         WINSTEAM_CEF_FORCE_GPU="1")
+
+        self.assertIn("EFFECTIVE=gpu", output)
 
 
 class CheckScopeTests(unittest.TestCase):
@@ -645,6 +877,233 @@ def _extract_function(name):
     block = re.search(rf'^{name}\(\) \{{\n.*?\n\}}$', source, re.M | re.S)
     assert block, f"the {name} helper moved or changed shape"
     return block.group(0)
+
+
+class FlatpakPinWarningTests(unittest.TestCase):
+    """Steam's Flatpak overrides beat the GPU variables chosen for a game, so
+    a pin is worth a warning -- when it steers somewhere else. A pin that
+    selects the card the game chose is not a conflict, and warning about it
+    on every launch taught people to ignore the one that matters."""
+
+    OVERRIDES = (
+        "[Context]\n"
+        "sockets=wayland;\n\n"
+        "[Environment]\n"
+        "MANGOHUD_CONFIG=\n"
+        "__NV_PRIME_RENDER_OFFLOAD=1\n"
+        "DRI_PRIME=10de:2b85\n"
+        "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*\n"
+        "VK_DRIVER_FILES=\n")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        (self.dir / "bin").mkdir()
+        flatpak = self.dir / "bin" / "flatpak"
+        # --user prints the overrides; the system-wide query prints nothing.
+        flatpak.write_text(
+            "#!/bin/sh\n"
+            'case " $* " in *" --user "*) cat "$OVERRIDES_FILE" ;; esac\n')
+        flatpak.chmod(0o755)
+        (self.dir / "overrides").write_text(self.OVERRIDES)
+        # Stands in for winsteam_gpu.py: agrees with the pins listed in
+        # AGREES (one per line), and records what it was asked.
+        (self.dir / "winsteam_gpu.py").write_text(
+            "import os, sys\n"
+            "with open(os.environ['ASKED_FILE'], 'a') as asked:\n"
+            "    asked.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "agrees = os.environ.get('AGREES', '').split('\\n')\n"
+            "sys.exit(0 if sys.argv[3] in agrees else 1)\n")
+
+    def warnings(self, game_gpu, gpu_env, agrees=()):
+        script = (
+            f'DIR={self.dir}\n'
+            'WINSTEAM_FLATPAK_APP=com.valvesoftware.Steam\n'
+            'log() { echo "LOG $*"; }\n'
+            f'GAME_GPU="{game_gpu}"\n'
+            f'GPU_ENV="{gpu_env}"\n'
+            f'{_extract_function("flatpak_pin_warnings")}\n'
+            'flatpak_pin_warnings\n')
+        environment = dict(os.environ)
+        environment.update({
+            "PATH": f"{self.dir / 'bin'}:{environment['PATH']}",
+            "OVERRIDES_FILE": str(self.dir / "overrides"),
+            "ASKED_FILE": str(self.dir / "asked"),
+            "AGREES": "\n".join(agrees),
+        })
+        result = subprocess.run(["sh", "-c", script], capture_output=True,
+                                text=True, timeout=30, env=environment)
+        asked = self.dir / "asked"
+        return result, (asked.read_text().splitlines() if asked.exists() else [])
+
+    def test_pins_that_select_the_games_own_gpu_do_not_warn(self):
+        # The case that fired twice on every launch: the game follows the
+        # NVIDIA interface GPU and the overrides pin that same card.
+        result, asked = self.warnings(
+            "0000:01:00.0",
+            "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia",
+            agrees=["DRI_PRIME=10de:2b85",
+                    "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*"])
+
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("WARNING", result.stdout)
+        # A pin identical to a chosen variable needs no lookup at all.
+        self.assertEqual(asked, [
+            "pin-agrees 0000:01:00.0 DRI_PRIME=10de:2b85",
+            "pin-agrees 0000:01:00.0 VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*",
+        ])
+
+    def test_pins_that_steer_to_another_gpu_still_warn(self):
+        # GPU=card1 (AMD) against the same overrides: the game starts on the
+        # pinned NVIDIA card whatever was chosen for it.
+        result, _asked = self.warnings("card1", "DRI_PRIME=pci-0000_07_00_0")
+
+        for pin, variable in (
+                ("__NV_PRIME_RENDER_OFFLOAD=1", "__NV_PRIME_RENDER_OFFLOAD"),
+                ("DRI_PRIME=10de:2b85", "DRI_PRIME"),
+                ("VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*",
+                 "VK_LOADER_DRIVERS_DISABLE")):
+            with self.subTest(pin=pin):
+                self.assertIn(f"overrides pin {pin}, which wins", result.stderr)
+                self.assertIn(f"--unset-env={variable} ", result.stderr)
+                self.assertIn(f"LOG gpu: WARNING flatpak override pins {pin}",
+                              result.stdout)
+
+    def test_an_empty_override_is_not_a_pin(self):
+        result, asked = self.warnings("card1", "DRI_PRIME=pci-0000_07_00_0",
+                                      agrees=["__NV_PRIME_RENDER_OFFLOAD=1",
+                                              "DRI_PRIME=10de:2b85",
+                                              "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*"])
+
+        self.assertEqual(result.stderr, "")
+        self.assertFalse([line for line in asked if "VK_DRIVER_FILES" in line])
+
+
+class StopWaitsForOwnerTests(unittest.TestCase):
+    """winsteam-stop.sh reported "stopped" up to ten seconds before the launch
+    that owned the session had put HDR and the GPU profile back. It now ends
+    that launch's sleep and waits for its token to go.
+
+    Only that step is run here: the rest of the script signals every
+    run-winsteam-safe.sh on the machine, which a test must never do."""
+
+    STEP = None
+
+    @classmethod
+    def setUpClass(cls):
+        source = (ROOT / "winsteam-stop.sh").read_text()
+        match = re.search(
+            r'^OWNER_FILE=.*?(?=^echo "Windows Steam is stopped\."$)',
+            source, re.M | re.S)
+        assert match, "the wait-for-owner step moved"
+        cls.STEP = match.group(0)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.state = self.dir / "state"
+        self.state.mkdir()
+        self.token = self.state / "session-owner"
+        (self.dir / "stop-step.sh").write_text(
+            f'WINSTEAM_STATE="{self.state}"\n'
+            'log() { echo "LOG $*"; }\n'
+            # What the real script computes: itself and its ancestors.
+            'ANCESTORS=" $$ $PPID "\n'
+            f'{self.STEP}\n'
+            'echo DONE\n')
+
+    def owner(self, body):
+        """A stand-in for a launch: a script named winsteam-game.sh that
+        claims the token, then runs `body`."""
+        script = self.dir / "winsteam-game.sh"
+        script.write_text(
+            f'printf "%s" "$$" > "{self.token}"\n'
+            f': > "{self.dir / "claimed"}"\n'
+            f'{body}\n')
+        process = subprocess.Popen(["sh", str(script)],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 10
+        while not (self.dir / "claimed").exists():
+            assert time.monotonic() < deadline, "the stand-in never started"
+            time.sleep(0.05)
+        return process
+
+    def stop(self, **extra):
+        environment = dict(os.environ)
+        environment.pop("WINSTEAM_STOP_OWNER_WAIT", None)
+        environment.update(extra)
+        started = time.monotonic()
+        result = subprocess.run(["sh", str(self.dir / "stop-step.sh")],
+                                capture_output=True, text=True, timeout=40,
+                                env=environment)
+        return result.stdout, time.monotonic() - started
+
+    def test_it_returns_once_the_owner_has_finished_its_teardown(self):
+        # The owner sleeps as the real one does between looks at the client,
+        # then restores things and drops its token.
+        self.owner(f'sleep 30\n: > "{self.dir / "restored"}"\n'
+                   f'rm -f "{self.token}"')
+
+        output, seconds = self.stop()
+
+        self.assertIn("restoring the display and GPU settings", output)
+        self.assertIn("finished its teardown", output)
+        self.assertIn("DONE", output)
+        self.assertTrue((self.dir / "restored").exists())
+        self.assertFalse(self.token.exists())
+        # Its sleep was ended; nobody waited thirty seconds for it.
+        self.assertLess(seconds, 10)
+
+    def test_an_owner_that_does_not_finish_is_reported_not_waited_on(self):
+        self.owner("while :; do sleep 30; done")
+
+        output, seconds = self.stop(WINSTEAM_STOP_OWNER_WAIT="2")
+
+        self.assertIn("has not finished restoring them yet", output)
+        self.assertIn("DONE", output)
+        self.assertLess(seconds, 10)
+
+    def test_a_token_left_by_a_dead_launch_is_not_waited_for(self):
+        finished = subprocess.Popen(["true"])
+        finished.wait()
+        self.token.write_text(str(finished.pid))
+
+        output, seconds = self.stop()
+
+        self.assertNotIn("restoring", output)
+        self.assertIn("DONE", output)
+        self.assertLess(seconds, 3)
+
+    def test_a_token_whose_pid_is_some_other_program_is_not_waited_for(self):
+        bystander = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(bystander.wait)
+        self.addCleanup(bystander.kill)
+        self.token.write_text(str(bystander.pid))
+
+        output, _seconds = self.stop()
+
+        self.assertNotIn("restoring", output)
+        self.assertIsNone(bystander.poll())
+
+    def test_no_token_means_nothing_to_wait_for(self):
+        output, seconds = self.stop()
+
+        self.assertEqual(output.strip(), "DONE")
+        self.assertLess(seconds, 3)
+
+    def test_a_launch_stopping_the_old_session_does_not_wait_for_itself(self):
+        # FORCE_RESTART: winsteam-game.sh has already claimed the token when
+        # it calls the stop script, and is nowhere near its own teardown.
+        process = self.owner(f'sh "{self.dir / "stop-step.sh"}"')
+
+        output, _error = process.communicate(timeout=20)
+
+        self.assertNotIn("restoring", output)
+        self.assertIn("DONE", output)
 
 
 class ConfFieldTests(unittest.TestCase):

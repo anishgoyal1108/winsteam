@@ -125,6 +125,59 @@ def display_gpu() -> Gpu | None:
     return rows[0] if rows else None
 
 
+def compositor_gpus() -> list[Gpu]:
+    """The cards behind the outputs the running compositor drives.
+
+    A connected connector is not enough to go by: a card can have something
+    plugged into it that the desktop does not use (a capture device on a
+    render-only card, a monitor kept for a virtual machine). The compositor is
+    asked which outputs it has, and those are matched to their cards. Empty
+    when the compositor cannot be asked.
+    """
+    try:
+        from winsteam.ui import display
+        live = [o.name for o in display.outputs()
+                if o.connected and o.source not in ("", "drm")]
+    except Exception:       # no compositor to ask is an answer, not an error
+        return []
+    cards = set()
+    try:
+        for name in live:
+            for conn in DRM.glob(f"card[0-9]*-{name}"):
+                if _read(conn / "status") == "connected":
+                    cards.add(conn.name.split("-", 1)[0])
+    except OSError:
+        return []
+    return [g for g in gpus() if g.card in cards]
+
+
+def drives_display(selector: str | int | None) -> bool | None:
+    """Whether the selected GPU is one the desktop is shown on.
+
+    None when that cannot be told: the selector names no GPU here, or the
+    compositor cannot be asked and more than one card (or none) has a display
+    attached. Callers treat None as "do not assume", never as False.
+    """
+    selected = resolve(selector)
+    if selected is None:
+        return None
+    shown = compositor_gpus()
+    if not shown:
+        cards = set()
+        try:
+            for conn in DRM.glob("card[0-9]*-*"):
+                if _read(conn / "status") == "connected":
+                    cards.add(conn.name.split("-", 1)[0])
+        except OSError:
+            return None
+        if len(cards) != 1:
+            return None
+        shown = [g for g in gpus() if g.card in cards]
+    if not shown:
+        return None
+    return any(device_key(g) == device_key(selected) for g in shown)
+
+
 def describe() -> str:
     rows = gpus()
     if not rows:
@@ -234,6 +287,113 @@ def env_for(selector: str | int | None) -> dict[str, str]:
     return {"DRI_PRIME": "1"}
 
 
+# The Vulkan driver manifests each vendor's cards are reached through, as the
+# loader names them. VK_LOADER_DRIVERS_DISABLE and VK_ICD_FILENAMES are matched
+# against file names like these, not against devices.
+VENDOR_ICD_MANIFESTS = {
+    "nvidia": ("nvidia_icd.json", "nvidia_icd.x86_64.json", "nvidia_icd.i686.json"),
+    "amd": ("radeon_icd.x86_64.json", "radeon_icd.i686.json", "radeon_icd.json",
+            "amd_icd64.json", "amd_icd32.json"),
+    "intel": ("intel_icd.x86_64.json", "intel_icd.i686.json",
+              "intel_hasvk_icd.x86_64.json", "intel_hasvk_icd.i686.json"),
+}
+
+
+def _dri_prime_device(value: str) -> Gpu | None:
+    """The card a DRI_PRIME value names, or None when it names none here.
+
+    Mesa takes a vendor:device pair, a "pci-0000_01_00_0" tag, or a bare
+    number. The number counts from the card that would otherwise be used, so
+    it says nothing about which physical card is meant.
+    """
+    text = value.strip().rstrip("!").lower()
+    if not text or text.isdecimal():
+        return None
+    tag = re.fullmatch(
+        r"pci-([0-9a-f]{4})_([0-9a-f]{2})_([0-9a-f]{2})_([0-9a-f])", text)
+    if tag:
+        text = "{}:{}:{}.{}".format(*tag.groups())
+    for g in gpus():
+        if text in (g.pci_id.lower(), g.pci_slot.lower()):
+            return g
+    return None
+
+
+def pin_agrees(selector: str | int | None, key: str, value: str) -> bool:
+    """Whether a pinned GPU variable leaves a game on the GPU it selected.
+
+    Steam's Flatpak overrides beat the environment WinSteam exports, so a GPU
+    variable pinned there decides where the game renders. That only matters
+    when it steers somewhere else: a pin that selects the same physical card,
+    or disables only other vendors' drivers, changes nothing. Comparing the
+    strings instead said "DRI_PRIME=10de:2b85 wins over this game's GPU
+    choice" about a game that had chosen that very card by its PCI slot.
+
+    False for anything that cannot be shown to agree, which keeps the warning.
+    """
+    game = resolve(selector)
+    if game is None:
+        return False
+    if env_for(selector).get(key) == value:
+        return True
+    if key == "DRI_PRIME":
+        pinned = _dri_prime_device(value)
+        return pinned is not None and device_key(pinned) == device_key(game)
+    manifests = VENDOR_ICD_MANIFESTS.get(game.vendor, ())
+    if key == "VK_LOADER_DRIVERS_DISABLE":
+        # A list of globs over manifest names. It agrees as long as it does
+        # not switch off the driver the selected card needs.
+        from fnmatch import fnmatchcase
+        globs = [g.strip() for g in value.split(",") if g.strip()]
+        if not manifests:
+            return False
+        return not any(fnmatchcase(name, glob)
+                       for name in manifests for glob in globs)
+    if key == "VK_ICD_FILENAMES":
+        # A list of manifests the loader uses instead of its search path. It
+        # agrees when the selected card's driver is on the list; a list of
+        # only another vendor's manifests leaves that card unreachable.
+        names = [Path(part).name for part in re.split(r"[:;]", value) if part]
+        return any(name in manifests for name in names)
+    # __NV_PRIME_RENDER_OFFLOAD, __GLX_VENDOR_LIBRARY_NAME and
+    # __VK_LAYER_NV_optimus only agree as the exact values env_for() sets for
+    # an NVIDIA card, which the equality test above already covered.
+    return False
+
+
+GPU_PIN_NAMES = ("DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD",
+                 "__GLX_VENDOR_LIBRARY_NAME", "__VK_LAYER_NV_optimus",
+                 "VK_ICD_FILENAMES", "VK_LOADER_DRIVERS_DISABLE")
+
+
+def sandbox_pins() -> dict[str, str]:
+    """The GPU variables Steam's Flatpak overrides set, empty natively.
+
+    Read from the override files themselves, the way the launcher's
+    environment check does, so nothing is run to find out.
+    """
+    try:
+        from winsteam.env import env
+        if not env.flatpak:
+            return {}
+        from winsteam import flatpak
+        assigned = flatpak.sandbox_environment(env.flatpak_app).assigned
+    except Exception:       # unreadable overrides pin nothing we can name
+        return {}
+    return {key: assigned[key] for key in GPU_PIN_NAMES if assigned.get(key)}
+
+
+def pinned_elsewhere(selector: str | int | None) -> bool:
+    """Whether Steam's Flatpak overrides send rendering somewhere other than
+    the selected GPU.
+
+    The sandbox has the last word on these variables, so a selection the
+    overrides disagree with is not where anything started inside it renders.
+    """
+    return any(not pin_agrees(selector, key, value)
+               for key, value in sandbox_pins().items())
+
+
 def profile_script() -> str:
     """An external profile helper, if the user configured one.
 
@@ -252,6 +412,14 @@ COMMANDS = """\
     winsteam-gpu env <selector>  KEY=VALUE pairs to export, or nothing
     winsteam-gpu current         the selector matching the current override
     winsteam-gpu same <a> <b>    whether two selectors name the same GPU
+    winsteam-gpu drives-display <selector>
+                                 0 the desktop is shown on that GPU, 1 it is
+                                 shown on another one, 3 cannot be told
+    winsteam-gpu pinned-elsewhere <selector>
+                                 0 Steam's Flatpak overrides pin rendering to
+                                 another GPU than that one, 1 they do not
+    winsteam-gpu pin-agrees <selector> <KEY=VALUE>
+                                 whether a pinned variable keeps that GPU
     winsteam-gpu confirm <a> <b> confirm using GPU a instead of GPU b
 """
 
@@ -326,6 +494,20 @@ def main(argv: list[str]) -> int:
         if len(argv) < 4:
             return 2
         return 0 if same_device(argv[2], argv[3]) else 1
+    if cmd == "drives-display":
+        if len(argv) < 3:
+            return 2
+        answer = drives_display(argv[2])
+        return 3 if answer is None else (0 if answer else 1)
+    if cmd == "pinned-elsewhere":
+        if len(argv) < 3:
+            return 2
+        return 0 if pinned_elsewhere(argv[2]) else 1
+    if cmd == "pin-agrees":
+        if len(argv) < 4 or "=" not in argv[3]:
+            return 2
+        key, value = argv[3].split("=", 1)
+        return 0 if pin_agrees(argv[2], key, value) else 1
     if cmd == "confirm":
         if len(argv) < 4:
             return 2

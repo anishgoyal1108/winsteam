@@ -173,6 +173,12 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.enter(mock.patch.object(
             dialog_module.compat_mod, "cef_gpu_usable",
             lambda *_args: self.cef_usable))
+        # Whether the saved interface GPU is off the display. Asked of this
+        # machine's compositor otherwise.
+        self.cef_crossed = ""
+        self.enter(mock.patch.object(
+            dialog_module.compat_mod, "cef_cross_gpu_reason",
+            lambda *_args: self.cef_crossed))
         self.enter(mock.patch.object(
             dialog_module, "gpus", lambda: list(self.devices)))
         self.enter(mock.patch.object(

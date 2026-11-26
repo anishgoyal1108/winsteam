@@ -269,6 +269,93 @@ class DisplayGpuTests(unittest.TestCase):
                 self.assertIn(gpu.display_gpu(), gpu.gpus())
 
 
+class DrivesDisplayTests(unittest.TestCase):
+    """Whether a selected GPU is one the desktop is shown on. Asked of the
+    compositor where it can be, because a connected connector alone does not
+    say that: a render-only card can have a capture device plugged in."""
+
+    def setUp(self):
+        self.drm = DrmFixture(self)
+        self.drm.card("card1", AMD, "0x7590", "0000:07:00.0")
+        self.drm.card("card2", AMD, "0x13c0", "0000:12:00.0")
+        self.drm.card("card3", NVIDIA, "0x2b85", "0000:01:00.0", "nvidia")
+        self.drm.connector("card1-DP-1", "connected")
+        self.drm.connector("card1-DP-2", "connected")
+        self.drm.connector("card1-HDMI-A-1", "disconnected")
+        self.drm.connector("card2-HDMI-A-2", "connected")
+        self.drm.connector("card3-HDMI-A-3", "connected")
+
+    def compositor(self, *live, source="kde"):
+        from winsteam.ui import display
+
+        records = [display.Output(name=name, connected=True, source=source)
+                   for name in live]
+        # What the kernel alone knows about, which every desktop reports too.
+        records.append(display.Output(name="HDMI-A-3", connected=True,
+                                      source="drm"))
+        patcher = patch.object(display, "outputs", return_value=records)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def no_compositor(self):
+        from winsteam.ui import display
+
+        patcher = patch.object(display, "outputs",
+                               side_effect=OSError("nothing to ask"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_card_behind_the_compositors_outputs_drives_the_display(self):
+        self.compositor("DP-1", "DP-2")
+
+        self.assertEqual([g.card for g in gpu.compositor_gpus()], ["card1"])
+        self.assertIs(gpu.drives_display("0000:07:00.0"), True)
+        self.assertIs(gpu.drives_display("card1"), True)
+
+    def test_a_card_with_something_plugged_in_that_the_desktop_ignores_does_not(self):
+        # Three cards have a connected connector; the desktop uses one.
+        self.compositor("DP-1", "DP-2")
+
+        self.assertIs(gpu.drives_display("0000:01:00.0"), False)
+        self.assertIs(gpu.drives_display("card2"), False)
+
+    def test_a_desktop_spread_over_two_cards_counts_both(self):
+        self.compositor("DP-1", "HDMI-A-2")
+
+        self.assertIs(gpu.drives_display("card1"), True)
+        self.assertIs(gpu.drives_display("card2"), True)
+        self.assertIs(gpu.drives_display("card3"), False)
+
+    def test_a_selector_that_names_no_gpu_cannot_be_told(self):
+        self.compositor("DP-1")
+
+        self.assertIsNone(gpu.drives_display("no-such-gpu"))
+        self.assertIsNone(gpu.drives_display(""))
+
+    def test_without_a_compositor_several_connected_cards_cannot_be_told(self):
+        self.no_compositor()
+
+        self.assertEqual(gpu.compositor_gpus(), [])
+        self.assertIsNone(gpu.drives_display("card3"))
+        self.assertIsNone(gpu.drives_display("card1"))
+
+    def test_without_a_compositor_a_single_connected_card_is_the_display(self):
+        self.no_compositor()
+        self.drm.connector("card2-HDMI-A-2", "disconnected")
+        self.drm.connector("card3-HDMI-A-3", "disconnected")
+
+        self.assertIs(gpu.drives_display("card1"), True)
+        self.assertIs(gpu.drives_display("card3"), False)
+
+    def test_the_command_reports_all_three_answers(self):
+        self.compositor("DP-1", "DP-2")
+
+        self.assertEqual(gpu.main(["winsteam-gpu", "drives-display", "card1"]), 0)
+        self.assertEqual(gpu.main(["winsteam-gpu", "drives-display", "card3"]), 1)
+        self.assertEqual(gpu.main(["winsteam-gpu", "drives-display", "nope"]), 3)
+        self.assertEqual(gpu.main(["winsteam-gpu", "drives-display"]), 2)
+
+
 class ResolveTests(unittest.TestCase):
     def setUp(self):
         self.drm = DrmFixture(self)

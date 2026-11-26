@@ -108,6 +108,63 @@ def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
     return native_cross_gpu(tool_dir if tool_dir is not None else env.tool_dir)
 
 
+def cef_big_picture_software(uimode: str | None) -> bool:
+    """Whether a configured GPU acceleration is dropped for this client UI mode.
+
+    The same rule as winsteam_cef_big_picture_software in winsteam-cef.sh: a
+    client started in Big Picture is software-rendered, because with GPU
+    acceleration it kept the desktop compositor at about 29 of 32 cores
+    (measured 2026-11-26, the UI on one GPU and the display on another).
+    WINSTEAM_CEF_FORCE_GPU=1 waives it.
+    """
+    import os
+
+    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
+        return False
+    return (uimode or "") == "bigpicture"
+
+
+OFF_DISPLAY = "display"
+PINNED_ELSEWHERE = "sandbox"
+
+
+def cef_cross_gpu_reason(selector: str | None) -> str:
+    """Why a configured GPU acceleration is dropped for this interface GPU:
+    OFF_DISPLAY, PINNED_ELSEWHERE, or "" when it is not dropped.
+
+    The same rule as winsteam_cef_cross_gpu in winsteam-cef.sh. With the
+    interface on one GPU and the display on another, the Steam window kept the
+    desktop compositor at about 26 of 32 cores from its first frame, in
+    desktop mode as much as in Big Picture (measured 2026-11-26 on
+    wineland-11.0-20261124, RTX 5090 and RX 9060 XT).
+
+    OFF_DISPLAY: the selected GPU is known not to be one the desktop is shown
+    on. PINNED_ELSEWHERE: Steam's Flatpak overrides send rendering to another
+    GPU than the selected one, so the selection says nothing about where the
+    interface would be drawn. Only what is known counts: a selector that
+    names nothing, or a desktop that cannot be asked, drops nothing.
+    WINSTEAM_CEF_FORCE_GPU=1 waives it.
+    """
+    import os
+
+    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
+        return ""
+    if not selector:
+        return ""
+    from winsteam import gpu
+
+    if gpu.drives_display(selector) is False:
+        return OFF_DISPLAY
+    if gpu.resolve(selector) is not None and gpu.pinned_elsewhere(selector):
+        return PINNED_ELSEWHERE
+    return ""
+
+
+def cef_cross_gpu(selector: str | None) -> bool:
+    """Whether cef_cross_gpu_reason has a reason."""
+    return bool(cef_cross_gpu_reason(selector))
+
+
 def refresh(timeout: int = 15) -> bool:
     """Fetch a newer index, if this install was told where one lives.
 

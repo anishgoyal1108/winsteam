@@ -174,6 +174,7 @@ class LaunchAdviceTests(unittest.TestCase):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card0"),
+            uimode=FakeGpuCombo("desktop"),
         )
         write_config = Mock()
         with (
@@ -185,6 +186,7 @@ class LaunchAdviceTests(unittest.TestCase):
             patch.object(launcher, "write_config", write_config),
             patch.object(gpu, "gpus", return_value=DEVICES),
             patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
@@ -199,6 +201,7 @@ class LaunchAdviceTests(unittest.TestCase):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
         )
         write_config = Mock()
         chooser = Mock()
@@ -222,10 +225,88 @@ class LaunchAdviceTests(unittest.TestCase):
         chooser.assert_not_called()
         self.assertFalse(window._restart_for_gpu_alignment)
 
+    def test_big_picture_does_not_tie_the_game_gpu(self):
+        # A client started in Big Picture is software-rendered whatever the
+        # config says (winsteam-cef.sh), so a game on another GPU is not a
+        # conflict there either: no prompt, no config write.
+        def align(mode, **environment):
+            window = SimpleNamespace(
+                _restart_for_gpu_alignment=False,
+                gpu=FakeGpuCombo("card1"),
+                uimode=FakeGpuCombo(mode),
+            )
+            chooser = Mock(return_value="cancel")
+            with (
+                patch.object(
+                    launcher,
+                    "read_config",
+                    return_value={
+                        "WINSTEAM_CEF_MODE": "gpu",
+                        "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                    },
+                ),
+                patch.object(launcher, "write_config", Mock()),
+                patch.object(launcher, "choose_gpu_alignment", chooser),
+                patch.object(gpu, "gpus", return_value=DEVICES),
+                patch.object(launcher, "cef_gpu_usable", return_value=True),
+                patch.object(launcher, "cef_cross_gpu", return_value=False),
+                patch.dict(os.environ),
+            ):
+                os.environ.pop("WINSTEAM_CEF_FORCE_GPU", None)
+                os.environ.update(environment)
+                result = launcher.Launcher.ensure_gpu_alignment(window)
+            return result, chooser
+
+        result, chooser = align("bigpicture")
+        self.assertTrue(result)
+        chooser.assert_not_called()
+
+        # The same game in desktop mode is asked, and so is Big Picture when
+        # the rule is waived for a measurement.
+        for mode, environment in (("desktop", {}),
+                                  ("bigpicture", {"WINSTEAM_CEF_FORCE_GPU": "1"})):
+            with self.subTest(mode=mode, environment=environment):
+                result, chooser = align(mode, **environment)
+                self.assertFalse(result)
+                chooser.assert_called_once()
+
+    def test_an_interface_gpu_off_the_display_does_not_tie_the_game_gpu(self):
+        # The interface is software-rendered when its GPU is not one the
+        # desktop is shown on, so a game on another GPU is no conflict.
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        write_config = Mock()
+        chooser = Mock()
+        crossed = Mock(return_value=True)
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={
+                    "WINSTEAM_CEF_MODE": "gpu",
+                    "WINSTEAM_CEF_GPU": " 0000:01:00.0 ",
+                },
+            ),
+            patch.object(launcher, "write_config", write_config),
+            patch.object(launcher, "choose_gpu_alignment", chooser),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", crossed),
+        ):
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
+
+        crossed.assert_called_once_with("0000:01:00.0")
+        write_config.assert_not_called()
+        chooser.assert_not_called()
+
     def test_game_gpu_can_replace_interface_gpu_and_request_restart(self):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
         )
         write_config = Mock()
         with (
@@ -246,6 +327,7 @@ class LaunchAdviceTests(unittest.TestCase):
             patch.object(launcher, "steam_client_running", return_value=True),
             patch.object(gpu, "gpus", return_value=DEVICES),
             patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
@@ -258,6 +340,7 @@ class LaunchAdviceTests(unittest.TestCase):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
         )
         with (
             patch.object(
@@ -275,6 +358,7 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(gpu, "gpus", return_value=DEVICES),
             patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 

@@ -2335,32 +2335,23 @@ class HdrAdviceTests(LauncherWidgetTest):
         question.assert_not_called()
         information.assert_not_called()
 
-    def test_hdr_on_a_direct3d_game_without_the_variable_offers_to_set_it(self):
-        window = self.make_window(["DP-1"], {})
+    def test_hdr_on_a_direct3d_game_without_the_variable_asks_nothing(self):
+        """HDR follows the desktop, so ticking the monitor is enough.
 
-        result, _question, _information = self.advise(
-            window, QMessageBox.StandardButton.Yes)
+        This used to offer DXVK_HDR=1 on every such launch. On the builds
+        WinSteam installs that variable is only the override that reports
+        HDR as enabled whatever the desktop says.
+        """
+        for engine in ("dxvk", "vkd3d"):
+            with self.subTest(engine=engine):
+                window = self.make_window(["DP-1"], {}, engine=engine)
 
-        self.assertTrue(result)
-        self.assertEqual(window.env_panel.assignments, {"DXVK_HDR": "1"})
+                result, question, information = self.advise(window)
 
-    def test_declining_the_offer_launches_the_game_unchanged(self):
-        window = self.make_window(["DP-1"], {})
-
-        result, _question, _information = self.advise(
-            window, QMessageBox.StandardButton.No)
-
-        self.assertTrue(result)
-        self.assertEqual(window.env_panel.assignments, {})
-
-    def test_cancelling_the_offer_stops_the_launch(self):
-        window = self.make_window(["DP-1"], {})
-
-        result, _question, _information = self.advise(
-            window, QMessageBox.StandardButton.Cancel)
-
-        self.assertFalse(result)
-        self.assertEqual(window.env_panel.assignments, {})
+                self.assertTrue(result)
+                question.assert_not_called()
+                information.assert_not_called()
+                self.assertEqual(window.env_panel.assignments, {})
 
     def test_a_game_already_rendering_hdr_is_left_alone(self):
         window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
@@ -2383,7 +2374,11 @@ class HdrAdviceTests(LauncherWidgetTest):
         result, _question, information = self.advise(window)
 
         self.assertTrue(result)
-        self.assertIn("no HDR output is selected", information.call_args.args[2])
+        message = information.call_args.args[2]
+        self.assertIn("no HDR output is selected", message)
+        # It is described as the override it now is, not as a requirement.
+        self.assertIn("whatever the desktop says", message)
+        self.assertIn("HDR follows the desktop", message)
 
     def test_an_old_nvidia_driver_offers_the_presentation_layer_first(self):
         window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
