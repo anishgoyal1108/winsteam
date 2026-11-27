@@ -2250,16 +2250,87 @@ class OfferedGpuTests(LauncherWidgetTest):
         return bind(window, "_game_gpu_default", "_select_stored_gpu",
                     "_game_gpu_profile")
 
-    def asking(self, device=None, fail=False):
+    def asking(self, device=None, fail=False, why=None):
         """The three questions behind the offer, each answered here."""
+        if why is None:
+            why = "interface" if device is not None else ""
         return (
             patch.object(launcher, "read_config", return_value=self.CONFIG),
             patch.object(launcher, "cef_interface_gpu",
                          return_value="0000:03:00.0"),
-            patch.object(winsteam_gpu, "default_game_gpu",
+            patch.object(winsteam_gpu, "offered_game_gpu",
                          side_effect=OSError if fail else None,
-                         return_value=device),
+                         return_value=(device, why)),
         )
+
+    def rows(self, window):
+        return [window.gpu.itemText(i) for i in range(window.gpu.count())]
+
+    def test_the_row_it_opens_on_says_the_interface_chose_it(self):
+        # The row said nothing, beside the display card's note.
+        window = self.make_window()
+        config, interface, default = self.asking(
+            Gpu(card="card2", vendor="nvidia"), why="interface")
+
+        with config, interface, default:
+            window._select_stored_gpu("")
+
+        self.assertEqual(self.rows(window),
+                         ["card0", "card1", "card2   the Steam interface's GPU"])
+
+    def test_the_row_it_opens_on_says_the_overrides_named_it(self):
+        window = self.make_window()
+        config, interface, default = self.asking(
+            Gpu(card="card1", vendor="nvidia"), why="overrides")
+
+        with config, interface, default:
+            window._select_stored_gpu("")
+
+        self.assertEqual(
+            self.rows(window),
+            ["card0", "card1   named by Steam's Flatpak overrides", "card2"])
+
+    def test_the_display_card_or_nothing_told_adds_no_note(self):
+        for device, why, fail in ((Gpu(card="card0", vendor="amd"), "display", False),
+                                  (None, "", False), (None, "", True)):
+            with self.subTest(why=why, fail=fail):
+                window = self.make_window()
+                config, interface, default = self.asking(device, fail, why)
+
+                with config, interface, default:
+                    window._select_stored_gpu("")
+
+                self.assertEqual(window.gpu.currentData(), "card0")
+                self.assertEqual(self.rows(window), ["card0", "card1", "card2"])
+
+    def test_a_note_moves_when_the_offer_is_worked_out_again(self):
+        # After a refresh the overrides may name another card: the first
+        # row says nothing again, and only the new one has a note.
+        window = self.make_window()
+        config, interface, default = self.asking(
+            Gpu(card="card2", vendor="nvidia"), why="interface")
+        with config, interface, default:
+            window._game_gpu_default()
+        window._offered_gpu = None
+        config, interface, default = self.asking(
+            Gpu(card="card1", vendor="nvidia"), why="overrides")
+        with config, interface, default:
+            self.assertEqual(window._game_gpu_default(), "card1")
+
+        self.assertEqual(
+            self.rows(window),
+            ["card0", "card1   named by Steam's Flatpak overrides", "card2"])
+        self.assertEqual([window.gpu.itemData(i) for i in range(3)],
+                         ["card0", "card1", "card2"])
+
+    def test_a_saved_gpu_adds_no_note(self):
+        window = self.make_window()
+        config, interface, default = self.asking(Gpu(card="card2", vendor="nvidia"))
+
+        with config, interface, default:
+            window._select_stored_gpu("card1")
+
+        self.assertEqual(self.rows(window), ["card0", "card1", "card2"])
 
     def test_a_game_with_no_saved_gpu_opens_on_the_card_it_would_start_on(self):
         window = self.make_window()

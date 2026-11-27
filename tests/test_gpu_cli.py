@@ -124,9 +124,10 @@ class ConfirmAlignmentTests(GpuCliTestCase):
             def setApplicationName(self, _name):
                 pass
 
-        def chooser(*args):
+        def chooser(*args, **kwargs):
             if seen is not None:
                 seen.append(args)
+                seen.append(kwargs)
             return choice
 
         asked = []
@@ -158,11 +159,13 @@ class ConfirmAlignmentTests(GpuCliTestCase):
             with self.subTest(pinned=pinned):
                 seen = []
                 self.assertEqual(self.confirm("cancel", pinned, seen), 1)
-                (args, asked) = seen
+                (args, kwargs, asked) = seen
                 self.assertEqual(asked, ["card1"])
                 self.assertEqual(len(args), 4)
                 self.assertIsNone(args[0])
                 self.assertIs(args[3], pinned)
+                # The answer it cannot carry out is not offered.
+                self.assertEqual(kwargs, {"can_move_interface": False})
 
     def test_only_forcing_the_interface_gpu_counts_as_consent(self):
         self.assertEqual(self.confirm("use_interface_for_game"), 0)

@@ -287,5 +287,55 @@ class DefaultGameGpuTests(unittest.TestCase):
             self.assertIsNone(self.default({"DRI_PRIME": "10de:3333"}))
 
 
+class OfferedGameGpuTests(unittest.TestCase):
+    """What chose the card a game with no saved GPU is offered, which the
+    launcher says on the card's row. DEVICES[1] shows the desktop."""
+
+    def setUp(self):
+        for name, value in (("gpus", DEVICES), ("display_gpu", DEVICES[1])):
+            patcher = patch.object(gpu, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def offered(self, pins=None, interface=None):
+        with patch.object(gpu, "sandbox_pins", return_value=pins or {}):
+            return gpu.offered_game_gpu(interface)
+
+    def test_the_interfaces_gpu_is_said_to_be_it(self):
+        self.assertEqual(self.offered({"DRI_PRIME": "pci-0000_01_00_0"},
+                                      "0000:03:00.0"),
+                         (DEVICES[2], "interface"))
+
+    def test_the_interface_is_named_even_on_the_display_card(self):
+        # The display card's row says "drives your display" already; that
+        # the interface chose it is said too.
+        self.assertEqual(self.offered(None, "card1"), (DEVICES[1], "interface"))
+
+    def test_a_card_the_overrides_pin_is_said_to_be_theirs(self):
+        self.assertEqual(self.offered({"DRI_PRIME": "10de:3333"}),
+                         (DEVICES[2], "overrides"))
+        with patch.object(gpu, "display_gpu", return_value=DEVICES[2]):
+            self.assertEqual(
+                self.offered({"VK_LOADER_DRIVERS_DISABLE": "*nvidia*"}),
+                (DEVICES[0], "overrides"))
+
+    def test_the_display_card_is_said_to_be_only_that(self):
+        for pins in (None, {"VK_LOADER_DRIVERS_DISABLE": "*lvp*"},
+                     {"DRI_PRIME": "1234:5678"}):
+            with self.subTest(pins=pins):
+                self.assertEqual(self.offered(pins), (DEVICES[1], "display"))
+
+    def test_nothing_offered_is_nothing_said(self):
+        with (patch.object(gpu, "gpus", return_value=[]),
+              patch.object(gpu, "display_gpu", return_value=None)):
+            self.assertEqual(self.offered({"DRI_PRIME": "10de:3333"}),
+                             (None, ""))
+
+    def test_the_old_name_answers_the_card_alone(self):
+        with patch.object(gpu, "sandbox_pins",
+                          return_value={"DRI_PRIME": "10de:3333"}):
+            self.assertEqual(gpu.default_game_gpu(), DEVICES[2])
+
+
 if __name__ == "__main__":
     unittest.main()

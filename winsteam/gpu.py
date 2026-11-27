@@ -430,8 +430,17 @@ def pinned_elsewhere(selector: str | int | None) -> bool:
 
 
 def default_game_gpu(interface_selector: str | int | None = None) -> Gpu | None:
+    """The GPU a game with no saved choice is offered (offered_game_gpu)."""
+    return offered_game_gpu(interface_selector)[0]
+
+
+def offered_game_gpu(interface_selector: str | int | None = None,
+                     ) -> tuple[Gpu | None, str]:
     """The GPU a game with no saved choice is offered: the one it would
-    start on if nothing were chosen for it.
+    start on if nothing were chosen for it, and what chose it: "interface",
+    "overrides", "display", or "" when nothing can be told. The launcher
+    says the first two on the card's row: the display card's row says
+    so already.
 
     interface_selector is the GPU an accelerated Steam interface is drawn
     on, empty when the interface is not accelerated. A game inherits the
@@ -448,7 +457,7 @@ def default_game_gpu(interface_selector: str | int | None = None) -> Gpu | None:
     """
     interface = resolve(interface_selector)
     if interface is not None:
-        return interface
+        return interface, "interface"
     shown = display_gpu()
     pins = sandbox_pins()
     if pins:
@@ -456,8 +465,8 @@ def default_game_gpu(interface_selector: str | int | None = None) -> Gpu | None:
                 if all(pin_agrees(g.card, key, value)
                        for key, value in pins.items())]
         if kept and not (shown and any(g.card == shown.card for g in kept)):
-            return kept[0]
-    return shown
+            return kept[0], "overrides"
+    return shown, ("display" if shown is not None else "")
 
 
 def profile_script() -> str:
@@ -536,14 +545,16 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("WinSteam")
     apply_app_theme(app)
+    # The shell caller can only force the interface GPU onto the game, so
+    # the other answer is not offered (it was, and did what Cancel
+    # does), and anything but that one means "do not proceed".
     choice = choose_gpu_alignment(
         None,
         device_label(interface_gpu),
         device_label(game_gpu),
         pinned_elsewhere(game_selector),
+        can_move_interface=False,
     )
-    # The shell caller can only force the interface GPU onto the game, so
-    # "use_game_for_interface" and "cancel" both mean "do not proceed" here.
     return 0 if choice == "use_interface_for_game" else 1
 
 

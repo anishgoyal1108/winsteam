@@ -131,6 +131,14 @@ def _games_conf() -> Path:
 # Engine names as a player would recognise them. The label is the API and
 # nothing else -- what it implies belongs in the note underneath, not in a
 # dropdown entry people have to read twice.
+# Why a game with no saved GPU opens on a card, said on its row, and
+# the item role that keeps the row's own text under the note.
+OFFERED_GPU_NOTES = {
+    "interface": "the Steam interface's GPU",
+    "overrides": "named by Steam's Flatpak overrides",
+}
+GPU_ROW_TEXT = Qt.ItemDataRole.UserRole + 1
+
 # No "auto" or "default" entry. Detection selects the matching real renderer,
 # and the note below the list explains when the user has changed it.
 RENDERERS = [
@@ -1014,14 +1022,33 @@ class Launcher(QMainWindow):
         """
         cached = self._offered_gpu
         if cached is None:
+            why = ""
             try:
-                device = gpumod.default_game_gpu(
+                device, why = gpumod.offered_game_gpu(
                     cef_interface_gpu(read_config()))
             except OSError:
                 device = None
             cached = device.card if device else self._default_gpu
             self._offered_gpu = cached
+            Launcher._note_offered_row(self, cached, why)
         return cached
+
+    def _note_offered_row(self, card, why):
+        """Say on the row a game with no saved GPU opens on why it is that
+        card, when the interface's GPU or Steam's Flatpak overrides chose
+        it. The display card's own note says the rest; a row said
+        nothing at all before, beside the display card's "drives your
+        display". Every other row goes back to what it said."""
+        note = OFFERED_GPU_NOTES.get(why, "")
+        for i in range(self.gpu.count()):
+            base = self.gpu.itemData(i, GPU_ROW_TEXT)
+            if base is None:
+                base = self.gpu.itemText(i)
+                self.gpu.setItemData(i, base, GPU_ROW_TEXT)
+            if note and self.gpu.itemData(i) == card:
+                self.gpu.setItemText(i, base + "   " + note)
+            else:
+                self.gpu.setItemText(i, base)
 
     def _check_hdr_outputs(self, want):
         """Check the wanted outputs, keeping any that are not detected now."""

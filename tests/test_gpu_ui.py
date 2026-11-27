@@ -63,7 +63,8 @@ class GpuUiTests(unittest.TestCase):
         self.assertEqual(section.selector(), "")
         self.assertIn("unavailable", section.gpu.currentText())
 
-    def choose_gpu_alignment(self, label, pinned_away=None, seen=None):
+    def choose_gpu_alignment(self, label, pinned_away=None, seen=None,
+                             **kwargs):
         def click_button():
             dialog = QApplication.activeModalWidget()
             if seen is not None:
@@ -84,9 +85,10 @@ class GpuUiTests(unittest.TestCase):
         self.missing = []
         QTimer.singleShot(0, click_button)
         if pinned_away is None:
-            choice = choose_gpu_alignment(None, "NVIDIA", "AMD")
+            choice = choose_gpu_alignment(None, "NVIDIA", "AMD", **kwargs)
         else:
-            choice = choose_gpu_alignment(None, "NVIDIA", "AMD", pinned_away)
+            choice = choose_gpu_alignment(None, "NVIDIA", "AMD", pinned_away,
+                                          **kwargs)
         self.assertEqual(self.missing, [])
         return choice
 
@@ -148,6 +150,42 @@ class GpuUiTests(unittest.TestCase):
 
         self.assertEqual(self.choose_gpu_alignment("Cancel", True), "cancel")
 
+
+    def test_a_caller_that_cannot_move_the_interface_offers_only_the_game(self):
+        # winsteam_gpu.py confirm (winsteam-game.sh) cannot give the
+        # interface the game's GPU; the button was there and did what Cancel
+        # does. Said where it is changed instead.
+        for pinned_away in (None, False):
+            with self.subTest(pinned_away=pinned_away):
+                seen = {}
+                self.assertEqual(
+                    self.choose_gpu_alignment("Use Steam GPU for Game",
+                                              pinned_away, seen,
+                                              can_move_interface=False),
+                    "use_interface_for_game")
+                self.assertEqual(sorted(seen["buttons"]),
+                                 ["Cancel", "Use Steam GPU for Game"])
+                self.assertEqual(seen["default"], "Cancel")
+                self.assertEqual(
+                    seen["text"],
+                    "The Steam interface is set to NVIDIA. This game is set "
+                    "to AMD. WinSteam can use the Steam interface's GPU for "
+                    "the game. To use AMD for both, choose it as the Steam "
+                    "interface's GPU in WinSteam Settings, then start the "
+                    "game again.")
+                self.assertEqual(
+                    self.choose_gpu_alignment("Cancel", pinned_away,
+                                              can_move_interface=False),
+                    "cancel")
+
+    def test_overrides_that_beat_the_game_gpu_are_said_first(self):
+        seen = {}
+        self.choose_gpu_alignment("Cancel", True, seen,
+                                  can_move_interface=False)
+        self.assertEqual(sorted(seen["buttons"]),
+                         ["Cancel", "Use Steam GPU for Game"])
+        self.assertIn("change the Flatpak overrides first", seen["text"])
+        self.assertNotIn("WinSteam Settings", seen["text"])
 
 if __name__ == "__main__":
     unittest.main()

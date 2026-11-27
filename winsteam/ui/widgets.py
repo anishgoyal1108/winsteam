@@ -295,7 +295,8 @@ class WarningConfirmationDialog(QDialog):
 
 
 def choose_gpu_alignment(parent, interface_gpu, game_gpu,
-                         game_gpu_pinned_away=False) -> str:
+                         game_gpu_pinned_away=False,
+                         can_move_interface=True) -> str:
     """Choose which conflicting GPU selection should become authoritative.
 
     Returns "use_interface_for_game", "use_game_for_interface" or "cancel".
@@ -305,6 +306,12 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
     a GPU into the settings that neither the interface nor the game is drawn
     on, and the launch would warn that the overrides win. That answer is not
     offered then, and the text says why.
+
+    can_move_interface: False where the caller cannot give the interface
+    the game's GPU (winsteam-game.sh, through `winsteam_gpu.py confirm`: the
+    session it starts keeps the interface GPU of the settings). The answer
+    is not offered then either, and the text says where that is changed:
+    the button used to be there and did what Cancel does.
     """
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("GPU settings do not match")
@@ -318,6 +325,13 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
             f"{game_gpu}. WinSteam can use the Steam interface's GPU for the "
             f"game. To use {game_gpu}, change the Flatpak overrides first."
         )
+    elif not can_move_interface:
+        dialog.setInformativeText(
+            f"The Steam interface is set to {interface_gpu}. This game is set "
+            f"to {game_gpu}. WinSteam can use the Steam interface's GPU for "
+            f"the game. To use {game_gpu} for both, choose it as the Steam "
+            "interface's GPU in WinSteam Settings, then start the game again."
+        )
     else:
         dialog.setInformativeText(
             f"The Steam interface is set to {interface_gpu}. This game is set "
@@ -329,7 +343,7 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
         "Use Steam GPU for Game", QMessageBox.ButtonRole.AcceptRole
     )
     use_game_button = None
-    if not game_gpu_pinned_away:
+    if can_move_interface and not game_gpu_pinned_away:
         use_game_button = dialog.addButton(
             "Use Game GPU for Steam", QMessageBox.ButtonRole.ActionRole
         )
