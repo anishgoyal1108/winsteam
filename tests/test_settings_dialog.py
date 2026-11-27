@@ -601,6 +601,23 @@ class GpuSaveTests(SettingsDialogTestCase):
         self.assertEqual(stored["WINSTEAM_CEF_MODE"], "gpu")
         self.assertEqual(stored["WINSTEAM_CEF_GPU"], "0000:02:00.0")
 
+    def test_the_frame_limit_round_trips(self):
+        # The interface's frame limit.
+        self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n"
+                          "WINSTEAM_CEF_FRAME_LIMIT=60\n")
+        dialog = self.build()
+        self.assertEqual(dialog.gpu_section.frame_limit.currentData(), "60")
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "60")
+
+    def test_a_new_frame_limit_is_saved(self):
+        self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n")
+        dialog = self.build()
+        combo = dialog.gpu_section.frame_limit
+        combo.setCurrentIndex(combo.findData("0"))
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "0")
+
     def test_the_retired_accelerated_mode_is_migrated_without_being_offered(self):
         self.write_config(
             "WINSTEAM_CEF_MODE=unmanaged\nWINSTEAM_CEF_GPU=0000:01:00.0\n")
@@ -676,6 +693,15 @@ class GpuUnavailableTests(SettingsDialogTestCase):
         self.assertEqual(stored["WINSTEAM_CEF_MODE"], "gpu")
         self.assertEqual(stored["WINSTEAM_CEF_GPU"], "0000:02:00.0")
         self.warned.assert_not_called()
+
+    def test_a_save_keeps_the_frame_limit_untouched(self):
+        self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n"
+                          "WINSTEAM_CEF_FRAME_LIMIT=45\n")
+        dialog = self.build()
+        combo = dialog.gpu_section.frame_limit
+        combo.setCurrentIndex(combo.findData("0"))
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "45")
 
     def test_a_save_keeps_a_gpu_the_picker_could_not_show(self):
         # Not rewritten to a "stable selector", not dropped: nothing in this

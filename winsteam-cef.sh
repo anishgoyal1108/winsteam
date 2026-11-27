@@ -73,12 +73,26 @@
 # the release's own libraries and with the payload (patches/README.md). The
 # cross-GPU case is the rule above, so nothing is left for Big Picture alone.
 #
+# THE INTERFACE'S FRAME RATE WHILE IT CROSSES GPUS
+# Accelerated on a GPU the desktop is not shown on, every frame is handed to
+# the desktop's GPU through system memory, and the interface presents at the
+# monitor's refresh rate. Limited to 120 frames a second with DXVK, the
+# display GPU went from 44 % to 28 % busy in the one pair that tried it
+# (2026-11-27, 240 Hz monitors; patches/README.md). So while it crosses GPUs
+# the interface is limited to WINSTEAM_CEF_FRAME_LIMIT frames a second, 120
+# by default; 0 or off for no limit. It is the interface's alone: DXVK
+# applies what follows a [program.exe] header in DXVK_CONFIG to that program
+# only (src/util/config/config.cpp), so the games the client starts, which
+# inherit the variable, are not limited. run-winsteam-safe.sh joins it to a
+# DXVK_CONFIG the session already carries.
+#
 # WINSTEAM_CEF_FORCE_GPU=1 waives the rules above, for anyone measuring them.
 #
 # The resolver only decides; run-winsteam-safe.sh applies the results:
 #   WINSTEAM_CEF_FLAG        "-cef-disable-gpu" or ""
 #   WINSTEAM_CEF_ENV         GPU-selection environment, or ""
 #   WINSTEAM_CEF_RESOLVED    one-line reason, for the logs
+#   WINSTEAM_CEF_DXVK_CONFIG what to add to DXVK_CONFIG, or ""
 
 # Whether GPU acceleration can take effect in the configured build: the
 # cross-GPU CEF payload is installed, the build does not need it, or the
@@ -138,10 +152,26 @@ winsteam_cef_off_display() {
     return 1
 }
 
+# The frame limit for an interface accelerated across GPUs (see the header),
+# into WINSTEAM_CEF_DXVK_CONFIG and the decision line.
+winsteam_cef_frame_limit() {
+    _cef_fl=${WINSTEAM_CEF_FRAME_LIMIT:-120}
+    case "$_cef_fl" in
+        0|off) ;;
+        *[!0-9]*)
+            WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED; not limited: WINSTEAM_CEF_FRAME_LIMIT=$_cef_fl is not a number of frames" ;;
+        *)
+            WINSTEAM_CEF_DXVK_CONFIG="[steamwebhelper.exe];dxgi.maxFrameRate=$_cef_fl"
+            WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED, limited to $_cef_fl frames a second" ;;
+    esac
+    unset _cef_fl
+}
+
 winsteam_cef_resolve() {
     WINSTEAM_CEF_FLAG=""
     WINSTEAM_CEF_ENV=""
     WINSTEAM_CEF_RESOLVED=""
+    WINSTEAM_CEF_DXVK_CONFIG=""
 
     _cef_mode=${WINSTEAM_CEF_MODE:-software}
     case "$_cef_mode" in
@@ -177,8 +207,10 @@ winsteam_cef_resolve() {
                 WINSTEAM_CEF_RESOLVED="GPU acceleration, $_cef_gpu"
                 # Not an error and not a fallback: say that the frames take
                 # the longer way, so a log shows which path was measured.
-                [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ] && \
+                if [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ]; then
                     WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED, shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
+                    winsteam_cef_frame_limit
+                fi
                 unset _cef_mode _cef_gpu
                 return 0
             else
@@ -207,5 +239,6 @@ case "$0" in
         echo "decision: $WINSTEAM_CEF_RESOLVED"
         echo "flag:     ${WINSTEAM_CEF_FLAG:-<none>}"
         echo "env:      ${WINSTEAM_CEF_ENV:-<none>}"
+        echo "dxvk:     ${WINSTEAM_CEF_DXVK_CONFIG:-<none>}"
         ;;
 esac

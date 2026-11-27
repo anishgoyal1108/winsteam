@@ -132,6 +132,7 @@ class SettingsDialog(SettingsActionsBase):
             display_card=display.card if display else None,
             unavailable=cef_unavailable,
             cross_gpu=compat_mod.cef_cross_gpu_state,
+            frame_limit=cfg.get("WINSTEAM_CEF_FRAME_LIMIT", "120"),
         )
         self.content_layout.addWidget(self.gpu_section)
 
@@ -274,6 +275,7 @@ class SettingsDialog(SettingsActionsBase):
 
         acceleration = self.gpu_section.acceleration.isChecked()
         cef_gpu = self.gpu_section.stored_selector()
+        frame_limit = self.gpu_section.frame_limit.currentData()
         if self.gpu_section.unavailable:
             # Nothing here could be changed, so nothing here is rewritten:
             # the preference on disk survives untouched, including a GPU the
@@ -281,6 +283,7 @@ class SettingsDialog(SettingsActionsBase):
             saved = read_config()
             acceleration = saved.get("WINSTEAM_CEF_MODE", "software") == "gpu"
             cef_gpu = saved.get("WINSTEAM_CEF_GPU", "")
+            frame_limit = saved.get("WINSTEAM_CEF_FRAME_LIMIT", "120")
         elif acceleration and not cef_gpu:
             QMessageBox.warning(
                 self,
@@ -313,6 +316,7 @@ class SettingsDialog(SettingsActionsBase):
             "WINSTEAM_HIDRAW_AUTO": self.hid_section.auto_value(),
             "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
             "WINSTEAM_CEF_GPU": cef_gpu,
+            "WINSTEAM_CEF_FRAME_LIMIT": frame_limit,
         }
         updates.update(self.theme_section.values())
         prefix = self.prefix_edit.text().strip()

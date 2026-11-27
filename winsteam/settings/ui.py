@@ -360,7 +360,8 @@ class GameEditorSection(SettingsSection):
 
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None,
-                 parent=None, unavailable="", cross_gpu=None):
+                 parent=None, unavailable="", cross_gpu=None,
+                 frame_limit="120"):
         """`unavailable` is why acceleration cannot take effect in the
         configured Proton build, or empty when it can. The saved preference
         is still shown -- checked or not -- but greyed out, with the reason
@@ -418,6 +419,21 @@ class GpuAccelerationSection(SettingsSection):
             index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
+        # Applied while the interface crosses GPUs (winsteam-cef.sh).
+        self.frame_limit = QComboBox()
+        self.frame_limit.setAccessibleName(
+            "Steam interface frame limit while it crosses GPUs")
+        for text, value in self.FRAME_LIMITS:
+            self.frame_limit.addItem(text, value)
+        chosen = (frame_limit or "120").strip()
+        chosen = "0" if chosen == "off" else chosen
+        at = self.frame_limit.findData(chosen)
+        if at < 0:
+            # A value written by hand is kept, not replaced by the default.
+            self.frame_limit.addItem(f"{chosen} frames a second", chosen)
+            at = self.frame_limit.count() - 1
+        self.frame_limit.setCurrentIndex(at)
+        form.addRow("Frame limit across GPUs:", self.frame_limit)
         self.body.addLayout(form)
         self.note = self.add_description(
             "When disabled, the Steam interface uses CPU rendering. When "
@@ -435,7 +451,12 @@ class GpuAccelerationSection(SettingsSection):
 
     def _sync_enabled(self, enabled):
         self.gpu.setEnabled(enabled and not self.unavailable)
+        self.frame_limit.setEnabled(enabled and not self.unavailable)
         self._sync_cross_note()
+
+    FRAME_LIMITS = (("120 frames a second", "120"),
+                    ("60 frames a second", "60"),
+                    ("No limit", "0"))
 
     CROSS_NOTES = {
         "display": (
@@ -459,8 +480,9 @@ class GpuAccelerationSection(SettingsSection):
             "so every frame is handed over through system memory. This "
             "works and does not disturb the desktop, but the graphics "
             "processor that drives your monitors does more work while the "
-            "Steam window is animating. Choose the graphics processor "
-            "marked (display) to avoid that."
+            "Steam window is animating; the frame limit below keeps that "
+            "down. Choose the graphics processor marked (display) to avoid "
+            "it."
         ),
     }
 

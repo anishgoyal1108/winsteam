@@ -482,6 +482,36 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
                          "Unavailable with this Proton build.")
         self.assertEqual(section.stored_selector(), "0000:02:00.0")
 
+    def test_the_frame_limit_starts_at_120(self):
+        # On by default.
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertEqual(section.frame_limit.currentData(), "120")
+        self.assertEqual([section.frame_limit.itemData(i)
+                          for i in range(section.frame_limit.count())],
+                         ["120", "60", "0"])
+
+    def test_the_saved_frame_limit_is_shown(self):
+        for saved, shown in (("60", "60"), ("0", "0"), ("off", "0"), ("", "120")):
+            with self.subTest(saved=saved):
+                section = GpuAccelerationSection(GPU_DEVICES, enabled=True,
+                                                 selected="", frame_limit=saved)
+                self.assertEqual(section.frame_limit.currentData(), shown)
+
+    def test_a_frame_limit_written_by_hand_is_kept(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="",
+                                         frame_limit="90")
+        self.assertEqual(section.frame_limit.currentData(), "90")
+        self.assertEqual(section.frame_limit.currentText(), "90 frames a second")
+
+    def test_the_frame_limit_follows_the_switch(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
+        self.assertTrue(section.frame_limit.isEnabled())
+        section.acceleration.setChecked(False)
+        self.assertFalse(section.frame_limit.isEnabled())
+        unavailable = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="",
+                                             unavailable="Unavailable.")
+        self.assertFalse(unavailable.frame_limit.isEnabled())
+
     def test_the_note_has_no_rule_of_its_own_for_big_picture(self):
         # Big Picture follows desktop mode's rules.
         section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")

@@ -693,6 +693,70 @@ class CefResolutionTests(unittest.TestCase):
         self.assertEqual(report["flag"].strip(), "<none>")
         self.assertNotIn("another GPU", report["decision"])
 
+    # The interface's frame limit while it crosses GPUs.
+    def _crossing(self, **extra):
+        self._install_payload()
+        return self._resolve(WINSTEAM_CEF_MODE="gpu",
+                             WINSTEAM_CEF_GPU="0000:01:00.0",
+                             STAND_IN_DRIVES_DISPLAY="1", **extra)
+
+    def test_an_interface_across_gpus_is_limited_to_120_by_default(self):
+        report = self._crossing()
+        self.assertEqual(report["dxvk"].strip(),
+                         "[steamwebhelper.exe];dxgi.maxFrameRate=120")
+        self.assertTrue(report["decision"].strip().endswith(
+            "(the desktop is shown on another GPU), limited to 120 frames a second"))
+
+    def test_the_limit_is_the_configured_one(self):
+        report = self._crossing(WINSTEAM_CEF_FRAME_LIMIT="60")
+        self.assertEqual(report["dxvk"].strip(),
+                         "[steamwebhelper.exe];dxgi.maxFrameRate=60")
+        self.assertIn("limited to 60 frames a second", report["decision"])
+
+    def test_no_limit_when_switched_off(self):
+        for value in ("0", "off"):
+            with self.subTest(value=value):
+                report = self._crossing(WINSTEAM_CEF_FRAME_LIMIT=value)
+                self.assertEqual(report["dxvk"].strip(), "<none>")
+                self.assertNotIn("limited", report["decision"])
+                self.assertIn("shown through system memory", report["decision"])
+
+    def test_a_limit_that_is_not_a_number_is_said_and_not_applied(self):
+        report = self._crossing(WINSTEAM_CEF_FRAME_LIMIT="fast")
+        self.assertEqual(report["dxvk"].strip(), "<none>")
+        self.assertIn("not limited: WINSTEAM_CEF_FRAME_LIMIT=fast is not a "
+                      "number of frames", report["decision"])
+
+    def test_an_interface_on_the_display_gpu_is_not_limited(self):
+        self._install_payload()
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="0")
+        self.assertEqual(report["dxvk"].strip(), "<none>")
+        self.assertNotIn("limited", report["decision"])
+
+    def test_a_software_interface_is_not_limited(self):
+        self._make_native()
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1")
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertEqual(report["dxvk"].strip(), "<none>")
+
+    def test_a_limit_from_an_earlier_resolve_does_not_linger(self):
+        self._install_payload()
+        result = subprocess.run(
+            ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; . {ROOT / 'winsteam-cef.sh'}; "
+             "winsteam_cef_resolve; first=$WINSTEAM_CEF_DXVK_CONFIG; "
+             "STAND_IN_DRIVES_DISPLAY=0 winsteam_cef_resolve; "
+             'echo "first=[$first] second=[$WINSTEAM_CEF_DXVK_CONFIG]"'],
+            capture_output=True, text=True, timeout=30,
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU="0000:01:00.0",
+                                  STAND_IN_DRIVES_DISPLAY="1"))
+        self.assertIn("first=[[steamwebhelper.exe];dxgi.maxFrameRate=120] "
+                      "second=[]", result.stdout)
+
     def test_software_mode_is_unchanged_in_big_picture(self):
         report = self._resolve(WINSTEAM_CEF_MODE="software",
                                WINSTEAM_CLIENT_ARGS="-gamepadui")

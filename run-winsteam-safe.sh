@@ -79,6 +79,11 @@ if [ -n "${WINSTEAM_CEF_ENV:-}" ]; then
     # shellcheck disable=SC2086
     export $WINSTEAM_CEF_ENV
 fi
+# The interface's frame limit while it crosses GPUs (winsteam-cef.sh). Joined
+# to DXVK_CONFIG inside the session, after the global environment has been
+# applied as defaults: set out here, it would be "a value already carried"
+# there and a DXVK_CONFIG of the user's would be dropped.
+export WINSTEAM_CEF_DXVK_CONFIG
 # Per-game client arguments, currently just -gamepadui for UIMODE=bigpicture
 # (set by winsteam-game.sh).
 CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
@@ -295,6 +300,13 @@ winsteam_run_shell '
       *)  if [ "$HIDRAW" = 1 ]; then export PROTON_ENABLE_HIDRAW=1
           else export PROTON_ENABLE_HIDRAW="$PROTON_ENABLE_HIDRAW,$HIDRAW"; fi ;;
     esac
+  fi
+  # The interface frame limit (winsteam-cef.sh), after what the game or the
+  # global environment put in DXVK_CONFIG: DXVK applies what follows its
+  # [steamwebhelper.exe] header to that program only, so theirs stays in
+  # force for every program, the games included.
+  if [ -n "${WINSTEAM_CEF_DXVK_CONFIG:-}" ]; then
+    export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}$WINSTEAM_CEF_DXVK_CONFIG"
   fi
   n=0
   while [ $n -lt 6 ]; do

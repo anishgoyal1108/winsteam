@@ -318,7 +318,12 @@ What follows from it:
 - **Crossing GPUs costs the display GPU about 25 points here** (44 % against
   18 % for the same interface drawn on the display GPU itself), and half
   the frame rate gave back about half of that in the one pair that tried
-  it. WinSteam does not limit the interface's frame rate.
+  it. So while the interface crosses GPUs WinSteam limits it to 120 frames
+  a second (`WINSTEAM_CEF_FRAME_LIMIT`, Settings' "Frame limit across
+  GPUs"; 0 for none), for `steamwebhelper.exe` alone: the limit is a
+  `[steamwebhelper.exe]` section added at the end of `DXVK_CONFIG`, which
+  DXVK applies to that program only, so the games the client starts are
+  not limited. Not yet seen in a real session.
 - **On the GPU the desktop is shown on, nothing needs replacing.** The
   release's own libraries ran clean there on both builds, in desktop mode
   and in Big Picture. This is the path a machine with one GPU takes. It was
