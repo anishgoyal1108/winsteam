@@ -1145,6 +1145,48 @@ class NvidiaDriverTests(unittest.TestCase):
                                  version < boundary)
 
 
+class NvidiaHdrReleaseTextTests(unittest.TestCase):
+    """The driver release that presents HDR by itself is one value. The
+    comparison uses it and the two option texts that name it are built from
+    it, so a new release is one edit. Built here from the module's own
+    source with another release written in: only text formatted from the
+    value can show it."""
+
+    SOURCE = Path(__file__).resolve().parents[1] / "winsteam/game_env/options.py"
+
+    def build(self, release):
+        import re
+        import sys
+        import types
+
+        source, count = re.subn(r"^NVIDIA_HDR_NATIVE = \(.*\)$",
+                                f"NVIDIA_HDR_NATIVE = {release!r}",
+                                self.SOURCE.read_text(), flags=re.M)
+        self.assertEqual(count, 1, "the release is no longer written once")
+        module = types.ModuleType("options_with_another_release")
+        sys.modules[module.__name__] = module
+        self.addCleanup(sys.modules.pop, module.__name__, None)
+        exec(compile(source, str(self.SOURCE), "exec"), module.__dict__)
+        return {option.pair: option.detail for option in module.ENV_OPTIONS}
+
+    def test_both_texts_name_the_release_they_are_built_from(self):
+        texts = self.build((601, 2, 0))
+
+        for pair in ("DXVK_HDR=1", "ENABLE_HDR_WSI=1"):
+            with self.subTest(pair=pair):
+                self.assertIn("NVIDIA drivers older than 601.2.0", texts[pair])
+                self.assertNotIn("595", texts[pair])
+
+    def test_the_comparison_uses_the_same_value(self):
+        from winsteam.game_env import options
+
+        self.assertIs(display.NVIDIA_HDR_NATIVE, options.NVIDIA_HDR_NATIVE)
+        shipped = {o.pair: o.detail for o in options.ENV_OPTIONS}
+        said = ".".join(map(str, display.NVIDIA_HDR_NATIVE))
+        self.assertIn(f"older than {said}", shipped["DXVK_HDR=1"])
+        self.assertIn(f"older than {said}", shipped["ENABLE_HDR_WSI=1"])
+
+
 class ModuleContractTests(unittest.TestCase):
     def test_nothing_touches_the_real_machine_at_import_time(self):
         # DRM is a module level constant so that it can be redirected; the

@@ -156,16 +156,19 @@ def compositor_gpus() -> list[Gpu]:
     render-only card, a monitor kept for a virtual machine). The compositor is
     asked which outputs it has, and those are matched to their cards. Empty
     when the compositor cannot be asked.
+
+    Which outputs are the desktop's is display.desktop_outputs()'s to say,
+    for the HDR list and the launch alike; of those, the ones whose
+    connector has something connected count here.
     """
     try:
         from winsteam.ui import display
-        live = [o.name for o in display.outputs()
-                if o.connected and o.source not in ("", "drm")]
+        live = display.desktop_outputs(display.outputs()) or set()
     except Exception:       # no compositor to ask is an answer, not an error
         return []
     cards = set()
     try:
-        for name in live:
+        for name in sorted(live):
             for conn in drm_root().glob(f"card[0-9]*-{name}"):
                 if _read(conn / "status") == "connected":
                     cards.add(conn.name.split("-", 1)[0])

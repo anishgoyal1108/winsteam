@@ -312,6 +312,33 @@ class DrivesDisplayTests(unittest.TestCase):
         self.assertIs(gpu.drives_display("0000:07:00.0"), True)
         self.assertIs(gpu.drives_display("card1"), True)
 
+    def test_which_outputs_are_the_desktops_is_display_s_rule(self):
+        """One rule, stated once. compositor_gpus() asks
+        display.desktop_outputs() with the outputs it read, and follows its
+        answer, here narrower than the compositor's own list."""
+        from winsteam.ui import display
+
+        self.compositor("DP-1", "HDMI-A-2")
+        rows = display.outputs()
+        with patch.object(display, "desktop_outputs",
+                          return_value={"HDMI-A-2"}) as rule:
+            self.assertEqual([g.card for g in gpu.compositor_gpus()],
+                             ["card2"])
+        rule.assert_called_once_with(rows)
+
+    def test_a_desktop_output_with_nothing_connected_names_no_card(self):
+        # kscreen lists the empty connectors of the cards it drives as well.
+        self.compositor("HDMI-A-1")
+
+        self.assertEqual(gpu.compositor_gpus(), [])
+
+    def test_no_desktop_output_at_all_names_no_card(self):
+        from winsteam.ui import display
+
+        self.compositor("DP-1")
+        with patch.object(display, "desktop_outputs", return_value=None):
+            self.assertEqual(gpu.compositor_gpus(), [])
+
     def test_a_card_with_something_plugged_in_that_the_desktop_ignores_does_not(self):
         # Three cards have a connected connector; the desktop uses one.
         self.compositor("DP-1", "DP-2")

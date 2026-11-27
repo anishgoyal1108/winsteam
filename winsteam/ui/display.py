@@ -44,6 +44,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from winsteam.game_env.options import NVIDIA_HDR_NATIVE
 from winsteam.game_env.validation import layer_installed
 
 DRM = Path("/sys/class/drm")
@@ -468,8 +469,9 @@ def describe() -> str:
 # ---------------------------------------------------------------------------
 # Wayland HDR on NVIDIA went through vk-hdr-layer until the driver gained
 # native support. Before that release the layer plus ENABLE_HDR_WSI=1 is what
-# makes an HDR swapchain work at all.
-NVIDIA_HDR_NATIVE = (595, 58, 3)
+# makes an HDR swapchain work at all. The release, NVIDIA_HDR_NATIVE, is
+# written once, beside the option texts that name it
+# (winsteam.game_env.options), and imported at the top of this file.
 
 # Redirectable for the same reason DRM is: so this can be read anywhere.
 NVIDIA_VERSION = Path("/proc/driver/nvidia/version")

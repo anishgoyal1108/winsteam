@@ -5,6 +5,15 @@ from collections.abc import Iterable
 
 
 from winsteam.renderer.options import ALL_RENDERERS
+
+# The NVIDIA driver release that presents HDR on Wayland by itself; older ones
+# need vk-hdr-layer and ENABLE_HDR_WSI=1. winsteam.ui.display compares the
+# installed driver with it and the two option texts below say it, so the
+# number is written here once: display imports from this module and this one
+# cannot import display (display -> validation -> options).
+NVIDIA_HDR_NATIVE = (595, 58, 3)
+_NVIDIA_HDR_NATIVE_TEXT = ".".join(str(part) for part in NVIDIA_HDR_NATIVE)
+
 ENV_CATEGORY_ORDER = (
     "Monitoring",
     "Compatibility",
@@ -178,7 +187,8 @@ ENV_OPTIONS = (
         detail="Replaces the Vulkan-based DXVK with the OpenGL-based WineD3D for Direct3D 9, 10 and 11.",
     ),
     _option("DXVK_HDR=1", "Force HDR on regardless of the desktop's HDR state", MODERN_DIRECTX, category="Display and scaling",
-            detail="HDR is automatic on this build and normally needs no variable: under the native Wayland backend DXVK and VKD3D follow the desktop HDR state of the monitor the game is on, so switch HDR on for that monitor with the launcher's HDR setting. DXVK_HDR=1 is the override that reports HDR as supported and enabled even when the desktop says otherwise, and DXVK_NO_HDR=1 is the opposite override that keeps one game in SDR on an HDR monitor. ENABLE_HDR_WSI=1 is only needed alongside HDR on NVIDIA drivers older than 595.58.3; newer drivers present HDR themselves. The Sarek DXVK build has no HDR support at all."),
+            detail="HDR is automatic on this build and normally needs no variable: under the native Wayland backend DXVK and VKD3D follow the desktop HDR state of the monitor the game is on, so switch HDR on for that monitor with the launcher's HDR setting. DXVK_HDR=1 is the override that reports HDR as supported and enabled even when the desktop says otherwise, and DXVK_NO_HDR=1 is the opposite override that keeps one game in SDR on an HDR monitor. "
+                   f"ENABLE_HDR_WSI=1 is only needed alongside HDR on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}; newer drivers present HDR themselves. The Sarek DXVK build has no HDR support at all."),
     _option("DXVK_SHADER_CACHE=0", "Disable the DXVK shader cache", DXVK_RENDERERS - {"d7vk"}, category="Performance and latency",
             detail="DXVK keeps its shader cache on by default, so the only thing this variable can do is turn it off. Worth trying when a driver update leaves a stale cache behind. The Sarek DXVK build does not read this name at all; its equivalent is DXVK_STATE_CACHE."),
     _option("PROTON_DXVK_SAREK=1", "Use the Sarek DXVK fork for GPUs without Vulkan 1.3", DXVK_RENDERERS, category="Renderer selection",
@@ -194,7 +204,7 @@ ENV_OPTIONS = (
     _option("ENABLE_VKSUMI=1", "Enable the vkSumi colour grading layer", VULKAN_BACKED, category="Display and scaling",
             detail="Runtime colour grading, the Linux answer to the driver-level controls in NVIDIA Freestyle or AMD Adrenalin: brightness, contrast, saturation, temperature and a 3-band lift. It is not bundled with Proton, so the layer has to be installed somewhere the Steam Flatpak can load it. Settings live in the renderer's Advanced tab."),
     _option("ENABLE_HDR_WSI=1", "Enable the HDR WSI layer", VULKAN_BACKED, category="Display and scaling",
-            detail="Only needed on NVIDIA drivers older than 595.58.3, and only when the vk-hdr-layer package is installed. Newer NVIDIA drivers and Mesa present HDR without it. WinSteam checks the installed driver and offers to add this for you when HDR is switched on for a display."),
+            detail=f"Only needed on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}, and only when the vk-hdr-layer package is installed. Newer NVIDIA drivers and Mesa present HDR without it. WinSteam checks the installed driver and offers to add this for you when HDR is switched on for a display."),
     _option("PROTON_WAYLAND_CURSOR_SCALE=2", "Scale the mouse cursor Wine draws", category="Display and scaling",
             detail="A factor from 0.25 to 8, fractions included, applied to Wine's bitmap cursors without changing the game's resolution or mouse sensitivity. It does not resize a cursor the game draws into its own picture or one the desktop controls. Only the native Wayland driver reads it, so it does nothing under the XWayland Display backend.",
             value_label="scale"),
