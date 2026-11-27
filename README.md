@@ -55,7 +55,8 @@ What WinSteam adds over a stock proton-salkim build:
   validated against the renderer each game uses.
 - **HDR switching.** proton-salkim enables HDR in a game when the monitor's
   desktop HDR is on. WinSteam turns desktop HDR on for the chosen output when
-  the game starts and back off when it exits. An output that cannot be
+  the game starts and back off when it exits; an output that was already in
+  HDR before the game is left on. An output that cannot be
   switched (not plugged in, or one the desktop shows nothing on) is named in
   the game editor as soon as it is ticked, and Play asks before launching
   with it.
@@ -123,7 +124,7 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   one machine (RTX 5090 rendering, RX 9060 XT displaying, KDE Plasma);
   `patches/README.md` has the numbers.
 - **In-game HDR works on the monitor ticked for it.** WinSteam makes the
-  first monitor that was switched to HDR the game's primary monitor for the
+  first ticked monitor that is in HDR the game's primary monitor for the
   session, because on this build a game only gets an HDR10 picture on its
   primary monitor. Checked with a test program and by the game's own request
   for HDR10, not by eye.

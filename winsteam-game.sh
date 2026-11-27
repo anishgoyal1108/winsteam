@@ -113,20 +113,29 @@ echo "launching: $GAME_NAME ($APPID)"
 #
 # GAME_HDR may name several outputs, comma separated, so a multi-monitor setup
 # can switch together rather than one display at a time.
+#
+# `hdr enable|disable OUTPUTS`. The switch says "HDR already on NAME" for an
+# output that was in HDR before and leaves it alone, and the launch switches
+# off at the end only what it switched on (HDR_FILE): an output the user keeps
+# in HDR on the desktop used to be switched off after every game.
 hdr() {
-    [ -n "$GAME_HDR" ] || return 0
-    out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$GAME_HDR" 2>&1); rc=$?
+    [ -n "$2" ] || return 0
+    out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$2" 2>&1); rc=$?
     HDR_SAID=$out
     printf '%s\n' "$out" >>"$LOG"
     printf '%s\n' "$out" | sed 's/^/  /'
-    log "hdr $1 on $GAME_HDR rc=$rc"
+    log "hdr $1 on $2 rc=$rc"
 }
 
-# The first output the HDR switch reports as switched on, from what it
-# printed ("HDR enabled on NAME ..."), or nothing. An output it passed over
-# (not plugged in, not used by the desktop, no HDR in its EDID) or could not
-# switch has no such line.
-hdr_accepted() { printf '%s\n' "$1" | sed -n 's/^HDR enabled on \([^ ]*\) .*/\1/p' | head -1; }
+# The outputs the HDR switch reports it switched on, one per line, from what
+# it printed ("HDR enabled on NAME ...").
+hdr_switched() { printf '%s\n' "$1" | sed -n 's/^HDR enabled on \([^ ]*\) .*/\1/p'; }
+
+# The first output the HDR switch reports in HDR, switched on now or already
+# on before ("HDR already on NAME ..."), or nothing. It prints them in the
+# order they were ticked. An output it passed over (not plugged in, not used
+# by the desktop, no HDR in its EDID) or could not switch has no such line.
+hdr_accepted() { printf '%s\n' "$1" | sed -nE 's/^HDR (enabled|already) on ([^ ,]+).*/\2/p' | head -1; }
 
 # Ownership token. Overlapping invocations used to stomp each other: launching
 # game B restarts the client, game A's still-running instance sees steam.exe
@@ -139,9 +148,47 @@ hdr_accepted() { printf '%s\n' "$1" | sed -n 's/^HDR enabled on \([^ ]*\) .*/\1/
 #
 # Whoever writes the token last owns the session; everyone else tears down only
 # their own holder and leaves shared state (HDR, the display) alone.
+#
+# The token is taken where the launch starts to change something shared (see
+# take_session), not at the top: a launch refused further down (another
+# game's session, rc 3) used to write it and exit, and the launch that really
+# owned the session then saw itself displaced and left HDR on at its end.
 OWNER="$WINSTEAM_STATE/session-owner"
-printf '%s' "$$" > "$OWNER"
 i_own_session() { [ "$(cat "$OWNER" 2>/dev/null)" = "$$" ]; }
+
+# Whether pid $1 is a live launch, the test winsteam-stop.sh makes: a token
+# whose pid now belongs to something else names nobody.
+launch_alive() {
+    case "$1" in ""|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | head -3 |
+        grep -q 'winsteam-game\.sh$'
+}
+
+# The outputs WinSteam launches switched to HDR in this session, one per
+# line; the owner switches these off at the end, and nothing else.
+HDR_FILE="$WINSTEAM_STATE/session-hdr"
+
+# Take the session, and with it the teardown. The traps are set here, with
+# the token: before this nothing is switched and an exit leaves nothing to
+# put back. cleanup runs on EXIT only, and a signal exits, so a TERM (the
+# desktop ending the launch, a stop) tears down once and the launch ends.
+# The handler used to be cleanup itself on INT, TERM and HUP: it put HDR
+# and the GPU profile back, and the launch then went on waiting for a
+# client that was still up, and ran cleanup again when it finally left.
+#
+# The outputs switched by a launch that is still alive (a FORCE_RESTART, or
+# the same game started again) stay on the list for this one to put back.
+# A list whose launch is gone is dropped: what it named was not put back,
+# and is the user's now, as an output that was already on is.
+take_session() {
+    launch_alive "$(cat "$OWNER" 2>/dev/null)" || rm -f "$HDR_FILE"
+    printf '%s' "$$" > "$OWNER"
+    trap cleanup EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    trap 'exit 129' HUP
+}
 
 # Every wait from here on goes through nap. winsteam-stop.sh ends the sleep of
 # the launch that owns the session so that it looks at the client at once, and
@@ -159,8 +206,8 @@ cleanup() {
             "$WINSTEAM_GPU_TOOL" "$GPU_PREV" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1 \
                 && log "gpu restored -> $GPU_PREV" || log "gpu restore FAILED"
         fi
-        hdr disable
-        rm -f "$OWNER"
+        hdr disable "$(paste -sd, "$HDR_FILE" 2>/dev/null)"
+        rm -f "$HDR_FILE" "$OWNER"
         log "cleanup done (owner)"
     else
         log "cleanup: another run owns the session, leaving HDR/display alone"
@@ -182,7 +229,13 @@ if [ "$running" = "1" ] && {
     if [ "${FORCE_RESTART:-0}" = "1" ]; then
         echo "Steam is running with different session settings, restarting."
         log "restarting session: was '$prev' want '$APPID'"
-        "$DIR/winsteam-url-handler.sh" steam://exit >/dev/null 2>&1
+        # Taken before the client goes: the launch that owns it sees it gone
+        # and must find itself displaced, or it puts HDR back under this one.
+        take_session
+        # Only a request to the running client: if it has left since the
+        # check above, the handler would otherwise start one (rc 3 instead).
+        WINSTEAM_URL_NO_COLD_START=1 "$DIR/winsteam-url-handler.sh" \
+            steam://exit >/dev/null 2>&1
         n=0; while [ $n -lt 30 ] && client_running; do n=$((n+1)); nap 2; done
         # The client can disappear while its game and wineserver remain. Ask
         # the prefix-aware backend instead of checking only Steam and CEF.
@@ -385,6 +438,10 @@ case "$CEF_EFFECTIVE" in
         ;;
 esac
 
+# From here on the launch switches things (the GPU profile, HDR) and starts
+# the client: it owns the session now, unless a restart above took it.
+i_own_session || take_session
+
 if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
     GPU_ENV=$(python3 "$DIR/winsteam_gpu.py" env "$GAME_GPU" 2>>"$LOG")
     if [ -z "$GPU_ENV" ]; then
@@ -413,8 +470,6 @@ if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
         fi
     fi
 fi
-
-trap cleanup EXIT INT TERM HUP
 
 # --- per-renderer Steam-overlay prerequisites ---------------------------------
 # Each rendering engine needs a different thing before the overlay can draw:
@@ -450,21 +505,28 @@ if [ -x "$DIR/winsteam_renderer.py" ]; then
     [ -n "$RENDER_OUT" ] && GAME_ENV="$GAME_ENV $(printf '%s' "$RENDER_OUT" | tr '\n' ' ')"
 fi
 
-hdr enable
+hdr enable "$GAME_HDR"
+# Kept for the teardown: what this launch switched on, beside what a launch
+# it took the session from switched and has not put back.
+for _o in $(hdr_switched "${HDR_SAID:-}"); do
+    grep -qxF "$_o" "$HDR_FILE" 2>/dev/null || printf '%s\n' "$_o" >> "$HDR_FILE"
+done
+unset _o
 
 # A game asks Windows whether HDR is on for the monitor it is on, and on this
 # build an HDR10 swapchain only comes up as HDR10 on Wine's primary monitor
 # (measured 2026-11-26 with a D3D11 test program: on the other monitor of two
 # the swapchain was sRGB although Windows reported HDR for it). So the first
-# output that was switched to HDR is made Wine's primary monitor for this
-# session, which is also where a fullscreen game opens. An explicit
-# WAYLANDDRV_PRIMARY_MONITOR, per game, global or from the caller, wins.
+# ticked output that is in HDR, switched now or already on before, is made
+# Wine's primary monitor for this session, which is also where a fullscreen
+# game opens. An explicit WAYLANDDRV_PRIMARY_MONITOR, per game, global or from
+# the caller, wins.
 #
-# The first one switched, not the first one ticked: this used to name the
-# first ticked output before the switch had looked at it, so with an output
-# the switch passes over (a capture device, an unplugged monitor) the game
-# was told to open on a monitor Wine may not have. With none switched the
-# choice is left to run-winsteam-safe.sh, which asks the desktop.
+# One the switch reports in HDR, not merely the first one ticked: this used
+# to name the first ticked output before the switch had looked at it, so with
+# an output the switch passes over (a capture device, an unplugged monitor)
+# the game was told to open on a monitor Wine may not have. With none in HDR
+# the choice is left to run-winsteam-safe.sh, which asks the desktop.
 if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
     case " $GAME_ENV ${WINSTEAM_GLOBAL_ENV:-} " in
         *" WAYLANDDRV_PRIMARY_MONITOR="*) ;;
@@ -472,7 +534,7 @@ if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
             if [ -n "$_hdr_primary" ]; then
                 GAME_ENV="$GAME_ENV WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary"
                 echo "  hdr: $_hdr_primary is the primary monitor for this session"
-                log "hdr: WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary (first output switched to HDR)"
+                log "hdr: WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary (first ticked output in HDR)"
             else
                 echo "  hdr: no output was switched to HDR, the primary monitor is left to the desktop"
                 log "hdr: no output was switched to HDR; WAYLANDDRV_PRIMARY_MONITOR is left to the desktop"

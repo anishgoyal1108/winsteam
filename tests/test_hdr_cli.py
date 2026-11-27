@@ -392,6 +392,65 @@ class SwitchingTests(HdrCliTestCase):
                 code, _ = self.run_command("enable", ",".join(names))
                 self.assertEqual(code, expected)
 
+    def test_an_output_already_in_hdr_is_left_alone_and_said_so(self):
+        # A desktop kept in HDR: the launch must not switch it, so that it
+        # does not switch it off at its end either.
+        self.kscreen_outputs[1]["hdr"] = True
+
+        code, out = self.run_command("enable", "DP-1,DP-2")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.control_calls, [[
+            "kscreen-doctor", "output.DP-1.hdr.enable", "output.DP-1.wcg.enable",
+        ]])
+        self.assertEqual(out.splitlines(), [
+            "HDR enabled on DP-1 (with wide colour gamut)",
+            "HDR already on DP-2, left as it is"])
+
+    def test_with_every_output_already_on_nothing_is_called(self):
+        for o in self.kscreen_outputs:
+            o["hdr"] = True
+
+        code, out = self.run_command("enable", "DP-2")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.control_calls, [])
+        self.assertEqual(out, "HDR already on DP-2, left as it is\n")
+
+    def test_the_lines_come_in_the_order_the_outputs_were_given(self):
+        # The launch makes the first one in HDR its primary monitor.
+        self.kscreen_outputs[1]["hdr"] = True
+
+        _code, out = self.run_command("enable", "DP-2,DP-9,DP-1")
+
+        self.assertEqual(out.splitlines(), [
+            "HDR already on DP-2, left as it is",
+            "WARNING: output 'DP-9' is not present, skipping",
+            "HDR enabled on DP-1 (with wide colour gamut)"])
+
+    def test_an_output_whose_state_is_unknown_is_switched_as_before(self):
+        # A compositor that does not say whether HDR is on.
+        for o in self.kscreen_outputs:
+            del o["hdr"]
+
+        code, out = self.run_command("enable", "DP-2")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.control_calls), 1)
+        self.assertIn("HDR enabled on DP-2", out)
+
+    def test_switching_off_does_not_ask_whether_it_is_on(self):
+        self.kscreen_outputs[0]["hdr"] = True
+
+        code, out = self.run_command("disable", "DP-1,DP-2")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.control_calls, [[
+            "kscreen-doctor", "output.DP-1.hdr.disable",
+            "output.DP-1.wcg.disable", "output.DP-2.hdr.disable",
+            "output.DP-2.wcg.disable"]])
+        self.assertNotIn("already", out)
+
     def test_the_exit_code_is_always_a_small_integer(self):
         for args in ((), ("status",), ("enable",), ("enable", "DP-1"),
                       ("disable", "DP-1"), ("bogus",), ("enable", "DP-9")):

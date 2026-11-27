@@ -922,7 +922,7 @@ class ClientRunningTests(unittest.TestCase):
 
 
 class SessionOwnerTests(unittest.TestCase):
-    """The last launch to write session-owner owns the shared teardown."""
+    """The last launch to take the session owns the shared teardown."""
 
     OWNERSHIP = None
 
@@ -931,14 +931,17 @@ class SessionOwnerTests(unittest.TestCase):
         source = (ROOT / "winsteam-game.sh").read_text()
         match = re.search(
             r'^OWNER="\$WINSTEAM_STATE/session-owner"\n'
-            r'printf .*\n'
             r'i_own_session\(\) \{.*\}$',
             source, re.M)
         assert match, "the session-owner block moved"
-        cls.OWNERSHIP = match.group(0)
+        cls.OWNERSHIP = "\n".join([
+            match.group(0), _extract_function("launch_alive"),
+            'HDR_FILE="$WINSTEAM_STATE/session-hdr"',
+            _extract_function("take_session")])
 
     def claim(self, state, then=""):
-        script = f'WINSTEAM_STATE="{state}"\n{self.OWNERSHIP}\n{then}'
+        script = (f'WINSTEAM_STATE="{state}"\ncleanup() {{ :; }}\n'
+                  f'{self.OWNERSHIP}\ntake_session\n{then}')
         return subprocess.run(["sh", "-c", script],
                               capture_output=True, text=True, timeout=10)
 
@@ -1434,7 +1437,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
     def block(self):
         """From `hdr enable` to the start of the client: the switch, then
         the choice that reads what it said."""
-        start = self.SOURCE.index("\nhdr enable\n")
+        start = self.SOURCE.index('\nhdr enable "$GAME_HDR"\n')
         end = self.SOURCE.index("\n# --- start the client with this game's "
                                 "environment", start)
         return self.SOURCE[start:end]
@@ -1447,7 +1450,8 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
             # The switch itself, standing in: it leaves what it printed
             # where the real hdr() does.
             + "hdr() { HDR_SAID=$SAID; }\n"
-            f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\n"
+            # The record of what was switched goes nowhere here.
+            f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\nHDR_FILE=/dev/null\n"
             + self.block()
             + "\nprintf 'ENV=%s\\n' \"$GAME_ENV\"\n")
         env = {"PATH": os.environ["PATH"], "SAID": said}
@@ -1493,7 +1497,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
     def test_the_switch_runs_before_the_choice_is_made(self):
         block = self.block()
 
-        self.assertTrue(block.startswith("\nhdr enable\n"))
+        self.assertTrue(block.startswith('\nhdr enable "$GAME_HDR"\n'))
         self.assertIn('hdr_accepted "${HDR_SAID:-}"', block)
         # And nowhere is the first ticked output taken unseen any more.
         self.assertNotIn("${GAME_HDR%%,*}", self.SOURCE)
@@ -1530,7 +1534,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
                 f"DIR='{directory}'\nLOG=/dev/null\nGAME_HDR='HDMI-A-3,DP-2'\n"
                 + _extract_function("hdr") + "\n"
                 + _extract_function("hdr_accepted") + "\n"
-                + 'hdr enable >/dev/null\nhdr_accepted "$HDR_SAID"\n')
+                + 'hdr enable "$GAME_HDR" >/dev/null\nhdr_accepted "$HDR_SAID"\n')
             result = subprocess.run(["sh", "-c", script], capture_output=True,
                                     text=True, timeout=30)
 
