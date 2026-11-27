@@ -739,6 +739,41 @@ class HidSectionTests(QtSectionTestCase):
         self.assertNotIn("needs its row ticked", text)
         self.assertNotIn("correct for most setups", text)
 
+    def test_the_description_says_what_is_not_passed_and_where_firmware_goes(self):
+        """A Steam controller the kernel's driver does not know yet is an
+        ordinary row, and nothing names a product, so the text says to tick
+        it. Windows Steam offers a firmware update it cannot finish."""
+        section = HidSection([], set())
+        text = section.description.text()
+
+        self.assertIn("A Steam controller that driver does not know yet "
+                      "(a newer model on an older kernel) is not passed "
+                      "automatically: tick its row.", text)
+        self.assertIn("Update a controller's firmware from the Linux Steam "
+                      "client: Windows Steam offers the update but cannot "
+                      "finish it.", text)
+
+    def test_steam_input_rows_come_first_and_the_rest_keep_their_order(self):
+        """With eight rows and the puck's seventh, it was out of view
+        until the list was scrolled."""
+        others = [{"vidpid": f"0x1234/0x000{i}", "name": f"Device {i}",
+                   "interfaces": 1, "kinds": []} for i in range(6)]
+        second = dict(self.PAD, vidpid="0xABCD/0x1002", name="Other Pad")
+        devices = others[:3] + [self.PAD] + others[3:] + [second]
+
+        section = HidSection(devices, set())
+
+        shown = [section.list.item(i).data(Qt.ItemDataRole.UserRole)
+                 for i in range(section.list.count())]
+        self.assertEqual(shown, ["0xABCD/0x1001", "0xABCD/0x1002"]
+                         + [d["vidpid"] for d in others])
+        self.assertEqual(sorted(section._labels), [0, 1])
+        for index in (0, 1):
+            self.assertIn(HidSection.AUTO_HINT, section.list.item(index).text())
+        # What a save writes is still the user's own ticks only.
+        section.list.item(2).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(section.value(), "0x1234/0x0000")
+
     # A made-up device: the mark comes from winsteam.hid saying the Steam
     # driver handles it, and a test with a real controller's ids would pass
     # against a product list too.

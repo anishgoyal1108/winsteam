@@ -516,7 +516,9 @@ class HidSection(SettingsSection):
     """Which devices Windows gets as raw HID.
 
     Steam Input devices are the ones the kernel's hid-steam driver handles;
-    winsteam.hid marks them, and nothing here names a product. While the
+    winsteam.hid marks them, and nothing here names a product: a Steam
+    controller the driver does not know yet is an ordinary row, and the
+    description says to tick it. They are listed first. While the
     automatic switch is on their rows are shown ticked and locked, because
     that is what a session does with them, and the user's own tick for such
     a row is remembered underneath: switching automatic off brings it back,
@@ -533,9 +535,13 @@ class HidSection(SettingsSection):
             "Controllers handled by the kernel's Steam driver (hid-steam), "
             "such as a Steam Controller on its wireless puck, are passed to "
             "it automatically, so per-game layouts, trackpads and the Steam "
-            "button work with nothing ticked here. Tick a row only for "
-            "another controller that needs raw HID. Enabling every device "
-            "can slow games that enumerate HID hardware during startup."
+            "button work with nothing ticked here. A Steam controller that "
+            "driver does not know yet (a newer model on an older kernel) is "
+            "not passed automatically: tick its row. Tick a row also for any "
+            "other controller that needs raw HID. Enabling every device can "
+            "slow games that enumerate HID hardware during startup. Update a "
+            "controller's firmware from the Linux Steam client: Windows Steam "
+            "offers the update but cannot finish it."
         )
         self.auto = WrappingCheckBox(
             "Pass Steam Input controllers automatically (recommended)"
@@ -545,7 +551,11 @@ class HidSection(SettingsSection):
         self.list = QListWidget()
         self.list.setAccessibleName("Raw HID controllers")
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        self.devices = list(devices)
+        # Steam Input rows first: they are what this section is about, and
+        # a list taller than its box showed the puck's row only after a
+        # scroll (seven rows of eight, 2026-11-27). The rest keep their
+        # order.
+        self.devices = sorted(devices, key=lambda dev: not dev.get("steam_input"))
         self._labels = {}
         self._ticked = {}
         for dev in self.devices:
