@@ -65,7 +65,8 @@ What WinSteam adds over a stock proton-salkim build:
   and HDR and the GPU profile are still put back when the session ends.
   Where there is a systemd user manager, the launch runs in a scope of its
   own, so a desktop that ends an application's leftover processes with its
-  window does not end it either. What
+  window does not end it either; when `systemd-run` cannot make the scope,
+  the launch is started without one and the Run Log says so. What
   the launch printed is kept in the log directory
   (`winsteam-launcher-game.log`, `winsteam-launcher-client.log`).
 - **The desktop's primary monitor.** A game opens on the monitor Plasma or

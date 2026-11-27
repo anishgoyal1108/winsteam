@@ -25,6 +25,7 @@ import codecs
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -56,6 +57,20 @@ FOLLOW_INTERVAL_MS = 150
 # manager is there to take a new scope. "offline" (none, or none reachable)
 # and "stopping" (the session is ending) are not among them.
 SCOPE_STATES = frozenset({"running", "degraded", "starting", "initializing"})
+
+# What systemd-run runs in the scope it made: one byte on a pipe, then the
+# command in its place (the same process, so the pid, the output and the exit
+# code stay the command's). systemd-run that ends without that byte never ran
+# the command: the scope could not be made, by a user manager that refuses
+# it or one that began to stop after it was asked. Its exit code cannot say
+# so, since the command's own failure gives the same. Python and not sh: the
+# pipe's descriptor in a window full of them is past 9, and dash cannot name
+# a descriptor past 9.
+_BEGAN = b"1"
+_BEGAN_SHIM = ("import os, sys; fd = int(sys.argv[1]); os.write(fd, b'1'); "
+               "os.close(fd); os.execvp(sys.argv[2], sys.argv[2:])")
+NO_SCOPE_NOTE = ("[systemd-run could not start it in a user scope of its own; "
+                 "started without one]")
 
 
 def user_scope_command(program: str, args: Sequence[str]) -> list[str]:
@@ -123,6 +138,10 @@ class Runner:
     window: there is no pipe that loses its reader, and nothing that kills
     it when the window goes. While the window lives it is told the same
     things as before, the exit code and a stopping signal included.
+
+    When systemd-run ends without having started the command (_BEGAN_SHIM
+    says how that is known), the command is started plainly into the same
+    file, after systemd-run's own message and NO_SCOPE_NOTE.
     """
 
     def __init__(self, parent, on_output=None, on_finished=None,
@@ -145,6 +164,11 @@ class Runner:
         self._elapsed = None
         # The signal that ended the last command, or 0. See ended_by_stop.
         self.signal = 0
+        # The read end of the pipe the scope's shim writes to, until the
+        # command has begun or systemd-run has ended; and what to start.
+        self._began = None
+        self._verdict = None
+        self._command = None
 
     def start(self, program: str, args: Sequence[str], label: str = "", env_extra: dict[str, str] | None = None) -> bool:
         if self.proc is not None:
@@ -179,6 +203,7 @@ class Runner:
         if env_extra:
             environment = dict(os.environ)
             environment.update(env_extra)
+        self._command = ([program, *(str(a) for a in args)], environment)
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             # A new file, not the old one emptied: a launch that was left
@@ -187,12 +212,8 @@ class Runner:
             self.log_path.unlink(missing_ok=True)
             with open(self.log_path, "xb") as sink:
                 self._tail = open(self.log_path, "rb")
-                self.proc = subprocess.Popen(
-                    [*user_scope_command(program, args),
-                     program, *(str(a) for a in args)],
-                    stdin=subprocess.DEVNULL, stdout=sink,
-                    stderr=subprocess.STDOUT, env=environment,
-                    start_new_session=True)
+                self.proc = self._spawn(
+                    user_scope_command(program, args), sink)
         except OSError as error:
             self._close_tail()
             # Reported the way a pipe start that fails is: in the output,
@@ -205,6 +226,72 @@ class Runner:
         self._timer = QTimer(self.parent)
         self._timer.timeout.connect(self._follow)
         self._timer.start(FOLLOW_INTERVAL_MS)
+
+    def _spawn(self, scope, sink):
+        """Start the command into `sink`: in the scope systemd-run makes
+        when `scope` holds its words, plainly when it is empty."""
+        command, environment = self._command
+        options = dict(stdin=subprocess.DEVNULL, stdout=sink,
+                       stderr=subprocess.STDOUT, env=environment,
+                       start_new_session=True)
+        if not scope:
+            self._close_began()
+            self._verdict = "began"
+            return subprocess.Popen(command, **options)
+        read_end, write_end = os.pipe()
+        try:
+            proc = subprocess.Popen(
+                [*scope, sys.executable, "-I", "-S", "-c", _BEGAN_SHIM,
+                 str(write_end), *command],
+                pass_fds=(write_end,), **options)
+        except OSError:
+            os.close(read_end)
+            raise
+        finally:
+            os.close(write_end)
+        os.set_blocking(read_end, False)
+        self._began = read_end
+        self._verdict = None
+        return proc
+
+    def _scope_verdict(self) -> str | None:
+        """"began" once the shim's byte came, "failed" when it never can
+        (every writer of the pipe gone without it), None while that cannot
+        be told. Kept once known: the pipe can close a moment before the
+        process is seen to end."""
+        if self._began is None:
+            return self._verdict
+        try:
+            got = os.read(self._began, 1)
+        except BlockingIOError:
+            return None
+        except OSError:
+            got = _BEGAN      # not known to have failed: never start it twice
+        self._close_began()
+        self._verdict = "began" if got == _BEGAN else "failed"
+        return self._verdict
+
+    def _close_began(self):
+        fd, self._began = self._began, None
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass  # closed either way
+
+    def _start_plainly(self):
+        """systemd-run ended without running the command. Run it as it
+        runs where there is no user manager, into the same file, after
+        systemd-run's own message and a line that says so."""
+        try:
+            with open(self.log_path, "ab") as sink:
+                sink.write(NO_SCOPE_NOTE.encode() + b"\n")
+                sink.flush()
+                self.proc = self._spawn([], sink)
+        except OSError as error:
+            self._stop_following()
+            self._emit(f"[could not start: {error.strerror or error}]")
+            self._finished(-1)
 
     def _could_not_start(self, error):
         if self._start_error is not error:
@@ -227,6 +314,12 @@ class Runner:
         if data or code is not None:
             self._take(self._decoder.decode(data, code is not None))
         if code is None:
+            self._scope_verdict()       # the byte, as soon as it is there
+            return
+        if code >= 0 and self._scope_verdict() == "failed":
+            # systemd-run ended by itself (not by a signal: nobody stopped
+            # it) and never ran the command.
+            self._start_plainly()
             return
         self._stop_following()
         if code < 0:
@@ -239,6 +332,7 @@ class Runner:
             self._timer.stop()
             self._timer = None
         self._close_tail()
+        self._close_began()
 
     def _close_tail(self):
         if self._tail is not None:

@@ -791,10 +791,15 @@ class OwnScopeTests(unittest.TestCase):
                 _runner, (ok, code, _ran_for, text) = self.run_to_end(
                     "echo inside\nexit 3\n")
 
-                self.assertEqual(self.called_with(), [
+                called = self.called_with()
+                self.assertEqual(called[:5], [
                     "--user", "--scope", "--collect", "--quiet",
-                    "--description=WinSteam: command.sh",
-                    "sh", str(self.dir / "command.sh")])
+                    "--description=WinSteam: command.sh"])
+                # Inside the scope: the shim that says the command began,
+                # then the command in its place.
+                self.assertEqual(called[5:9], [sys.executable, "-I", "-S", "-c"])
+                self.assertTrue(called[10].isdigit())
+                self.assertEqual(called[11:], ["sh", str(self.dir / "command.sh")])
                 # What the command says and how it ends come through as
                 # before.
                 self.assertEqual((ok, code, text), (False, 3, "inside"))
@@ -830,6 +835,93 @@ class OwnScopeTests(unittest.TestCase):
 
         self.assertIsNone(self.called_with())
         self.assertEqual(code, 0)
+
+    # systemd-run that ends without having run the command. A command
+    # that counts its runs: the fallback must start it exactly once, and a
+    # command that ran and failed by itself must not be started again.
+    def counting(self, body):
+        self.runs = self.dir / "runs"
+        return (f'echo run >> "{self.runs}"\n' + body)
+
+    def run_count(self):
+        return (len(self.runs.read_text().splitlines())
+                if self.runs.exists() else 0)
+
+    def systemd_run(self, body):
+        (self.bin / "systemd-run").write_text(
+            "#!/bin/sh\n"
+            f'for a in "$@"; do echo "$a" >> "{self.recorded}"; done\n'
+            + body)
+
+    def test_a_scope_systemd_run_cannot_make_still_runs_the_command(self):
+        self.state.write_text("running\n")
+        self.systemd_run(
+            'echo "Failed to start transient scope unit: Access denied" >&2\n'
+            "exit 1\n")
+
+        _runner, (_ok, code, _ran_for, text) = self.run_to_end(
+            self.counting("echo plain\nexit 0\n"))
+
+        self.assertIsNotNone(self.called_with())
+        self.assertEqual(self.run_count(), 1)
+        self.assertEqual(code, 0)
+        self.assertEqual(text.splitlines(), [
+            "Failed to start transient scope unit: Access denied",
+            winsteam.logs.NO_SCOPE_NOTE, "plain"])
+        self.assertEqual(self.log.read_text().splitlines(),
+                         text.splitlines())
+
+    def test_a_command_that_fails_in_its_scope_is_not_run_again(self):
+        # The same exit code as systemd-run's own failure above.
+        self.state.write_text("running\n")
+
+        _runner, (_ok, code, _ran_for, text) = self.run_to_end(
+            self.counting("echo inside\nexit 1\n"))
+
+        self.assertEqual(self.run_count(), 1)
+        self.assertEqual((code, text), (1, "inside"))
+
+    def test_systemd_run_stopped_by_a_signal_is_not_run_again(self):
+        self.state.write_text("running\n")
+        self.systemd_run("kill -TERM $$\nsleep 5\n")
+
+        runner, (_ok, code, _ran_for, text) = self.run_to_end(
+            self.counting("exit 0\n"))
+
+        self.assertEqual(self.run_count(), 0)
+        self.assertEqual(code, signal.SIGTERM)
+        self.assertTrue(runner.ended_by_stop)
+        self.assertNotIn(winsteam.logs.NO_SCOPE_NOTE, text)
+
+    def test_the_pipe_closing_before_the_end_is_seen_still_counts(self):
+        """The shim's pipe can reach its end in one look and the process's
+        exit be seen only in the next: the verdict is kept between them."""
+        self.state.write_text("running\n")
+        gate = self.dir / "gate"
+        # Closes the shim's pipe (no byte), then lingers until let go. The
+        # descriptor is the one named after the shim's code.
+        (self.bin / "systemd-run").write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys, time\n"
+            "args = sys.argv[1:]\n"
+            "os.close(int(args[args.index('-c') + 2]))\n"
+            f"while not os.path.exists({str(gate)!r}):\n"
+            "    time.sleep(0.02)\n"
+            "sys.exit(1)\n")
+        runner = self.runner()
+        self.assertTrue(runner.start(
+            "sh", [str(self.script(self.counting("echo plain\n")))]))
+        deadline = time.monotonic() + 10
+        while runner._verdict != "failed":
+            self.assertLess(time.monotonic(), deadline)
+            runner._follow()
+            time.sleep(0.02)
+        self.assertEqual(self.results, [])
+        gate.touch()
+        self.follow(runner, lambda: self.results)
+
+        self.assertEqual(self.run_count(), 1)
+        self.assertEqual(self.results[0][1], 0)
 
     def test_the_description_names_the_launch(self):
         self.state.write_text("running\n")
