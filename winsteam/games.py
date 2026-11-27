@@ -416,12 +416,36 @@ def start_refusal(appid: str) -> str:
 REFUSED = 5     # the exit code winsteam-game.sh refuses a start with
 
 
+def game_name(appid: str) -> str:
+    """The name Steam has for a game: its manifest's, or the app cache's
+    where the manifest holds Steam's placeholder or the game is not
+    installed; "" when neither knows it.
+
+    For winsteam-game.sh, for a game with no NAME= in the games file (one
+    started from a desktop entry or the command line), which it called
+    "appid N" in every message, the refusal and its notification included.
+    """
+    metadata = steam_game_metadata()
+    name = installed_games(metadata).get(appid, ("", ""))[0]
+    if name == appid or _PLACEHOLDER_NAME.match(name):
+        name = ""
+    return name or (metadata.get(appid) or {}).get("name", "")
+
+
 def main(argv: list[str]) -> int:
     """winsteam_games.py refusal APPID: the text and exit code 5 when the
-    game cannot start yet; nothing and 0 otherwise."""
-    if len(argv) != 3 or argv[1] != "refusal" or not argv[2].isdigit():
-        print("usage: winsteam_games.py refusal APPID")
+    game cannot start yet; nothing and 0 otherwise.
+    winsteam_games.py name APPID: the game's name and 0; nothing and 1 when
+    Steam has none."""
+    if len(argv) != 3 or argv[1] not in ("refusal", "name") or not argv[2].isdigit():
+        print("usage: winsteam_games.py refusal APPID | name APPID")
         return 2
+    if argv[1] == "name":
+        name = game_name(argv[2])
+        if not name:
+            return 1
+        print(name)
+        return 0
     text = start_refusal(argv[2])
     if not text:
         return 0

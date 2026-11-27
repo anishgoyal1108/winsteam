@@ -77,7 +77,7 @@ GAME_ENV=""
 GAME_HDR=""
 GAME_GAMEMODE=0
 GAME_ARGS=""
-GAME_NAME="appid $APPID"
+GAME_NAME=""
 GAME_GPU=""
 GAME_RENDERER=""
 GAME_POSTLAUNCH=""
@@ -99,6 +99,13 @@ else
     GAME_UIMODE=$(conf_field UIMODE "$sect")
 fi
 : "${GAME_GAMEMODE:=0}"
+# With no NAME= (no section at all: a desktop entry, the command line), the
+# game is named as Steam names it, from its manifest or the app cache,
+# rather than "appid N" in every message below, the refusal and its
+# notification included.
+if [ -z "$GAME_NAME" ]; then
+    GAME_NAME=$(python3 "$DIR/winsteam_games.py" name "$APPID" 2>>"$LOG" | head -1)
+fi
 : "${GAME_NAME:=appid $APPID}"
 
 log "=== $GAME_NAME ($APPID) env='$GAME_ENV' hdr='$GAME_HDR' gamemode=$GAME_GAMEMODE"

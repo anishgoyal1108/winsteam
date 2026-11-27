@@ -28,7 +28,8 @@ APPID = "4815162"
 
 
 def write_game(library, flags="4", build="7", target="7", depots=(),
-               tree=True, appid=APPID, installdir="Fixture Game"):
+               tree=True, appid=APPID, installdir="Fixture Game",
+               name="Fixture Game"):
     steamapps = library / "steamapps"
     steamapps.mkdir(parents=True, exist_ok=True)
     if tree:
@@ -39,7 +40,7 @@ def write_game(library, flags="4", build="7", target="7", depots=(),
         f'\t\t"{d}"\n\t\t{{\n\t\t\t"manifest"\t\t"1"\n\t\t}}\n' for d in depots)
     (steamapps / f"appmanifest_{appid}.acf").write_text(
         '"AppState"\n{\n'
-        f'\t"appid"\t\t"{appid}"\n\t"name"\t\t"Fixture Game"\n'
+        f'\t"appid"\t\t"{appid}"\n\t"name"\t\t"{name}"\n'
         f'\t"StateFlags"\t\t"{flags}"\n\t"installdir"\t\t"{installdir}"\n'
         f'\t"SizeOnDisk"\t\t"2"\n\t"buildid"\t\t"{build}"\n'
         f'\t"TargetBuildID"\t\t"{target}"\n'
@@ -169,13 +170,63 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(
             self.run_main(["winsteam_games.py", "refusal", APPID])[:2], (0, ""))
 
+    def test_a_name_is_printed_and_none_is_exit_code_1(self):
+        import contextlib
+        import io
+
+        for name, expected in (("Half-Life 2", (0, "Half-Life 2\n")),
+                               ("", (1, ""))):
+            with self.subTest(name=name):
+                out = io.StringIO()
+                with patch.object(games, "game_name", return_value=name) as asked, \
+                        contextlib.redirect_stdout(out):
+                    code = games.main(["winsteam_games.py", "name", APPID])
+                self.assertEqual((code, out.getvalue()), expected)
+                asked.assert_called_once_with(APPID)
+
     def test_anything_else_is_a_usage_error(self):
         for argv in (["x"], ["x", "refusal"], ["x", "refusal", "abc"],
+                     ["x", "name"], ["x", "name", "abc"],
                      ["x", "state", APPID], ["x", "refusal", APPID, "more"]):
             with self.subTest(argv=argv):
                 code, out, asked = self.run_main(argv)
                 self.assertEqual(code, 2)
                 asked.assert_not_called()
+
+
+class GameNameTests(unittest.TestCase):
+    """The name Steam has for a game, for a launch with no NAME=."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.library = Path(directory.name) / "library"
+
+    def name(self, metadata=None):
+        with patch.object(Env, "libraries", new_callable=PropertyMock,
+                          return_value=[self.library / "steamapps"]), \
+                patch.object(games, "steam_game_metadata",
+                             return_value=metadata or {}):
+            return games.game_name(APPID)
+
+    def test_the_manifest_names_an_installed_game(self):
+        write_game(self.library, name="Half-Life 2")
+
+        self.assertEqual(self.name({APPID: {"name": "Cached"}}), "Half-Life 2")
+
+    def test_the_app_cache_names_one_whose_manifest_has_the_placeholder(self):
+        write_game(self.library, name=f"appid_{APPID}")
+
+        self.assertEqual(self.name({APPID: {"name": "Half-Life 2"}}),
+                         "Half-Life 2")
+        self.assertEqual(self.name(), "")
+
+    def test_the_app_cache_names_one_that_is_not_installed(self):
+        self.library.mkdir()
+
+        self.assertEqual(self.name({APPID: {"name": "Half-Life 2"}}),
+                         "Half-Life 2")
+        self.assertEqual(self.name(), "")
 
 
 class LaunchScriptTests(unittest.TestCase):
@@ -313,6 +364,48 @@ class LaunchScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("run-winsteam-safe.sh ", self.calls())
                 self.assertNotIn("cannot start yet", result.stderr)
+
+    # No NAME= in the games file, and the messages name the game as
+    # Steam does. The manifest's name differs from the games file's here,
+    # so each message shows which one it took.
+    def test_a_game_with_no_section_is_named_as_steam_names_it(self):
+        (self.base / "games.conf").write_text("")
+        write_game(self.steam, flags="2", name="Half-Life 2")
+
+        result = self.launch()
+
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertIn("launching: Half-Life 2 (4815162)\n", result.stdout)
+        self.assertTrue(result.stderr.startswith(
+            "No config for appid 4815162 in "))
+        self.assertIn("\nHalf-Life 2 cannot start yet.\n", result.stderr)
+        self.assertIn("'Half-Life 2 cannot start yet'",
+                      (self.base / "notified").read_text())
+        self.assertIn("[game] === Half-Life 2 (4815162)", self.log())
+
+    def test_a_section_with_no_name_is_named_as_steam_names_it_too(self):
+        (self.base / "games.conf").write_text(f"[{APPID}]\nHDR=DP-2\n")
+        write_game(self.steam, flags="2", name="Half-Life 2")
+
+        result = self.launch()
+
+        self.assertIn("launching: Half-Life 2 (4815162)\n", result.stdout)
+        self.assertIn("Half-Life 2 cannot start yet.", result.stderr)
+
+    def test_the_games_files_name_wins(self):
+        write_game(self.steam, flags="2", name="Half-Life 2")
+
+        result = self.launch()
+
+        self.assertIn("launching: Fixture Game (4815162)\n", result.stdout)
+        self.assertNotIn("Half-Life 2", result.stdout + result.stderr)
+
+    def test_a_game_steam_does_not_know_is_still_appid_n(self):
+        (self.base / "games.conf").write_text("")
+
+        result = self.launch(FORCE_INSTALL_STATE="1")
+
+        self.assertIn("launching: appid 4815162 (4815162)\n", result.stdout)
 
     def test_the_refusal_is_asked_for_before_any_switch(self):
         source = (ROOT / "winsteam-game.sh").read_text()
