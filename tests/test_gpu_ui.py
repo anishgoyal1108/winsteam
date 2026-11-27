@@ -63,14 +63,32 @@ class GpuUiTests(unittest.TestCase):
         self.assertEqual(section.selector(), "")
         self.assertIn("unavailable", section.gpu.currentText())
 
-    def choose_gpu_alignment(self, label):
+    def choose_gpu_alignment(self, label, pinned_away=None, seen=None):
         def click_button():
             dialog = QApplication.activeModalWidget()
-            button = next(b for b in dialog.buttons() if b.text() == label)
-            button.click()
+            if seen is not None:
+                seen["buttons"] = [b.text() for b in dialog.buttons()]
+                seen["text"] = dialog.informativeText()
+                seen["default"] = dialog.defaultButton().text()
+                seen["escape"] = dialog.escapeButton().text()
+            # A button that is not there must fail the test, not the
+            # interpreter: an exception in a slot aborts Qt.
+            button = next((b for b in dialog.buttons() if b.text() == label),
+                          None)
+            if button is None:
+                self.missing.append(label)
+                dialog.reject()
+            else:
+                button.click()
 
+        self.missing = []
         QTimer.singleShot(0, click_button)
-        return choose_gpu_alignment(None, "NVIDIA", "AMD")
+        if pinned_away is None:
+            choice = choose_gpu_alignment(None, "NVIDIA", "AMD")
+        else:
+            choice = choose_gpu_alignment(None, "NVIDIA", "AMD", pinned_away)
+        self.assertEqual(self.missing, [])
+        return choice
 
     def test_gpu_warning_offers_both_alignment_directions(self):
         self.assertEqual(
@@ -82,6 +100,53 @@ class GpuUiTests(unittest.TestCase):
             "use_game_for_interface",
         )
         self.assertEqual(self.choose_gpu_alignment("Cancel"), "cancel")
+
+    def test_both_directions_are_offered_when_nothing_pins_the_game_gpu(self):
+        # Said outright as well as by default, and the text is the plain one.
+        for pinned_away in (None, False):
+            with self.subTest(pinned_away=pinned_away):
+                seen = {}
+                self.assertEqual(
+                    self.choose_gpu_alignment("Use Game GPU for Steam",
+                                              pinned_away, seen),
+                    "use_game_for_interface",
+                )
+                self.assertEqual(
+                    sorted(seen["buttons"]),
+                    ["Cancel", "Use Game GPU for Steam",
+                     "Use Steam GPU for Game"],
+                )
+                self.assertIn("Choose which GPU WinSteam should use for both",
+                              seen["text"])
+                self.assertIn("will restart it", seen["text"])
+                self.assertNotIn("overrides", seen["text"])
+
+    def test_a_game_gpu_the_overrides_beat_is_not_offered_to_the_interface(self):
+        # Steam's Flatpak overrides send the sandbox to another GPU than the
+        # game's (the answer once wrote the display GPU into the
+        # settings as the interface's, and nothing was drawn on it). The
+        # prompt keeps the answer that is true and says why the other is not
+        # there.
+        seen = {}
+        self.assertEqual(
+            self.choose_gpu_alignment("Use Steam GPU for Game", True, seen),
+            "use_interface_for_game",
+        )
+        self.assertEqual(sorted(seen["buttons"]),
+                         ["Cancel", "Use Steam GPU for Game"])
+        self.assertEqual(seen["default"], "Cancel")
+        self.assertEqual(seen["escape"], "Cancel")
+        self.assertIn("The Steam interface is set to NVIDIA", seen["text"])
+        self.assertIn("This game is set to AMD", seen["text"])
+        self.assertIn("Steam's Flatpak overrides send everything Steam "
+                      "starts to another GPU", seen["text"])
+        self.assertIn("would not run on AMD", seen["text"])
+        self.assertIn("To use AMD, change the Flatpak overrides first",
+                      seen["text"])
+        self.assertNotIn("Choose which GPU", seen["text"])
+        self.assertNotIn("restart", seen["text"])
+
+        self.assertEqual(self.choose_gpu_alignment("Cancel", True), "cancel")
 
 
 if __name__ == "__main__":

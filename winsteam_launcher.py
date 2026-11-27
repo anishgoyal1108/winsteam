@@ -1836,7 +1836,11 @@ class Launcher(QMainWindow):
 
         interface_label = gpumod.device_label(interface_gpu)
         game_label = gpumod.device_label(game_gpu)
-        alignment = choose_gpu_alignment(self, interface_label, game_label)
+        # Overrides that send the sandbox to another GPU than the game's
+        # beat that choice, and would beat it as the interface's GPU too.
+        alignment = choose_gpu_alignment(
+            self, interface_label, game_label,
+            gpumod.pinned_elsewhere(game_selector))
         if alignment == "use_game_for_interface":
             write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
             self._restart_for_gpu_alignment = steam_client_running()

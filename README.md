@@ -141,7 +141,11 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   in the Run Log. Overrides that name the GPU the game is set to are not
   listed. A game you have not configured yet opens on the GPU the overrides
   name, or on the Steam interface's GPU when the interface is
-  GPU-accelerated, so that Play starts it without a question.
+  GPU-accelerated, so that Play starts it without a question. When the
+  interface is GPU-accelerated and a game is set to another GPU, Play asks
+  which GPU both should use. If the overrides would beat the game's GPU
+  there as well, the question offers only the interface's GPU for the game,
+  and says that the overrides have to change first for the other.
 - **Two Steam clients share one library.** Each client takes every app in a
   library it scans for its own platform's.
   - *Linux Steam's tools.* The Windows client removes, or half-updates, the

@@ -522,6 +522,7 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
         None,
         device_label(interface_gpu),
         device_label(game_gpu),
+        pinned_elsewhere(game_selector),
     )
     # The shell caller can only force the interface GPU onto the game, so
     # "use_game_for_interface" and "cancel" both mean "do not proceed" here.

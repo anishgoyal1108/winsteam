@@ -116,7 +116,7 @@ class GpuCliTestCase(unittest.TestCase):
 
 
 class ConfirmAlignmentTests(GpuCliTestCase):
-    def confirm(self, choice):
+    def confirm(self, choice, pinned=False, seen=None):
         class _App:
             def __init__(self, _argv):
                 pass
@@ -124,18 +124,45 @@ class ConfirmAlignmentTests(GpuCliTestCase):
             def setApplicationName(self, _name):
                 pass
 
+        def chooser(*args):
+            if seen is not None:
+                seen.append(args)
+            return choice
+
+        asked = []
+
+        def pinned_elsewhere(selector):
+            asked.append(selector)
+            return pinned
+
         with (
             patch.object(cli, "resolve",
                          side_effect=[gpu.Gpu(card="card0", vendor="amd"),
                                       gpu.Gpu(card="card1", vendor="nvidia")]),
+            patch.object(cli, "pinned_elsewhere", pinned_elsewhere),
             patch.dict(sys.modules, {
                 "PyQt6.QtWidgets": _stub_module(QApplication=_App),
                 "winsteam.ui.theme": _stub_module(apply_app_theme=lambda app: None),
-                "winsteam.ui": _stub_module(
-                    choose_gpu_alignment=lambda *a: choice),
+                "winsteam.ui": _stub_module(choose_gpu_alignment=chooser),
             }),
         ):
-            return cli.confirm_alignment("card0", "card1")
+            code = cli.confirm_alignment("card0", "card1")
+        if seen is not None:
+            seen.append(asked)
+        return code
+
+    def test_the_prompt_is_told_whether_the_overrides_beat_the_game_gpu(self):
+        # Asked about the game's selector (the second), passed on as the
+        # prompt's fourth argument.
+        for pinned in (True, False):
+            with self.subTest(pinned=pinned):
+                seen = []
+                self.assertEqual(self.confirm("cancel", pinned, seen), 1)
+                (args, asked) = seen
+                self.assertEqual(asked, ["card1"])
+                self.assertEqual(len(args), 4)
+                self.assertIsNone(args[0])
+                self.assertIs(args[3], pinned)
 
     def test_only_forcing_the_interface_gpu_counts_as_consent(self):
         self.assertEqual(self.confirm("use_interface_for_game"), 0)

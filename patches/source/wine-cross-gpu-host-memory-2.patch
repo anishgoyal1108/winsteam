@@ -15,7 +15,7 @@ layout for diagnosis.
  1 file changed, 116 insertions(+), 8 deletions(-)
 
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index f5492f3..36585c7 100644
+index 62df321..e5fc826 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -2728,18 +2728,65 @@ static void win32u_vkGetPhysicalDeviceProperties2KHR( VkPhysicalDevice client_ph
@@ -182,8 +182,8 @@ index f5492f3..36585c7 100644
  static BOOL managed_host_shm_supported( struct vulkan_device *device, VkFormat format,
                                          VkImageUsageFlags usage )
 @@ -4929,12 +5036,13 @@ static VkResult managed_swapchain_create( struct vulkan_device *device, struct s
-      * pair), and retrying a failing import every frame is expensive. Give it
-      * system memory in that case. */
+      * one such pair), and what it does instead, every frame, is expensive.
+      * Give it system memory in that case. */
      if (hwnd_dmabuf_get_caps( surface->hwnd, &probe_caps, NULL, 0, &probe_count ) == HWND_DMABUF_OK &&
 -        managed_is_cross_device( device, probe_caps.flags ))
 +        managed_host_memory_mode() != MANAGED_HOST_MEMORY_OFF &&

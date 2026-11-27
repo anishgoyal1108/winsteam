@@ -199,6 +199,42 @@ The same `winewayland.so` carries one more fix, for HDR: an SDR output that
 is merely dimmed is no longer reported to Windows as HDR
 ([HDR](#hdr-what-the-payload-fixes-and-what-winsteam-does)).
 
+### Where the twenty cores go without it
+
+Measured on 2026-11-27 with `perf record -g` on `kwin_wayland` (KWin 6.8.3,
+Mesa 26.3.1), the interface forced onto the RTX 5090 on the release's own
+two libraries, once on `wineland-11.0-20261124` and once on
+`wineland-11.0-20261119`. Both went from under 15 % to 1400–1700 % in the
+second the first window drew and to 2100–2300 % in the next, where the
+watchdog stopped them.
+
+KWin does not fail to show the window, and it does not retry anything. It
+copies. For a surface whose buffer belongs to a GPU it does not composite
+on, `SurfaceItem::preprocess` calls `MultiGpuSwapchain::copyRgbBuffer` for
+every frame, into memory the display GPU can read (`UDmabufAllocator` is in
+the same stacks). The copy is drawn with OpenGL, and on this desktop KWin's
+only OpenGL for the NVIDIA card is Mesa's software rasteriser: the
+compositor is started with Mesa's EGL alone and is given only the AMD card
+(`KWIN_DRM_DEVICES`), which is how a desktop is set up when the NVIDIA card
+has to stay free for other uses. So each copy is rasterised on the CPU.
+99.5 % of the compositor's samples were in its 32 `llvmpipe` threads (82 %
+in shader code compiled at run time, 16 % in Mesa's `libgallium`), all of it
+user time, each thread at 26 to 39 % of a core averaged over a recording
+that ran into the stop. KWin's own thread used 7 % of one core and spent
+the rest waiting for the rasteriser inside `EGLNativeFence`.
+
+That is the whole cost, and it follows the frame rate: the interface
+presents 240 to 360 frames a second while it animates, and every one of
+them is a full-window software copy. With the payload the compositor is
+handed system memory to begin with, and `copyRgbBuffer` is not in the
+picture.
+
+What this says about other desktops, by reasoning and not by a run: a
+compositor that can use the NVIDIA driver's own OpenGL for that card would
+do the same copy on the GPU, and the cost would be of another order. The
+payload's path is taken there all the same (it keys on the two devices
+being different), and nothing here has measured which is cheaper.
+
 ### What was measured
 
 2026-11-26, `wineland-11.0-20261124`, the interface on an RTX 5090, both
@@ -224,9 +260,71 @@ itself, drawing at the same rate, left it at its idle 18 %. Settings says so
 when the selected GPU is not one the desktop is shown on ("Used, but not
 natively").
 
-Not measured: other pairs of GPUs, other compositors, a single-GPU machine
-(where the payload's path is never taken), and how the interface feels to a
-person; the numbers above are rates and loads.
+The frame counts in that table are per process, not per window: Wine's
+counter adds up every window the interface presents. Read again on
+2026-11-27 with DXVK's own log beside it, the main window presents at the
+refresh rate and no faster (240.0 a second at most while its swapchain is in
+FIFO mode; with DXVK's limit set to 120 the total read 120, and 150 with the
+second window below). The readings of 270 are that window plus one that
+presents 30 times a second, and the occasional 350 to 390 are several
+windows animating at once. The interface switches its swapchains between
+FIFO and IMMEDIATE itself, ten to twenty times a minute. So there is no
+unpaced presentation to bind to the compositor's refresh, and the payload
+has no patch for it.
+
+### Measured again on 2026-11-27
+
+The same machine and build, a second client in a prefix of its own with an
+empty library, 80 s a start, nine page changes, read from second 20 on. The
+display GPU idles at 10 to 15 % here. Its load while the interface draws
+depends first on whether the window is shown at all: four starts, made
+while the window was probably under another one (a new window that is not
+given the focus opens below the active one), left it at its idle value
+whatever the layout, and those are not in the table.
+
+| Interface | Starts | `kwin_wayland` median / highest second | RX 9060 XT busy, median (mean) |
+|---|---|---|---|
+| Software rendering, no GPU pinned for Steam | 1 | 21 % / 29 % | 46 % (47 %) |
+| RTX 5090, release's own libraries, `20261124` | 1 | 2144 % in second 7, stopped | |
+| RTX 5090, release's own libraries, `20261119` | 1 | 2272 % in second 7, stopped | |
+| RTX 5090, payload, `host-dmabuf` | 3 | 10 % / 14–31 % | 41–44 % (35–45 %) |
+| RTX 5090, payload, `host-shm` | 2 | 10 % / 15–16 % | 44 % (47–49 %) |
+| RTX 5090, payload, `host-dmabuf`, DXVK limited to 120 frames a second | 1 | 8 % / 13 % | 28 % (33 %) |
+| RX 9060 XT (the display GPU), payload installed | 1 | 9 % / 14 % | 18 % (17 %) |
+| RX 9060 XT, release's own libraries, `20261124` | 1 | 9 % / 14 % | 18 % (17 %) |
+| RX 9060 XT, release's own libraries, `20261119`, three page changes | 1 | 6 % / 27 % | 16 % (16 %) |
+| Big Picture, RX 9060 XT, payload installed | 1 | 11 % / 16 % | 37 % (37 %) |
+| Big Picture, RX 9060 XT, release's own libraries, `20261124` | 1 | 11 % / 23 % | 54 % (55 %) |
+
+What follows from it:
+
+- **`host-dmabuf` stays the layout where `/dev/udmabuf` can be opened.** In
+  each of three back-to-back pairs `host-shm` loaded the display GPU the
+  same or more (means 20 against 12 with the window covered, 47 against 44
+  and 49 against 35 with it shown), and the compositor the same. The
+  difference is inside what two identical starts differ by, so the choice
+  rests on the design: `host-dmabuf` is imported without a copy.
+- **Crossing GPUs costs the display GPU about 25 points here** (44 % against
+  18 % for the same interface drawn on the display GPU itself), and half
+  the frame rate gave back about half of that in the one pair that tried
+  it. WinSteam does not limit the interface's frame rate.
+- **On the GPU the desktop is shown on, nothing needs replacing.** The
+  release's own libraries ran clean there on both builds, in desktop mode
+  and in Big Picture. This is the path a machine with one GPU takes. It was
+  seen on this pair only, by sending the second client to the RX 9060 XT
+  for one start at a time.
+- **A game is not slower either way.** Sekiro (its engine holds 60 frames a
+  second) through `winsteam-game.sh`, two starts on the release's own
+  libraries with the software interface and two with the payload and the
+  accelerated one, 67 s each after loading: 60.00 frames a second in all
+  four, Wine's count (read every second and a half) within 59.56 to 60.42
+  on either side, the RTX 5090 at 14.5 to 15.0 % busy. A capped game cannot show a small
+  difference in rate; it would have shown stutter.
+
+Not measured: other pairs of GPUs, other compositors, a machine with one
+GPU, an uncapped game, frame times within a second (MangoHud loaded and
+wrote no log), and how the interface feels to a person; the numbers above
+are rates and loads.
 
 ### Which builds get the payload
 
@@ -325,8 +423,11 @@ the same questions (`winsteam/compat.py` is the Python spelling). With
 2. **Big Picture** (`-gamepadui`, `-bigpicture`, `-tenfoot`) **and `active`
    fails**: software. The 2888 % that Big Picture cost the compositor was
    this same cross-GPU import, measured before the payload existed for this
-   build; without the payload the rule stays, because the same-GPU case was
-   never measured.
+   build; without the payload the rule stays. It was written when the
+   same-GPU case had never been measured. That case has since run clean on
+   this machine, on the release's own libraries too
+   ([2026-11-27](#measured-again-on-2026-11-27)), and the rule has not been
+   revisited.
 3. **The interface GPU is known not to be one the desktop is shown on**
    (`winsteam_gpu.py drives-display`), or Steam's Flatpak overrides pin
    rendering to another GPU than the selected one (`pinned-elsewhere`),

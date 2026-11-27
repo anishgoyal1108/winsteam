@@ -6,7 +6,7 @@
 PAYLOAD_BUILT_AGAINST=wineland-11.0-20261124
 WINE_REMOTE=https://github.com/nanomatters/wine-salkim.git
 WINE_BASE_COMMIT=3309deb92404c9155016436e1d3fac141d5838b2
-WINE_HEAD_COMMIT=8b51c5e88a3454ef67714d59c70cb30994686942
+WINE_HEAD_COMMIT=30e40ba43f29c475f21a0be26fccbd99d4a25b25
 WINE_PATCHES='source/wine-cross-gpu-host-memory-1.patch source/wine-cross-gpu-host-memory-2.patch source/wine-cross-gpu-host-memory-3.patch'
 WIN32U_SHA256=39633aa1c7d8b653e54a10ff887b824f2a04295eac3effcc8a9d530185c7dec2
 WINEWAYLAND_SHA256=fe2b78e00861c3d8d4845bb27066ee35cdb0ad0e4d6ec32a427d8cd9aea4e194

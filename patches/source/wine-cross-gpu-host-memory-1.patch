@@ -5,10 +5,14 @@ Subject: [PATCH] win32u, winewayland: Present managed swapchains from host
  memory across devices.
 
 A managed (cross-process) swapchain exports its images as dma-bufs of the
-device that renders. When the compositor runs on another device it may be
-unable to import them: an NVIDIA producer under a compositor on an AMD or
-Intel GPU is such a pair, and KWin then spends more than twenty CPU cores
-per frame stream on it.
+device that renders. A compositor that runs on another device cannot always
+use them as they are. KWin 6.8 then copies every frame of the surface
+through its multi-GPU path (MultiGpuSwapchain::copyRgbBuffer, called from
+SurfaceItem::preprocess), and where its only GL for the producer's device is
+a software rasteriser, as for an NVIDIA producer under a compositor that
+loads Mesa only, that copy is drawn by llvmpipe: its 32 rasteriser threads
+kept more than twenty CPU cores busy for as long as a Steam client window
+was up (perf record on kwin_wayland, 2026-11-27: 99.5 % of its samples).
 
 Tell the producer which DRM device the compositor uses (linux-dmabuf main
 device, packed into the caps flags because the caps structure is shared
@@ -36,7 +40,7 @@ change to the wineserver protocol.
  6 files changed, 598 insertions(+), 3 deletions(-)
 
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 4613311..f5492f3 100644
+index 4613311..62df321 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -40,6 +40,8 @@
@@ -533,10 +537,10 @@ index 4613311..f5492f3 100644
      opaque_alpha = create_info->compositeAlpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
      usage = create_info->imageUsage;
 +
-+    /* The compositor may be unable to import dma-bufs of another device (an
-+     * NVIDIA producer under a compositor on another vendor's GPU is one such
-+     * pair), and retrying a failing import every frame is expensive. Give it
-+     * system memory in that case. */
++    /* The compositor may be unable to use dma-bufs of another device as they
++     * are (an NVIDIA producer under a compositor on another vendor's GPU is
++     * one such pair), and what it does instead, every frame, is expensive.
++     * Give it system memory in that case. */
 +    if (hwnd_dmabuf_get_caps( surface->hwnd, &probe_caps, NULL, 0, &probe_count ) == HWND_DMABUF_OK &&
 +        managed_is_cross_device( device, probe_caps.flags ))
 +    {

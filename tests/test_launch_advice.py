@@ -248,6 +248,7 @@ class LaunchAdviceTests(unittest.TestCase):
                 patch.object(launcher, "write_config", Mock()),
                 patch.object(launcher, "choose_gpu_alignment", chooser),
                 patch.object(gpu, "gpus", return_value=DEVICES),
+                patch.object(gpu, "pinned_elsewhere", return_value=False),
                 patch.object(launcher, "cef_gpu_usable", return_value=True),
                 patch.object(launcher, "cef_cross_gpu", return_value=False),
                 patch("winsteam.compat.cef_payload_active",
@@ -328,6 +329,7 @@ class LaunchAdviceTests(unittest.TestCase):
             ),
             patch.object(launcher, "steam_client_running", return_value=True),
             patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", return_value=False),
             patch.object(launcher, "cef_gpu_usable", return_value=True),
             patch.object(launcher, "cef_cross_gpu", return_value=False),
         ):
@@ -359,12 +361,89 @@ class LaunchAdviceTests(unittest.TestCase):
                 return_value="use_interface_for_game",
             ),
             patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", return_value=False),
             patch.object(launcher, "cef_gpu_usable", return_value=True),
             patch.object(launcher, "cef_cross_gpu", return_value=False),
         ):
             self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
 
         self.assertEqual(window.gpu.changed_to, 0)
+
+    def test_the_prompt_is_told_whether_the_overrides_beat_the_game_gpu(self):
+        # The launcher asks about the GAME's selector, and passes the
+        # answer on as it is: with it the prompt leaves out "Use Game GPU
+        # for Steam" (tests/test_gpu_ui.py). Nothing is written when the
+        # answer is to cancel.
+        for pinned in (True, False):
+            with self.subTest(pinned=pinned):
+                window = SimpleNamespace(
+                    _restart_for_gpu_alignment=False,
+                    gpu=FakeGpuCombo("card1"),
+                    uimode=FakeGpuCombo("desktop"),
+                )
+                write_config = Mock()
+                chooser = Mock(return_value="cancel")
+                asked = Mock(return_value=pinned)
+                with (
+                    patch.object(
+                        launcher,
+                        "read_config",
+                        return_value={
+                            "WINSTEAM_CEF_MODE": "gpu",
+                            "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                        },
+                    ),
+                    patch.object(launcher, "write_config", write_config),
+                    patch.object(launcher, "choose_gpu_alignment", chooser),
+                    patch.object(gpu, "gpus", return_value=DEVICES),
+                    patch.object(gpu, "pinned_elsewhere", asked),
+                    patch.object(launcher, "cef_gpu_usable",
+                                 return_value=True),
+                    patch.object(launcher, "cef_cross_gpu",
+                                 return_value=False),
+                ):
+                    self.assertFalse(
+                        launcher.Launcher.ensure_gpu_alignment(window))
+
+                asked.assert_called_once_with("card1")
+                chooser.assert_called_once_with(
+                    window,
+                    gpu.device_label(DEVICES[0]),
+                    gpu.device_label(DEVICES[1]),
+                    pinned,
+                )
+                write_config.assert_not_called()
+                self.assertFalse(window._restart_for_gpu_alignment)
+
+    def test_a_game_on_the_interface_gpu_never_asks_about_the_overrides(self):
+        # Same device, no prompt: the override files are not even read.
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card0"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        chooser = Mock()
+        asked = Mock(return_value=True)
+        with (
+            patch.object(
+                launcher,
+                "read_config",
+                return_value={
+                    "WINSTEAM_CEF_MODE": "gpu",
+                    "WINSTEAM_CEF_GPU": "0000:01:00.0",
+                },
+            ),
+            patch.object(launcher, "write_config", Mock()),
+            patch.object(launcher, "choose_gpu_alignment", chooser),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", asked),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
+        ):
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
+
+        chooser.assert_not_called()
+        asked.assert_not_called()
 
 
 if __name__ == "__main__":

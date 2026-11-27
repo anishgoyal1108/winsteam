@@ -924,10 +924,15 @@ class ShippedDataTests(unittest.TestCase):
     # that was done for it, never because its tree carries the marker.
     NATIVE_CEF_GPU = {"wineland-11.0-20261124"}
     # Builds whose cef_gpu is true because their winewayland carries the
-    # marker and for no other reason: never run with the interface on a GPU.
+    # marker, without the measurement the set above asks for.
     # wineland-11.0-20261119 measures the fingerprint of 20261124 and is not
-    # that release, so the payload does not go into it; its client was
-    # started with the software interface only (2026-11-26).
+    # that release, so the payload does not go into it. Its client was
+    # started with the interface on a GPU on 2026-11-27, on its own two
+    # libraries: on the GPU the desktop is shown on it ran 50 s with the
+    # compositor at a median 6 %; forced onto the other GPU it presented
+    # from there and cost the compositor what 20261124's own libraries cost
+    # (2272 % in the second the watchdog stopped it), so there is no window
+    # capture and it stays out of the set above.
     MARKER_ONLY_CEF_GPU = {"wineland-11.0-20261119"}
 
     def test_cef_gpu_agrees_with_what_was_measured(self):
