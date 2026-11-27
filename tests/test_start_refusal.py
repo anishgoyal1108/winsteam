@@ -118,6 +118,10 @@ class TextTests(unittest.TestCase):
             "This game still has its Linux files, so Windows Steam cannot "
             "start it yet.\n\nOpen Windows Steam, let it update the game, "
             "then press Refresh here.",
+        games.REASON_MAC_FILES:
+            "This game still has its macOS files, so Windows Steam cannot "
+            "start it yet.\n\nOpen Windows Steam, let it update the game, "
+            "then press Refresh here.",
         games.REASON_NEW_BUILD:
             "Steam has a newer build of this game than the one installed, "
             "and Windows Steam has not installed it yet.\n\nOpen Windows "

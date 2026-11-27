@@ -462,11 +462,34 @@ class InstalledPlatformTests(unittest.TestCase):
 
         self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
 
-    def test_any_platform_but_windows_is_another_platform(self):
+    MAC_FILES = ("needs-update", games_module.REASON_MAC_FILES)
+
+    def test_a_depot_for_macos_alone_is_said_to_be_macos_files(self):
+        # The Linux-files text named the wrong platform for it.
         write_state(self.library, "Game", 4, depots=[MAC_DEPOT])
         write_tree(self.library, "Game")
 
-        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.MAC_FILES)
+
+    def test_macos_beside_windows_depots_is_still_macos_files(self):
+        write_state(self.library, "Game", 4, depots=[WINDOWS_DEPOT, "731", MAC_DEPOT])
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.MAC_FILES)
+
+    def test_anything_but_macos_alone_is_linux_files(self):
+        # Linux beside macOS, a depot for both, or a platform with no text
+        # of its own: the library is shared with Linux Steam.
+        cases = (([LINUX_DEPOT, MAC_DEPOT], PLATFORMS),
+                 (["7"], {"7": ("macos", "linux")}),
+                 (["7"], {"7": ("haiku",)}))
+        for depots, platforms in cases:
+            with self.subTest(depots=depots, platforms=platforms):
+                write_state(self.library, "Game", 4, depots=depots)
+                write_tree(self.library, "Game")
+
+                self.assertEqual(self.verdict(cached(platforms)),
+                                 self.LINUX_FILES)
 
     def test_no_installed_depots_named_is_no_evidence(self):
         write_state(self.library, "Game", 4)
@@ -577,15 +600,15 @@ class UpdateTextTests(unittest.TestCase):
     """One sentence per reason: "let Windows Steam update it" is only advice
     when it says what Windows Steam will do."""
 
-    REASONS = ("REASON_LINUX_FILES", "REASON_NEW_BUILD", "REASON_UNFINISHED",
-               "REASON_NO_FILES")
+    REASONS = ("REASON_LINUX_FILES", "REASON_MAC_FILES", "REASON_NEW_BUILD",
+               "REASON_UNFINISHED", "REASON_NO_FILES")
 
     def test_every_reason_has_its_own_banner_and_dialog(self):
         texts = [launcher.update_texts(getattr(games_module, name))
                  for name in self.REASONS]
 
-        self.assertEqual(len({banner for banner, _ in texts}), 4)
-        self.assertEqual(len({dialog for _, dialog in texts}), 4)
+        self.assertEqual(len({banner for banner, _ in texts}), 5)
+        self.assertEqual(len({dialog for _, dialog in texts}), 5)
         for banner, dialog in texts:
             self.assertIn("Open Windows Steam", banner)
             self.assertIn("press Refresh", banner)
@@ -595,6 +618,7 @@ class UpdateTextTests(unittest.TestCase):
     def test_each_reason_names_what_is_wrong(self):
         expected = {
             "REASON_LINUX_FILES": "Linux files",
+            "REASON_MAC_FILES": "macOS files",
             "REASON_NEW_BUILD": "newer build",
             "REASON_UNFINISHED": "not finished installing",
             "REASON_NO_FILES": "removed them",
@@ -612,6 +636,17 @@ class UpdateTextTests(unittest.TestCase):
         for name in self.REASONS[1:]:
             banner, dialog = launcher.update_texts(getattr(games_module, name))
             self.assertNotIn("Linux files", banner + dialog, name)
+
+    def test_the_macos_texts_say_what_the_linux_ones_say_of_macos(self):
+        linux = launcher.update_texts(games_module.REASON_LINUX_FILES)
+        mac = launcher.update_texts(games_module.REASON_MAC_FILES)
+        self.assertEqual(
+            tuple(t.replace("Linux files", "macOS files") for t in linux), mac)
+        self.assertEqual(
+            games_module.update_refusal(games_module.REASON_MAC_FILES),
+            "This game still has its macOS files, so Windows Steam cannot "
+            "start it yet.\n\nOpen Windows Steam, let it update the game, "
+            "then press Refresh here.")
 
     def test_an_unknown_reason_falls_back_to_the_linux_files_text(self):
         self.assertEqual(

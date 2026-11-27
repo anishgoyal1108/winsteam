@@ -44,6 +44,7 @@ import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
     REASON_LINUX_FILES,
+    REASON_MAC_FILES,
     REASON_NEW_BUILD,
     REASON_NO_FILES,
     REASON_UNFINISHED,
@@ -202,6 +203,10 @@ UPDATE_TEXTS = {
         "This game still has its Linux files, so it cannot start here yet. "
         "Open Windows Steam and let it update the game, then press Refresh.",
         update_refusal(REASON_LINUX_FILES)),
+    REASON_MAC_FILES: (
+        "This game still has its macOS files, so it cannot start here yet. "
+        "Open Windows Steam and let it update the game, then press Refresh.",
+        update_refusal(REASON_MAC_FILES)),
     REASON_NEW_BUILD: (
         "Steam has a newer build of this game than the one installed, and "
         "Windows Steam has not installed it yet. Open Windows Steam and let "
@@ -1282,8 +1287,10 @@ class Launcher(QMainWindow):
         r = self.renderer.currentData() or ""
         auto = self._auto_renderer
         if self._no_windows_build:
-            txt = ("This game still has its Linux files, so its engine cannot be "
-                   "detected yet. Update it in Windows Steam and press "
+            # From the tree alone, which cannot tell whose files these are
+            # (only that none is a Windows program).
+            txt = ("This game has no Windows files yet, so its engine cannot "
+                   "be detected. Update it in Windows Steam and press "
                    "Refresh.")
         elif r == "":
             # Nothing selected, which now only happens when detection found

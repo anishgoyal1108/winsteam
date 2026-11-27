@@ -875,7 +875,11 @@ class RendererHintTests(LauncherWidgetTest):
 
         launcher.Launcher.renderer_hint(window)
 
-        self.assertIn("Linux files", window.rendernote.text())
+        # From the tree, which cannot tell whose files they are.
+        self.assertEqual(
+            window.rendernote.text(),
+            "This game has no Windows files yet, so its engine cannot be "
+            "detected. Update it in Windows Steam and press Refresh.")
 
     def test_nothing_detected_and_nothing_chosen_asks_for_a_choice(self):
         window = self.make_window()

@@ -348,6 +348,7 @@ def sorted_game_items(
 # each, because "open Windows Steam and let it update" is only useful advice
 # when it says what Windows Steam is going to do.
 REASON_LINUX_FILES = "linux-files"   # the tree holds another platform's build
+REASON_MAC_FILES = "macos-files"     # ... and the app cache says it is macOS's
 REASON_NEW_BUILD = "new-build"       # Steam wants a newer build than is here
 REASON_UNFINISHED = "unfinished"     # the install never completed
 REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
@@ -360,6 +361,13 @@ REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
 UPDATE_CAUSES = {
     REASON_LINUX_FILES: (
         "This game still has its Linux files, so Windows Steam cannot "
+        "start it yet.",
+        "Open Windows Steam, let it update the game"),
+    # Said only where the app cache ties every other installed depot to
+    # macOS alone: a library shared with Linux Steam holds Linux files, and
+    # the tree alone cannot tell.
+    REASON_MAC_FILES: (
+        "This game still has its macOS files, so Windows Steam cannot "
         "start it yet.",
         "Open Windows Steam, let it update the game"),
     REASON_NEW_BUILD: (
@@ -540,16 +548,19 @@ def _manifest_verdict(library: Path, installdir: str,
         if (flags & STATE_UPDATE_REQUIRED
                 and fields["TargetBuildID"] not in ("", "0", fields["buildid"])):
             return "needs-update", REASON_NEW_BUILD
-        if _another_platform_installed(manifest, metadata):
-            return "needs-update", REASON_LINUX_FILES
+        other = _another_platform_installed(manifest, metadata)
+        if other:
+            return "needs-update", other
         emptied = REASON_NO_FILES if fields["SizeOnDisk"] == "0" else ""
         return "ready", emptied
     return None
 
 
 def _another_platform_installed(manifest: Path,
-                                metadata: MetadataMap | None) -> bool:
-    """Whether a depot this manifest calls installed is not one for Windows.
+                                metadata: MetadataMap | None) -> str:
+    """Whether a depot this manifest calls installed is not one for Windows:
+    REASON_MAC_FILES when every such depot is macOS's alone, else
+    REASON_LINUX_FILES; "" when none is.
 
     Only a depot the app cache ties to platforms can say so. One it does not
     know, or one with no platform, is no evidence either way.
@@ -557,11 +568,14 @@ def _another_platform_installed(manifest: Path,
     cached = (metadata or {}).get(manifest_appid(manifest))
     platforms = cached.get("depots") if cached else None
     if not platforms:
-        return False
-    return any(
-        "windows" not in platforms[depot]
-        for depot in installed_depots(manifest) if depot in platforms
-    )
+        return ""
+    others = [platforms[depot] for depot in installed_depots(manifest)
+              if depot in platforms and "windows" not in platforms[depot]]
+    if not others:
+        return ""
+    if all(set(p) == {"macos"} for p in others):
+        return REASON_MAC_FILES
+    return REASON_LINUX_FILES
 
 
 def has_windows_exe(installdir: str) -> bool:
