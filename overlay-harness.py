@@ -636,12 +636,12 @@ def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
 # without touching prefix state, which is the only safe verb while a session
 # this harness did not configure is alive.
 _INPREFIX_SCRIPT = r'''
-  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
+  S="$1"; PREFIX="$2"; TOOL="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND="$WL"
   export SteamGameId="$AID" SteamAppId="$AID"
   "$RT/_v2-entry-point" --verb=run -- \
-    "$S/compatibilitytools.d/$PV/proton" runinprefix "$EXE" "$@"
+    "$TOOL/proton" runinprefix "$EXE" "$@"
 '''
 
 
@@ -652,7 +652,7 @@ def run_in_prefix(exe: Path | str, *args: str,
              '. ./winsteam-env.sh >/dev/null 2>&1; '
              'script="$1"; shift; winsteam_run_shell "$script" "$@"',
              "_", _INPREFIX_SCRIPT,
-             str(env.steam_root), str(env.prefix_root), env.tool,
+             str(env.steam_root), str(env.prefix_root), str(env.tool_dir),
              "1" if env.cfg.get("WINSTEAM_WAYLAND", "1") == "1" else "0",
              env.appid, str(env.active_runtime_dir()), str(exe), *args]
     try:

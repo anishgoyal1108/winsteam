@@ -9,7 +9,7 @@ So every literal of the shapes below, in the code the package installs, is
 one of three things:
 
     read from the machine     nothing to write down, and nothing here
-    a pin in a data file      patches/supported-tag, patches/compat-index.json,
+    a pin in a data file      patches/compat-index.json, patches/compat-fingerprint,
                               patches/steam-runtimes.tsv, a payload's
                               provenance: not code, and not searched
     a literal in code         has to be in ALLOWED below, with its reason
@@ -260,7 +260,7 @@ class NoHardcodingTests(unittest.TestCase):
         self.assertIsNone(SHAPES["payload route"].search(note))
 
     def test_the_pins_are_in_data_files_that_exist(self):
-        for name in ("supported-tag", "compat-index.json",
+        for name in ("compat-index.json",
                      "compat-fingerprint", "steam-runtimes.tsv",
                      "data/wine-cross-gpu-cef/provenance",
                      "data/wine-cross-gpu-cef/built-against",

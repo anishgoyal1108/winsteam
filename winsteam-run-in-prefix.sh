@@ -39,7 +39,7 @@ set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 PREFIX="$WINSTEAM_PREFIX_ROOT"
-PV="$WINSTEAM_TOOL"
+TOOL="$WINSTEAM_TOOL_DIR"
 S="$WINSTEAM_STEAM_ROOT"
 
 EXE="${1:-}"
@@ -59,8 +59,12 @@ if [ ! -d "$PREFIX/pfx" ] && [ "${WINSTEAM_ALLOW_CREATE:-0}" != 1 ]; then
     exit 1
 fi
 
+# Whatever is about to run in the prefix must not reach the Linux client's
+# appcache through the link Proton leaves in a new prefix (winsteam-env.sh).
+winsteam_own_appcache
+
 winsteam_exec_shell '
-  S="$1"; PREFIX="$2"; PV="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
+  S="$1"; PREFIX="$2"; TOOL="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   # Same flags the client is started with, so the tool lands in an identical
   # prefix state. Without PROTON_NATIVE_STEAM the proton script would try its
@@ -69,6 +73,6 @@ winsteam_exec_shell '
   export PROTON_ENABLE_WAYLAND="$WL"
   export SteamGameId="$AID" SteamAppId="$AID"
   "$RT/_v2-entry-point" --verb=run -- \
-    "$S/compatibilitytools.d/$PV/proton" run "$EXE" "$@"
-' "$S" "$PREFIX" "$PV" "$WINSTEAM_WAYLAND" "$WINSTEAM_APPID" \
+    "$TOOL/proton" run "$EXE" "$@"
+' "$S" "$PREFIX" "$TOOL" "$WINSTEAM_WAYLAND" "$WINSTEAM_APPID" \
   "$(winsteam_runtime_dir)" "$EXE" "$@"

@@ -39,8 +39,8 @@ class ClientInstallerTestCase(unittest.TestCase):
         for name in ("winsteam-setup.sh", "winsteam-env.sh",
                      "winsteam-runtime.sh"):
             shutil.copy2(ROOT / name, self.home / name)
-        for name in ("steam-runtimes.tsv", "supported-tag"):
-            shutil.copy2(ROOT / "patches" / name, self.home / "patches" / name)
+        shutil.copy2(ROOT / "patches" / "steam-runtimes.tsv",
+                     self.home / "patches" / "steam-runtimes.tsv")
         self.steam = self.base / "steam"
         make_runtime(self.steam / "winsteam-runtime" / "SteamLinuxRuntime_4")
         self.cache = self.base / "cache"

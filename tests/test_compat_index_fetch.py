@@ -146,12 +146,12 @@ class TagShapeTests(unittest.TestCase):
             path.write_text(document(builds))
             return compat.read_index(path)
 
-    def test_every_tag_the_shipped_index_and_the_pin_name_has_the_shape(self):
+    def test_every_tag_the_shipped_index_names_has_the_shape(self):
         tags = set(compat.read_index(SHIPPED))
         raw = set(json.loads(SHIPPED.read_text())["builds"])
         self.assertEqual(tags, raw)
-        self.assertIn((ROOT / "patches" / "supported-tag").read_text().strip(),
-                      tags)
+        self.assertIn((ROOT / "patches" / "data" / "wine-cross-gpu-cef"
+                       / "built-against").read_text().strip(), tags)
 
     def test_a_tag_that_is_not_a_release_name_is_not_read(self):
         odd = ["../../outside", "two\nlines", "with space", "-rf", "a/b",

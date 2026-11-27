@@ -462,5 +462,173 @@ class NoAnswerTests(UpdateFlowTestCase):
         self.assertIn("tag-a", result.stdout.split())
 
 
+class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
+    """`check` and a no-tag `update` compared tag names and nothing else, so
+    whenever the installed build was not the newest one listed, the newest
+    one listed was "a newer release". With the installed build newer than the
+    list (installed while a fetched index offered it and that copy is not
+    read any more, or taken off by a published index) that named an older
+    build, the launcher offered it as an update, and `update` moved the
+    install back onto it. Seen in a sandbox on 2026-11-26."""
+
+    # Later than any build the shipped index records, so these outrank it.
+    OLD, NEW = 4_000_000_001, 4_000_000_002
+
+    def setUp(self):
+        super().setUp()
+        for tag in ("tag-old", "tag-new"):
+            self.publish(tag)
+        self.listed({"tag-old": ("supported", self.OLD),
+                     "tag-new": ("supported", self.NEW)})
+
+    def listed(self, builds, reason=""):
+        """Rewrite the fetched index: tag -> (status, epoch)."""
+        (self.cache / "compat-index.json").write_text(json.dumps({
+            "schema": 1, "patchset": PATCHSET,
+            "builds": {tag: {"status": status, "epoch": epoch,
+                             "fingerprint": "0" * 64,
+                             "reason": reason if status != "supported" else ""}
+                       for tag, (status, epoch) in builds.items()}}))
+
+    def install(self, tag, built=None):
+        self.assertEqual(self.update(tag).returncode, 0)
+        if built is not None:
+            (self.compat / tag / "version").write_text(f"{built} {tag}\n")
+
+    def test_an_older_installed_build_is_told_of_the_newer_one(self):
+        self.install("tag-old")
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("-> newer release available: tag-new", result.stdout)
+
+    def test_no_tag_moves_an_older_install_to_the_newest(self):
+        self.install("tag-old")
+
+        result = self.updater("update")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.configured(), "tag-new")
+
+    def test_a_build_newer_than_the_list_is_not_offered_an_older_one(self):
+        self.install("tag-new", built=self.NEW)
+        self.listed({"tag-old": ("supported", self.OLD)})
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("newer release available", result.stdout)
+        self.assertIn("nothing newer", result.stdout)
+        self.assertIn("not on the whitelist", result.stdout)
+
+    def test_no_tag_does_not_take_such_an_install_back(self):
+        self.install("tag-new", built=self.NEW)
+        self.listed({"tag-old": ("supported", self.OLD)})
+
+        result = self.updater("update")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn("downloading", result.stdout)
+        self.assertIn("Nothing was changed", result.stdout)
+        self.assertIn("winsteam-update.sh update tag-old", result.stdout)
+        self.assertEqual(self.configured(), "tag-new")
+        self.assertFalse((self.compat / "tag-old").exists())
+
+    def test_named_the_older_build_is_still_installed(self):
+        self.install("tag-new", built=self.NEW)
+        self.listed({"tag-old": ("supported", self.OLD)})
+
+        result = self.update("tag-old")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.configured(), "tag-old")
+
+    def test_a_build_taken_off_the_list_is_told_why_and_where_to(self):
+        self.install("tag-new")
+        self.listed({"tag-old": ("supported", self.OLD),
+                     "tag-new": ("incompatible", self.NEW)},
+                    reason="withdrawn upstream")
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("newer release available", result.stdout)
+        self.assertIn("measured incompatible: withdrawn upstream",
+                      result.stdout)
+        self.assertIn("moves to tag-old", result.stdout)
+
+    def test_no_tag_moves_off_a_build_measured_incompatible(self):
+        # There is nothing else to move to, and WinSteam does not run on it.
+        self.install("tag-new")
+        self.listed({"tag-old": ("supported", self.OLD),
+                     "tag-new": ("incompatible", self.NEW)})
+
+        result = self.updater("update")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("which is older", result.stdout)
+        self.assertEqual(self.configured(), "tag-old")
+
+    def test_the_index_orders_a_build_it_knows_not_the_build_itself(self):
+        # The version file of the installed build says it is ancient; the
+        # index, which is what orders the list, says it is the newer one.
+        self.install("tag-new", built=1)
+        self.listed({"tag-old": ("supported", self.OLD),
+                     "tag-new": ("incompatible", self.NEW)})
+
+        self.assertIn("nothing newer", self.updater("check").stdout)
+
+    def test_a_build_of_unknown_age_is_treated_as_before(self):
+        self.install("tag-new")
+        (self.compat / "tag-new" / "version").write_text("unknown tag-new\n")
+        self.listed({"tag-old": ("supported", self.OLD)})
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("-> newer release available: tag-old", result.stdout)
+
+    def test_the_same_age_is_not_newer(self):
+        self.install("tag-new", built=self.OLD)
+        self.listed({"tag-old": ("supported", self.OLD)})
+
+        self.assertIn("-> newer release available: tag-old",
+                      self.updater("check").stdout)
+
+
+class IndexEpochTests(unittest.TestCase):
+    def epoch(self, entry):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "index.json"
+            index.write_text(json.dumps({
+                "schema": 1, "patchset": PATCHSET, "builds": {"a": entry}}))
+            return subprocess.run(
+                ["python3", str(ROOT / "winsteam_compat.py"), "index-epoch",
+                 "a", str(index)],
+                capture_output=True, text=True, timeout=30)
+
+    def test_it_prints_the_recorded_build_epoch(self):
+        result = self.epoch({"status": "supported", "epoch": 1795121151})
+
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, "1795121151\n"))
+
+    def test_it_prints_nothing_for_an_epoch_that_is_not_one(self):
+        for value in (0, -5, "1795121151", True, None, 1.5):
+            with self.subTest(epoch=value):
+                self.assertEqual(
+                    self.epoch({"status": "supported", "epoch": value}).stdout,
+                    "\n")
+
+    def test_it_prints_nothing_for_a_build_the_index_does_not_have(self):
+        result = subprocess.run(
+            ["python3", str(ROOT / "winsteam_compat.py"), "index-epoch",
+             "no-such-build", str(ROOT / "patches" / "compat-index.json")],
+            capture_output=True, text=True, timeout=30)
+
+        self.assertEqual((result.returncode, result.stdout), (0, "\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

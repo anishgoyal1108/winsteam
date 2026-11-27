@@ -12,8 +12,9 @@ directory, owns its payload under `data/`, and must be safe to run repeatedly.
 
 There is no module 20; see [Module 20 (retired)](#module-20-retired).
 
-The build WinSteam targets is named in `supported-tag`
-(`wineland-11.0-20261124`). The base is
+No file names a build WinSteam targets. A fresh setup installs the newest
+build on the whitelist (`compat-index.json`), and a re-run of setup keeps the
+build that is in use. The base is
 [proton-salkim](https://github.com/nanomatters/proton-salkim), the fork
 formerly published as Wineland / `nanomatters/proton-cachyos`; its Wine tree
 is `nanomatters/wine-salkim`, formerly `wine-wineland`.
@@ -232,13 +233,11 @@ It was built for `wineland-11.0-20261124`, recorded in
 has the base commit, the container image, the flags and the checksums, and
 `source/wine-cross-gpu-host-memory-*.patch` is the change itself, on top of
 the release's own Wine source. It is the generic x86-64 build, valid in the
-x86-64-v3 layout as well. `built-against` is not `supported-tag`: the first
-names what the libraries were built from, the second the build WinSteam as a
-whole targets. Today they are the same build.
+x86-64-v3 layout as well.
 
-A release gets the payload only if it measures the same as that build.
-`winsteam_compat.py` fingerprints four crossings the two libraries make into
-the release around them:
+A build gets the payload only if it is that release and still measures as it
+did. `winsteam_compat.py` fingerprints four crossings the two libraries make
+into the release around them:
 
 | Component | What is hashed |
 |---|---|
@@ -247,13 +246,29 @@ the release around them:
 | `cross_driver_demand` | what every other unix library takes from `win32u.so` |
 | `ntdll_exports` | what `ntdll.so` defines |
 
-`compat-fingerprint` holds the one value the payload fits
-(`6b34013a1dde4df8…`), and `compat-components.json` its breakdown, so a
-mismatch can name what moved. A newer release whose fingerprint differs is
-skipped; the payload is then rebuilt from the patches on that release's
-source (the whitelist-wineland skill has the commands) and both files are
-updated. The `cachyos-wineland-11.0-20260713.*` builds measure differently
-and are not supported any more.
+`compat-fingerprint` holds the value the payload fits (`6b34013a1dde4df8…`)
+and, beside it, the release it was measured on; `compat-components.json` has
+its breakdown, so a mismatch can name what moved. Both have to match: the
+build's `version` file must name that release, and the tree must measure that
+fingerprint.
+
+The fingerprint alone was the rule until 2026-11-26, and it is not enough.
+`wineland-11.0-20261119` measures exactly what `20261124` does and is 33 Wine
+commits older. With the payload of the one installed in the other, the Steam
+client took about 12 GB of memory a second from its first window on and never
+drew one; with its own two libraries the same build started normally (3.7 GB,
+sign-in window drawn). The fingerprint sees symbols and syscall numbers. It
+cannot see what the two libraries expect of the Wine around them.
+
+So a release the payload was not built for is skipped, whatever it measures,
+and uses what it can do by itself: the interface on a GPU the desktop is
+shown on, or software rendering. To give it the payload, rebuild the payload
+from the patches on that release's own source (the whitelist-wineland skill
+has the commands) and update both files. A build that already carries the
+payload and is not its release fails `check`, and with it the launch gate:
+"the cross-GPU CEF payload is installed in a build it does not fit …
+reinstall this Proton build". The `cachyos-wineland-11.0-20260713.*` builds
+measure differently and are not supported any more.
 
 ### Modes
 
@@ -373,8 +388,8 @@ does not name keeps the shipped verdict.
   is an index (not half a download, and not a sign-in page sent with 200)
   and was measured against the patches installed here. The index names them
   in `patchset`: one digest of the proton patch, the D7VK commit of the
-  overlay payload, and the fingerprints in `compat-fingerprint`
-  (`winsteam_compat.py index-patchset`). An index is a list of measurements,
+  overlay payload, and the lines of `compat-fingerprint` (each a
+  fingerprint and a release; `winsteam_compat.py index-patchset`). An index is a list of measurements,
   and they are only true of the patches they were taken with, so a copy that
   names other patches is not read: not one fetched before an upgrade, and
   not the published one once the patches on the default branch have moved
@@ -391,6 +406,17 @@ does not name keeps the shipped verdict.
 - **Turning it off.** `WINSTEAM_COMPAT_INDEX_URL=off` (in the config file or
   the environment). Nothing is asked, and a copy fetched earlier is not read
   either.
+- **Newer than the list.** The list can end up without the installed build:
+  it was installed while a fetched copy offered it and that copy is not read
+  any more, or a published index took it off. "The newest whitelisted build"
+  is then older than what is installed, and an older build is not an update:
+  `check` says "nothing newer" (and why the installed build is not listed),
+  and `update` with no tag changes nothing. Named, the older build is still
+  installed (`update TAG`), and when the installed one is measured
+  incompatible `update` moves to the newest whitelisted build and says so.
+  Builds are ordered by the build epoch the index records, not by tag.
+- **An entry's `reason`** names every required module that does not fit, in
+  module order, joined with "; ".
 
 After changing any of the three things `patchset` is made of, every build in
 the shipped index has to be measured again with `index-add`; a test compares

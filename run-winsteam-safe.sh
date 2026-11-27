@@ -12,8 +12,9 @@
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 PREFIX="$WINSTEAM_PREFIX_ROOT"
-# Whichever build is configured, not a fixed name.
-PV="$WINSTEAM_TOOL"
+# Whichever build is configured, wherever it is installed: WINSTEAM_COMPAT_DIR
+# need not be under the Steam root.
+TOOL="$WINSTEAM_TOOL_DIR"
 S="$WINSTEAM_STEAM_ROOT"
 mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
@@ -114,11 +115,16 @@ if _hid=$(python3 "$WINSTEAM_HOME/winsteam_hid.py" raw-list 2>/dev/null); then
 fi
 unset _hid
 
+# A prefix set up before 2026-11-26 can still hold Proton's link from
+# Steam/appcache to the Linux client's appcache; the Windows client must not
+# keep its cache there (winsteam-env.sh).
+winsteam_own_appcache
+
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
 echo "raw hid: ${HIDRAW_LIST:-<none>} ($HIDRAW_WHY)"
 winsteam_run_shell '
-  S="$1"; PREFIX="$2"; PV="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
+  S="$1"; PREFIX="$2"; TOOL="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   export PROTON_NATIVE_STEAM=1        # bypasses stub + disables lsteamclient + skips the clobber
   export PROTON_ENABLE_WAYLAND="$WL"  # 1 = native Wayland, 0 = XWayland
@@ -198,12 +204,12 @@ winsteam_run_shell '
   while [ $n -lt 6 ]; do
     n=$((n+1))
     "$RT/_v2-entry-point" --verb=waitforexitandrun -- \
-      "$S/compatibilitytools.d/$PV/proton" waitforexitandrun \
+      "$TOOL/proton" waitforexitandrun \
       "C:\\Program Files (x86)\\Steam\\steam.exe" $CEF
     rc=$?; echo "ITER=$n RC=$rc"
     [ $rc -ne 42 ] && break
   done
-' "$S" "$PREFIX" "$PV" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
+' "$S" "$PREFIX" "$TOOL" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
      "$WINSTEAM_WAYLAND" "$HIDRAW_LIST" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
 
 echo "exited"

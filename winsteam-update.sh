@@ -114,6 +114,35 @@ whitelist_reason() {
         ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
+# The build epoch the index records for a tag; empty when it has none.
+whitelist_epoch() {
+    python3 "$COMPAT" index-epoch "$1" \
+        ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
+}
+
+# Whether the installed build is newer than the build named, which is the
+# newest one on the whitelist. Tags do not sort by age, so this compares
+# build epochs: the index's own number for the installed build when it knows
+# the build, the number in the build's version file when it does not.
+#
+# It happens when the installed build is not on the whitelist any more: it was
+# installed while a fetched index offered it and that copy is not read now
+# (fetching turned off, or WinSteam upgraded to other patches), it was
+# installed past the whitelist on purpose, or a published index took it off.
+# `check` called the older build "newer release available" then, the launcher
+# offered it as an update, and `update` moved the install back onto it. A
+# wine prefix does not go back to an older build safely.
+installed_is_newer_than() {
+    _in_cur=$(installed_tag)
+    [ -n "$_in_cur" ] || return 1
+    _in_have=$(whitelist_epoch "$_in_cur")
+    [ -n "$_in_have" ] || _in_have=$(awk '{print $1; exit}' "$WINSTEAM_TOOL_DIR/version" 2>/dev/null)
+    _in_newest=$(whitelist_epoch "$1")
+    case "$_in_have" in ''|*[!0-9]*) return 1 ;; esac
+    case "$_in_newest" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_in_have" -gt "$_in_newest" ]
+}
+
 # index            where the index comes from, when it was last asked, and
 #                  which copy decides. Asks nothing.
 # index --refresh  ask now, whatever the day says, and say how it went.
@@ -216,6 +245,16 @@ cmd_check() {
     echo "  newest whitelisted: $_new"
     echo "  variant:   $(pick_variant)"
     if [ "$_cur" = "$_new" ]; then echo "  -> up to date"; return 1; fi
+    if installed_is_newer_than "$_new"; then
+        echo "  -> nothing newer: the installed build is newer than every whitelisted one"
+        if [ "$(whitelist_status "$_cur")" = incompatible ]; then
+            echo "     and it is measured incompatible: $(whitelist_reason "$_cur")"
+            echo "     \`winsteam-update.sh update\` moves to $_new"
+        else
+            echo "     and it is not on the whitelist: it has not been measured against these patches"
+        fi
+        return 1
+    fi
     echo "  -> newer release available: $_new"; return 0
 }
 
@@ -227,6 +266,20 @@ cmd_update() {
     _cur=$(installed_tag)
     if [ "$_cur" = "$_tag" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ]; then
         echo "already on $_tag (WINSTEAM_FORCE=1 to reinstall)"; return 0
+    fi
+    # "The newest whitelisted build" is not an update when the installed one
+    # is newer. Asked for by name it is still installed; and when the
+    # installed build is measured incompatible there is nothing else to move
+    # to, so that goes ahead and says so.
+    if [ -z "${1:-}" ] && installed_is_newer_than "$_tag"; then
+        if [ "$(whitelist_status "$_cur")" = incompatible ]; then
+            echo "  $_cur is measured incompatible; moving to the newest whitelisted build, $_tag, which is older"
+        else
+            echo "the installed build, $_cur, is newer than the newest whitelisted one ($_tag)."
+            echo "Nothing was changed: a wine prefix does not go back to an older build safely."
+            echo "To install $_tag all the same: winsteam-update.sh update $_tag"
+            return 0
+        fi
     fi
 
     # Only whitelisted builds install. Said before the download rather than

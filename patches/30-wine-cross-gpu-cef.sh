@@ -47,10 +47,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 COMPAT="${WINSTEAM_HOME:-$(dirname -- "$ROOT")}/winsteam_compat.py"
 [ -f "$COMPAT" ] || COMPAT="$(dirname -- "$ROOT")/winsteam_compat.py"
 PAYLOAD="$ROOT/data/wine-cross-gpu-cef"
-# The build the prebuilt payload was built against. Named in diagnostics only;
-# what decides whether a release gets the payload is the fingerprint below.
-# Not patches/supported-tag: that names the build WinSteam as a whole is
-# verified on, which stopped being this one when the payload became optional.
+# The release the prebuilt payload was built against. It is read here for the
+# diagnostics; winsteam_compat.py reads the same file to decide (below).
 BUILT_AGAINST=$(cat "$PAYLOAD/built-against" 2>/dev/null || true)
 [ -n "$BUILT_AGAINST" ] || {
     echo "ERROR: $PAYLOAD/built-against is missing" >&2
@@ -92,12 +90,16 @@ if [ "$MODE" = usable ]; then
     exit 1
 fi
 
-# Whether the payload fits is decided by measuring the release, not by its
-# name. The payload replaces two Wine unix libraries wholesale, so what has to
-# match is the ABI they cross into the rest of the tree -- win32u.dll's syscall
-# numbering, win32u.so's exports, what the untouched drivers demand of it, and
-# ntdll.so's exports. Releases that differ only in ways the payload never
-# touches install; the ones that would corrupt memory do not.
+# Whether the payload fits is decided by measuring the release and by which
+# release it is. The payload replaces two Wine unix libraries wholesale, so
+# the ABI they cross into the rest of the tree has to match -- win32u.dll's
+# syscall numbering, win32u.so's exports, what the untouched drivers demand of
+# it, and ntdll.so's exports -- and the tree has to be the release whose Wine
+# source the payload was built from (patches/compat-fingerprint lists both).
+# The measurement alone was the rule until 2026-11-26: wineland-11.0-20261119
+# measures exactly what 20261124 does and is 33 Wine commits older, and with
+# this payload in it the Steam client took 12 GB of memory a second and never
+# drew a window.
 actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
 # No reader, no verdict, no patch. Swapping the libraries in on the assumption
 # that a build is fine is the one outcome worse than refusing a good one.
@@ -111,9 +113,11 @@ verdict=$(python3 "$COMPAT" check "$TARGET" 2>&1) || fits=$?
 case "$fits" in
     0) ;;
     1)
-        # Measured, and it is a different Wine ABI. Nothing is installed and
-        # nothing is wrong: the client UI falls back to software rendering
-        # (winsteam-cef.sh), and everything else WinSteam does is unaffected.
+        # Measured, and it is a different Wine ABI or another release than
+        # the payload was built for. Nothing is installed and nothing is
+        # wrong: the client UI is accelerated on a GPU the desktop is shown
+        # on where the build can do that itself, and rendered in software
+        # otherwise (winsteam-cef.sh). Everything else is unaffected.
         if is_applied; then
             # The payload sitting in a tree it does not fit is the one state
             # that must not pass quietly, however it got there.

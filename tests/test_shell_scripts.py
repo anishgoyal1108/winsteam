@@ -287,10 +287,14 @@ class WinelandPatchTagTests(unittest.TestCase):
     stray ../ once sent the cross-GPU CEF patch to a nonexistent repo-root
     copy, so the check reported the tag missing and refused every launch."""
 
-    def test_the_shared_supported_tag_file_exists_and_is_not_empty(self):
-        tag = (ROOT / "patches" / "supported-tag")
-        self.assertTrue(tag.is_file(), "patches/supported-tag is missing")
-        self.assertTrue(tag.read_text().strip())
+    def test_no_file_names_a_build_for_setup_to_default_to(self):
+        # patches/supported-tag did, until 2026-11-26: setup then moved every
+        # install that used another whitelisted build back onto it. What a
+        # fresh install gets is the newest build on the whitelist.
+        self.assertFalse((ROOT / "patches" / "supported-tag").exists())
+        self.assertNotIn("supported-tag", "\n".join(
+            line for line in (ROOT / "winsteam-setup.sh").read_text().splitlines()
+            if not line.lstrip().startswith("#")))
 
     def test_the_cef_payload_records_the_build_it_was_made_for(self):
         tag = ROOT / "patches" / "data" / "wine-cross-gpu-cef" / "built-against"

@@ -38,13 +38,19 @@ DO_REPLACE_ENTRIES=0 DO_MIME=0
 MIME_SET=0
 # Where to migrate from. Empty means "use the auto-detected Linux Steam".
 MIGRATE_FROM=""
-# Which wineland release to install. Empty means "whatever is newest", which is
-# what the updater already does on its own.
-# Default to the release the bundled patches support; --tool-tag overrides.
-TOOL_TAG=$(cat "$WINSTEAM_HOME/patches/supported-tag" 2>/dev/null || true)
+# Which release to install: the one --tool-tag names. A run that names none
+# keeps the build that is in use, and with nothing installed the updater takes
+# the newest whitelisted one, which is what it does on its own.
+#
+# There was a default here until 2026-11-26, read from patches/supported-tag.
+# It made "a run that never mentioned a build" mean "that build": a re-run of
+# setup moved an install that had chosen another whitelisted build back onto
+# it, and with the network down that re-run failed at "could not install the
+# compat tool" with a working build installed. The whitelist decides what a
+# fresh install gets; nothing else names a build.
+TOOL_TAG=""
 # An explicit --tool-tag names the build this run is about, and outranks both
-# the configured tool and whatever is newest on disk. The default above must
-# not, or a run that never mentioned a build would silently repoint at it.
+# the configured tool and whatever is newest on disk.
 TOOL_TAG_SET=0
 DO_BETA=0 DO_SHORTCUTS=0
 # Distinguish "the user chose stable" from "the user said nothing". Without
@@ -312,6 +318,10 @@ run_setup() {
         fi
         die "prefix was not created (see $SETUP_LOG)"
     fi
+    # Proton has just linked the new prefix's Steam/appcache to the Linux
+    # client's, and the installer below deletes what it finds under that
+    # name (winsteam-env.sh has the measurement).
+    winsteam_own_appcache
     fi
     pct 55
 
@@ -352,6 +362,8 @@ run_setup() {
         # produced an installer that started, found nothing, and exited 0.
         cp "$_ss" "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe" \
             || die "cannot stage the installer into the prefix"
+        # Again here: this stage also runs on a prefix made some other way.
+        winsteam_own_appcache
         say "running the installer silently"
         "$WINSTEAM_HOME/winsteam-run-in-prefix.sh" 'C:\SteamSetup.exe' /S \
             >>"$SETUP_LOG" 2>&1 || true

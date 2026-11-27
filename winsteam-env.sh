@@ -232,6 +232,27 @@ client_running() {
     return 1
 }
 
+# --- the prefix's appcache is its own -----------------------------------------
+# Whenever Proton creates a prefix it links <prefix>/.../Steam/appcache to the
+# appcache of the Steam install it was told about
+# (STEAM_COMPAT_CLIENT_INSTALL_PATH): its stand-in steam.exe is meant to share
+# the Linux client's cache. WinSteam puts a real Windows client in that
+# directory, and everything that then touches appcache goes through the link
+# into the LINUX client's files. Valve's installer removes the appcache it
+# finds: measured 2026-11-26, the Linux client's whole appcache directory was
+# gone after `SteamSetup.exe /S` in a new prefix, the link left dangling. And a
+# Windows client that starts with the link in place keeps its cache in the
+# Linux client's.
+#
+# So the link is replaced by a directory of the prefix's own before anything
+# Windows-side runs in it. Only a symlink is ever removed; what it points at
+# is not touched. Proton leaves a real directory alone afterwards.
+winsteam_own_appcache() {
+    _oa="$WINSTEAM_STEAM_DIR/appcache"
+    [ -L "$_oa" ] || return 0
+    rm -f "$_oa" && mkdir -p "$_oa"
+}
+
 # --- user-settable global behaviour ------------------------------------------
 # These used to be hardcoded in run-winsteam-safe.sh, which made them true for
 # exactly one machine. They now come from the same config chain as everything

@@ -343,19 +343,57 @@ def expected_fingerprint(patches_dir: str | Path) -> str:
 
 
 def expected_fingerprints(patches_dir: str | Path) -> list[str]:
-    path = Path(patches_dir) / "compat-fingerprint"
+    return list(dict.fromkeys(
+        fingerprint for fingerprint, _ in fitted_builds(patches_dir)))
+
+
+def fitted_builds(patches_dir: str | Path) -> list[tuple[str, str]]:
+    """(fingerprint, release) for every build the payload is known to fit,
+    from patches/compat-fingerprint: a fingerprint and the release it was
+    measured on, per line. A line with no release stands for the one the
+    payload was built against (data/wine-cross-gpu-cef/built-against).
+
+    The release is part of it because the fingerprint alone is not enough.
+    The payload is two libraries built from one release's Wine source, and it
+    replaces the same two in a tree whose every other Wine binary has to come
+    from that source too. wineland-11.0-20261119 measures exactly the
+    fingerprint of 20261124, 33 Wine commits apart; with the payload of the
+    one in the other, the Steam client took 12 GB of memory a second and
+    never drew a window (2026-11-26). So a build gets the payload when it
+    measures a recorded fingerprint *and* is the release that fingerprint was
+    recorded for.
+    """
+    patches = Path(patches_dir)
+    path = patches / "compat-fingerprint"
     try:
         text = path.read_text()
     except OSError as exc:
         raise CompatError(f"cannot read {path}: {exc}") from exc
+    try:
+        built = (patches / "data" / "wine-cross-gpu-cef"
+                 / "built-against").read_text().strip()
+    except OSError:
+        built = ""
     out = []
     for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            out.append(line)
+        fields = line.split("#", 1)[0].split()
+        if fields:
+            out.append((fields[0], fields[1] if len(fields) > 1 else built))
     if not out:
         raise CompatError(f"{path} records no fingerprint")
     return out
+
+
+def build_tag(tool_dir: str | Path) -> str:
+    """The release name from the build's version stamp, "" if it has none.
+
+    `<tool>/version` is "<build epoch> <tag>": the name the release was
+    published under, whatever the directory is called.
+    """
+    try:
+        return (Path(tool_dir) / "version").read_text().split()[1]
+    except (OSError, IndexError):
+        return ""
 
 
 def build_epoch(tool_dir: str | Path) -> int:
@@ -376,7 +414,8 @@ def build_epoch(tool_dir: str | Path) -> int:
 def check(tool_dir: str | Path, patches_dir: str | Path,
           payload_dir: str | Path | None = None) -> tuple[bool, str]:
     """(fits, explanation). Any doubt is a no."""
-    wanted = expected_fingerprints(patches_dir)
+    fitted = fitted_builds(patches_dir)
+    wanted = [fingerprint for fingerprint, _ in fitted]
     parts = components(tool_dir)
     digests = component_digests(parts)
     if digests["fingerprint"] not in wanted:
@@ -386,6 +425,16 @@ def check(tool_dir: str | Path, patches_dir: str | Path,
         return False, (
             f"this build's Wine ABI fingerprint is {digests['fingerprint'][:16]}, "
             f"and the payload was built for {wanted[0][:16]} ({detail})")
+    tag = build_tag(tool_dir)
+    releases = [release for fingerprint, release in fitted
+                if fingerprint == digests["fingerprint"]]
+    if not tag or tag not in releases:
+        named = ", ".join(dict.fromkeys(r for r in releases if r))
+        return False, (
+            f"this build's Wine ABI fingerprint matches "
+            f"({digests['fingerprint'][:16]}), but the payload was built "
+            f"from the Wine source of {named or 'another release'}, and "
+            f"this is {tag or 'a build without a name'}")
     if payload_dir is not None:
         gaps = payload_gaps(tool_dir, payload_dir)
         if gaps:
@@ -461,8 +510,8 @@ def read_index(path: str | Path) -> dict[str, dict[str, str]]:
 def patchset(patches_dir: str | Path) -> str:
     """One short digest of everything a verdict in the index was measured
     against: the proton patch module 10 applies, the D7VK commit the overlay
-    payload (module 40) was built from, and the fingerprints the cross-GPU
-    payload (module 30) fits.
+    payload (module 40) was built from, and the builds the cross-GPU
+    payload (module 30) fits (each a fingerprint and a release).
 
     An index is a list of measurements, and a measurement is only true of the
     patches it was taken with: this release's index calls three builds
@@ -477,7 +526,9 @@ def patchset(patches_dir: str | Path) -> str:
     except OSError as exc:
         raise CompatError(f"cannot read {payload}: {exc}") from exc
     d7vk = _provenance(patches).get("D7VK_BASE_COMMIT", "")
-    parts = [proton_patch, d7vk, *sorted(expected_fingerprints(patches))]
+    parts = [proton_patch, d7vk,
+             *sorted(f"{fingerprint} {release}"
+                     for fingerprint, release in fitted_builds(patches))]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
@@ -750,7 +801,21 @@ def works(tool_dir: str | Path, patches_dir: str | Path) -> tuple[bool, str]:
         build's D3D9 backend fails silently.
 
     The cross-GPU CEF payload is deliberately not part of it; see cef_gpu.
+
+    The reason names everything that does not fit, in module order, joined
+    with "; ". It used to stop at the first: the three August builds were
+    recorded with their D7VK alone, and whoever rebuilt the overlay payload
+    for them would have found afterwards that module 10 does not go in
+    either.
     """
+    found = unfit(tool_dir, patches_dir)
+    return not found, "; ".join(found)
+
+
+def unfit(tool_dir: str | Path, patches_dir: str | Path) -> list[str]:
+    """Every reason a required patch module does not fit this build; empty
+    when WinSteam runs on it. See works()."""
+    found: list[str] = []
     tool = Path(tool_dir)
     patches = Path(patches_dir)
     proton = tool / "proton"
@@ -770,23 +835,35 @@ def works(tool_dir: str | Path, patches_dir: str | Path) -> tuple[bool, str]:
         except (OSError, subprocess.SubprocessError) as exc:
             raise CompatError(f"cannot run patch: {exc}") from exc
         if result.returncode != 0:
-            return False, "the native-Steam proton patch does not apply"
+            found.append("the native-Steam proton patch does not apply")
     if "d7vkddraw" not in text:
-        return False, "this proton has no PROTON_D7VK_DDRAW support"
+        # Which D7VK such a build carries, if any, is then beside the point.
+        found.append("this proton has no PROTON_D7VK_DDRAW support")
+        return found
 
     wanted = _provenance(patches).get("D7VK_BASE_COMMIT", "")
     if not wanted:
         raise CompatError("the D7VK payload provenance names no commit")
     version = tool / "files" / "lib" / "wine" / "d7vk" / "version"
     try:
-        found = version.read_text().split()[0]
+        carried = version.read_text().split()[0]
     except (OSError, IndexError) as exc:
         raise CompatError(f"cannot read the build's D7VK commit: "
                           f"{version}") from exc
-    if found != wanted:
-        return False, (f"its D7VK is {found[:10]}, and the overlay payload "
-                       f"was built from {wanted[:10]}")
-    return True, ""
+    if carried != wanted:
+        found.append(f"its D7VK is {carried[:10]}, and the overlay payload "
+                     f"was built from {wanted[:10]}")
+    return found
+
+
+def payload_fits(tool_dir: str | Path, patches_dir: str | Path,
+                 digests: dict[str, str]) -> bool:
+    """Whether the cross-GPU payload goes into this build: it measures a
+    recorded fingerprint and is the release that was recorded for. The same
+    rule as check(), from digests already taken."""
+    tag = build_tag(tool_dir)
+    return bool(tag) and (digests["fingerprint"], tag) in fitted_builds(
+        patches_dir)
 
 
 def index_entry(patches_dir: str | Path, digests: dict[str, str],
@@ -797,17 +874,19 @@ def index_entry(patches_dir: str | Path, digests: dict[str, str],
     `status` is whether WinSteam works on it (see works()); `cef_gpu` is
     whether the client UI can be GPU-accelerated on it: the optional
     cross-GPU CEF payload fits, or the build does not need one. Without a
-    tree to measure -- only the digests -- nothing can be said about `status`
-    or about the build's own winewayland, so the entry is not whitelisted (an
-    unmeasured build is never offered) and `cef_gpu` is the payload's fit
-    alone.
+    tree to measure -- only the digests -- nothing can be said about `status`,
+    about the build's own winewayland or about which release it is, so the
+    entry is not whitelisted (an unmeasured build is never offered) and
+    `cef_gpu` is false.
     """
-    cef_gpu = digests["fingerprint"] in expected_fingerprints(patches_dir)
     if tool_dir is None:
-        supported, reason = False, "the build was not measured"
+        # No tree, so no release name either: the payload cannot be said to
+        # fit, whatever the fingerprint is.
+        supported, reason, cef_gpu = False, "the build was not measured", False
     else:
         supported, reason = works(tool_dir, patches_dir)
-        cef_gpu = cef_gpu or native_cross_gpu(tool_dir)
+        cef_gpu = (payload_fits(tool_dir, patches_dir, digests)
+                   or native_cross_gpu(tool_dir))
     return {
         "fingerprint": digests["fingerprint"],
         "status": "supported" if supported else "incompatible",
@@ -835,6 +914,7 @@ def main(argv: list[str]) -> int:
               "  index-add   INDEX TAG TOOL_DIR  record one measured build\n"
               "  index-status TAG [INDEX ...]    what an index says about it\n"
               "  index-reason TAG [INDEX ...]    why it is not whitelisted\n"
+              "  index-epoch TAG [INDEX ...]     its build epoch, if recorded\n"
               "  index-whitelist [INDEX ...]     whitelisted tags, newest first\n"
               "  index-patchset [INDEX]          the patches an index was\n"
               "                                  measured against (no INDEX:\n"
@@ -920,7 +1000,7 @@ def main(argv: list[str]) -> int:
             index_file.write_text(
                 json.dumps(document, indent=2, sort_keys=True) + "\n")
             detail = f" ({entry['reason']})" if entry["reason"] else ""
-            if digests["fingerprint"] in expected_fingerprints(patches):
+            if payload_fits(argv[4], patches, digests):
                 cef = "fits"
             elif entry["cef_gpu"]:
                 cef = "was not built for it (the build draws by itself)"
@@ -940,6 +1020,13 @@ def main(argv: list[str]) -> int:
             # or unknown one; always exits 0, like index-status.
             print((merge_indexes(argv[3:]).get(argv[2]) or {})
                   .get("reason", "") or "")
+            return 0
+        if command == "index-epoch":
+            # The build epoch an index records for a tag, which is what
+            # orders builds; empty when it records none. Always exits 0.
+            raw = (merge_indexes(argv[3:]).get(argv[2]) or {}).get("epoch")
+            print(raw if isinstance(raw, int) and not isinstance(raw, bool)
+                  and raw > 0 else "")
             return 0
         if command == "index-patchset":
             print(index_patchset(argv[2]) if len(argv) > 2

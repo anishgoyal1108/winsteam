@@ -166,7 +166,12 @@ package: the updater asks at most once a day, in the background, and never
 while Steam or a game is starting. `WINSTEAM_COMPAT_INDEX_URL=off` in
 `~/.config/winsteam/config` turns that off, and
 `winsteam-update index` shows where the list comes from and when it was last
-asked.
+asked. A fresh setup installs the newest build on the list. When the list
+offers an older one as well, that one runs without the cross-GPU patch, which
+is built for one release: its Steam interface is accelerated only on a GPU a
+monitor is on, and rendered on the CPU otherwise. Moving a prefix to an older
+build than it has run is not supported, and Settings says so before it does
+it.
 
 Upgrading from 0.1.0: see [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 

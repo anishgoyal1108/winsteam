@@ -1,14 +1,20 @@
-# Wine ABI fingerprints the bundled wine-cross-gpu-cef payload is known to fit.
+# The builds the bundled wine-cross-gpu-cef payload is known to fit: a Wine ABI
+# fingerprint and the release it was measured on, one pair per line.
 #
-# Computed by winsteam_compat.py over four crossings the payload makes into the
-# release around it: win32u.dll's syscall table, win32u.so's exports, the
-# win32u symbols the untouched unix drivers import, and ntdll.so's exports.
-# A release whose fingerprint is listed here presents the payload with exactly
-# the surface it was built against.
+# The fingerprint is computed by winsteam_compat.py over four crossings the
+# payload makes into the release around it: win32u.dll's syscall table,
+# win32u.so's exports, the win32u symbols the untouched unix drivers import,
+# and ntdll.so's exports. A build gets the payload only when it measures a
+# fingerprint listed here AND is the release named beside it.
 #
-# Add a line only for a build that was measured, never one that was assumed.
-# The 20260713 releases .beta9.1, .beta10, .1 and .2rc all measure the same,
-# which is why one entry covers them. The .2 release does not: it inserted a
-# field mid-struct in client_surface (include/wine/gdi_driver.h), so the
-# payload must be rebuilt against it, not waved through.
-6b34013a1dde4df8d762e2228b5b14dfb8dbe05bb863b6b9f862abe4c5c5ca64  # built against wineland-11.0-20261124
+# The release is not a comment. An equal fingerprint is not an equal Wine:
+# wineland-11.0-20261119 measures exactly what 20261124 does, 33 Wine commits
+# earlier, and with the payload of the one in the other the Steam client took
+# 12 GB of memory a second and never drew a window (measured 2026-11-26). The
+# payload is built from one release's Wine source and belongs in that release.
+#
+# Add a line only for a release the payload was built for, or one whose Wine
+# source is the same commit (compare the `wine` submodule of the two
+# proton-salkim tags) and on which a client start was then measured: the
+# compositor load and the session's memory, not only the picture.
+6b34013a1dde4df8d762e2228b5b14dfb8dbe05bb863b6b9f862abe4c5c5ca64  wineland-11.0-20261124
