@@ -187,6 +187,19 @@ if ! client_running; then
         sed 's/^/launch options: /'
 fi
 
+# --- Linux Steam's tools --------------------------------------------------------
+# The Windows client schedules the removal of every Linux runtime and of some
+# Protons each time it starts, and half-updates the other Protons
+# (winsteam/tools_library.py has the measurements). They are moved into a
+# library only the Linux client knows, here, because every start of the
+# Windows client comes through this script and the Linux client is known to
+# be down (the guard above). Tools it has installed since the last start are
+# caught the same way. Never a reason not to start.
+if ! client_running && [ -n "${WINSTEAM_TOOLS_LIBRARY_DIR:-}" ]; then
+    python3 "$WINSTEAM_HOME/winsteam_tools_library.py" move 2>&1 |
+        sed 's/^/tools library: /'
+fi
+
 # A prefix set up before 2026-11-26 can still hold Proton's link from
 # Steam/appcache to the Linux client's appcache, and one whose appcache is
 # missing would be given that link by Proton in a moment; the Windows client

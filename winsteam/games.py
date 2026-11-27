@@ -339,6 +339,15 @@ def sorted_game_items(
     return [item for _value, item in known] + missing
 
 
+# Why install_state() says "needs-update". The launcher has one sentence for
+# each, because "open Windows Steam and let it update" is only useful advice
+# when it says what Windows Steam is going to do.
+REASON_LINUX_FILES = "linux-files"   # the tree holds another platform's build
+REASON_NEW_BUILD = "new-build"       # Steam wants a newer build than is here
+REASON_UNFINISHED = "unfinished"     # the install never completed
+REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
+
+
 def install_state(installdir: str) -> str:
     """'ready' | 'needs-update' | 'missing'.
 
@@ -351,23 +360,58 @@ def install_state(installdir: str) -> str:
     same game flips to 'ready' the moment its update lands, and a title that
     was never installed on Linux is 'ready' from the start.
     """
+    return _install_verdict(installdir)[0]
+
+
+def update_reason(installdir: str) -> str:
+    """Which REASON_* is behind 'needs-update', or "" for any other state."""
+    return _install_verdict(installdir)[1]
+
+
+def _install_verdict(installdir: str) -> tuple[str, str]:
     if not installdir:
-        return "missing"
+        return "missing", ""
     found_install = False
+    reason = ""
     for lib in env.libraries:
         d = lib / "common" / installdir
         if d.is_dir():
             found_install = True
-            manifest_state = _manifest_install_state(lib, installdir)
-            if manifest_state == "needs-update":
-                continue
+            verdict = _manifest_verdict(lib, installdir)
+            if verdict is not None:
+                # For a tree Steam calls ready, the reason is only what to
+                # say should the tree then turn out to hold nothing to run.
+                reason = reason or verdict[1]
+                if verdict[0] == "needs-update":
+                    continue
             if _tree_has_windows_exe(d):
-                return "ready"
-    return "needs-update" if found_install else "missing"
+                return "ready", ""
+    if not found_install:
+        return "missing", ""
+    return "needs-update", reason or REASON_LINUX_FILES
 
 
-def _manifest_install_state(library: Path, installdir: str) -> str | None:
-    """Return Steam's explicit state for one installed tree when available."""
+def _manifest_verdict(library: Path, installdir: str) -> tuple[str, str] | None:
+    """Steam's explicit (state, reason) for one installed tree, when it has one.
+
+    The library is shared with the Linux Steam client, and each client marks
+    the other's installs "update required" when it logs on: it wants its own
+    platform's depots there. Such a mark says nothing about the files, and it
+    stays: the Windows client rewrites the manifest and keeps the flag until
+    the game is next started or the other client's schedule comes up (measured
+    2026-11-27: ten games, days each). So the flag refuses a game only when
+    the file also names a build newer than the installed one. Without that,
+    the tree decides: the caller looks for a Windows executable.
+
+    The file cannot say which platform a depot belongs to, so a tree of
+    Linux files that happens to hold an .exe passes; Windows Steam then
+    fetches its own build before it starts the game.
+
+    A manifest that calls the game installed with nothing on disk
+    (SizeOnDisk 0) is what the Linux client leaves after removing a game it
+    has no build of. Steam's state is "ready"; the reason is for the caller,
+    which will find no executable.
+    """
     for manifest in library.glob("appmanifest_*.acf"):
         fields = read_manifest(manifest)
         if fields is None or fields["installdir"] != installdir:
@@ -375,10 +419,14 @@ def _manifest_install_state(library: Path, installdir: str) -> str | None:
         if not fields["StateFlags"].isdigit():
             return None
         flags = int(fields["StateFlags"])
-        if (not flags & STATE_FULLY_INSTALLED
-                or flags & STATE_UPDATE_REQUIRED):
-            return "needs-update"
-        return "ready"
+        if not flags & STATE_FULLY_INSTALLED:
+            return "needs-update", REASON_UNFINISHED
+        emptied = REASON_NO_FILES if fields["SizeOnDisk"] == "0" else ""
+        if not flags & STATE_UPDATE_REQUIRED:
+            return "ready", emptied
+        if fields["TargetBuildID"] not in ("", "0", fields["buildid"]):
+            return "needs-update", REASON_NEW_BUILD
+        return "ready", emptied
     return None
 
 

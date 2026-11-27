@@ -257,6 +257,7 @@ class LibraryListTests(LauncherWidgetTest):
                 launcher, "install_state",
                 side_effect=lambda installdir: states.get(installdir, "ready"),
             ),
+            patch.object(launcher, "update_reason", return_value=""),
         ):
             launcher.Launcher.refill(window)
         return [window.list.item(i) for i in range(window.list.count())]
@@ -637,9 +638,14 @@ class WarningBannerTests(LauncherWidgetTest):
             folder_btn=QPushButton(),
         ), "_warning_messages", "_style_warning_box")
 
-    def check(self, window, installdir, hdr, state="ready"):
-        with patch.object(launcher, "install_state", return_value=state):
+    def check(self, window, installdir, hdr, state="ready", reason=""):
+        with (
+            patch.object(launcher, "install_state", return_value=state),
+            patch.object(launcher, "update_reason",
+                         return_value=reason) as asked,
+        ):
             launcher.Launcher.check_warnings(window, "220", installdir, hdr)
+        self.reason_asked = asked
 
     def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
         window = self.make_window(outputs=[("DP-1", True)])
@@ -660,6 +666,33 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertFalse(window.launch_btn.isEnabled())
         self.assertIn("updating", window.launch_btn.toolTip())
         self.assertEqual(window.warn_box.property("tone"), "warning-banner")
+        self.reason_asked.assert_called_once_with("Undertale")
+
+    def test_the_banner_says_why_the_game_cannot_start_yet(self):
+        for reason, words in (
+                (launcher.REASON_NEW_BUILD, "newer build"),
+                (launcher.REASON_UNFINISHED, "not finished installing"),
+                (launcher.REASON_NO_FILES, "removed them")):
+            with self.subTest(reason=reason):
+                window = self.make_window()
+
+                self.check(window, "Undertale", [], state="needs-update",
+                           reason=reason)
+
+                self.assertEqual(window.warn.text(),
+                                 launcher.update_texts(reason)[0])
+                self.assertIn(words, window.warn.text())
+                self.assertEqual(window._update_reason, reason)
+                self.assertFalse(window.launch_btn.isEnabled())
+
+    def test_a_ready_game_is_not_asked_for_a_reason(self):
+        window = self.make_window()
+
+        self.check(window, "Half-Life 2", [], reason="new-build")
+
+        self.reason_asked.assert_not_called()
+        self.assertEqual(window._update_reason, "")
+        self.assertEqual(window.warn.text(), "")
 
     def test_an_hdr_output_no_longer_present_is_called_out_by_name(self):
         window = self.make_window(outputs=[("DP-1", True)])
@@ -1498,6 +1531,21 @@ class LaunchGuardTests(LauncherWidgetTest):
 
         self.assertIn("Linux files", warning.call_args.args[2])
         window._launch.assert_not_called()
+
+    def test_the_refusal_says_why_the_game_cannot_start_yet(self):
+        for reason in (launcher.REASON_NEW_BUILD, launcher.REASON_UNFINISHED,
+                       launcher.REASON_NO_FILES, launcher.REASON_LINUX_FILES):
+            with self.subTest(reason=reason):
+                window = self.make_window(_needs_update=True,
+                                          _update_reason=reason)
+
+                warning = self.launch(window)
+
+                self.assertEqual(warning.call_args.args[1],
+                                 "Game needs updating")
+                self.assertEqual(warning.call_args.args[2],
+                                 launcher.update_texts(reason)[1])
+                window._launch.assert_not_called()
         window.save.assert_not_called()
 
     def test_an_unknown_engine_stops_the_launch_and_points_at_the_box(self):
@@ -3321,6 +3369,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
         ), "_warning_messages", "_style_warning_box")
         with (
             patch.object(launcher, "install_state", return_value=state),
+            patch.object(launcher, "update_reason", return_value=""),
             patch.object(launcher, "set_tone"),
             patch.object(launcher, "set_themed_pixmap"),
         ):

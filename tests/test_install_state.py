@@ -38,7 +38,8 @@ class InstallStateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def make_install(self, directory, flags, executable="helper.exe"):
+    def make_install(self, directory, flags, executable="helper.exe",
+                     target="8"):
         library = Path(directory) / "steamapps"
         game = library / "common" / "Example Game"
         game.mkdir(parents=True)
@@ -47,6 +48,8 @@ class InstallStateTests(unittest.TestCase):
             '"AppState"\n{\n'
             f'\t"StateFlags"\t\t"{flags}"\n'
             '\t"installdir"\t\t"Example Game"\n'
+            '\t"buildid"\t\t"7"\n'
+            f'\t"TargetBuildID"\t\t"{target}"\n'
             '}\n'
         )
         return library
@@ -86,6 +89,8 @@ class InstallStateTests(unittest.TestCase):
             launcher.Launcher._game_list_item, window)
         with (
             patch.object(launcher, "install_state", return_value="needs-update"),
+            patch.object(launcher, "update_reason",
+                         return_value=games_module.REASON_LINUX_FILES),
             patch.object(launcher, "art_icon", return_value=None),
         ):
             launcher.Launcher.refill(window)
@@ -94,6 +99,26 @@ class InstallStateTests(unittest.TestCase):
         self.assertEqual(item.foreground().color().name(), color("warning"))
         self.assertFalse(item.icon().isNull())
         self.assertIn("Linux files", item.toolTip())
+
+    def test_the_row_of_a_game_with_a_newer_build_says_so(self):
+        window = SimpleNamespace(
+            games={"123": ("Example Game", "Example Game")},
+            _art_icons={},
+        )
+        seen = []
+        with (
+            patch.object(launcher, "update_reason",
+                         side_effect=lambda d: seen.append(d)
+                         or games_module.REASON_NEW_BUILD),
+            patch.object(launcher, "art_icon", return_value=None),
+        ):
+            item = launcher.Launcher._game_list_item(
+                window, "123", "Example Game", "needs-update")
+
+        self.assertEqual(seen, ["Example Game"])
+        self.assertIn("appid 123\n", item.toolTip())
+        self.assertIn("newer build", item.toolTip())
+        self.assertNotIn("Linux files", item.toolTip())
 
     def test_game_sort_modes_and_directions_use_local_metadata(self):
         games = {
@@ -164,3 +189,257 @@ class InstallStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WINDOWS_CLIENT = "C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"
+
+
+def write_state(library, installdir, flags, *, build="100", target=None,
+                launcher_path=None, size="5000", appid="123"):
+    """A manifest with the fields that say what its state is about."""
+    library.mkdir(parents=True, exist_ok=True)
+    lines = ['"AppState"', "{", f'\t"appid"\t\t"{appid}"']
+    if launcher_path is not None:
+        lines.append(f'\t"LauncherPath"\t\t"{launcher_path}"')
+    lines += [f'\t"name"\t\t"{installdir}"', f'\t"StateFlags"\t\t"{flags}"',
+              f'\t"installdir"\t\t"{installdir}"',
+              f'\t"SizeOnDisk"\t\t"{size}"', f'\t"buildid"\t\t"{build}"']
+    if target is not None:
+        lines.append(f'\t"TargetBuildID"\t\t"{target}"')
+    lines.append("}")
+    path = library / f"appmanifest_{appid}.acf"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def write_tree(library, installdir, files=("game.exe",)):
+    tree = library / "common" / installdir
+    tree.mkdir(parents=True, exist_ok=True)
+    for name in files:
+        (tree / name).write_bytes(b"MZ")
+    return tree
+
+
+class SharedLibraryMarkTests(unittest.TestCase):
+    """The library is shared with the Linux Steam client, and each client
+    marks the other's installs "update required" when it logs on. The flag
+    alone refused seventeen startable games after one Linux-client run."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.library = self.dir / "steamapps"
+
+    def verdict(self, installdir="Game", libraries=None):
+        with _patched_libraries(libraries or [self.library]):
+            return (games_module.install_state(installdir),
+                    games_module.update_reason(installdir))
+
+    def test_another_clients_mark_on_intact_windows_files_is_ready(self):
+        # As the Linux client left Half-Life on 2026-11-27: flag 6, the
+        # build it has is the build it wants, LauncherPath gone.
+        write_state(self.library, "Game", 6, build="15961492",
+                    target="15961492")
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(), ("ready", ""))
+
+    def test_a_mark_with_no_target_build_at_all_is_still_another_clients(self):
+        for target in (None, "0", ""):
+            with self.subTest(target=target):
+                write_state(self.library, "Game", 6, target=target)
+                write_tree(self.library, "Game")
+
+                self.assertEqual(self.verdict(), ("ready", ""))
+
+    def test_another_clients_mark_does_not_make_linux_files_startable(self):
+        write_state(self.library, "Game", 6, target="100")
+        write_tree(self.library, "Game", ["game.x86_64", "data.pak"])
+
+        self.assertEqual(self.verdict(),
+                         ("needs-update", games_module.REASON_LINUX_FILES))
+
+    def test_the_mark_stays_ready_after_the_windows_client_rewrote_it(self):
+        # Half-Life after the next Windows-client start: the flag is still
+        # 6, and the file is the Windows client's own again.
+        write_state(self.library, "Game", 6, build="15961492",
+                    target="15961492", launcher_path=WINDOWS_CLIENT)
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(), ("ready", ""))
+
+    def test_a_newer_build_refuses_whoever_noticed_it(self):
+        for writer in (None, WINDOWS_CLIENT):
+            with self.subTest(writer=writer):
+                write_state(self.library, "Game", 6, build="100",
+                            target="101", launcher_path=writer)
+                write_tree(self.library, "Game")
+
+                self.assertEqual(
+                    self.verdict(),
+                    ("needs-update", games_module.REASON_NEW_BUILD))
+
+    def test_an_install_that_never_finished_says_that(self):
+        for flags in (2, 1026, 0):
+            with self.subTest(flags=flags):
+                write_state(self.library, "Game", flags, target="100")
+                write_tree(self.library, "Game")
+
+                self.assertEqual(
+                    self.verdict(),
+                    ("needs-update", games_module.REASON_UNFINISHED))
+
+    def test_a_game_the_other_client_emptied_says_its_files_are_gone(self):
+        # The Longest Journey after the Linux client: flag 4, no depot,
+        # SizeOnDisk 0, two files of WinSteam's own left in the tree.
+        write_state(self.library, "Game", 4, size="0")
+        write_tree(self.library, "Game", ["dxvk.conf", "winsteam.log"])
+
+        self.assertEqual(self.verdict(),
+                         ("needs-update", games_module.REASON_NO_FILES))
+
+    def test_an_emptied_and_marked_game_says_its_files_are_gone_too(self):
+        write_state(self.library, "Game", 6, size="0", target="100")
+        write_tree(self.library, "Game", ["notes.txt"])
+
+        self.assertEqual(self.verdict(),
+                         ("needs-update", games_module.REASON_NO_FILES))
+
+    def test_a_size_of_zero_does_not_refuse_a_tree_that_can_start(self):
+        write_state(self.library, "Game", 4, size="0")
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(), ("ready", ""))
+
+    def test_an_installed_tree_without_an_executable_has_linux_files(self):
+        write_state(self.library, "Game", 4)
+        write_tree(self.library, "Game", ["game.x86_64"])
+
+        self.assertEqual(self.verdict(),
+                         ("needs-update", games_module.REASON_LINUX_FILES))
+
+    def test_no_manifest_and_no_executable_is_linux_files(self):
+        write_tree(self.library, "Game", ["game.x86_64"])
+
+        self.assertEqual(self.verdict(),
+                         ("needs-update", games_module.REASON_LINUX_FILES))
+
+    def test_there_is_no_reason_without_a_refusal(self):
+        write_state(self.library, "Game", 4)
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(), ("ready", ""))
+        self.assertEqual(self.verdict("Absent"), ("missing", ""))
+        self.assertEqual(self.verdict(""), ("missing", ""))
+
+    def test_a_startable_copy_in_another_library_outweighs_a_refusal(self):
+        other = self.dir / "b" / "steamapps"
+        write_state(self.library, "Game", 6, build="100", target="101")
+        write_tree(self.library, "Game")
+        write_state(other, "Game", 4)
+        write_tree(other, "Game")
+
+        self.assertEqual(self.verdict(libraries=[self.library, other]),
+                         ("ready", ""))
+
+    def test_the_first_librarys_reason_is_the_one_reported(self):
+        other = self.dir / "b" / "steamapps"
+        write_state(self.library, "Game", 2)
+        write_tree(self.library, "Game")
+        write_state(other, "Game", 6, build="100", target="101")
+        write_tree(other, "Game")
+
+        self.assertEqual(self.verdict(libraries=[self.library, other]),
+                         ("needs-update", games_module.REASON_UNFINISHED))
+
+    def test_the_mark_is_read_from_the_manifest_of_this_install_only(self):
+        write_state(self.library, "Other", 6, build="100", target="101",
+                    appid="9")
+        write_state(self.library, "Game", 6, target="100")
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(), ("ready", ""))
+
+
+class ManifestFieldTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+
+    def test_the_fields_that_explain_a_state_are_read(self):
+        from winsteam.steamfiles import read_manifest
+
+        path = write_state(self.dir, "Game", 6, build="100", target="101",
+                           launcher_path=WINDOWS_CLIENT, size="77")
+
+        self.assertEqual(read_manifest(path), {
+            "name": "Game", "installdir": "Game", "StateFlags": "6",
+            "buildid": "100", "TargetBuildID": "101", "SizeOnDisk": "77",
+        })
+
+    def test_a_field_the_file_does_not_have_is_empty(self):
+        from winsteam.steamfiles import read_manifest
+
+        path = write_state(self.dir, "Game", 4, build="100")
+
+        fields = read_manifest(path)
+        self.assertEqual(fields["TargetBuildID"], "")
+        self.assertEqual(fields["buildid"], "100")
+
+    def test_the_target_build_is_not_taken_for_the_installed_one(self):
+        from winsteam.steamfiles import read_manifest
+
+        path = self.dir / "appmanifest_5.acf"
+        path.write_text('"AppState"\n{\n\t"installdir"\t\t"Game"\n'
+                        '\t"TargetBuildID"\t\t"101"\n}\n')
+
+        self.assertEqual(read_manifest(path)["buildid"], "")
+
+
+class UpdateTextTests(unittest.TestCase):
+    """One sentence per reason: "let Windows Steam update it" is only advice
+    when it says what Windows Steam will do."""
+
+    REASONS = ("REASON_LINUX_FILES", "REASON_NEW_BUILD", "REASON_UNFINISHED",
+               "REASON_NO_FILES")
+
+    def test_every_reason_has_its_own_banner_and_dialog(self):
+        texts = [launcher.update_texts(getattr(games_module, name))
+                 for name in self.REASONS]
+
+        self.assertEqual(len({banner for banner, _ in texts}), 4)
+        self.assertEqual(len({dialog for _, dialog in texts}), 4)
+        for banner, dialog in texts:
+            self.assertIn("Open Windows Steam", banner)
+            self.assertIn("press Refresh", banner)
+            self.assertIn("\n\nOpen Windows Steam", dialog)
+            self.assertIn("press Refresh here", dialog)
+
+    def test_each_reason_names_what_is_wrong(self):
+        expected = {
+            "REASON_LINUX_FILES": "Linux files",
+            "REASON_NEW_BUILD": "newer build",
+            "REASON_UNFINISHED": "not finished installing",
+            "REASON_NO_FILES": "removed them",
+        }
+        for name, words in expected.items():
+            banner, dialog = launcher.update_texts(getattr(games_module, name))
+            self.assertIn(words, banner, name)
+            self.assertIn(words, dialog, name)
+            for other, theirs in expected.items():
+                if other != name:
+                    self.assertNotIn(theirs, banner, name)
+                    self.assertNotIn(theirs, dialog, name)
+
+    def test_only_linux_files_are_called_linux_files(self):
+        for name in self.REASONS[1:]:
+            banner, dialog = launcher.update_texts(getattr(games_module, name))
+            self.assertNotIn("Linux files", banner + dialog, name)
+
+    def test_an_unknown_reason_falls_back_to_the_linux_files_text(self):
+        self.assertEqual(
+            launcher.update_texts(""),
+            launcher.update_texts(games_module.REASON_LINUX_FILES))
+        self.assertEqual(
+            launcher.update_texts("something-new"),
+            launcher.update_texts(games_module.REASON_LINUX_FILES))

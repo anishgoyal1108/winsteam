@@ -142,11 +142,24 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   listed. A game you have not configured yet opens on the GPU the overrides
   name, or on the Steam interface's GPU when the interface is
   GPU-accelerated, so that Play starts it without a question.
-- **Two Steam clients share one library.** The Windows client removes the
-  files of Linux-only tools in it (Steam Linux Runtimes, Proton builds) when
-  it is the first to see an update for them. WinSteam keeps its own copy of
-  the runtime it starts through, so WinSteam keeps working; the Linux Steam
-  client needs those tools validated again before it can use them.
+- **Two Steam clients share one library.** Each client takes every app in a
+  library it scans for its own platform's.
+  - *Linux Steam's tools.* The Windows client removes, or half-updates, the
+    Proton builds and Steam Linux Runtimes it finds. So before each start of
+    Windows Steam, WinSteam moves them (a rename on the same disk, nothing is
+    copied) into a second library folder beside the Steam folder,
+    `SteamLinuxTools`, which only Linux Steam is told about. Linux Steam
+    lists it as a second library and uses and updates the tools there.
+    `WINSTEAM_TOOLS_LIBRARY=off` in the config turns this off, and a folder
+    path there chooses another place. A tool in a library on another disk
+    cannot be moved this way and stays exposed; the start's output names it.
+    `winsteam_tools_library.py status` shows what is where.
+  - *Games.* When Linux Steam logs on it marks the games it would install
+    differently "update required". One played in the last day or so it
+    changes at once: it switches the game to its Linux build, or removes the
+    files of a game it has no build for. Windows Steam downloads both again
+    by itself at its next start. The marks stay in the library for days; the
+    launcher refuses a game for one only when a newer build is waiting.
 - **In-game HDR output is unverified.** WinSteam switches desktop HDR on for
   the chosen monitor when a game starts and off when it exits, and that was
   measured. Whether a game then outputs HDR was not: the one game checked had

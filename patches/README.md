@@ -140,10 +140,12 @@ it is complete and intact. A failed or interrupted install removes that
 directory again and leaves the working copy as it was; one left by a run that
 was killed outright is removed by the next install.
 
-This protects WinSteam. It does not stop the Windows client doing the same to
-the other Linux-only tools in the library (Proton builds, the other
-runtimes); the Linux client restores those when it next validates them. See
-the README's known issues.
+This protects WinSteam whatever else happens to the library. The other
+Linux-only tools in it (Proton builds, the other runtimes) are kept from the
+Windows client another way: before each start WinSteam moves them into a
+library folder only the Linux client is told about
+(`winsteam/tools_library.py`; the README's known issues). Once the runtime
+has been moved there, that is where the private copy is taken from.
 
 ## Module 30: the cross-GPU CEF payload (optional)
 

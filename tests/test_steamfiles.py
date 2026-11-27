@@ -15,7 +15,7 @@ class ManifestTests(unittest.TestCase):
     def test_a_missing_field_reads_as_none(self):
         self.assertIsNone(steamfiles.manifest_field('"AppState"\n{\n}\n', "name"))
 
-    def test_a_manifest_yields_the_three_fields_it_carries(self):
+    def test_a_manifest_yields_the_fields_it_carries_and_empty_for_the_rest(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "appmanifest_220.acf"
             path.write_text('"AppState"\n{\n\t"name"\t\t"HL2"\n'
@@ -24,7 +24,9 @@ class ManifestTests(unittest.TestCase):
             fields = steamfiles.read_manifest(path)
         self.assertEqual(fields,
                          {"name": "HL2", "installdir": "Half-Life 2",
-                          "StateFlags": "4"})
+                          "StateFlags": "4", "buildid": "",
+                          "TargetBuildID": "", "SizeOnDisk": ""})
+        self.assertEqual(tuple(fields), steamfiles.MANIFEST_FIELDS)
 
     def test_an_unreadable_manifest_reads_as_none(self):
         self.assertIsNone(steamfiles.read_manifest(Path("/no/such/appmanifest_1.acf")))

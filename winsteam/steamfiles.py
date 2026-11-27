@@ -14,15 +14,22 @@ def manifest_field(text: str, name: str) -> str | None:
     return match.group(1) if match else None
 
 
+# The fields read_manifest returns. The last three say what the state in the
+# file is about (games.install_state): which build is installed, which one
+# Steam wants, and whether any depot is installed at all.
+MANIFEST_FIELDS = ("name", "installdir", "StateFlags",
+                   "buildid", "TargetBuildID", "SizeOnDisk")
+
+
 def read_manifest(path: Path) -> dict[str, str] | None:
-    """name, installdir and StateFlags from one appmanifest, or None."""
+    """The MANIFEST_FIELDS of one appmanifest ("" when absent), or None."""
     try:
         text = path.read_text(errors="replace")
     except OSError:
         return None
     return {
         name: manifest_field(text, name) or ""
-        for name in ("name", "installdir", "StateFlags")
+        for name in MANIFEST_FIELDS
     }
 
 

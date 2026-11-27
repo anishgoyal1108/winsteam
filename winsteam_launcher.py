@@ -45,6 +45,10 @@ import winsteam.flatpak
 import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
+    REASON_LINUX_FILES,
+    REASON_NEW_BUILD,
+    REASON_NO_FILES,
+    REASON_UNFINISHED,
     SORT_LABELS,
     GamesConf,
     all_games,
@@ -59,6 +63,7 @@ from winsteam.games import (
     sorted_game_items,
     steam_game_metadata,
     steam_last_played,
+    update_reason,
     winsteam_session_running,
 )
 from winsteam.ui.icons import (
@@ -180,6 +185,43 @@ def hdr_output_problems(names, outputs, unused=()) -> list[str]:
     return problems
 
 
+# Why a game cannot be started yet, by games.update_reason(): the banner under
+# the title, and the dialog Play raises. One sentence each for what is wrong;
+# the remedy is the same client in all four, and what it will do differs.
+UPDATE_TEXTS = {
+    REASON_LINUX_FILES: (
+        "This game still has its Linux files, so it cannot start here yet. "
+        "Open Windows Steam and let it update the game, then press Refresh.",
+        "This game still has its Linux files, so Windows Steam cannot "
+        "start it yet.\n\nOpen Windows Steam, let it update the game, "
+        "then press Refresh here."),
+    REASON_NEW_BUILD: (
+        "Steam has a newer build of this game than the one installed, and "
+        "Windows Steam has not installed it yet. Open Windows Steam and let "
+        "it update the game, then press Refresh.",
+        "Steam has a newer build of this game than the one installed, and "
+        "Windows Steam has not installed it yet.\n\nOpen Windows Steam, let "
+        "it update the game, then press Refresh here."),
+    REASON_UNFINISHED: (
+        "Steam has not finished installing this game. Open Windows Steam "
+        "and let the download finish, then press Refresh.",
+        "Steam has not finished installing this game.\n\nOpen Windows "
+        "Steam, let the download finish, then press Refresh here."),
+    REASON_NO_FILES: (
+        "This game's files are not in the library any more: another Steam "
+        "client removed them. Open Windows Steam and let it download the "
+        "game again, then press Refresh.",
+        "This game's files are not in the library any more: another Steam "
+        "client removed them.\n\nOpen Windows Steam, let it download the "
+        "game again, then press Refresh here."),
+}
+
+
+def update_texts(reason: str) -> tuple[str, str]:
+    """(banner, dialog) for a game that is installed and cannot start yet."""
+    return UPDATE_TEXTS.get(reason, UPDATE_TEXTS[REASON_LINUX_FILES])
+
+
 def renderer_overrides_detection(detected: str, selected: str) -> bool:
     """Return whether a renderer is a meaningful detection override."""
     if not detected or not selected or selected == detected:
@@ -231,6 +273,7 @@ class Launcher(QMainWindow):
         self._hdr_want = []
         self._not_installed = False
         self._needs_update = False
+        self._update_reason = ""
         self._outputs_ready.connect(self._on_outputs_ready)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -874,9 +917,9 @@ class Launcher(QMainWindow):
             it.setIcon(svg_icon("warning", 18, role="warning"))
         if needs:
             it.setForeground(QBrush(QColor(color("warning"))))
-            it.setToolTip(f"appid {appid}\nThis game still has its Linux "
-                          "files. Steam has to update it before it can run "
-                          "here.")
+            installdir = self.games.get(appid, ("", ""))[1]
+            it.setToolTip(f"appid {appid}\n"
+                          + update_texts(update_reason(installdir))[0])
         elif gone:
             it.setForeground(QBrush(QColor(color("disabled"))))
             it.setToolTip(f"appid {appid}\nNot installed. Install it in "
@@ -1269,6 +1312,8 @@ class Launcher(QMainWindow):
         # One walk of the install tree, three questions asked of the answer.
         state = install_state(installdir)
         self._needs_update = state == "needs-update"
+        self._update_reason = (update_reason(installdir)
+                               if self._needs_update else "")
         self._not_installed = state == "missing"
         Launcher._show_warnings(self, hdr_output)
 
@@ -1300,9 +1345,8 @@ class Launcher(QMainWindow):
                         "Steam and press Refresh. Its settings are kept here "
                         "and will apply once it is.")
         if self._needs_update:
-            msgs.append("This game still has its Linux files, so it cannot "
-                        "start here yet. Open Windows Steam and let it update "
-                        "the game, then press Refresh.")
+            msgs.append(update_texts(
+                getattr(self, "_update_reason", ""))[0])
         msgs.extend(hdr_output_problems(
             hdr_output or [], self.outputs,
             getattr(self, "unused_outputs", ())))
@@ -1825,9 +1869,7 @@ class Launcher(QMainWindow):
         if self._needs_update:
             QMessageBox.warning(
                 self, "Game needs updating",
-                "This game still has its Linux files, so Windows Steam cannot "
-                "start it yet.\n\nOpen Windows Steam, let it update the game, "
-                "then press Refresh here.")
+                update_texts(getattr(self, "_update_reason", ""))[1])
             return
         # Refuse rather than guess. Launching with no engine means the overlay
         # setup step does nothing, and that surfaces much later as "the overlay

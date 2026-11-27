@@ -101,7 +101,10 @@ def library_paths(root: Path):
         p = Path(vdf_unescape(m.group(1)).replace("\\", "/"))
         # Compared resolved: the install is usually reached through a symlink
         # such as ~/.steam/steam, which is not equal to its own target.
-        if p.is_dir() and p.resolve() != Path(root).resolve():
+        # The Linux client's tools library is in its list and is not a
+        # library to offer the Windows client (winsteam/tools_library.py).
+        if (p.is_dir() and p.resolve() != Path(root).resolve()
+                and not (p / ".winsteam-linux-tools").exists()):
             out.append(p)
     return out
 

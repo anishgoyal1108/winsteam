@@ -93,6 +93,7 @@ package() {
         winsteam_migrate.py
         winsteam_perms.py
         winsteam_renderer.py
+        winsteam_tools_library.py
         winsteam_vksumi.py
     )
     local f

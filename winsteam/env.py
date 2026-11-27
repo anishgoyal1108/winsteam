@@ -151,6 +151,7 @@ class Env:
     compat_dir: Path
     runtime_dir: Path
     library_runtime_dir: Path
+    tools_library_dir: Path | None
     runtime_asked: str
     runtime_appid: str
     runtime_name: str
@@ -254,9 +255,24 @@ class Env:
             self.runtime_asked,
             get("WINSTEAM_RUNTIME_TABLE",
                 str(self.home / "patches" / RUNTIME_TABLE_NAME)))
+        # Where Linux Steam's tools are kept out of the Windows client's
+        # sight (winsteam/tools_library.py), as winsteam-env.sh has it:
+        # "auto" is beside the Steam folder, "off" is nowhere.
+        asked = get("WINSTEAM_TOOLS_LIBRARY", "auto")
+        if asked == "off" or (asked == "auto" and not self.steam_root):
+            self.tools_library_dir = None
+        elif asked == "auto":
+            self.tools_library_dir = self.steam_root.parent / "SteamLinuxTools"
+        else:
+            self.tools_library_dir = Path(asked)
         self.library_runtime_dir = (
             self.steam_root / "steamapps" / "common" / self.runtime_name
             if self.steam_root else Path(""))
+        if self.tools_library_dir and not self.library_runtime_dir.is_dir():
+            moved = (self.tools_library_dir / "steamapps" / "common"
+                     / self.runtime_name)
+            if moved.is_dir():
+                self.library_runtime_dir = moved
         # A directory winsteam-env.sh worked out in a parent process is not
         # a choice of the user's: it is worked out again for this build.
         named = get("WINSTEAM_RUNTIME_DIR")
@@ -321,7 +337,8 @@ class Env:
         if self.steam_root:
             out.append(self.steam_root)
         for p in self.extra_libraries:
-            if p not in out:
+            # The Linux-only tools library is never the Windows client's.
+            if p not in out and not (p / ".winsteam-linux-tools").exists():
                 out.append(p)
         return out
 

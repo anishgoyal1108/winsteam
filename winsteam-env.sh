@@ -191,7 +191,31 @@ if [ -z "${WINSTEAM_RUNTIME_DIR:-}" ] \
     WINSTEAM_RUNTIME_DIR_AUTO=$WINSTEAM_RUNTIME_DIR
 fi
 export WINSTEAM_RUNTIME_DIR WINSTEAM_RUNTIME_DIR_AUTO
+# --- Linux Steam's tools --------------------------------------------------------
+# The Windows client removes or half-updates the Linux client's Proton and
+# runtime installs when it finds them in a library it scans. WinSteam moves
+# them into a library folder only the Linux client is told about
+# (winsteam/tools_library.py; winsteam_tools_library.py does it before each
+# start of the Windows client).
+#   WINSTEAM_TOOLS_LIBRARY   auto: beside the Steam folder; off: never; or
+#                            the folder itself
+# The directory is worked out here every time and never taken from a parent
+# process: the parent may have been configured for another Steam folder.
+: "${WINSTEAM_TOOLS_LIBRARY:=auto}"
+case "$WINSTEAM_TOOLS_LIBRARY" in
+    off)  WINSTEAM_TOOLS_LIBRARY_DIR= ;;
+    auto) WINSTEAM_TOOLS_LIBRARY_DIR=${WINSTEAM_STEAM_ROOT:+$(dirname "$WINSTEAM_STEAM_ROOT")/SteamLinuxTools} ;;
+    *)    WINSTEAM_TOOLS_LIBRARY_DIR=$WINSTEAM_TOOLS_LIBRARY ;;
+esac
+export WINSTEAM_TOOLS_LIBRARY WINSTEAM_TOOLS_LIBRARY_DIR
+
+# The Linux client's own copy of the runtime: in the library, or in the tools
+# library once it has been moved there.
 WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/steamapps/common/$WINSTEAM_RUNTIME_NAME"
+if [ ! -d "$WINSTEAM_LIBRARY_RUNTIME_DIR" ] && [ -n "$WINSTEAM_TOOLS_LIBRARY_DIR" ] \
+   && [ -d "$WINSTEAM_TOOLS_LIBRARY_DIR/steamapps/common/$WINSTEAM_RUNTIME_NAME" ]; then
+    WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_TOOLS_LIBRARY_DIR/steamapps/common/$WINSTEAM_RUNTIME_NAME"
+fi
 export WINSTEAM_LIBRARY_RUNTIME_DIR
 
 # A runtime that can actually start something: the entry point, the launcher
@@ -448,6 +472,8 @@ winsteam_library_list() {
     printf '%s\n' "$WINSTEAM_LIBRARIES" | tr ':' '\n' | while IFS= read -r _l; do
         [ -n "$_l" ] || continue
         [ "$_l" = "${WINSTEAM_STEAM_ROOT:-}" ] && continue
+        # The Linux-only tools library is never the Windows client's.
+        [ -e "$_l/.winsteam-linux-tools" ] && continue
         printf '%s\n' "$_l"
     done
 }
@@ -497,7 +523,7 @@ winsteam_env_dump() {
               WINSTEAM_HIDRAW WINSTEAM_HIDRAW_AUTO \
               WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
               WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU \
-              WINSTEAM_LIBRARIES; do
+              WINSTEAM_LIBRARIES WINSTEAM_TOOLS_LIBRARY_DIR; do
         eval "printf '  %-22s %s\n' \"\$_v\" \"\$$_v\""
     done
 }
