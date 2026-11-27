@@ -121,40 +121,20 @@ def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
     return native_cross_gpu(tool_dir if tool_dir is not None else env.tool_dir)
 
 
-def cef_big_picture_software(uimode: str | None) -> bool:
-    """Whether a configured GPU acceleration is dropped for this client UI mode.
-
-    The same rule as winsteam_cef_big_picture_software in winsteam-cef.sh: a
-    client started in Big Picture is software-rendered, because with GPU
-    acceleration it kept the desktop compositor at about 29 of 32 cores
-    (measured 2026-11-26, the UI on one GPU and the display on another).
-    WINSTEAM_CEF_FORCE_GPU=1 waives it, and so does the cross-GPU payload:
-    with it installed Big Picture was measured clean on the same pair.
-    """
-    import os
-
-    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
-        return False
-    if (uimode or "") != "bigpicture":
-        return False
-    return not cef_payload_active()
-
-
-def cef_interface_gpu(config, uimode: str | None = None) -> str:
+def cef_interface_gpu(config) -> str:
     """The selector of the GPU an accelerated Steam interface is drawn on,
-    or "" when the interface of a client in this UI mode is not accelerated.
+    or "" when the interface is not accelerated.
 
     `config` is the settings as read_config returns them. The conditions are
     the ones Launcher.ensure_gpu_alignment and winsteam-game.sh apply before
     they tie a game to the interface GPU: the mode is "gpu", acceleration can
-    take effect in the build, the UI mode does not drop it, and neither does
-    the selected GPU.
+    take effect in the build, and the selected GPU does not drop it. Big
+    Picture follows the same rules as desktop mode (winsteam-cef.sh).
     """
     if config.get("WINSTEAM_CEF_MODE", "software") != "gpu":
         return ""
     selector = config.get("WINSTEAM_CEF_GPU", "").strip()
-    if (not cef_gpu_usable() or cef_big_picture_software(uimode)
-            or cef_cross_gpu(selector)):
+    if not cef_gpu_usable() or cef_cross_gpu(selector):
         return ""
     return selector
 

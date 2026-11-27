@@ -360,8 +360,7 @@ class GameEditorSection(SettingsSection):
 
 class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None,
-                 parent=None, unavailable="", cross_gpu=None,
-                 big_picture_accelerated=False):
+                 parent=None, unavailable="", cross_gpu=None):
         """`unavailable` is why acceleration cannot take effect in the
         configured Proton build, or empty when it can. The saved preference
         is still shown -- checked or not -- but greyed out, with the reason
@@ -424,10 +423,7 @@ class GpuAccelerationSection(SettingsSection):
             "When disabled, the Steam interface uses CPU rendering. When "
             "enabled, Steam and its games share the selected GPU. A game set "
             "to another GPU will ask you to align the two choices before it "
-            "starts." + (
-                "" if big_picture_accelerated else
-                " Big Picture always uses CPU rendering, and a game "
-                "started in it keeps its own GPU."),
+            "starts.",
             secondary=True,
         )
         self.cross_note = self.add_description("")

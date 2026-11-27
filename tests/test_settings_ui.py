@@ -482,10 +482,11 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
                          "Unavailable with this Proton build.")
         self.assertEqual(section.stored_selector(), "0000:02:00.0")
 
-    def test_the_note_says_big_picture_is_not_accelerated(self):
+    def test_the_note_has_no_rule_of_its_own_for_big_picture(self):
+        # Big Picture follows desktop mode's rules.
         section = GpuAccelerationSection(GPU_DEVICES, enabled=True, selected="")
-        self.assertIn("Big Picture always uses CPU rendering",
-                      section.note.text())
+        self.assertNotIn("Big Picture", section.note.text())
+        self.assertTrue(section.note.text().endswith("before it starts."))
 
     def test_a_gpu_off_the_display_is_selectable_and_says_what_happens(self):
         off_display = GPU_DEVICES[0].pci_slot
@@ -520,16 +521,12 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
             GPU_DEVICES, enabled=True, selected=off_display,
             cross_gpu=lambda selector: (
                 "bridged" if selector == off_display else ""),
-            big_picture_accelerated=True,
         )
         note = section.cross_note.text()
         self.assertFalse(section.cross_note.isHidden())
         self.assertIn("Used, but not natively", note)
         self.assertIn("system memory", note)
         self.assertNotIn("CPU rendering", note)
-        # Big Picture is accelerated on such a build, so the fixed note must
-        # not say otherwise.
-        self.assertNotIn("Big Picture", section.note.text())
 
         section.gpu.setCurrentIndex(1)
         self.assertTrue(section.cross_note.isHidden())

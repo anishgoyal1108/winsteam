@@ -514,24 +514,35 @@ class CefResolutionTests(unittest.TestCase):
             library.read_bytes()
             + b"\0compositor main device PCI identity unavailable\n\0")
 
-    def test_big_picture_is_software_even_where_gpu_acceleration_works(self):
-        # With GPU acceleration the Big Picture window kept kwin_wayland at
-        # about 29 of 32 cores for as long as it was up (measured 2026-11-26,
-        # UI on one GPU, display on another), so a client started in it never
-        # gets acceleration, on a build that can otherwise do it.
+    def test_big_picture_is_accelerated_where_desktop_mode_is(self):
+        # Big Picture on the display GPU ran clean (kwin_wayland at a
+        # median of 11 %, 2026-11-27), so it has no rule of its own.
         self._make_native()
 
-        for arguments in ("-gamepadui", "-bigpicture", "-tenfoot",
+        for arguments in ("", "-gamepadui", "-bigpicture", "-tenfoot",
                           "-silent -gamepadui", "-gamepadui -silent"):
             with self.subTest(arguments=arguments):
                 report = self._resolve(WINSTEAM_CEF_MODE="gpu",
                                        WINSTEAM_CEF_GPU="0000:01:00.0",
+                                       STAND_IN_DRIVES_DISPLAY="0",
                                        WINSTEAM_CLIENT_ARGS=arguments)
 
-                self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
-                self.assertEqual(report["env"].strip(), "<none>")
-                self.assertIn("software", report["decision"])
-                self.assertIn("Big Picture", report["decision"])
+                self.assertEqual(report["flag"].strip(), "<none>")
+                self.assertEqual(report["decision"].strip(),
+                                 "GPU acceleration, 0000:01:00.0")
+
+    def test_big_picture_across_gpus_without_the_payload_is_software(self):
+        # The 2888 % Big Picture cost the compositor was this case.
+        self._make_native()
+
+        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
+                               WINSTEAM_CEF_GPU="0000:01:00.0",
+                               STAND_IN_DRIVES_DISPLAY="1",
+                               WINSTEAM_CLIENT_ARGS="-gamepadui")
+
+        self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
+        self.assertIn("the desktop is shown on another GPU", report["decision"])
+        self.assertNotIn("Big Picture", report["decision"])
 
     def test_other_client_arguments_do_not_turn_acceleration_off(self):
         self._make_native()
@@ -545,30 +556,22 @@ class CefResolutionTests(unittest.TestCase):
                 self.assertNotIn("Big Picture", report["decision"])
                 self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
 
-    def test_big_picture_does_not_need_a_valid_gpu_selection(self):
-        # Nothing is accelerated, so a missing GPU choice is not a reason to
-        # refuse the launch.
+    def test_big_picture_needs_a_gpu_selection_as_desktop_mode_does(self):
         self._make_native()
-        result = subprocess.run(
-            ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
-             f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; echo rc=$?"],
-            capture_output=True, text=True, timeout=30,
-            env=self._environment(WINSTEAM_CEF_MODE="gpu",
-                                  WINSTEAM_CEF_GPU="",
-                                  WINSTEAM_CLIENT_ARGS="-gamepadui"))
-
-        self.assertIn("rc=0", result.stdout)
-
-    def test_the_big_picture_rule_can_be_waived_to_measure_it(self):
-        self._make_native()
-
-        report = self._resolve(WINSTEAM_CEF_MODE="gpu",
-                               WINSTEAM_CEF_GPU="no-such-gpu",
-                               WINSTEAM_CLIENT_ARGS="-gamepadui",
-                               WINSTEAM_CEF_FORCE_GPU="1")
-
-        self.assertNotIn("Big Picture", report["decision"])
-        self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
+        codes = {}
+        for arguments in ("", "-gamepadui"):
+            result = subprocess.run(
+                ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
+                 f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; "
+                 'echo "rc=$? $WINSTEAM_CEF_RESOLVED"'],
+                capture_output=True, text=True, timeout=30,
+                env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                      WINSTEAM_CEF_GPU="",
+                                      WINSTEAM_CLIENT_ARGS=arguments))
+            codes[arguments] = result.stdout.strip()
+        self.assertEqual(codes[""], codes["-gamepadui"])
+        self.assertIn("rc=1 GPU acceleration needs a valid GPU selection",
+                      codes["-gamepadui"])
 
     def test_an_interface_gpu_off_the_display_is_software_with_a_reason(self):
         # Drawn correctly across GPUs, and the compositor pays for it:
@@ -720,17 +723,24 @@ class CefResolutionTests(unittest.TestCase):
                                   WINSTEAM_CEF_GPU="0000:01:00.0",
                                   **extra)).stdout
 
-    def test_a_big_picture_game_is_not_tied_to_the_interface_gpu(self):
-        # The game launcher has to reach the same verdict as the resolver,
-        # or it would steer the game to the interface GPU for an interface
-        # that is not using it.
+    def test_a_big_picture_game_follows_the_interface_gpu_too(self):
+        # The game launcher reaches the resolver's verdict, which is
+        # desktop mode's for Big Picture now.
         self._make_native()
 
         output = self._game_gpu_decision("bigpicture")
 
-        self.assertIn("EFFECTIVE=software", output)
+        self.assertIn("EFFECTIVE=gpu", output)
         self.assertIn("ARGS=[-gamepadui]", output)
-        self.assertIn("Big Picture is software-rendered", output)
+        self.assertNotIn("Big Picture", output)
+
+    def test_a_big_picture_game_across_gpus_keeps_its_own(self):
+        self._make_native()
+
+        output = self._game_gpu_decision("bigpicture", STAND_IN_DRIVES_DISPLAY="1")
+
+        self.assertIn("EFFECTIVE=software", output)
+        self.assertIn("the desktop is shown on another GPU", output)
 
     def test_a_desktop_game_still_follows_the_interface_gpu(self):
         self._make_native()

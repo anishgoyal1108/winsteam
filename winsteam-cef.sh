@@ -7,10 +7,10 @@
 # Use software-rendered CEF by default because it is responsive and predictable.
 # GPU acceleration is an optional preference with an explicit GPU selector from
 # the same hardware inventory used by the launcher. It is used when the build
-# can do it, the selected GPU is one the desktop is shown on, and the client
-# is not starting in Big Picture; each of those is a section below. In every
-# other case "gpu" resolves to software with the reason logged, and the saved
-# preference is left alone.
+# can do it and the selected GPU is one the desktop is shown on, or the build
+# carries the interface's frames to it; each of those is a section below. In
+# every other case "gpu" resolves to software with the reason logged, and the
+# saved preference is left alone. Big Picture follows the same rules.
 #
 # MODES (WINSTEAM_CEF_MODE, set from the settings panel or the config file):
 #   software   pass -cef-disable-gpu (default).
@@ -50,8 +50,9 @@
 # asked which outputs it has (KDE, Hyprland, Sway), or only one card has a
 # display attached. Where it cannot be told, nothing is dropped. The same
 # selection on a single-GPU machine, or on the display GPU itself, is not
-# affected. Not measured on this build: the interface on the display GPU of
-# a two-GPU machine.
+# affected. The interface on the display GPU of a two-GPU machine was measured
+# on 2026-11-27: kwin_wayland at a median of 9 % in desktop mode, 11 % in Big
+# Picture (patches/README.md).
 #
 # Under Flatpak there is a second way to end up there. Steam's overrides have
 # the last word on the GPU variables, so a GPU pinned in them is where the
@@ -61,25 +62,18 @@
 # (winsteam_gpu.py pinned-elsewhere) therefore resolves to software as well:
 # it cannot be said to render on a display GPU.
 #
-# BIG PICTURE IS ALWAYS SOFTWARE-RENDERED
-# A client started in Big Picture (WINSTEAM_CLIENT_ARGS carries -gamepadui,
-# which is what UIMODE=bigpicture sets, or the older -bigpicture / -tenfoot)
-# resolves to software even when "gpu" is configured. Measured 2026-11-26 on
-# wineland-11.0-20261124, the UI on an RTX 5090 and the display on an
-# RX 9060 XT, client only, 30 s each:
+# BIG PICTURE FOLLOWS THE SAME RULES
+# Until 2026-11-27 a client started in Big Picture (-gamepadui, -bigpicture,
+# -tenfoot) was software-rendered unless the cross-GPU payload was active,
+# because with GPU acceleration on a GPU the desktop is not shown on it kept
+# kwin_wayland at 2888 % of 3200 % (measured 2026-11-26, wineland-11.0-20261124,
+# the UI on an RTX 5090, the display on an RX 9060 XT), and the interface on
+# the display GPU itself had not been measured. It was since, on the same
+# pair: Big Picture on the RX 9060 XT, kwin_wayland at a median of 11 % with
+# the release's own libraries and with the payload (patches/README.md). The
+# cross-GPU case is the rule above, so nothing is left for Big Picture alone.
 #
-#                         GPU acceleration   software
-#   kwin_wayland CPU      2888 % (of 3200)   3 %
-#   system CPU            93 %               6 %
-#
-# The whole desktop stutters for as long as the Big Picture window is up, and
-# nothing is logged by the kernel, KWin or CEF. Why KWin does it is not known,
-# and neither is whether it happens with the UI on the display GPU itself, so
-# this rule stands next to the one above instead of being folded into it.
-# Not covered: switching to Big Picture from inside a client that was started
-# in desktop mode.
-#
-# WINSTEAM_CEF_FORCE_GPU=1 waives both rules, for anyone measuring them.
+# WINSTEAM_CEF_FORCE_GPU=1 waives the rules above, for anyone measuring them.
 #
 # The resolver only decides; run-winsteam-safe.sh applies the results:
 #   WINSTEAM_CEF_FLAG        "-cef-disable-gpu" or ""
@@ -105,29 +99,6 @@ winsteam_cef_gpu_usable() {
 winsteam_cef_bridged() {
     sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" active \
         "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
-}
-
-# Whether a client started with these arguments comes up in Big Picture.
-# Defaults to WINSTEAM_CLIENT_ARGS; winsteam-game.sh passes the arguments it
-# is about to export.
-winsteam_cef_big_picture() {
-    for _cef_arg in ${1-${WINSTEAM_CLIENT_ARGS:-}}; do
-        case "$_cef_arg" in
-            -gamepadui|-bigpicture|-tenfoot) unset _cef_arg; return 0 ;;
-        esac
-    done
-    unset _cef_arg
-    return 1
-}
-
-# Whether a configured "gpu" is dropped to software because the client starts
-# in Big Picture (see the header). One place, asked by the resolver below and
-# by winsteam-game.sh before it ties a game's GPU to the interface GPU.
-winsteam_cef_big_picture_software() {
-    [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 1
-    winsteam_cef_big_picture "$@" || return 1
-    winsteam_cef_bridged && return 1
-    return 0
 }
 
 # Whether a configured "gpu" is dropped to software because the interface
@@ -188,12 +159,6 @@ winsteam_cef_resolve() {
             if ! winsteam_cef_gpu_usable; then
                 WINSTEAM_CEF_FLAG="-cef-disable-gpu"
                 WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured, but the cross-GPU CEF payload is not installed in ${WINSTEAM_TOOL:-this build} and that build cannot do without it)"
-                unset _cef_mode
-                return 0
-            fi
-            if winsteam_cef_big_picture_software; then
-                WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-                WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured, but Big Picture is always software-rendered: with GPU acceleration it overloads the desktop compositor)"
                 unset _cef_mode
                 return 0
             fi

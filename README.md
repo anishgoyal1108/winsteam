@@ -128,7 +128,9 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   32 cores without the patch), Big Picture included, but the GPU that drives
   your monitors works harder while the Steam window is animating, and
   Settings says so. On a build the patch was not made for, WinSteam renders
-  on the CPU in that situation and in Big Picture, and says why. Measured on
+  on the CPU in that situation, and says why. Big Picture follows the same
+  rules as desktop mode: on the GPU your monitors are on it is accelerated
+  with or without the patch. Measured on
   one machine (RTX 5090 rendering, RX 9060 XT displaying, KDE Plasma);
   `patches/README.md` has the numbers.
 - **In-game HDR works on the monitor ticked for it.** WinSteam makes the

@@ -422,8 +422,8 @@ case "$WINSTEAM_CEF_MODE" in
     auto) WINSTEAM_CEF_MODE=software ;;
 esac
 # Which arguments the client starts with for this game's UI mode (the story
-# is under "client UI mode" below). Decided this early because Big Picture
-# changes how the interface renders, and that decides the block after this.
+# is under "client UI mode" below). Decided this early: the block after this
+# asks winsteam-cef.sh, which reads them.
 case "${GAME_UIMODE:-desktop}" in
     bigpicture) WINSTEAM_CLIENT_ARGS="-gamepadui" ;;
     *)          WINSTEAM_CLIENT_ARGS="" ;;
@@ -431,10 +431,10 @@ esac
 export WINSTEAM_CLIENT_ARGS
 # Acceleration that does not take effect ties nothing together, so the game
 # keeps whatever GPU it was given. winsteam-cef.sh renders the interface in
-# software in three cases: the build can present across GPUs neither by
-# itself nor with the cross-GPU CEF payload, the client starts in Big
-# Picture, or the interface would not render on a GPU the desktop is shown on.
-# The last two do not apply to a build with the payload installed.
+# software in two cases: the build can present across GPUs neither by itself
+# nor with the cross-GPU CEF payload, or the interface would not render on a
+# GPU the desktop is shown on, which does not apply to a build with the
+# payload installed. Big Picture follows the same rules (winsteam-cef.sh).
 # The configured mode is left as it is for run-winsteam-safe.sh, which logs
 # why it fell back.
 CEF_EFFECTIVE=$WINSTEAM_CEF_MODE
@@ -443,10 +443,6 @@ if [ "$CEF_EFFECTIVE" = gpu ]; then
     if ! winsteam_cef_gpu_usable; then
         CEF_EFFECTIVE=software
         log "gpu: interface GPU acceleration is unavailable in $WINSTEAM_TOOL (the build cannot present across GPUs by itself and the cross-GPU CEF payload is not installed); the game keeps its own GPU"
-    elif winsteam_cef_big_picture_software; then
-        CEF_EFFECTIVE=software
-        echo "  cef: Big Picture is software-rendered; GPU acceleration of the Steam interface applies to desktop mode"
-        log "gpu: Big Picture is software-rendered, so interface GPU acceleration is not used; the game keeps its own GPU"
     elif winsteam_cef_cross_gpu; then
         CEF_EFFECTIVE=software
         echo "  cef: the Steam interface is software-rendered ($WINSTEAM_CEF_GPU: $WINSTEAM_CEF_CROSS_WHY)"

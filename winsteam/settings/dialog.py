@@ -132,7 +132,6 @@ class SettingsDialog(SettingsActionsBase):
             display_card=display.card if display else None,
             unavailable=cef_unavailable,
             cross_gpu=compat_mod.cef_cross_gpu_state,
-            big_picture_accelerated=compat_mod.cef_payload_active(),
         )
         self.content_layout.addWidget(self.gpu_section)
 

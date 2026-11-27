@@ -35,8 +35,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam.compat import (cef_big_picture_software, cef_cross_gpu,
-                             cef_gpu_usable, cef_interface_gpu)
+from winsteam.compat import cef_cross_gpu, cef_gpu_usable, cef_interface_gpu
 from winsteam.env import env, steam_client_running
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
@@ -1842,12 +1841,10 @@ class Launcher(QMainWindow):
         # Acceleration that does not take effect ties nothing together: the
         # interface renders in software and the game keeps its own GPU. That
         # is the case on a Proton build that can present across GPUs neither
-        # by itself nor with the cross-GPU CEF payload, for a client started
-        # in Big Picture, and for an interface GPU the desktop is not shown
-        # on. Same rules as winsteam-cef.sh and winsteam-game.sh.
+        # by itself nor with the cross-GPU CEF payload, and for an interface
+        # GPU the desktop is not shown on. Big Picture follows the same
+        # rules. Same rules as winsteam-cef.sh and winsteam-game.sh.
         if not cef_gpu_usable():
-            return True
-        if cef_big_picture_software(self.uimode.currentData()):
             return True
         if cef_cross_gpu(cfg.get("WINSTEAM_CEF_GPU", "").strip()):
             return True

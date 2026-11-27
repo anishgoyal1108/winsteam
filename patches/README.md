@@ -431,22 +431,22 @@ the same questions (`winsteam/compat.py` is the Python spelling). With
 
 1. **`usable` fails**: software, "the cross-GPU CEF payload is not installed
    in … and that build cannot do without it".
-2. **Big Picture** (`-gamepadui`, `-bigpicture`, `-tenfoot`) **and `active`
-   fails**: software. The 2888 % that Big Picture cost the compositor was
-   this same cross-GPU import, measured before the payload existed for this
-   build; without the payload the rule stays. It was written when the
-   same-GPU case had never been measured. That case has since run clean on
-   this machine, on the release's own libraries too
-   ([2026-11-27](#measured-again-on-2026-11-27)), and the rule has not been
-   revisited.
-3. **The interface GPU is known not to be one the desktop is shown on**
+2. **The interface GPU is known not to be one the desktop is shown on**
    (`winsteam_gpu.py drives-display`), or Steam's Flatpak overrides pin
    rendering to another GPU than the selected one (`pinned-elsewhere`),
    **and `active` fails**: software, with the reason.
-4. Otherwise GPU acceleration. If case 3 applied and `active` succeeded, the
+3. Otherwise GPU acceleration. If case 2 applied and `active` succeeded, the
    decision line ends "shown through system memory (…)".
 
-`WINSTEAM_CEF_FORCE_GPU=1` waives rules 1 to 3, for measuring them. Do not
+Big Picture (`-gamepadui`, `-bigpicture`, `-tenfoot`) follows the same rules.
+Until 2026-11-27 it was software whenever `active` failed: the 2888 % it cost
+the compositor was this same cross-GPU import, measured before the payload
+existed for this build, and the same-GPU case had not been measured. That
+case has since run clean on this machine, on the release's own libraries too
+([2026-11-27](#measured-again-on-2026-11-27)), and the cross-GPU case is rule
+2, so the rule of its own went.
+
+`WINSTEAM_CEF_FORCE_GPU=1` waives rules 1 and 2, for measuring them. Do not
 set it on a build without the payload unless a watchdog is running: the
 desktop stutters within a second (`e2e` tool `x-run.sh` is the pattern).
 

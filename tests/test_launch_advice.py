@@ -225,10 +225,9 @@ class LaunchAdviceTests(unittest.TestCase):
         chooser.assert_not_called()
         self.assertFalse(window._restart_for_gpu_alignment)
 
-    def test_big_picture_does_not_tie_the_game_gpu(self):
-        # A client started in Big Picture is software-rendered whatever the
-        # config says (winsteam-cef.sh), so a game on another GPU is not a
-        # conflict there either: no prompt, no config write.
+    def test_big_picture_ties_the_game_gpu_as_desktop_mode_does(self):
+        # Big Picture follows desktop mode's rules (winsteam-cef.sh), so
+        # a game on another GPU is asked about in both, and with no payload.
         def align(mode, **environment):
             window = SimpleNamespace(
                 _restart_for_gpu_alignment=False,
@@ -260,16 +259,9 @@ class LaunchAdviceTests(unittest.TestCase):
                 result = launcher.Launcher.ensure_gpu_alignment(window)
             return result, chooser
 
-        result, chooser = align("bigpicture")
-        self.assertTrue(result)
-        chooser.assert_not_called()
-
-        # The same game in desktop mode is asked, and so is Big Picture when
-        # the rule is waived for a measurement.
-        for mode, environment in (("desktop", {}),
-                                  ("bigpicture", {"WINSTEAM_CEF_FORCE_GPU": "1"})):
-            with self.subTest(mode=mode, environment=environment):
-                result, chooser = align(mode, **environment)
+        for mode in ("desktop", "bigpicture"):
+            with self.subTest(mode=mode):
+                result, chooser = align(mode)
                 self.assertFalse(result)
                 chooser.assert_called_once()
 

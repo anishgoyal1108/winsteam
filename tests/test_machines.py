@@ -320,13 +320,21 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
         self.assertSoftware(report, "an-older-build")
         self.assertIn("payload is not installed", report["decision"])
 
-    def test_big_picture_is_software_unless_the_payload_is_there(self):
+    def test_big_picture_on_the_display_gpu_is_accelerated_without_the_payload(self):
+        # Measured clean on the display GPU.
         self.machine.build(native=True, payload=False)
         self.machine.configure(WINSTEAM_CEF_GPU=self.intel)
 
         report = self.machine.interface(WINSTEAM_CLIENT_ARGS="-gamepadui")
 
-        self.assertSoftware(report, "Big Picture")
+        self.assertAccelerated(report, self.intel)
+
+    def test_big_picture_across_gpus_without_the_payload_is_software(self):
+        self.machine.build(native=True, payload=False)
+
+        report = self.machine.interface(WINSTEAM_CLIENT_ARGS="-gamepadui")
+
+        self.assertSoftware(report, "the desktop is shown on another GPU")
 
     def test_big_picture_is_accelerated_with_the_payload(self):
         self.machine.build(payload=True)
