@@ -147,6 +147,15 @@ NOT_SIGNED_IN_NOTE = ("You have not signed in yet: Windows Steam asks for it "
 LAUNCHOPTS_LATER_NOTE = ("Launch options were not brought across. Once you have "
                          "signed in, run first-time setup again from Settings "
                          "with that box ticked.")
+# The library page, on Linux Steam's own tools.
+TOOLS_MOVED_TEXT = (
+    "Linux Steam's own tools (Proton, the Steam Linux Runtimes) are moved into "
+    "{folder} before each start of Windows Steam: a library only Linux Steam "
+    "is told about, so Windows Steam cannot remove them. "
+    "WINSTEAM_TOOLS_LIBRARY=off in the config leaves them where they are.")
+TOOLS_LEFT_TEXT = (
+    "Linux Steam's own tools stay in the shared library "
+    "(WINSTEAM_TOOLS_LIBRARY=off), where Windows Steam can remove them.")
 # Where the client the sign-in page starts writes, in the log directory.
 WIZARD_CLIENT_LOG = "winsteam-wizard-client.log"
 
@@ -493,6 +502,10 @@ class SetupWizard(QDialog):
         v.addWidget(ui.body(
             "These folders will be symlinked as separate drives under Steam.",
             ui.DIM))
+        # Said nowhere before.
+        self.tools_note = ui.body("", ui.DIM)
+        self.tools_note.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(self.tools_note)
         self.extra_list = QListWidget()
         self.extra_list.setMinimumHeight(96)
         self.extra_list.setMaximumHeight(150)
@@ -632,6 +645,16 @@ class SetupWizard(QDialog):
             it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsSelectable)
             self.extra_list.addItem(it)
         self.rm_btn.setEnabled(bool(extras))
+        self.tools_note.setText(self._tools_text())
+
+    def _tools_text(self):
+        """Where Linux Steam's tools go, for the Steam setup will run from."""
+        adopted = self.adopted_steam_root()
+        where = (env.proposed(steam_root=adopted) if adopted is not None
+                 else env).tools_library_dir
+        if where is None:
+            return TOOLS_LEFT_TEXT
+        return TOOLS_MOVED_TEXT.format(folder=where)
 
     def _remove_library(self):
         keep = []

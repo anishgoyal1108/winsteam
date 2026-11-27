@@ -247,6 +247,22 @@ class InstallationReportTests(SettingsDialogTestCase):
         self.assertEqual(texts.count("not installed"), 2)
         self.assertIn("not found", texts)
 
+    def test_where_linux_steams_tools_are_is_reported(self):
+        # The line Settings shows for it.
+        with mock.patch.object(env, "steam_root", self.root / "Steam"), \
+                mock.patch.object(env, "tools_library_dir", self.root / "SteamLinuxTools"), \
+                mock.patch.object(dialog_module.tools_library, "summary",
+                                  return_value="3 in somewhere") as summary:
+            texts = self.labels(self.build())
+        self.assertIn("Linux Steam's tools:", texts)
+        self.assertIn("3 in somewhere", texts)
+        self.assertEqual(summary.call_args.args[0], self.root / "SteamLinuxTools")
+
+    def test_without_steam_there_are_no_tools_to_report(self):
+        with mock.patch.object(env, "steam_root", None):
+            texts = self.labels(self.build())
+        self.assertIn("no Steam installation", texts)
+
     def test_an_existing_install_is_reported_from_the_environment(self):
         self.install_build("proton-cachyos-10.0-20260101")
         self.install_client()

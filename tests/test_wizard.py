@@ -2208,5 +2208,39 @@ class AdoptedSteamRootTests(WizardCase):
         self.assertIsNone(self.wiz.adopted_steam_root())
 
 
+class ToolsMoveTextTests(WizardCase):
+    """The library page says where Linux Steam's tools go."""
+
+    def test_the_folder_they_are_moved_into_is_named(self):
+        self.wiz.refresh_library_list()
+        self.assertEqual(self.wiz.tools_note.text(), wizard.TOOLS_MOVED_TEXT.format(
+            folder=self.steam_root.parent / "SteamLinuxTools"))
+        self.assertIn("Windows Steam cannot remove them", self.wiz.tools_note.text())
+
+    def test_switched_off_it_says_they_stay(self):
+        with patch.dict(os.environ, {"WINSTEAM_TOOLS_LIBRARY": "off"}):
+            wizard.env.reload()
+            self.wiz.refresh_library_list()
+        self.assertEqual(self.wiz.tools_note.text(), wizard.TOOLS_LEFT_TEXT)
+
+    def test_a_folder_of_ones_own_is_named(self):
+        mine = self.root / "my tools & more"
+        with patch.dict(os.environ, {"WINSTEAM_TOOLS_LIBRARY": str(mine)}):
+            wizard.env.reload()
+            self.wiz.refresh_library_list()
+        self.assertIn(str(mine), self.wiz.tools_note.text())
+        # Shown as written: a folder name is not markup.
+        self.assertEqual(self.wiz.tools_note.textFormat(), wizard.Qt.TextFormat.PlainText)
+
+    def test_it_follows_the_installation_setup_will_adopt(self):
+        other = self.root / "elsewhere" / "Steam"
+        (other / "steamapps").mkdir(parents=True)
+        self.wiz.migrate_from = str(other)
+        self.wiz.migrate_full = True
+        self.wiz.refresh_library_list()
+        self.assertIn(str(other.parent / "SteamLinuxTools"),
+                      self.wiz.tools_note.text())
+
+
 if __name__ == "__main__":
     unittest.main()

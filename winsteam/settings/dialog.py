@@ -7,6 +7,7 @@ from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 import winsteam.compat as compat_mod
+from winsteam import tools_library
 from winsteam.env import config_path, env
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
@@ -45,6 +46,9 @@ class SettingsDialog(SettingsActionsBase):
             ("Compat tool:", env.tool or "not installed"),
             ("Steam library:", env.steam_root or "not found"),
             ("Windows Steam:", client),
+            ("Linux Steam's tools:", tools_library.summary(
+                env.tools_library_dir, env.library_roots)
+             if env.steam_root else "no Steam installation"),
         ])
         self.content_layout.addWidget(self.installation_section)
 

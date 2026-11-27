@@ -182,6 +182,35 @@ def ensure_library(tools: Path, steam_root: Path) -> list[str]:
     return said
 
 
+def tools_in(tools: Path) -> list[str]:
+    """The install directories of the tools the tools library holds."""
+    common = Path(tools) / "steamapps" / "common"
+    try:
+        return sorted(p.name for p in common.iterdir()
+                      if (p / TOOL_FILE).is_file())
+    except OSError:
+        return []
+
+
+def summary(tools: Path | None, libraries: list[Path]) -> str:
+    """One line on where Linux Steam's tools are, for Settings.
+
+    Nothing in the launcher, the wizard or Settings said that they are moved
+    at all; `winsteam_tools_library.py status` has the details.
+    """
+    if tools is None:
+        return ("left in the shared library (WINSTEAM_TOOLS_LIBRARY=off): "
+                "Windows Steam can remove or half-update them")
+    exposed = []
+    for root in libraries:
+        exposed += exposed_tools(Path(root) / "steamapps", tools)
+    text = f"{len(tools_in(tools))} in {tools}, where only Linux Steam sees them"
+    if exposed:
+        text += (f"; {len(exposed)} still in the shared library, moved at the "
+                 "next start of Windows Steam")
+    return text
+
+
 def exposed_tools(steamapps: Path, tools: Path) -> list[tuple[Path, str]]:
     """(manifest, installdir) of every tool whose manifest the Windows
     client would load from this steamapps directory.

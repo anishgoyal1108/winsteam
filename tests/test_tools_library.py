@@ -806,5 +806,42 @@ class PackagedTests(unittest.TestCase):
         self.assertTrue(os.access(ROOT / "winsteam_tools_library.py", os.X_OK))
 
 
+class SummaryTests(LibraryCase):
+    """The line Settings shows."""
+
+    def test_moved_tools_are_counted_where_they_are(self):
+        self.move()
+        self.assertEqual(
+            tools_library.summary(self.tools, [self.root]),
+            f"1 in {self.tools}, where only Linux Steam sees them")
+
+    def test_tools_still_exposed_are_said(self):
+        self.move()
+        make_app(self.apps, "1493710", "Proton - Experimental", tool=True)
+        make_app(self.apps, "1628350", "SteamLinuxRuntime_sniper", tool=True)
+        self.assertEqual(
+            tools_library.summary(self.tools, [self.root]),
+            f"1 in {self.tools}, where only Linux Steam sees them; 2 still in "
+            "the shared library, moved at the next start of Windows Steam")
+
+    def test_every_library_given_is_asked(self):
+        other = self.base / "disk2" / "SteamLibrary"
+        make_app(other / "steamapps", "1493710", "Proton - Experimental", tool=True)
+        self.assertIn("2 still in the shared library",
+                      tools_library.summary(self.tools, [self.root, other]))
+
+    def test_a_game_is_not_a_tool(self):
+        self.move()
+        (self.tools / "steamapps" / "common" / "stray").mkdir()
+        self.assertTrue(tools_library.summary(self.tools, [self.root]).startswith("1 in "))
+        self.assertEqual(tools_library.tools_in(self.tools), ["Proton 9.0 (Beta)"])
+
+    def test_switched_off_says_what_that_means(self):
+        self.assertEqual(
+            tools_library.summary(None, [self.root]),
+            "left in the shared library (WINSTEAM_TOOLS_LIBRARY=off): Windows "
+            "Steam can remove or half-update them")
+
+
 if __name__ == "__main__":
     unittest.main()
