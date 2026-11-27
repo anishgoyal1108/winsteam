@@ -1569,6 +1569,15 @@ class Launcher(QMainWindow):
         if ok:
             self.out.appendPlainText(f"[client exited normally after {ran_for:.0f}s]")
             return
+        runner = getattr(self, "_client_runner", None)
+        if getattr(runner, "ended_by_stop", False) is True:
+            # Stopped on purpose: Force Kill, the question on closing this
+            # window, a game restarting the session, winsteam-stop.sh. Each
+            # of them ends the wrapper with a signal, and each used to raise
+            # "Windows Steam did not start ... exited with code 15" over a
+            # client that had started fine (seen 2026-11-27).
+            self.out.appendPlainText(f"[client stopped after {ran_for:.0f}s]")
+            return
         summary, tail = failure_message(
             "The Windows Steam client", code, ran_for, output,
             log_path=env.log_dir / "winsteam-safe.log")
@@ -1789,12 +1798,23 @@ class Launcher(QMainWindow):
         self._restart_for_gpu_alignment = False
         if steam_client_running() and not force:
             sid = session_appid()
-            if sid and sid != appid:
-                nm = self.games.get(sid, ("another game", ""))[0]
+            if sid != appid:
+                if sid:
+                    nm = self.games.get(sid, ("another game", ""))[0]
+                    whose = ("Windows Steam is already running with the "
+                             f"environment of <b>{nm}</b>.")
+                else:
+                    # Started by "Launch Windows Steam", the menu entry or a
+                    # steam:// link: no game's settings are in it. Without
+                    # the question here the launch script refused, and Play
+                    # ended in "The game session failed" with two shell
+                    # commands for advice. That is where a first session
+                    # ended: client up, game installed, Play (2026-11-27).
+                    whose = ("Windows Steam is already running on its own, "
+                             "without any game's settings.")
                 if QMessageBox.question(
                         self, "Restart the Steam session?",
-                        f"Windows Steam is already running with the environment "
-                        f"of <b>{nm}</b>.<br><br>A game inherits the client's "
+                        f"{whose}<br><br>A game inherits the client's "
                         "environment, which is fixed once the client starts, so "
                         "launching now would run this game <b>without</b> its "
                         "settings.<br><br>Restart Steam with this game's "

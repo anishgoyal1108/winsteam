@@ -1008,6 +1008,12 @@ class SetupWizard(QDialog):
             # in front of everyone who followed the wizard to this point
             # (seen 2026-11-26, the first time anyone did, in a sandbox).
             return
+        if getattr(getattr(self, "_client_runner", None),
+                   "ended_by_stop", False) is True:
+            # Stopped by somebody else, on purpose: a client this wizard
+            # started and that was closed later with Force Kill or
+            # winsteam-stop.sh did start.
+            return
         summary, tail = failure_message(
             "The Windows Steam client", code, ran_for, output,
             log_path=env.log_dir / "winsteam-safe.log")
@@ -1156,11 +1162,38 @@ class SetupWizard(QDialog):
         v.addStretch(2)
         return w
 
+    def _launcher_window(self):
+        """The launcher this wizard was opened from, when it is on screen."""
+        owner = self.parent()
+        if (owner is not None and callable(getattr(owner, "launch_client", None))
+                and owner.isVisible()):
+            return owner
+        return None
+
     def _launch_client_and_close(self):
+        owner = self._launcher_window()
+        if owner is not None:
+            # The launcher starts it, once this dialog is gone: the client's
+            # output goes to its Run Log and its end is reported by a window
+            # that is still there. Started from here, the client belonged to
+            # a closed dialog, which raised "Windows Steam did not start"
+            # from nowhere when the client was stopped later (2026-11-27).
+            self.accept()
+            QTimer.singleShot(0, owner.launch_client)
+            return
         self._open_client()
         self.accept()
 
     def _launch_launcher_and_close(self):
+        owner = self._launcher_window()
+        if owner is not None:
+            # Opened from the launcher, which is the only way in: it is
+            # already there, behind this dialog. Starting another one put two
+            # launcher windows on the same games (seen 2026-11-27).
+            self.accept()
+            owner.raise_()
+            owner.activateWindow()
+            return
         script = env.home / "winsteam_launcher.py"
         try:
             # Not detached silently: if the launcher cannot start, say so here

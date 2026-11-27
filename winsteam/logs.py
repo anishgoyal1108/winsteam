@@ -35,6 +35,12 @@ from winsteam.env import env
 # Captured at import: a start failure emits no finished() signal, and the
 # comparison must not depend on the name QProcess still pointing here.
 _FAILED_TO_START = QProcess.ProcessError.FailedToStart
+_CRASHED = QProcess.ProcessError.Crashed
+_CRASH_EXIT = QProcess.ExitStatus.CrashExit
+# The signals that mean "somebody asked this to stop": hangup, interrupt,
+# kill, terminate. Anything else that ends a process (a segfault, an abort)
+# is the process failing by itself.
+_STOP_SIGNALS = (1, 2, 9, 15)
 
 # A client that exits sooner than this never really started: the launcher
 # script blocks for as long as Steam runs, so a quick return is a failure even
@@ -62,6 +68,8 @@ class Runner:
         self._partial = ""
         self._label = ""
         self._elapsed = None
+        # The signal that ended the last command, or 0. See ended_by_stop.
+        self.signal = 0
 
     def start(self, program: str, args: Sequence[str], label: str = "", env_extra: dict[str, str] | None = None) -> bool:
         if self.proc is not None:
@@ -69,6 +77,7 @@ class Runner:
         self._label = label or program
         self.buffer = []
         self._partial = ""
+        self.signal = 0
         self.proc = QProcess(self.parent)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         if env_extra:
@@ -108,17 +117,43 @@ class Runner:
             self._emit(leftover.rstrip("\r"))
 
     def _error(self, err):
-        # A process that cannot even be started reports no exit code, so
-        # without this the failure would be silent.
-        self._emit(f"[could not start: {err}]")
+        if err == _CRASHED:
+            # Ended by a signal, long after it started. finished() follows
+            # and says which. This used to print "[could not start: ...]"
+            # too, under a client that had been running and was then stopped
+            # (seen 2026-11-27 in the wizard's log and in the launcher's Run
+            # Log).
+            return
         if err == _FAILED_TO_START:
+            # A process that cannot even be started reports no exit code, so
+            # without this the failure would be silent.
+            self._emit(f"[could not start: {err}]")
             # No finished() follows this one, so without releasing the slot
             # here the runner stays busy and every later start is refused.
             self._finished(-1)
+            return
+        self._emit(f"[process error: {err}]")
+
+    @property
+    def ended_by_stop(self) -> bool:
+        """True when the last command was ended by a signal that asks a
+        process to stop, rather than ending or failing by itself.
+
+        For the client's wrapper that is every deliberate stop there is:
+        winsteam-stop.sh signals the wrapper first, whoever ran it (Force
+        Kill, the close question, a game restarting the session, the
+        wizard, a terminal).
+        """
+        return self.signal in _STOP_SIGNALS
 
     def _finished(self, code, _status=None):
         self.proc = None
         self._flush()
+        # QProcess reports the signal number as the exit code of a process
+        # that was ended by one.
+        self.signal = code if _status == _CRASH_EXIT else 0
+        if self.signal:
+            self._emit(f"[ended by signal {self.signal}]")
         ran_for = _now() - self._started_at
         quick = ran_for < TOO_QUICK_SECONDS
         ok = code == 0 and not quick

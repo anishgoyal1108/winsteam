@@ -178,8 +178,13 @@ if [ "$running" = "1" ] && {
         running=0
     else
         # Be explicit rather than launching with silently wrong settings.
+        if [ -n "$prev" ]; then
+            _whose="with the environment of '$prev'"
+        else
+            _whose="on its own, without any game's environment"
+        fi
         cat >&2 <<EOF
-Steam is already running with the environment of '${prev:-another game}'.
+Steam is already running $_whose.
 A game inherits the client's environment, so $GAME_NAME would run WITHOUT its
 own settings (env/gamemode). Options:
   FORCE_RESTART=1 $0 $APPID    restart Steam with this game's environment
@@ -187,7 +192,7 @@ own settings (env/gamemode). Options:
       (wrong renderer env by construction; the game may silently render on
        the wrong backend, and the overlay can draw there as if all were well)
 EOF
-        log "refused: session env belongs to '$prev'"
+        log "refused: session env belongs to '${prev:-no game, the client was started on its own}'"
         exit 3
     fi
 fi
@@ -525,7 +530,9 @@ if [ "$running" = "0" ]; then
         export $GAME_ENV
     fi
     printf '%s' "$APPID" > "$STATE"
-    "$DIR/run-winsteam-safe.sh" >>"$LOG" 2>&1 &
+    # The wrapper records whose session this is (winsteam_note_session); a
+    # start without the name is the client on its own.
+    WINSTEAM_SESSION_APPID="$APPID" "$DIR/run-winsteam-safe.sh" >>"$LOG" 2>&1 &
     safe_pid=$!
     n=0
     while [ $n -lt 120 ]; do

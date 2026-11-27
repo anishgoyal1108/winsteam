@@ -273,9 +273,32 @@ class RunnerOutputTests(unittest.TestCase):
     def test_a_start_failure_is_recorded_even_with_nowhere_to_send_it(self):
         with fake_processes():
             runner, proc = self.start_runner(on_output=None)
-            proc.errorOccurred.emit(QProcess.ProcessError.Crashed)
+            proc.errorOccurred.emit(QProcess.ProcessError.FailedToStart)
 
         self.assertIn("could not start", runner.buffer[0])
+
+    def test_a_command_ended_by_a_signal_is_not_one_that_could_not_start(self):
+        # Qt reports a killed process as "Crashed" before it reports the
+        # end. The client's wrapper is killed by every deliberate stop, long
+        # after it started.
+        seen = []
+        with fake_processes():
+            runner, proc = self.start_runner(on_output=seen.append)
+            proc.errorOccurred.emit(QProcess.ProcessError.Crashed)
+
+        self.assertEqual(runner.buffer, [])
+        self.assertEqual(seen, [])
+        self.assertIsNotNone(runner.proc)
+
+    def test_any_other_process_error_is_noted_as_what_it_is(self):
+        with fake_processes():
+            runner, proc = self.start_runner()
+            proc.errorOccurred.emit(QProcess.ProcessError.ReadError)
+
+        self.assertEqual(len(runner.buffer), 1)
+        self.assertIn("process error", runner.buffer[0])
+        self.assertNotIn("could not start", runner.buffer[0])
+        self.assertIsNotNone(runner.proc)
 
 
 class RunnerCompletionTests(unittest.TestCase):
@@ -292,6 +315,61 @@ class RunnerCompletionTests(unittest.TestCase):
                 FakeProcess.instances[-1].feed(output)
             runner._finished(code)
         return runner, results[0] if results else None
+
+    def signalled(self, signal, ran_for=TOO_QUICK_SECONDS + 300):
+        results = []
+        with fake_processes(), fixed_clock(1000.0, 1000.0 + ran_for):
+            runner = Runner(None, on_finished=lambda *a: results.append(a))
+            runner.start("sh", [], label="The client")
+            runner._finished(signal, QProcess.ExitStatus.CrashExit)
+        return runner, results[0]
+
+    def test_a_command_stopped_by_a_signal_says_so_and_is_no_success(self):
+        runner, (ok, code, _ran_for, out) = self.signalled(15)
+
+        self.assertFalse(ok)
+        self.assertEqual(code, 15)
+        self.assertEqual(runner.signal, 15)
+        self.assertTrue(runner.ended_by_stop)
+        self.assertIn("[ended by signal 15]", out)
+
+    def test_every_signal_that_asks_a_process_to_stop_counts_as_a_stop(self):
+        for signal in (1, 2, 9, 15):
+            with self.subTest(signal=signal):
+                runner, _result = self.signalled(signal)
+                self.assertTrue(runner.ended_by_stop)
+
+    def test_a_command_that_crashed_by_itself_was_not_stopped(self):
+        for signal in (6, 11):
+            with self.subTest(signal=signal):
+                runner, (ok, _code, _ran_for, out) = self.signalled(signal)
+                self.assertFalse(ok)
+                self.assertEqual(runner.signal, signal)
+                self.assertFalse(runner.ended_by_stop)
+                self.assertIn(f"[ended by signal {signal}]", out)
+
+    def test_an_exit_code_that_looks_like_a_signal_is_still_an_exit_code(self):
+        # A script that ends with `exit 15` was not stopped by anybody.
+        with fake_processes(), fixed_clock(1000.0, 1100.0):
+            runner = Runner(None)
+            runner.start("sh", [])
+            runner._finished(15, QProcess.ExitStatus.NormalExit)
+
+        self.assertEqual(runner.signal, 0)
+        self.assertFalse(runner.ended_by_stop)
+        self.assertEqual(runner.buffer, [])
+
+    def test_a_new_command_does_not_inherit_the_last_ones_signal(self):
+        runner, _result = self.signalled(15)
+
+        with fake_processes(), fixed_clock(2000.0):
+            runner.start("sh", [])
+
+        self.assertEqual(runner.signal, 0)
+        self.assertFalse(runner.ended_by_stop)
+
+    def test_a_runner_that_never_ran_anything_was_not_stopped(self):
+        self.assertFalse(Runner(None).ended_by_stop)
 
     def test_a_long_clean_run_is_a_success(self):
         _runner, (ok, code, ran_for, _out) = self.run_to_completion(

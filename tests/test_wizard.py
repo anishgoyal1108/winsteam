@@ -68,6 +68,10 @@ class Wizard:
 
     accept = None
 
+    def parent(self):
+        """QDialog's answer for a dialog nothing opened."""
+        return None
+
 
 for _name, _value in vars(wizard.SetupWizard).items():
     if not _name.startswith("__"):
@@ -1511,6 +1515,26 @@ class SignInTests(WizardCase):
 
         self.assertFalse(self.output.called)
 
+    def test_a_client_somebody_else_stopped_later_did_start(self):
+        # Started here, closed later with Force Kill or winsteam-stop.sh:
+        # the wrapper ends by a signal.
+        self.wiz._open_client()
+        self.wiz._client_runner.ended_by_stop = True
+
+        self.wiz._client_launch_finished(False, 15, 3600.0,
+                                         "[ended by signal 15]")
+
+        self.assertFalse(self.output.called)
+        self.assertNotEqual(self.wiz.login_note.property("tone"), "warning")
+
+    def test_a_wrapper_that_fails_by_itself_after_a_while_is_still_reported(self):
+        self.wiz._open_client()
+        self.wiz._client_runner.ended_by_stop = False
+
+        self.wiz._client_launch_finished(False, 2, 3600.0, "NOT LAUNCHING")
+
+        self.assertTrue(self.output.return_value.exec.called)
+
     def test_signing_in_is_not_taken_on_trust(self):
         self.goto(wizard.SetupWizard.PAGE_LOGIN)
         with self.status({"signed_in": False}):
@@ -1659,6 +1683,60 @@ class DonePageTests(WizardCase):
         with patch.object(wizard, "Runner"):
             self.wiz._launch_client_and_close()
         self.assertTrue(self.wiz.accept.called)
+
+    def from_launcher(self, visible=True):
+        """The wizard as the launcher opens it: the launcher is its parent."""
+        owner = MagicMock()
+        owner.isVisible.return_value = visible
+        self.wiz.parent = lambda: owner
+        return owner
+
+    def test_from_the_launcher_the_launcher_is_brought_forward_not_started(self):
+        # The wizard is only ever opened from the launcher, so "Open the
+        # game launcher" used to put a second launcher beside the first.
+        owner = self.from_launcher()
+        with patch.object(wizard.subprocess, "Popen") as popen:
+            self.wiz._launch_launcher_and_close()
+
+        popen.assert_not_called()
+        self.assertTrue(self.wiz.accept.called)
+        owner.raise_.assert_called_once_with()
+        owner.activateWindow.assert_called_once_with()
+
+    def test_from_the_launcher_the_client_is_started_by_the_launcher(self):
+        # Its output belongs in the Run Log, and its end to a window that
+        # is still there.
+        owner = self.from_launcher()
+        (self.tools / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
+        with patch.object(wizard, "Runner") as runner:
+            self.wiz._launch_client_and_close()
+
+        runner.assert_not_called()
+        self.assertTrue(self.wiz.accept.called)
+        owner.launch_client.assert_not_called()      # not before this closes
+        self.timer.singleShot.assert_called_with(0, owner.launch_client)
+
+    def test_a_launcher_that_is_not_on_screen_is_not_relied_on(self):
+        self.from_launcher(visible=False)
+        proc = MagicMock()
+        proc.communicate.side_effect = subprocess.TimeoutExpired("python3", 3)
+        with patch.object(wizard.subprocess, "Popen", return_value=proc) as popen:
+            self.wiz._launch_launcher_and_close()
+
+        popen.assert_called_once()
+        self.assertTrue(self.wiz.accept.called)
+
+    def test_a_parent_that_is_no_launcher_changes_nothing(self):
+        widget = QWidget()
+        self.addCleanup(widget.deleteLater)
+        widget.show()
+        self.assertTrue(widget.isVisible())
+        self.wiz.parent = lambda: widget
+
+        self.assertIsNone(self.wiz._launcher_window())
+
+    def test_without_a_parent_there_is_no_launcher_window(self):
+        self.assertIsNone(self.wiz._launcher_window())
 
     def test_a_launcher_that_will_not_start_keeps_the_wizard_open(self):
         with patch.object(wizard.subprocess, "Popen",

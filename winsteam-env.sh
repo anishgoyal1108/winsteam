@@ -232,6 +232,25 @@ client_running() {
     return 1
 }
 
+# --- whose environment the session carries ------------------------------------
+# A game inherits the environment of the client that starts it, so a session
+# belongs to the game it was started for. $WINSTEAM_STATE/session-appid says
+# which, and the launcher and winsteam-game.sh read it before a launch into a
+# running client. It used to be written by winsteam-game.sh only and never
+# taken back: after a game's session, a client started on its own (the
+# launcher's button, the menu entry, a steam:// link, the wizard) still read
+# as that game's, and the same game would be launched into it without its
+# settings. Every client start goes through run-winsteam-safe.sh, which calls
+# this with the game's appid, or with nothing for the client on its own.
+winsteam_note_session() {
+    mkdir -p "$WINSTEAM_STATE" 2>/dev/null
+    if [ -n "${1:-}" ]; then
+        printf '%s' "$1" > "$WINSTEAM_STATE/session-appid"
+    else
+        rm -f "$WINSTEAM_STATE/session-appid"
+    fi
+}
+
 # --- the prefix's appcache is its own -----------------------------------------
 # Whenever Proton creates a prefix it links <prefix>/.../Steam/appcache to the
 # appcache of the Steam install it was told about

@@ -1581,6 +1581,49 @@ class LaunchCommandTests(LauncherWidgetTest):
 
         self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
 
+    def test_a_client_running_on_its_own_offers_a_restart_too(self):
+        # "Launch Windows Steam", then Play: the session has no game's
+        # settings in it, and the launch script refuses that with rc 3.
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=True, session="")
+
+        question.assert_called_once()
+        text = question.call_args.args[2]
+        self.assertIn("on its own", text)
+        self.assertIn("Restart Steam with this game", text)
+        self.assertNotIn("another game", text)
+        self.assertNotIn("<b></b>", text)
+
+    def test_declining_that_restart_starts_nothing(self):
+        window = self.make_window()
+
+        self.run_launch(window, winsteam=True, session="",
+                        answer=QMessageBox.StandardButton.No)
+
+        self.assertIsNone(window.proc)
+        self.assertEqual(FakeRunner.instances, [])
+
+    def test_accepting_it_restarts_the_client_for_the_game(self):
+        window = self.make_window()
+
+        self.run_launch(window, winsteam=True, session="",
+                        answer=QMessageBox.StandardButton.Yes)
+
+        self.assertEqual(window.proc.started,
+                         ("sh", [str(self.dir / "winsteam-game.sh"), "220"]))
+        self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
+
+    def test_no_client_running_means_no_question_whatever_the_state_says(self):
+        # A name left over from the last session describes nothing.
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=False,
+                                             session="440")
+
+        question.assert_not_called()
+        self.assertIsNone(window.proc.env_extra)
+
     def test_relaunching_the_same_game_does_not_ask_anything(self):
         window = self.make_window()
 
@@ -1701,6 +1744,45 @@ class ClientLaunchTests(LauncherWidgetTest):
 
         self.assertIn("[failed: rc=1]", window.out.toPlainText())
         self.assertEqual(window.toast.messages[0][2], "warn")
+        dialog.return_value.exec.assert_called_once_with()
+
+    def test_a_client_that_was_stopped_is_not_one_that_did_not_start(self):
+        # Force Kill, the question on closing, a game restarting the
+        # session, winsteam-stop.sh: each ends the wrapper with a signal.
+        window = self.make_window()
+        window._client_runner = SimpleNamespace(ended_by_stop=True)
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._client_finished(
+                window, False, 15, 300.0, "[ended by signal 15]"
+            )
+
+        dialog.assert_not_called()
+        self.assertEqual(window.toast.messages, [])
+        self.assertIn("[client stopped after 300s]", window.out.toPlainText())
+        self.assertNotIn("failed", window.out.toPlainText())
+
+    def test_a_client_that_fails_by_itself_is_reported_as_before(self):
+        window = self.make_window()
+        window._client_runner = SimpleNamespace(ended_by_stop=False)
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._client_finished(
+                window, False, 2, 300.0, "NOT LAUNCHING: no runtime"
+            )
+
+        self.assertIn("[failed: rc=2]", window.out.toPlainText())
+        dialog.return_value.exec.assert_called_once_with()
+
+    def test_a_stand_in_runner_is_not_taken_for_a_stopped_one(self):
+        # Only a real answer counts: an object that says yes to everything
+        # must not silence a failure.
+        window = self.make_window()
+        window._client_runner = Mock()
+
+        with patch.object(launcher, "OutputDialog") as dialog:
+            launcher.Launcher._client_finished(window, False, 1, 0.5, "")
+
         dialog.return_value.exec.assert_called_once_with()
 
 

@@ -121,6 +121,12 @@ unset _hid
 # must not keep its cache there (winsteam-env.sh).
 winsteam_own_appcache
 
+# Whose environment this session carries (winsteam-env.sh). winsteam-game.sh
+# names its game; every other start is the client on its own. Not touched
+# when a client of this prefix is already up: this start then only hands
+# over to it, and the session stays whose it was.
+client_running || winsteam_note_session "${WINSTEAM_SESSION_APPID:-}"
+
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
 echo "raw hid: ${HIDRAW_LIST:-<none>} ($HIDRAW_WHY)"
