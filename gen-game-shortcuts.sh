@@ -11,7 +11,15 @@
 # marked with X-WinSteam-Generated=true so this script can safely clean up its
 # own output without touching anything hand-made.
 #
-#   DRY_RUN=1   list what would be written (default 0)
+# With PRUNE=1 (Settings' "Regenerate desktop shortcuts"), a generated entry
+# of a game no library has any more is removed, and the count said: those
+# entries started a game that is not there (20 of 70 on the machine this was
+# written on). Nothing is removed while a library folder cannot be read (a
+# drive not mounted): its games would look gone. Setup runs this without
+# PRUNE, as an addition only: its libraries may not all be added yet.
+#
+#   DRY_RUN=1   list what would be written (and with PRUNE=1 removed)
+#   PRUNE=1     remove the entries of games that are gone (default 0)
 #   CLEAN=1     remove previously generated entries, then exit
 
 set -u
@@ -25,6 +33,7 @@ APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DIR="$WINSTEAM_HOME"
 CONF="$WINSTEAM_GAMES_CONF"
 DRY_RUN="${DRY_RUN:-0}"
+PRUNE="${PRUNE:-0}"
 
 mkdir -p "$APPS"
 
@@ -105,9 +114,47 @@ EOF
 done
 done
 
+# --- entries of games that are gone -----------------------------------------
+# Only generated ones (the marker), each by its app id (X-WinSteam-AppID, or
+# the file name of an entry written before that line existed), against every
+# app id a library has now, runtimes included ($seen).
+unreadable=""
+IFS='
+'
+set -f
+for lib in $(winsteam_library_list); do
+    [ -d "$lib/steamapps" ] || unreadable="${unreadable:+$unreadable, }$lib"
+done
+set +f
+IFS=$_ifs
+gone=0
+if [ "$PRUNE" = "1" ] && [ -z "$unreadable" ]; then
+    for f in "$APPS"/winsteam-*.desktop; do
+        [ -f "$f" ] || continue
+        grep -q '^X-WinSteam-Generated=true' "$f" 2>/dev/null || continue
+        aid=$(sed -n 's/^X-WinSteam-AppID=//p' "$f" | head -1)
+        if [ -z "$aid" ]; then aid=${f##*/winsteam-}; aid=${aid%.desktop}; fi
+        case "$aid" in ""|*[!0-9]*) continue ;; esac
+        case "$seen" in *" $aid "*) continue ;; esac
+        if [ "$DRY_RUN" = "1" ]; then
+            printf '  would remove %-9s %s\n' "$aid" "$(sed -n 's/^Name=//p' "$f" | head -1)"
+        else
+            rm -f "$f"
+        fi
+        gone=$((gone + 1))
+    done
+fi
+
 [ "$DRY_RUN" = "1" ] || update-desktop-database "$APPS" 2>/dev/null
 echo
 echo "entries $([ "$DRY_RUN" = "1" ] && echo 'that would be created' || echo created): $made"
 echo "skipped (runtimes/redistributables): $skipped"
+if [ "$PRUNE" != "1" ]; then
+    :
+elif [ -n "$unreadable" ]; then
+    echo "entries of games no longer installed: none removed, because a library cannot be read: $unreadable"
+else
+    echo "entries $([ "$DRY_RUN" = "1" ] && echo 'that would be removed' || echo removed) (games no longer in any library): $gone"
+fi
 [ "$DRY_RUN" = "1" ] && echo "DRY RUN, nothing written."
 exit 0

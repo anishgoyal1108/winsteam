@@ -827,6 +827,88 @@ class EntryFolderTests(SetupStagesTestCase):
         self.assertIn("removed 1 generated entries", result.stdout)
         self.assertEqual(list(self.apps.iterdir()), [])
 
+    # Regenerating removes the generated entries of games that are gone.
+    def generated(self, appid, name, with_id=True):
+        self.apps.mkdir(parents=True, exist_ok=True)
+        path = self.apps / f"winsteam-{appid}.desktop"
+        path.write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\n"
+            f"Exec={self.home}/winsteam-game.sh {appid}\n"
+            "X-WinSteam-Generated=true\n"
+            + (f"X-WinSteam-AppID={appid}\n" if with_id else ""))
+        return path
+
+    def test_entries_of_games_no_library_has_are_removed_and_counted(self):
+        added = self.base / "more games" / "SteamLibrary"
+        self.manifest(added / "steamapps", "620", "Portal 2")
+        gone = self.generated("400", "Portal")
+        old_style = self.generated("500", "Left 4 Dead", with_id=False)
+        kept = self.generated("620", "Portal 2")
+        hand_made = self.apps / "winsteam-777.desktop"
+        hand_made.write_text("[Desktop Entry]\nType=Application\nName=Mine\n"
+                             "Exec=/bin/true\n")
+        others = self.apps / "winsteam-launcher.desktop"
+        others.write_text("[Desktop Entry]\nType=Application\nName=WinSteam\n"
+                          "Exec=/bin/true\nX-WinSteam-Generated=true\n")
+
+        result = self.generate(WINSTEAM_LIBRARIES=str(added), PRUNE="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(gone.exists())
+        self.assertFalse(old_style.exists())
+        self.assertTrue(kept.exists())
+        self.assertTrue(hand_made.exists())
+        self.assertTrue(others.exists())
+        self.assertEqual(sorted(p.name for p in self.apps.iterdir()), [
+            "winsteam-620.desktop", "winsteam-70.desktop",
+            "winsteam-777.desktop", "winsteam-launcher.desktop"])
+        self.assertIn("entries removed (games no longer in any library): 2",
+                      result.stdout)
+
+    def test_a_runtime_still_installed_is_not_gone(self):
+        # In a library, though no entry is made for it.
+        kept = self.generated("228980", "Steamworks Common Redistributables")
+
+        result = self.generate(PRUNE="1")
+
+        self.assertTrue(kept.exists())
+        self.assertIn("entries removed (games no longer in any library): 0",
+                      result.stdout)
+
+    def test_a_dry_run_names_what_it_would_remove_and_removes_nothing(self):
+        gone = self.generated("400", "Portal")
+
+        result = self.generate(DRY_RUN="1", PRUNE="1")
+
+        self.assertTrue(gone.exists())
+        self.assertIn("would remove 400", result.stdout)
+        self.assertIn("Portal", result.stdout)
+        self.assertIn("entries that would be removed (games no longer in "
+                      "any library): 1", result.stdout)
+
+    def test_nothing_is_removed_while_a_library_cannot_be_read(self):
+        # A library folder on a drive that is not mounted has no steamapps:
+        # its games would look gone.
+        missing = self.base / "unmounted" / "SteamLibrary"
+        gone = self.generated("400", "Portal")
+
+        result = self.generate(WINSTEAM_LIBRARIES=str(missing), PRUNE="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(gone.exists())
+        self.assertIn("none removed, because a library cannot be read: "
+                      f"{missing}", result.stdout)
+        self.assertTrue((self.apps / "winsteam-70.desktop").exists())
+
+    def test_without_prune_it_only_adds_as_setup_runs_it(self):
+        gone = self.generated("400", "Portal")
+
+        result = self.generate()
+
+        self.assertTrue(gone.exists())
+        self.assertNotIn("removed", result.stdout)
+        self.assertTrue((self.apps / "winsteam-70.desktop").exists())
+
     def test_setup_hides_and_generates_in_one_folder(self):
         # Hiding the Linux client's entries writes the per-game ones in their
         # place. Both have to mean the same folder.

@@ -21,7 +21,6 @@ line-wise, not regenerated.
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -2081,15 +2080,6 @@ class Launcher(QMainWindow):
             "Windows Steam could not be stopped, so WinSteam will remain "
             f"open.\n\n{detail}",
         )
-
-    def regen_shortcuts(self):
-        script = env.home / "gen-game-shortcuts.sh"
-        if not script.is_file():
-            QMessageBox.warning(self, "Not found", f"{script} is missing.")
-            return
-        r = subprocess.run(["sh", str(script)], capture_output=True, text=True)
-        QMessageBox.information(self, "Desktop shortcuts",
-                                (r.stdout or "done").strip()[-1500:])
 
 
 

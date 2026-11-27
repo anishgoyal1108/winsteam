@@ -478,8 +478,11 @@ class SettingsActions(QDialog):
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
         try:
+            # PRUNE=1: the entries of games no library has any more go too
+            # (setup runs the same script without it, adding only).
             r = subprocess.run(
-                ["sh", str(script)], capture_output=True, text=True, timeout=600
+                ["sh", str(script)], capture_output=True, text=True, timeout=600,
+                env=dict(os.environ, PRUNE="1"),
             )
         except subprocess.TimeoutExpired:
             QMessageBox.warning(

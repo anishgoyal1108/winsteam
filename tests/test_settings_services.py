@@ -1711,6 +1711,9 @@ class ShortcutRegenerationTests(ServiceTestCase):
             ["sh", str(self.env.home / "gen-game-shortcuts.sh")],
         )
         self.assertEqual(info.call_args.args[2], "wrote 3")
+        # The button removes the entries of games that are gone.
+        self.assertEqual(run.call_args.kwargs["env"]["PRUNE"], "1")
+        self.assertEqual(run.call_args.kwargs["env"]["PATH"], os.environ["PATH"])
 
     def test_a_silent_script_still_reports_completion(self):
         (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")

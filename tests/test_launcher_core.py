@@ -907,7 +907,7 @@ class SessionProbeTests(unittest.TestCase):
 
     def test_the_linux_steam_probe_asks_about_the_right_process_name(self):
         found = SimpleNamespace(returncode=0)
-        with patch.object(launcher.subprocess, "run",
+        with patch.object(games_module.subprocess, "run",
                           return_value=found) as run:
             self.assertTrue(launcher.linux_steam_running())
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
@@ -992,42 +992,6 @@ class ShellConfReaderParityTests(unittest.TestCase):
                     conf.write_text(text)
                     python_view = launcher.GamesConf(conf).get("220") or {}
                 self.assertEqual(self.shell_section(text, "220"), python_view)
-
-
-class ShortcutRegenerationTests(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
-
-    def test_a_missing_generator_is_reported_and_not_run(self):
-        warning = Mock()
-        with (
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher.QMessageBox, "warning", warning),
-            patch.object(launcher.subprocess, "run") as run,
-        ):
-            launcher.Launcher.regen_shortcuts(SimpleNamespace())
-
-        run.assert_not_called()
-        self.assertIn("gen-game-shortcuts.sh", warning.call_args.args[2])
-
-    def test_the_generator_output_is_shown_to_the_user(self):
-        script = self.dir / "gen-game-shortcuts.sh"
-        script.write_text("#!/bin/sh\n")
-        information = Mock()
-        with (
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher.QMessageBox, "information", information),
-            patch.object(
-                launcher.subprocess, "run",
-                return_value=SimpleNamespace(stdout="wrote 3 shortcuts\n",
-                                             stderr="", returncode=0),
-            ) as run,
-        ):
-            launcher.Launcher.regen_shortcuts(SimpleNamespace())
-
-        self.assertEqual(run.call_args.args[0], ["sh", str(script)])
-        self.assertEqual(information.call_args.args[2], "wrote 3 shortcuts")
 
 
 if __name__ == "__main__":
