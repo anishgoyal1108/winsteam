@@ -669,6 +669,171 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
                 self.assertIn("release-b", result.stderr)
                 self.assertIn("reinstall this Proton build", result.stderr)
 
+    def _leave_an_earlier_payload_in(self, tool, only=None):
+        """What the module 30 of an earlier WinSteam left in a build its
+        payload was built for: its own two libraries installed, the build's
+        kept beside them. Returns the build's own bytes."""
+        unix = Path(tool) / compat.UNIX_DIR
+        earlier = {
+            "win32u.so": build_elf_so(
+                defined=WIN32U_EXPORTS + ["an_earlier_payloads_own"],
+                undefined=["NtClose", "memcpy"]),
+            "winewayland.so": build_elf_so(
+                defined=["wayland_init", "an_earlier_payloads_own"],
+                undefined=["client_surface_present"])}
+        own = {}
+        for name, data in earlier.items():
+            own[name] = (unix / name).read_bytes()
+            shutil.copy2(unix / name, unix / (name + ".winsteam-orig"))
+            if only in (None, name):
+                (unix / name).write_bytes(data)
+        return own
+
+    def _libraries(self, tool):
+        unix = Path(tool) / compat.UNIX_DIR
+        return {name: (unix / name).read_bytes() for name in self.payload}
+
+    def test_an_earlier_payload_left_in_a_build_fails_the_check(self):
+        # The payload moved on to a newer release; this build still holds the
+        # one an earlier WinSteam installed.
+        self._leave_an_earlier_payload_in(self.sibling)
+        before = self._libraries(self.sibling)
+
+        result = self._module("check", self.sibling)
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("an earlier cross-GPU CEF payload is still installed "
+                      "in release-b", result.stderr)
+        self.assertIn("was built for release-a", result.stderr)
+        self.assertEqual(self._libraries(self.sibling), before,
+                         "a check changes nothing")
+        self.assertEqual(self._module("active", self.sibling).returncode, 1)
+
+    def test_applying_puts_the_builds_own_libraries_back(self):
+        own = self._leave_an_earlier_payload_in(self.sibling)
+
+        result = self._module("apply", self.sibling)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("removed an earlier cross-GPU CEF payload from "
+                      "release-b", result.stdout)
+        self.assertIn("skipped: cross-GPU CEF payload does not fit release-b",
+                      result.stdout)
+        self.assertEqual(self._libraries(self.sibling), own)
+        unix = self.sibling / compat.UNIX_DIR
+        for name, data in own.items():
+            self.assertEqual((unix / (name + ".winsteam-orig")).read_bytes(),
+                             data, "the copies stay")
+            self.assertFalse((unix / (name + ".winsteam-new")).exists())
+        self.assertEqual(self._module("check", self.sibling).returncode, 0)
+        again = self._module("apply", self.sibling)
+        self.assertNotIn("removed", again.stdout)
+
+    def test_one_replaced_library_is_enough(self):
+        for name in self.payload:
+            with self.subTest(replaced=name):
+                tool = make_tree(self.tmp / ("one-" + name),
+                                 version="release-b")
+                own = self._leave_an_earlier_payload_in(tool, only=name)
+
+                self.assertEqual(self._module("check", tool).returncode, 1)
+                result = self._module("apply", tool)
+
+                self.assertIn("removed an earlier", result.stdout)
+                self.assertEqual(self._libraries(tool), own)
+
+    def test_what_the_build_can_do_is_read_after_its_own_library_is_back(self):
+        # The earlier payload here carries no marker; the build's own
+        # winewayland does. Asked before the libraries went back, the answer
+        # would be the software one.
+        self._leave_an_earlier_payload_in(self.native)
+        self.assertEqual(self._module("usable", self.native).returncode, 1)
+
+        result = self._module("apply", self.native)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("removed an earlier", result.stdout)
+        self.assertIn("not installed: the cross-GPU CEF payload was not "
+                      "built for release-c", result.stdout)
+        self.assertEqual(self._module("usable", self.native).returncode, 0)
+
+    def test_a_build_with_its_own_libraries_and_the_copies_is_left_alone(self):
+        # A build whose payload was taken out again by hand: the copies are
+        # still beside libraries that are the build's own.
+        own = self._leave_an_earlier_payload_in(self.sibling, only="neither")
+
+        self.assertEqual(self._module("check", self.sibling).returncode, 0)
+        result = self._module("apply", self.sibling)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("removed", result.stdout)
+        self.assertEqual(self._libraries(self.sibling), own)
+
+    def test_other_libraries_with_no_copy_kept_are_not_touched(self):
+        # Nothing says what the build's own were, so nothing is put back.
+        self._leave_an_earlier_payload_in(self.sibling)
+        unix = self.sibling / compat.UNIX_DIR
+        for name in self.payload:
+            (unix / (name + ".winsteam-orig")).unlink()
+        before = self._libraries(self.sibling)
+
+        result = self._module("apply", self.sibling)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("removed", result.stdout)
+        self.assertEqual(self._libraries(self.sibling), before)
+
+    def test_the_release_it_was_built_for_gets_this_payload_over_an_earlier_one(self):
+        # The payload was rebuilt for the same release: the build is not
+        # stripped, it is brought up to date, and its own copies stay its own.
+        own = self._leave_an_earlier_payload_in(self.built_for)
+
+        self.assertEqual(self._module("check", self.built_for).returncode, 1)
+        result = self._module("apply", self.built_for)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("removed", result.stdout)
+        self.assertTrue(self._installed(self.built_for))
+        unix = self.built_for / compat.UNIX_DIR
+        for name, data in own.items():
+            self.assertEqual((unix / (name + ".winsteam-orig")).read_bytes(),
+                             data)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes into a read-only directory")
+    def test_libraries_that_cannot_be_put_back_are_an_error(self):
+        self._leave_an_earlier_payload_in(self.sibling)
+        before = self._libraries(self.sibling)
+        unix = self.sibling / compat.UNIX_DIR
+        unix.chmod(0o555)
+        self.addCleanup(unix.chmod, 0o755)
+
+        result = self._module("apply", self.sibling)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not put the build's own Wine libraries back",
+                      result.stderr)
+        self.assertIn("reinstall this Proton build", result.stderr)
+        self.assertEqual(self._libraries(self.sibling), before)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file without permissions")
+    def test_a_restore_that_stops_halfway_leaves_nothing_half_written(self):
+        # The first library's copy can be read and the second one's cannot.
+        self._leave_an_earlier_payload_in(self.sibling)
+        before = self._libraries(self.sibling)
+        unix = self.sibling / compat.UNIX_DIR
+        unreadable = unix / "winewayland.so.winsteam-orig"
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+
+        result = self._module("apply", self.sibling)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not put the build's own Wine libraries back",
+                      result.stderr)
+        self.assertEqual(sorted(path.name for path in unix.iterdir()
+                                if path.name.endswith(".winsteam-new")), [])
+        self.assertEqual(self._libraries(self.sibling), before)
+
     def test_a_nameless_build_does_not_fit_a_line_that_names_no_release(self):
         patches = self.home / "patches"
         (patches / "compat-fingerprint").write_text(

@@ -35,6 +35,14 @@
 #
 # What never changes: a payload is never installed into a build it was not
 # measured to fit, and a build that cannot be measured at all is an error.
+#
+# WinSteam carries one payload, for the newest release it was built for.
+# When it moves on to a newer release, a build that got the earlier payload
+# from an earlier WinSteam still holds it. Nothing here can verify those two
+# libraries any more (their checksums went with their payload) and `active`
+# is false for them, so `apply` puts the build's own libraries back from the
+# copies kept beside them, and `check` fails until that has happened. The
+# build then runs the way every build without the payload does.
 
 set -eu
 
@@ -67,6 +75,27 @@ esac
 is_applied() {
     cmp -s "$PAYLOAD/win32u.so" "$WIN32U" \
         && cmp -s "$PAYLOAD/winewayland.so" "$WAYLAND"
+}
+
+# Whether something other than the build's own two libraries is installed
+# over them: the copies kept beside them are the build's own. Asked only
+# after this payload has been ruled out (is_applied), so what is left is a
+# payload this WinSteam does not carry.
+holds_another_payload() {
+    [ -f "$WIN32U.winsteam-orig" ] && [ -f "$WAYLAND.winsteam-orig" ] || return 1
+    cmp -s "$WIN32U.winsteam-orig" "$WIN32U" \
+        && cmp -s "$WAYLAND.winsteam-orig" "$WAYLAND" && return 1
+    return 0
+}
+
+# Put the build's own two libraries back, each by a rename, keeping the copies.
+restore_own() {
+    for _name in win32u.so winewayland.so; do
+        cp -p "$WINE_LIB/$_name.winsteam-orig" "$WINE_LIB/$_name.winsteam-new" \
+            || return 1
+    done
+    mv -f "$WIN32U.winsteam-new" "$WIN32U" \
+        && mv -f "$WAYLAND.winsteam-new" "$WAYLAND"
 }
 
 # Whether this build presents the client UI from any GPU by itself. The string
@@ -126,6 +155,27 @@ case "$fits" in
             printf '       %s\n' "$verdict" >&2
             echo "       reinstall this Proton build" >&2
             exit 1
+        fi
+        if holds_another_payload; then
+            # An earlier WinSteam's payload, left in the build when the
+            # payload moved to a newer release (see the header). It was right
+            # for this build when it went in; it is not something this
+            # WinSteam can vouch for, and the interface is not accelerated
+            # through it either way.
+            if [ "$MODE" = check ]; then
+                echo "    an earlier cross-GPU CEF payload is still installed in ${actual_tag:-this build}" >&2
+                echo "      this WinSteam's payload was built for $BUILT_AGAINST and cannot verify it;" >&2
+                echo "      applying the patches again puts the build's own libraries back" >&2
+                exit 1
+            fi
+            restore_own || {
+                rm -f "$WIN32U.winsteam-new" "$WAYLAND.winsteam-new"
+                echo "ERROR: could not put the build's own Wine libraries back" >&2
+                echo "       build   : ${actual_tag:-unknown}" >&2
+                echo "       reinstall this Proton build" >&2
+                exit 1
+            }
+            echo "    removed an earlier cross-GPU CEF payload from ${actual_tag:-this build}: its own win32u.so and winewayland.so are back"
         fi
         if is_native; then
             # Nothing to install and nothing lost: this Wine does what the

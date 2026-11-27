@@ -258,7 +258,13 @@ commits older. With the payload of the one installed in the other, the Steam
 client took about 12 GB of memory a second from its first window on and never
 drew one; with its own two libraries the same build started normally (3.7 GB,
 sign-in window drawn). The fingerprint sees symbols and syscall numbers. It
-cannot see what the two libraries expect of the Wine around them.
+cannot see what the two libraries expect of the Wine around them. One such
+thing, found by reading the two sources and not isolated by a run: the table
+of Vulkan instance functions is generated from `vk.xml` and sits inside a
+structure that `win32u.so` and the release's own `winevulkan.so` both use, and
+`20261124` has one entry more in it (84, from Vulkan headers 1.4.363) than
+`20261119` (83, from 1.4.357), so every entry after the new one is one place
+off between the two libraries.
 
 So a release the payload was not built for is skipped, whatever it measures,
 and uses what it can do by itself: the interface on a GPU the desktop is
@@ -270,16 +276,38 @@ payload and is not its release fails `check`, and with it the launch gate:
 reinstall this Proton build". The `cachyos-wineland-11.0-20260713.*` builds
 measure differently and are not supported any more.
 
+WinSteam carries one payload, for the newest release it was built for (the
+maintainer's decision, 2026-11-26). An older build on the whitelist runs
+without it. The rebuild was rehearsed for `wineland-11.0-20261119` that day
+and is not shipped: the three patches applied to its Wine commit unchanged,
+the two libraries built in the release's SDK container in under half a
+minute (as did the control build of the unpatched source, whose dynamic
+symbols equal the release's), and a client started on it with the interface
+on the RTX 5090 presented every window through host memory (`host-dmabuf`)
+with `kwin_wayland` at 11 to 13 % (median) and the session's memory flat at
+3.3 to 3.5 GiB. So a new release costs minutes when the patches still apply.
+
+When the payload moves to a newer release, a build that got the earlier
+payload from an earlier WinSteam still holds it. `active` is false for it,
+and nothing here can verify it any more, so `apply` puts the build's own two
+libraries back from the `*.winsteam-orig` copies ("removed an earlier
+cross-GPU CEF payload from …") and `check` fails until that has happened. The
+launch gate applies and checks again, so the build's next start is on its own
+libraries. Updating to the release the payload was built for brings the
+payload back.
+
 ### Modes
 
 | Mode | What it does |
 |---|---|
-| `apply` | Fits: installs the two libraries, keeping the release's as `*.winsteam-orig`. Does not fit: prints `not installed` (the build draws the interface across GPUs by itself) or `skipped` (it does not), exit 0 |
-| `check` | Fits: the payload must be installed, else exit 1. Does not fit: exit 0 |
+| `apply` | Fits: installs the two libraries, keeping the release's as `*.winsteam-orig`. Does not fit: puts the release's own back if an earlier payload is in their place, then prints `not installed` (the build draws the interface across GPUs by itself) or `skipped` (it does not), exit 0 |
+| `check` | Fits: the payload must be installed, else exit 1. Does not fit: exit 0, or exit 1 while an earlier payload is still in the build |
 | `active` | Exit 0 only when the two installed libraries are byte-identical to the payload. Prints nothing |
 | `usable` | Exit 0 when GPU acceleration can take effect in the build at all: the payload is installed, or the build draws the interface from any GPU by itself. Prints nothing |
 
-A payload found in a build it does not fit is an error, whichever mode asks.
+This payload found in a build it does not fit is an error, whichever mode
+asks. An earlier payload is told from it by the bytes: two libraries that are
+neither this payload nor the copies kept beside them.
 "Installed" is always the byte comparison: the payload is built from the
 release's source and carries every string the release's library has.
 
