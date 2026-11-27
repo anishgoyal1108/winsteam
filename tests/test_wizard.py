@@ -847,7 +847,10 @@ class StagePageTests(WizardCase):
         self.assertEqual(args[0], "run")
         for key, on in STAGE_DEFAULTS.items():
             self.assertNotIn(f"--{key}", args, key)
-            if on:
+            if key == "beta":
+                # Left as the client is (BetaBranchTests).
+                self.assertNotIn("--no-beta", args)
+            elif on:
                 self.assertNotIn(f"--no-{key}", args, key)
             else:
                 self.assertIn(f"--no-{key}", args, key)
@@ -1689,6 +1692,7 @@ class FinishingTests(WizardCase):
         self.assertFalse(self.wiz._finishing)
 
     def test_the_client_is_stopped_before_anything_is_migrated(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
         with self.shell([completed()]):
             self.wiz.run_finishing()
         self.assertIn("winsteam-stop.sh", self.commands()[0])
@@ -1907,6 +1911,7 @@ class FinishingSequenceTests(WizardCase):
 
     def test_a_clean_stop_runs_every_step(self):
         wiz = self.wiz
+        wiz.boxes["migrate-launchopts"].setChecked(True)
         calls = []
         wiz._stop_client = lambda: calls.append("stop") or "done"
         wiz._migrate_launchopts = lambda: calls.append("migrate") or ""
@@ -1914,6 +1919,122 @@ class FinishingSequenceTests(WizardCase):
         wiz.go_next = lambda: calls.append("next")
         wiz.run_finishing()
         self.assertEqual(calls, ["stop", "migrate", "rescan", "next"])
+
+
+class BetaBranchTests(WizardCase):
+    """The branch is changed only when the box says something else than
+    the client in the chosen prefix is on."""
+
+    def put_on_beta(self, prefix_root, branch="publicbeta"):
+        package = (Path(prefix_root) / "pfx" / "drive_c" / "Program Files (x86)"
+                   / "Steam" / "package")
+        package.mkdir(parents=True, exist_ok=True)
+        (package / "beta").write_text(branch + "\n")
+
+    def beta_flags(self):
+        return [a for a in self.wiz.build_args() if a in ("--beta", "--no-beta")]
+
+    def test_a_client_on_stable_left_alone_gets_no_branch_flag(self):
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertFalse(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), [])
+
+    def test_a_client_on_the_beta_shows_ticked_and_stays_there(self):
+        self.put_on_beta(self.prefix_root)
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertTrue(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), [])
+
+    def test_unticking_a_client_on_the_beta_takes_it_to_stable(self):
+        self.put_on_beta(self.prefix_root)
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.wiz.boxes["beta"].setChecked(False)
+        self.assertEqual(self.beta_flags(), ["--no-beta"])
+
+    def test_ticking_a_client_on_stable_puts_it_on_the_beta(self):
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.wiz.boxes["beta"].setChecked(True)
+        self.assertEqual(self.beta_flags(), ["--beta"])
+
+    def test_a_box_changed_by_hand_survives_coming_back_to_the_page(self):
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.wiz.boxes["beta"].setChecked(True)
+        self.goto(wizard.SetupWizard.PAGE_STAGES - 1)
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertTrue(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), ["--beta"])
+
+    def test_another_prefix_chosen_is_the_one_read(self):
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        other = self.root / "elsewhere" / "prefix-9999997"
+        self.put_on_beta(other)
+        self.goto(3)
+        self.wiz.prefix_edit.setText(str(other))
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertTrue(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), [])
+
+    def test_a_box_shown_ticked_follows_a_prefix_on_stable_chosen_after(self):
+        self.put_on_beta(self.prefix_root)
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertTrue(self.wiz.boxes["beta"].isChecked())
+        self.goto(3)
+        self.wiz.prefix_edit.setText(str(self.root / "elsewhere" / "prefix-9999997"))
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertFalse(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), [])
+
+    def test_an_empty_branch_file_is_stable(self):
+        self.put_on_beta(self.prefix_root, branch="")
+        self.goto(wizard.SetupWizard.PAGE_STAGES)
+        self.assertFalse(self.wiz.boxes["beta"].isChecked())
+        self.assertEqual(self.beta_flags(), [])
+
+
+class FinishingLaunchOptionsTests(WizardCase):
+    """The launch options are brought across after the sign-in only when
+    their box was ticked, and the page names the step while it runs."""
+
+    def run_steps(self):
+        wiz = self.wiz
+        calls, notes = [], []
+        wiz._stop_client = lambda: calls.append("stop") or "done"
+
+        def migrate():
+            calls.append("migrate")
+            notes.append(wiz.login_note.text())
+            return ""
+
+        wiz._migrate_launchopts = migrate
+        wiz._rescan = lambda: calls.append("rescan") or ""
+        wiz.go_next = lambda: calls.append("next")
+        wiz.run_finishing()
+        return calls, notes
+
+    def test_an_unticked_box_brings_nothing_across(self):
+        self.assertFalse(self.wiz.boxes["migrate-launchopts"].isChecked())
+        calls, _notes = self.run_steps()
+        self.assertEqual(calls, ["stop", "rescan", "next"])
+
+    def test_a_ticked_box_brings_them_across_and_says_so(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
+        calls, notes = self.run_steps()
+        self.assertEqual(calls, ["stop", "migrate", "rescan", "next"])
+        self.assertEqual(notes, ["Bringing across launch options..."])
+
+    def test_no_subprocess_runs_the_migration_when_unticked(self):
+        self.goto(wizard.SetupWizard.PAGE_LOGIN)
+        commands = []
+
+        def run(cmd, **_kwargs):
+            commands.append(" ".join(cmd))
+            return completed("done\n")
+
+        with patch.object(wizard.subprocess, "run", side_effect=run):
+            self.wiz.run_finishing()
+        self.assertTrue(commands)
+        self.assertFalse([c for c in commands if "winsteam_migrate.py" in c])
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
 
 
 if __name__ == "__main__":

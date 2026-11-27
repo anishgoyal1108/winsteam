@@ -665,7 +665,32 @@ class SetupWizard(QDialog):
             iv.addWidget(note)
         iv.addStretch(1)
         v.addWidget(self._scroll(inner), 1)
+        # What the beta box was last set to from the prefix; see
+        # _sync_beta_box.
+        self._beta_shown = False
         return w
+
+    def _client_on_beta(self):
+        """Whether the client in the chosen prefix is on a beta branch now.
+
+        Steam reads the branch from package/beta at startup, which is the file
+        setup's beta stage writes or removes.
+        """
+        steam = env.proposed(prefix_root=self.prefix_choice()).steam_dir
+        try:
+            return bool((steam / "package" / "beta").read_text().strip())
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    def _sync_beta_box(self):
+        """Show the client's branch in the beta box, unless it was changed by
+        hand since it was last shown. The box always started unticked, and a
+        run of setup on a client put on the beta by hand took it back to
+        stable."""
+        box = self.boxes["beta"]
+        if box.isChecked() == self._beta_shown:
+            self._beta_shown = self._client_on_beta()
+            box.setChecked(self._beta_shown)
 
     # ---- 7 flatpak permissions --------------------------------------------
     def page_perms(self):
@@ -853,6 +878,13 @@ class SetupWizard(QDialog):
     def build_args(self):
         args = ["run"]
         for key, cb in self.boxes.items():
+            if key == "beta":
+                # The branch is changed only when the box says something else
+                # than the client is on: --no-beta for an unticked box moved
+                # a client put on the beta by hand back to stable.
+                if cb.isChecked() != self._client_on_beta():
+                    args.append("--beta" if cb.isChecked() else "--no-beta")
+                continue
             if not cb.isChecked():
                 args.append(f"--no-{key}")
             elif key in OPT_IN:
@@ -1097,9 +1129,15 @@ class SetupWizard(QDialog):
         if getattr(self, "_finishing", False):
             return
         self._finishing = True
-        steps = [("Closing Steam", self._stop_client),
-                 ("Migrating launch options", self._migrate_launchopts),
-                 ("Refreshing the library", self._rescan)]
+        steps = [("Closing Steam", self._stop_client)]
+        # Only when its box was ticked: this ran whatever the box said, and
+        # the box starts unticked. It runs here rather than in setup
+        # because the client writes the account's launch options file at
+        # the first sign-in, which is after setup.
+        if self.boxes["migrate-launchopts"].isChecked():
+            steps.append(("Bringing across launch options",
+                          self._migrate_launchopts))
+        steps.append(("Refreshing the library", self._rescan))
         for i, (title, fn) in enumerate(steps):
             self.login_note.setText(title + "...")
             self.login_bar.setBusy(False)
@@ -1270,6 +1308,7 @@ class SetupWizard(QDialog):
         self.accept()
 
     # ---- navigation --------------------------------------------------------
+    PAGE_STAGES = 5
     PAGE_PERMS = 6
     PAGE_CONFIRM = 7
     PAGE_INSTALL = 8
@@ -1296,7 +1335,9 @@ class SetupWizard(QDialog):
         self.rail.set_current(self._rail_index(idx))
         page = self.pages.widget(idx)
         self._anim = ui.fade_in(page)
-        if idx == self.PAGE_PERMS:
+        if idx == self.PAGE_STAGES:
+            self._sync_beta_box()
+        elif idx == self.PAGE_PERMS:
             self.refresh_perms()
         elif idx == self.PAGE_CONFIRM:
             self.refresh_summary()
