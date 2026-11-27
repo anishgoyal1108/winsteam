@@ -16,15 +16,20 @@ upstream release or an index from another payload must never be able to wave
 a mismatched payload through, so the patch module ignores it entirely and
 measures for itself.
 
-The committed copy under patches/ ships with the package. When
-WINSTEAM_COMPAT_INDEX_URL is set, a fresher copy is fetched into the cache and
-takes precedence per tag, which is how a new release becomes known without
-shipping a new package.
+The committed copy under patches/ ships with the package. A fresher copy is
+fetched from WINSTEAM_COMPAT_INDEX_URL (by default the same file on the
+default branch of WinSteam's repository) into the cache and takes precedence
+per tag, which is how a release measured later becomes known without shipping
+a new package. A copy measured against other patches than the installed ones
+is not read (winsteam_compat.patchset), and `off` turns the fetch off.
+
+Nothing here runs on the way to starting Steam or a game: winsteam-update.sh
+asks the address from `check` and `update`, at most once a day, and the
+settings window asks when its button is pressed.
 """
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 from winsteam.env import env
@@ -32,9 +37,10 @@ from winsteam.env import env
 # cannot leave the two halves reading it differently. Both files sit in the
 # same directory in every layout -- the repo, and /usr/lib/winsteam -- so this
 # import works wherever the other one does.
-from winsteam_compat import (SCHEMA, cef_gpu_of, merge_indexes,
-                             native_cross_gpu, read_index, status_of,
-                             whitelisted)
+from winsteam_compat import (FOREIGN, INDEX_OK, MALFORMED, SCHEMA,
+                             UNREACHABLE, cef_gpu_of, index_address_off,
+                             merge_indexes, native_cross_gpu, refresh_index,
+                             status_of, whitelisted)
 
 SUPPORTED = "supported"
 INCOMPATIBLE = "incompatible"
@@ -42,11 +48,18 @@ UNKNOWN = "unknown"
 
 CACHE_NAME = "compat-index.json"
 
+# The ways a fetch ends with the published index asked for and not read.
+INDEX_NOT_READ = (UNREACHABLE, MALFORMED, FOREIGN)
+
 
 def index_files() -> list[Path]:
-    """Newest-first: the fetched copy, then the one that shipped."""
-    return [Path(env.cache) / CACHE_NAME,
-            Path(env.home) / "patches" / CACHE_NAME]
+    """Newest-first: the fetched copy, then the one that shipped. With
+    fetching turned off the fetched copy is not read either, the same as
+    winsteam-update.sh."""
+    shipped = Path(env.home) / "patches" / CACHE_NAME
+    if index_address_off(env.compat_index_url):
+        return [shipped]
+    return [Path(env.cache) / CACHE_NAME, shipped]
 
 
 def load_index() -> dict[str, dict[str, str]]:
@@ -195,35 +208,25 @@ def cef_cross_gpu(selector: str | None) -> bool:
     return bool(cef_cross_gpu_reason(selector))
 
 
-def refresh(timeout: int = 15) -> bool:
-    """Fetch a newer index, if this install was told where one lives.
+def refresh_outcome(force: bool = False,
+                    timeout: int = 10) -> tuple[str, str]:
+    """Fetch a newer index; (outcome, a sentence saying how it went).
 
-    Off unless WINSTEAM_COMPAT_INDEX_URL is set, so nothing here reaches the
-    network by default. Failure is silent by design: an unreachable index
-    degrades to the copy that shipped, which is exactly the pre-index
-    behaviour.
+    The outcome is one of winsteam_compat's: updated, unchanged, fresh, off,
+    unreachable, malformed, foreign. Asked at most once a day unless `force`.
+    Failure changes nothing: an unreachable or refused index leaves the
+    copies that are here deciding as before.
+
+    This waits for the network, up to `timeout` seconds. The one caller in
+    a window is the settings button, which is pressed to ask; everything
+    else goes through winsteam-update.sh in a process of its own.
     """
-    import os
+    return refresh_index(env.compat_index_url,
+                         Path(env.cache) / CACHE_NAME,
+                         Path(env.home) / "patches" / CACHE_NAME,
+                         force=force, timeout=timeout)
 
-    url = os.environ.get("WINSTEAM_COMPAT_INDEX_URL", "").strip()
-    if not url:
-        return False
-    cache = Path(env.cache) / CACHE_NAME
-    scratch = cache.with_suffix(".json.new")
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            ["curl", "-fsSL", "--max-time", str(timeout), "-o", str(scratch),
-             url], capture_output=True, text=True, timeout=timeout + 5)
-        if result.returncode != 0:
-            return False
-        # Parsed before it replaces anything: half a download, or an HTML
-        # error page served with a 200, must not evict a working index.
-        if not read_index(scratch):
-            scratch.unlink(missing_ok=True)
-            return False
-        scratch.replace(cache)
-        return True
-    except (OSError, subprocess.SubprocessError):
-        scratch.unlink(missing_ok=True)
-        return False
+
+def refresh(force: bool = False, timeout: int = 10) -> bool:
+    """Whether the fetched copy is now as new as the address has."""
+    return refresh_outcome(force, timeout)[0] in INDEX_OK

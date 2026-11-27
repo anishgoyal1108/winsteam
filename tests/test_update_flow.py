@@ -34,6 +34,8 @@ from pathlib import Path
 from tests.test_runtime import make_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
+PATCHSET = json.loads(
+    (ROOT / "patches" / "compat-index.json").read_text())["patchset"]
 REPO = "someone/proton-fork"
 VARIANT = "x86_64"
 
@@ -85,8 +87,11 @@ class UpdateFlowTestCase(unittest.TestCase):
         for tag in tags:
             self.known[tag] = {"status": "supported", "fingerprint": "0" * 64,
                                "epoch": 100 + len(self.known)}
+        # Said to be measured against the patches in the tree, as a fetched
+        # copy has to be before the updater reads it.
         (self.cache / "compat-index.json").write_text(
-            json.dumps({"schema": 1, "builds": self.known}))
+            json.dumps({"schema": 1, "builds": self.known,
+                        "patchset": PATCHSET}))
 
     def archive(self, tag, label="", refuse=False, proton=True):
         files = {"version": f"1700000000 {tag}\n"}
@@ -165,10 +170,13 @@ class UpdateFlowTestCase(unittest.TestCase):
         return lines[-1].split("=", 1)[1] if lines else ""
 
     def leftovers(self):
-        """Whatever a run left in the cache besides archives and the index."""
+        """Whatever a run left in the cache besides archives, the index and
+        the note of when the published one was last asked."""
         return sorted(
             path.name for path in self.cache.iterdir()
-            if path.name != "compat-index.json"
+            if path.name not in ("compat-index.json",
+                                 # when the published index was last asked
+                                 "compat-index.json.asked")
             and not path.name.endswith((".tar.xz", ".tar.xz.sha512sum")))
 
     def stamped(self, tag):

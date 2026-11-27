@@ -390,12 +390,33 @@ export WINSTEAM_REPO
 : "${WINSTEAM_GITHUB:=https://github.com}"
 export WINSTEAM_GITHUB_API WINSTEAM_GITHUB
 
+# WinSteam's own repository: where its releases are published
+# (winsteam-selfupdate.sh) and where the list of measured builds is kept up
+# to date between releases. A fork points this at itself.
+: "${WINSTEAM_SELF_REPO:=anishgoyal1108/winsteam}"
+export WINSTEAM_SELF_REPO
+
+# The compatibility index: which proton-salkim builds have been measured
+# against the bundled patches. A copy ships in patches/; this is where a newer
+# one is read from, so a build measured after a WinSteam release can be
+# offered without a new release. HEAD is the repository's default branch,
+# whatever it is called.
+#
+# Only winsteam-update.sh asks this address (check and update, at most once a
+# day; `index --refresh` when told to), and only it and the settings window
+# read what came back. Nothing on the way to starting Steam or a game does.
+# WINSTEAM_COMPAT_INDEX_URL=off turns it off, and the fetched copy is then
+# not read either.
+: "${WINSTEAM_COMPAT_INDEX_URL:=$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/raw/HEAD/patches/compat-index.json}"
+export WINSTEAM_COMPAT_INDEX_URL
+
 winsteam_env_dump() {
     for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \
               WINSTEAM_CACHE WINSTEAM_STEAM_ROOT WINSTEAM_FLATPAK \
               WINSTEAM_COMPAT_DIR WINSTEAM_TOOL WINSTEAM_TOOL_DIR \
               WINSTEAM_RUNTIME_DIR \
               WINSTEAM_APPID WINSTEAM_PREFIX WINSTEAM_REPO \
+              WINSTEAM_SELF_REPO WINSTEAM_COMPAT_INDEX_URL \
               WINSTEAM_HIDRAW WINSTEAM_HIDRAW_AUTO \
               WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV \
               WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU \

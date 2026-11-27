@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PATCHSET = json.loads(
+    (ROOT / "patches" / "compat-index.json").read_text())["patchset"]
 
 
 def run_setup(*args, home):
@@ -144,6 +146,10 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             # the guard used to ask GitHub itself for their made-up tags.
             "WINSTEAM_GITHUB_API": f"file://{self.home / 'feed'}",
             "WINSTEAM_GITHUB": f"file://{self.home / 'feed'}",
+            # An address with nothing behind it: the copy in the cache is
+            # read (it is not with the fetch turned off), and nothing
+            # replaces it.
+            "WINSTEAM_COMPAT_INDEX_URL": f"file://{self.home / 'feed' / 'index'}",
         })
         environment.update(extra)
         return subprocess.run(
@@ -159,7 +165,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         """
         index = self.home / "cache" / "compat-index.json"
         index.write_text(json.dumps({
-            "schema": 1,
+            "schema": 1, "patchset": PATCHSET,
             "builds": {tag: {"status": status, "fingerprint": "0" * 64}},
         }))
 
@@ -178,7 +184,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         # required patch does not fit, and the index says which one.
         index = self.home / "cache" / "compat-index.json"
         index.write_text(json.dumps({
-            "schema": 1,
+            "schema": 1, "patchset": PATCHSET,
             "builds": {"made-up-unpatchable-tag": {
                 "status": "incompatible", "fingerprint": "0" * 64,
                 "reason": "its D7VK is aaaaaaaaaa, and the overlay payload "
@@ -238,7 +244,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         """entries: {tag: epoch}, all supported."""
         index = self.home / "cache" / "compat-index.json"
         index.write_text(json.dumps({
-            "schema": 1,
+            "schema": 1, "patchset": PATCHSET,
             "builds": {tag: {"status": "supported", "epoch": epoch,
                              "fingerprint": "0" * 64}
                        for tag, epoch in entries.items()},
@@ -254,6 +260,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             "WINSTEAM_CACHE": str(self.home / "cache"),
             "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
             "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
+            "WINSTEAM_COMPAT_INDEX_URL": f"file://{self.home / 'feed' / 'index'}",
         })
         return subprocess.run(
             ["sh", str(ROOT / "winsteam-update.sh"), "list", *args],

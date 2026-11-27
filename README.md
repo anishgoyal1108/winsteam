@@ -159,6 +159,15 @@ a git checkout with `git pull`; WinSteam replaces its own files only when
 they are neither (a release unpacked by hand), and keeps the previous ones
 under `~/.local/state/winsteam/winsteam-previous-<date>`.
 
+Proton builds: WinSteam offers only the builds that have been measured
+against its patches. The list ships with it, and a newer one is read from
+this repository so a build measured after a release shows up without a new
+package: the updater asks at most once a day, in the background, and never
+while Steam or a game is starting. `WINSTEAM_COMPAT_INDEX_URL=off` in
+`~/.config/winsteam/config` turns that off, and
+`winsteam-update index` shows where the list comes from and when it was last
+asked.
+
 Upgrading from 0.1.0: see [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 
 ## Configuration

@@ -509,6 +509,100 @@ class ProtonPageTests(WizardCase):
             ["9.0-3", "9.0-2"])
 
 
+class NewerWhitelistTests(WizardCase):
+    """Whether a newer whitelist was published is asked in a process of its
+    own. The page is drawn from what is on the machine and never waits."""
+
+    def setUp(self):
+        super().setUp()
+        import winsteam.logs as logs_module
+        self.process = self.enterContext(patch.object(logs_module, "QProcess"))
+        (self.tools / "winsteam-update.sh").write_text("#!/bin/sh\n")
+
+    def releases(self, tags):
+        return patch.object(wizard.subprocess, "run",
+                            return_value=completed("\n".join(tags) + "\n"))
+
+    def tags(self):
+        return [self.wiz.tool_combo.itemData(i)
+                for i in range(self.wiz.tool_combo.count())]
+
+    def test_drawing_the_list_runs_only_the_offline_listing(self):
+        with self.releases(["9.0-3"]) as run:
+            self.wiz.load_releases()
+
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][1:],
+                         [str(self.tools / "winsteam-update.sh"), "list",
+                          "--plain"])
+        self.assertFalse(self.process.return_value.start.called)
+        self.assertFalse(hasattr(wizard, "compat_mod"))
+
+    def test_the_question_goes_to_the_updater_in_its_own_process(self):
+        self.wiz.ask_for_newer_whitelist()
+
+        program, args = self.process.return_value.start.call_args.args
+        self.assertEqual(program, "sh")
+        self.assertEqual(args, [str(self.tools / "winsteam-update.sh"),
+                                "index", "--daily"])
+
+    def test_without_the_updater_nothing_is_started(self):
+        (self.tools / "winsteam-update.sh").unlink()
+
+        self.wiz.ask_for_newer_whitelist()
+
+        self.assertFalse(self.process.return_value.start.called)
+
+    def test_a_newer_whitelist_is_read_and_the_default_follows_it(self):
+        with self.releases(["9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+
+        with self.releases(["9.0-4", "9.0-3", "9.0-2"]):
+            self.wiz._whitelist_asked(True, 0, 1.0, "a newer index was fetched")
+
+        self.assertEqual(self.tags(), ["9.0-4", "9.0-3", "9.0-2"])
+        self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-4")
+
+    def test_a_build_the_user_already_picked_stays_picked(self):
+        with self.releases(["9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+        self.wiz.tool_combo.setCurrentIndex(1)
+
+        with self.releases(["9.0-4", "9.0-3", "9.0-2"]):
+            self.wiz._whitelist_asked(True, 0, 1.0, "")
+
+        self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-2")
+
+    def test_a_picked_build_that_left_the_whitelist_falls_back_to_the_newest(self):
+        with self.releases(["9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+        self.wiz.tool_combo.setCurrentIndex(1)
+
+        with self.releases(["9.0-4", "9.0-3"]):
+            self.wiz._whitelist_asked(True, 0, 1.0, "")
+
+        self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-4")
+
+    def test_an_answer_that_did_not_come_leaves_the_list_as_drawn(self):
+        with self.releases(["9.0-3", "9.0-2"]):
+            self.wiz.load_releases()
+        self.wiz.tool_combo.setCurrentIndex(1)
+
+        for code in (1, 3, -1):
+            with self.subTest(code=code), self.releases(["9.0-9"]) as run:
+                self.wiz._whitelist_asked(False, code, 1.0, "")
+                self.assertFalse(run.called)
+
+        self.assertEqual(self.tags(), ["9.0-3", "9.0-2"])
+        self.assertEqual(self.wiz.tool_combo.currentData(), "9.0-2")
+
+    def test_the_window_asks_shortly_after_it_opens(self):
+        source = Path(wizard.__file__).read_text()
+
+        self.assertIn("QTimer.singleShot(100, self.ask_for_newer_whitelist)",
+                      source)
+
+
 class LibraryPageTests(WizardCase):
     def make_library(self, name):
         path = self.root / name

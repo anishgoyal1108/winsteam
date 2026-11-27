@@ -161,6 +161,8 @@ class Env:
     prefix_root: Path
     extra_libraries: list[Path]
     repo: str
+    self_repo: str
+    compat_index_url: str
     prefix: Path
     steam_dir: Path
 
@@ -278,6 +280,13 @@ class Env:
         ]
 
         self.repo = get("WINSTEAM_REPO", "nanomatters/proton-salkim")
+        # WinSteam's own repository, and where a newer list of measured
+        # builds is read from. The same defaults as winsteam-env.sh; "off"
+        # (anything that is not an address) means it is never fetched.
+        self.self_repo = get("WINSTEAM_SELF_REPO", "anishgoyal1108/winsteam")
+        github = get("WINSTEAM_GITHUB", "https://github.com")
+        self.compat_index_url = get("WINSTEAM_COMPAT_INDEX_URL") or (
+            f"{github}/{self.self_repo}/raw/HEAD/patches/compat-index.json")
 
     def _derive_prefix(self) -> None:
         """Everything that follows from where the prefix root is."""

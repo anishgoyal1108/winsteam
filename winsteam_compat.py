@@ -418,19 +418,74 @@ def _moved_components(patches_dir: str | Path,
 # It is a hint and never a verdict. A stale entry, a re-tagged upstream
 # release, or an index built for a different payload must not be able to wave
 # a mismatched payload through, so nothing here is consulted by check().
-def read_index(path: str | Path) -> dict[str, dict[str, str]]:
-    """tag -> entry, or {} for anything unreadable or of another schema."""
+# What a release tag may look like. An index that arrives over the network is
+# somebody else's text, and a tag from it becomes a line of `list --plain`, a
+# directory under compatibilitytools.d and part of a download address: a tag
+# with a slash, a space or a line break in it is not offered at all.
+TAG_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
+
+
+def parse_document(text: str | bytes) -> dict[str, Any]:
+    """An index document from its text, or {} for anything that is not one:
+    not JSON, another schema, or builds that are not a table."""
     try:
-        document = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+        document = json.loads(text)
+    except ValueError:
         return {}
     if not isinstance(document, dict) or document.get("schema") != SCHEMA:
         return {}
     builds = document.get("builds")
     if not isinstance(builds, dict):
         return {}
-    return {tag: entry for tag, entry in builds.items()
-            if isinstance(entry, dict)}
+    document["builds"] = {
+        tag: entry for tag, entry in builds.items()
+        if isinstance(tag, str) and TAG_SHAPE.match(tag)
+        and isinstance(entry, dict)}
+    return document
+
+
+def read_document(path: str | Path) -> dict[str, Any]:
+    """The index file as written, or {} when it cannot be read or is not an
+    index (see parse_document)."""
+    try:
+        return parse_document(Path(path).read_bytes())
+    except OSError:
+        return {}
+
+
+def read_index(path: str | Path) -> dict[str, dict[str, str]]:
+    """tag -> entry, or {} for anything unreadable or of another schema."""
+    return read_document(path).get("builds", {})
+
+
+def patchset(patches_dir: str | Path) -> str:
+    """One short digest of everything a verdict in the index was measured
+    against: the proton patch module 10 applies, the D7VK commit the overlay
+    payload (module 40) was built from, and the fingerprints the cross-GPU
+    payload (module 30) fits.
+
+    An index is a list of measurements, and a measurement is only true of the
+    patches it was taken with: this release's index calls three builds
+    incompatible that the previous release's called supported, and both were
+    right. So every index says which patches it was measured against, and a
+    copy that names other ones than the installed ones is not read.
+    """
+    patches = Path(patches_dir)
+    payload = patches / "data" / "wineland-local-proton.patch"
+    try:
+        proton_patch = hashlib.sha256(payload.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise CompatError(f"cannot read {payload}: {exc}") from exc
+    d7vk = _provenance(patches).get("D7VK_BASE_COMMIT", "")
+    parts = [proton_patch, d7vk, *sorted(expected_fingerprints(patches))]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def index_patchset(path: str | Path) -> str:
+    """The patches an index file says it was measured against, "" if unsaid
+    or unreadable."""
+    value = read_document(path).get("patchset", "")
+    return value if isinstance(value, str) else ""
 
 
 def merge_indexes(paths: "Sequence[str | Path]") -> dict[str, dict[str, str]]:
@@ -439,11 +494,182 @@ def merge_indexes(paths: "Sequence[str | Path]") -> dict[str, dict[str, str]]:
     Later files fill in tags the earlier ones do not mention rather than
     replacing them, so a fetched index listing only recent releases does not
     erase what the shipped one knows about older ones.
+
+    The last path is the copy that shipped with these patches. A file before
+    it is read only when it was measured against the same patches (see
+    patchset): a copy fetched before WinSteam was upgraded, or published for
+    a newer WinSteam, would otherwise overrule the measurements that belong
+    to what is installed.
     """
+    files = list(paths)
+    if not files:
+        return {}
+    ours = index_patchset(files[-1])
     merged: dict[str, dict[str, str]] = {}
-    for path in reversed(list(paths)):
+    for path in reversed(files):
+        if path is not files[-1] and index_patchset(path) != ours:
+            continue
         merged.update(read_index(path))
     return merged
+
+
+# ---------------------------------------------------------------------------
+# Fetching a newer index
+#
+# One function, used by winsteam-update.sh (through the CLI below) and by the
+# settings window (through winsteam/compat.py). Where the address, the cache
+# and the shipped copy are is the caller's business.
+INDEX_MAX_AGE = 24 * 60 * 60
+INDEX_MAX_BYTES = 1 << 20
+INDEX_OFF = "off"
+
+# How a fetch can end. The first three mean the cached copy is as new as the
+# address has; the rest mean nothing was changed.
+UPDATED = "updated"
+UNCHANGED = "unchanged"
+FRESH = "fresh"
+OFF = "off"
+UNREACHABLE = "unreachable"
+MALFORMED = "malformed"
+FOREIGN = "foreign"
+INDEX_OK = (UPDATED, UNCHANGED, FRESH)
+
+
+def index_address_off(url: str | None) -> bool:
+    """Whether an address means "do not fetch": empty, or anything that is
+    not an address at all (`off` is the documented spelling)."""
+    return "://" not in (url or "")
+
+
+def _asked_file(cache: Path) -> Path:
+    return cache.with_name(cache.name + ".asked")
+
+
+def index_asked(cache: str | Path, url: str) -> float | None:
+    """When this address was last asked (a file time), or None if it never
+    was. The stamp holds the address, so pointing WinSteam at another one
+    does not wait out the first one's day."""
+    stamp = _asked_file(Path(cache))
+    try:
+        if stamp.read_text().strip() != url:
+            return None
+        return stamp.stat().st_mtime
+    except OSError:
+        return None
+
+
+def refresh_index(url: str | None, cache: str | Path, shipped: str | Path, *,
+                  force: bool = False, max_age: float = INDEX_MAX_AGE,
+                  timeout: int = 10) -> tuple[str, str]:
+    """Fetch the index from `url` into `cache`. Returns (outcome, sentence).
+
+    Asked at most once per `max_age` seconds unless `force`; a failed attempt
+    counts, so a machine that is offline tries once a day and not once per
+    window. What arrives replaces the cached copy only when it is an index
+    (half a download, or a sign-in page sent with 200, must not evict a
+    working one) and was measured against the patches installed here. It
+    never raises: every failure is an outcome, and leaves the cached copy and
+    the shipped one deciding exactly as before.
+    """
+    import os
+    import time
+
+    cache = Path(cache)
+    if index_address_off(url):
+        return OFF, "fetching the index is turned off"
+    assert url is not None
+    asked = index_asked(cache, url)
+    if not force and asked is not None and 0 <= time.time() - asked < max_age:
+        return FRESH, "the address was asked less than a day ago"
+    scratch = cache.with_name(f"{cache.name}.new.{os.getpid()}")
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        # Before the request, not after it: a second window that opens while
+        # this one waits does not ask as well.
+        _asked_file(cache).write_text(url + "\n")
+        # The name the fetch downloaded to before 0.2.0; a transfer cut short
+        # left it behind.
+        cache.with_name(cache.name + ".new").unlink(missing_ok=True)
+        ours = index_patchset(shipped)
+        # A copy fetched for other patches is never read again (see
+        # merge_indexes); it only looks like something that is in use.
+        if cache.is_file() and index_patchset(cache) != ours:
+            cache.unlink()
+        # Into memory, not into a file: whatever goes wrong on the way, there
+        # is nothing beside the cache to clean up, however this process ends.
+        result = subprocess.run(
+            ["curl", "-fsSL", "--connect-timeout", str(min(5, timeout)),
+             "--max-time", str(timeout),
+             "--max-filesize", str(INDEX_MAX_BYTES), "-o", "-", url],
+            capture_output=True, timeout=timeout + 5)
+        if result.returncode != 0:
+            said = (result.stderr.decode("utf-8", "replace").strip()
+                    .splitlines() or
+                    [f"curl ended with status {result.returncode}"])[-1]
+            return UNREACHABLE, f"the index could not be fetched ({said})"
+        document = (parse_document(result.stdout)
+                    if len(result.stdout) <= INDEX_MAX_BYTES else {})
+        if not document.get("builds"):
+            return MALFORMED, ("what the address sent is not a compatibility "
+                               "index")
+        theirs = document.get("patchset", "")
+        if not isinstance(theirs, str) or theirs != ours:
+            return FOREIGN, (
+                "the published index was measured against other patches "
+                f"than the ones installed here ({ours or 'unnamed'}); it is "
+                "not used")
+        if cache.is_file() and cache.read_bytes() == result.stdout:
+            return UNCHANGED, "the index is the one already fetched"
+        scratch.write_bytes(result.stdout)
+        scratch.replace(cache)
+        return UPDATED, "a newer index was fetched"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return UNREACHABLE, f"the index could not be fetched ({exc})"
+    finally:
+        try:
+            scratch.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def index_info(url: str | None, cache: str | Path,
+               shipped: str | Path) -> list[str]:
+    """What `winsteam-update.sh index` prints: where the index comes from,
+    when it was last asked, and which copies decide."""
+    import time
+
+    cache = Path(cache)
+    lines = []
+    off = index_address_off(url)
+    lines.append(f"  address:      {'off' if off else url}")
+    if not off:
+        assert url is not None
+        asked = index_asked(cache, url)
+        lines.append("  last asked:   " + (
+            time.strftime("%Y-%m-%d %H:%M", time.localtime(asked))
+            if asked is not None else "never"))
+    ours = index_patchset(shipped)
+    shipped_builds = read_index(shipped)
+    lines.append(f"  shipped copy: {len(shipped_builds)} builds, measured "
+                 f"against patches {ours or 'unnamed'}")
+    if off:
+        lines.append("  fetched copy: not read while fetching is off")
+    elif not cache.is_file():
+        lines.append("  fetched copy: none")
+    elif not read_index(cache):
+        lines.append("  fetched copy: unreadable, not used")
+    elif index_patchset(cache) != ours:
+        lines.append("  fetched copy: not used, it was measured against "
+                     f"other patches ({index_patchset(cache) or 'unnamed'})")
+    else:
+        fetched = read_index(cache)
+        differs = sorted(tag for tag, entry in fetched.items()
+                         if status_of(fetched, tag)
+                         != status_of(shipped_builds, tag))
+        lines.append(f"  fetched copy: in use, {len(fetched)} builds"
+                     + (f"; it decides differently for {', '.join(differs)}"
+                        if differs else "; it says what the shipped one says"))
+    return lines
 
 
 def status_of(index: dict[str, dict[str, str]], tag: str) -> str:
@@ -609,7 +835,13 @@ def main(argv: list[str]) -> int:
               "  index-add   INDEX TAG TOOL_DIR  record one measured build\n"
               "  index-status TAG [INDEX ...]    what an index says about it\n"
               "  index-reason TAG [INDEX ...]    why it is not whitelisted\n"
-              "  index-whitelist [INDEX ...]     whitelisted tags, newest first",
+              "  index-whitelist [INDEX ...]     whitelisted tags, newest first\n"
+              "  index-patchset [INDEX]          the patches an index was\n"
+              "                                  measured against (no INDEX:\n"
+              "                                  the ones in this tree)\n"
+              "  index-refresh [--force] URL CACHE SHIPPED\n"
+              "                                  fetch a newer index\n"
+              "  index-info URL CACHE SHIPPED    where the index comes from",
               file=sys.stderr)
         return 2
     command = argv[1]
@@ -674,6 +906,17 @@ def main(argv: list[str]) -> int:
             # measured against, and no longer the build WinSteam targets.
             document["payload_built_against"] = (
                 (payload / "built-against").read_text().strip())
+            # Which patches every entry was measured against. An entry
+            # measured before the patches changed is not true of these, so
+            # the builds the file already held are dropped with the old name.
+            ours = patchset(patches)
+            if document.get("patchset") not in (None, ours):
+                stale = sorted(set(document["builds"]) - {entry_tag})
+                document["builds"] = {entry_tag: entry}
+                if stale:
+                    print("dropped, measured against other patches: "
+                          + ", ".join(stale), file=sys.stderr)
+            document["patchset"] = ours
             index_file.write_text(
                 json.dumps(document, indent=2, sort_keys=True) + "\n")
             detail = f" ({entry['reason']})" if entry["reason"] else ""
@@ -697,6 +940,24 @@ def main(argv: list[str]) -> int:
             # or unknown one; always exits 0, like index-status.
             print((merge_indexes(argv[3:]).get(argv[2]) or {})
                   .get("reason", "") or "")
+            return 0
+        if command == "index-patchset":
+            print(index_patchset(argv[2]) if len(argv) > 2
+                  else patchset(patches))
+            return 0
+        if command == "index-refresh":
+            # Says how it ended on one line. Exits 0 when the cached copy is
+            # as new as the address has, 1 when nothing could be fetched or
+            # what came was refused, 3 when fetching is off.
+            args = [a for a in argv[2:] if a != "--force"]
+            outcome, said = refresh_index(args[0], args[1], args[2],
+                                          force="--force" in argv[2:])
+            print(said)
+            if outcome == OFF:
+                return 3
+            return 0 if outcome in INDEX_OK else 1
+        if command == "index-info":
+            print("\n".join(index_info(argv[2], argv[3], argv[4])))
             return 0
         if command == "index-whitelist":
             # One tag per line, newest build first. This is the release list

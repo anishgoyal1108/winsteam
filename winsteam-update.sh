@@ -6,12 +6,16 @@
 #   winsteam-update.sh update TAG    install a specific whitelisted tag
 #   winsteam-update.sh list          whitelisted builds, newest first
 #   winsteam-update.sh list --remote published releases (for triage only)
+#   winsteam-update.sh index         where the whitelist comes from
+#   winsteam-update.sh index --refresh   fetch a newer whitelist now
 #
 # Only whitelisted builds are offered or installed. A release enters the
 # whitelist by being measured against the bundled patch modules -- the
 # whitelist-wineland procedure walks that process -- so everything this
 # script lists is a build WinSteam's required patches are known to fit, and
-# listing it needs no network at all.
+# listing it needs no network at all. `check` and `update` ask once a day
+# whether a newer whitelist has been published (WINSTEAM_COMPAT_INDEX_URL in
+# winsteam-env.sh; `off` turns that off).
 #
 # WHAT THIS DOES NOT DO, AND WHY
 # Releases are prebuilt tarballs produced by the fork's release.yml, not a tree
@@ -69,25 +73,69 @@ api_get() {
          "$WINSTEAM_GITHUB_API/$1"
 }
 
-# Whitelisted builds, newest first. The fetched index (if any) wins per tag
-# over the shipped one, same as everywhere else the index is read.
+# The two copies of the index: the one fetched from
+# WINSTEAM_COMPAT_INDEX_URL (winsteam-env.sh) and the one that shipped. The
+# fetched one wins per tag, when it was measured against the patches that are
+# installed here; winsteam_compat.py decides that wherever both are read.
+# With fetching off the fetched copy is not read at all.
+COMPAT="$WINSTEAM_HOME/winsteam_compat.py"
+INDEX_SHIPPED="$WINSTEAM_HOME/patches/compat-index.json"
+INDEX_FETCHED="$WINSTEAM_CACHE/compat-index.json"
+case "$WINSTEAM_COMPAT_INDEX_URL" in
+    *://*) ;;
+    *) WINSTEAM_COMPAT_INDEX_URL=off; INDEX_FETCHED= ;;
+esac
+
+# Ask the address for a newer index, when it was not asked in the last day.
+# Silent, bounded (ten seconds at the very worst) and never a reason to
+# fail: whatever happens, the copies that are here decide as before. `list`
+# does not call this; it is what the windows read while they are drawn.
+index_daily() {
+    [ -n "$INDEX_FETCHED" ] || return 0
+    python3 "$COMPAT" index-refresh "$WINSTEAM_COMPAT_INDEX_URL" \
+        "$INDEX_FETCHED" "$INDEX_SHIPPED" >/dev/null 2>&1
+    return 0
+}
+
+# Whitelisted builds, newest first.
 whitelist_tags() {
-    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-whitelist \
-        "$WINSTEAM_CACHE/compat-index.json" \
-        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
+    python3 "$COMPAT" index-whitelist \
+        ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
 whitelist_status() {
-    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-status "$1" \
-        "$WINSTEAM_CACHE/compat-index.json" \
-        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
+    python3 "$COMPAT" index-status "$1" \
+        ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
 # Why an entry is not whitelisted, in the index's own words; empty if unsaid.
 whitelist_reason() {
-    python3 "$WINSTEAM_HOME/winsteam_compat.py" index-reason "$1" \
-        "$WINSTEAM_CACHE/compat-index.json" \
-        "$WINSTEAM_HOME/patches/compat-index.json" 2>/dev/null
+    python3 "$COMPAT" index-reason "$1" \
+        ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
+}
+
+# index            where the index comes from, when it was last asked, and
+#                  which copy decides. Asks nothing.
+# index --refresh  ask now, whatever the day says, and say how it went.
+# index --daily    ask if a day has passed; what the setup wizard runs.
+cmd_index() {
+    case "${1:-}" in
+        --refresh|--daily)
+            if [ -z "$INDEX_FETCHED" ]; then
+                echo "fetching the index is turned off (WINSTEAM_COMPAT_INDEX_URL=off)"
+                return 3
+            fi
+            _force=; [ "$1" = --refresh ] && _force=--force
+            python3 "$COMPAT" index-refresh $_force \
+                "$WINSTEAM_COMPAT_INDEX_URL" "$INDEX_FETCHED" "$INDEX_SHIPPED"
+            ;;
+        '')
+            python3 "$COMPAT" index-info "$WINSTEAM_COMPAT_INDEX_URL" \
+                "${INDEX_FETCHED:-$WINSTEAM_CACHE/compat-index.json}" \
+                "$INDEX_SHIPPED"
+            ;;
+        *) echo "usage: winsteam-update.sh index [--refresh|--daily]" >&2; return 2 ;;
+    esac
 }
 
 # Only accept the canonical asset for this tag+variant. The beta9.1 tag also
@@ -161,6 +209,7 @@ cmd_list() {
 }
 
 cmd_check() {
+    index_daily
     _cur=$(installed_tag); _new=$(whitelist_tags | head -1)
     [ -n "$_new" ] || die "the whitelist is empty; no build has been measured"
     echo "  installed: ${_cur:-<none>}"
@@ -171,6 +220,7 @@ cmd_check() {
 }
 
 cmd_update() {
+    index_daily
     _tag=${1:-$(whitelist_tags | head -1)}
     [ -n "$_tag" ] || die "no tag, and the whitelist is empty"
     _var=$(pick_variant)
@@ -349,6 +399,7 @@ case "${1:-check}" in
     check)  cmd_check ;;
     list)   shift; cmd_list "${1:-}" ;;
     update) shift; cmd_update "${1:-}" ;;
+    index)  shift; cmd_index "${1:-}" ;;
     env)    winsteam_env_dump ;;
-    *) sed -n '2,14p' "$0"; exit 2 ;;
+    *) sed -n '2,19p' "$0"; exit 2 ;;
 esac

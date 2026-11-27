@@ -281,7 +281,8 @@ class CommandLineTests(unittest.TestCase):
 
         self.assertEqual(code, 2)
         for command in ("fingerprint", "describe", "check", "record",
-                        "index-add", "index-status", "index-whitelist"):
+                        "index-add", "index-status", "index-whitelist",
+                        "index-patchset", "index-refresh", "index-info"):
             with self.subTest(command=command):
                 self.assertIn(command, err)
 
@@ -336,6 +337,48 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("a-new-tag", out)
         builds = json.loads(index.read_text())["builds"]
         self.assertEqual(set(builds), {"an-older-tag", "a-new-tag"})
+
+    def test_index_add_names_the_patches_it_measured_against(self):
+        tool = make_tree(self.tmp / "build")
+        index = self.tmp / "index.json"
+
+        self._main("index-add", str(index), "a-tag", str(tool))
+
+        self.assertEqual(json.loads(index.read_text())["patchset"],
+                         compat.patchset(ROOT / "patches"))
+
+    def test_index_add_drops_what_was_measured_against_other_patches(self):
+        # An entry is a measurement, and it was taken with the patches the
+        # file names. Under another name it would be a claim nobody checked.
+        tool = make_tree(self.tmp / "build")
+        index = self.tmp / "index.json"
+        index.write_text(json.dumps({
+            "schema": compat.SCHEMA, "patchset": "0" * 16,
+            "builds": {"measured-before": {"status": "supported",
+                                           "fingerprint": "f" * 64}},
+        }))
+
+        code, _out, err = self._main("index-add", str(index), "a-new-tag",
+                                     str(tool))
+
+        self.assertEqual(code, 0)
+        document = json.loads(index.read_text())
+        self.assertEqual(set(document["builds"]), {"a-new-tag"})
+        self.assertEqual(document["patchset"],
+                         compat.patchset(ROOT / "patches"))
+        self.assertIn("measured-before", err)
+
+    def test_index_add_keeps_entries_measured_against_the_same_patches(self):
+        tool = make_tree(self.tmp / "build")
+        index = self.tmp / "index.json"
+        self._main("index-add", str(index), "first-tag", str(tool))
+
+        _code, _out, err = self._main("index-add", str(index), "second-tag",
+                                      str(tool))
+
+        self.assertEqual(set(json.loads(index.read_text())["builds"]),
+                         {"first-tag", "second-tag"})
+        self.assertNotIn("dropped", err)
 
     def test_index_add_starts_a_fresh_file_when_there_is_none(self):
         tool = make_tree(self.tmp / "build")
@@ -635,12 +678,17 @@ class IndexReaderTests(unittest.TestCase):
         self.env = env
         self.addCleanup(env.reload)
 
-    def _use(self, home, cache=None):
+    def _use(self, home, cache=None, address=None):
         from winsteam.env import env
 
         patcher = patch.dict(os.environ, {
             "WINSTEAM_HOME": str(home),
             "WINSTEAM_CACHE": str(cache or (self.tmp / "cache")),
+            # Somewhere with nothing behind it unless the test names one:
+            # the fetched copy is read (it is not with the fetch off), and
+            # nothing replaces it.
+            "WINSTEAM_COMPAT_INDEX_URL":
+                address or (self.tmp / "nothing-published.json").as_uri(),
         })
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -845,12 +893,13 @@ class IndexReaderTests(unittest.TestCase):
             self.assertEqual(reason(False), "")
             self.assertEqual(reason(True, pinned=True), "")
 
-    def test_nothing_is_fetched_unless_this_install_was_told_where(self):
+    def test_nothing_is_fetched_when_the_fetch_is_turned_off(self):
         from winsteam import compat as reader
 
-        self._use(self.tmp / "home")
+        self._use(self.tmp / "home", address="off")
 
-        self.assertFalse(reader.refresh())
+        self.assertFalse(reader.refresh(force=True))
+        self.assertFalse((self.tmp / "cache").exists())
 
     @unittest.skipUnless(shutil.which("curl"), "curl is not installed")
     def test_a_fetched_index_replaces_the_cache_only_when_it_parses(self):
@@ -862,18 +911,15 @@ class IndexReaderTests(unittest.TestCase):
         good = self.tmp / "good.json"
         self._write_index(good, {"fetched": {"status": "supported",
                                              "fingerprint": "e" * 64}})
-        self._use(home, cache)
-        with patch.dict(os.environ,
-                        {"WINSTEAM_COMPAT_INDEX_URL": good.as_uri()}):
-            self.assertTrue(reader.refresh())
+        self._use(home, cache, address=good.as_uri())
+        self.assertTrue(reader.refresh())
         self.assertEqual(reader.status(reader.load_index(), "fetched"),
                          reader.SUPPORTED)
 
-        junk = self.tmp / "junk.json"
-        junk.write_text("<html>not an index</html>")
-        with patch.dict(os.environ,
-                        {"WINSTEAM_COMPAT_INDEX_URL": junk.as_uri()}):
-            self.assertFalse(reader.refresh())
+        # The same address now sends something else. Asked again because it
+        # is told to: left alone it would wait out the day.
+        good.write_text("<html>not an index</html>")
+        self.assertFalse(reader.refresh(force=True))
 
         # The working index survived the bad fetch.
         self.assertEqual(reader.status(reader.load_index(), "fetched"),

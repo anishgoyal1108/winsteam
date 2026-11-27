@@ -351,6 +351,50 @@ prints the verdict, with the payload as "fits", "was not built for it" or "does 
 fit").
 The index is a hint and nothing more: the patch modules ignore it and
 measure whatever tree they were actually pointed at.
+
+### How a build measured later reaches an install
+
+The copy of the index under `patches/` ships with WinSteam. A newer one is
+read from `WINSTEAM_COMPAT_INDEX_URL`, by default this file on the default
+branch of WinSteam's repository
+(`$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/raw/HEAD/patches/compat-index.json`),
+and kept in the cache directory. The fetched copy wins per build, in both
+directions: it can add a build, and it can take one off the list. A build it
+does not name keeps the shipped verdict.
+
+- **When it is asked.** `winsteam-update.sh check` and `update` ask, at most
+  once a day; a failed attempt counts, so a machine that is offline tries
+  once a day too. The launcher runs `check` in the background after it
+  opens, and the setup wizard runs `winsteam-update.sh index --daily` the
+  same way, so no window waits for the answer. Settings → the build check
+  asks when its button is pressed, and waits up to ten seconds. `list` never
+  asks, and nothing that starts Steam or a game does.
+- **What is accepted.** What arrives replaces the cached copy only when it
+  is an index (not half a download, and not a sign-in page sent with 200)
+  and was measured against the patches installed here. The index names them
+  in `patchset`: one digest of the proton patch, the D7VK commit of the
+  overlay payload, and the fingerprints in `compat-fingerprint`
+  (`winsteam_compat.py index-patchset`). An index is a list of measurements,
+  and they are only true of the patches they were taken with, so a copy that
+  names other patches is not read: not one fetched before an upgrade, and
+  not the published one once the patches on the default branch have moved
+  on. `index-add` writes the name, and drops entries a file holds under
+  another name, because they would have to be measured again.
+- **Tags.** A build's tag has to look like a release name (letters, digits,
+  `.`, `_`, `+`, `-`, at most 128 characters). Anything else in an index is
+  not read.
+- **Seeing it.** `winsteam-update.sh index` prints the address, when it was
+  last asked, and whether the fetched copy is in use. `index --refresh` asks
+  now and says how it went: exit status 0 when the cached copy is as new as
+  the address has, 1 with the reason when nothing was fetched or what came
+  was refused, 3 when fetching is off.
+- **Turning it off.** `WINSTEAM_COMPAT_INDEX_URL=off` (in the config file or
+  the environment). Nothing is asked, and a copy fetched earlier is not read
+  either.
+
+After changing any of the three things `patchset` is made of, every build in
+the shipped index has to be measured again with `index-add`; a test compares
+the name in the index with the patches in the tree and fails until then.
 `WINSTEAM_IGNORE_COMPAT_INDEX=1` lets `winsteam-update.sh` download a build
 the index does not whitelist, and the modules then decide. A build they
 refuse is not left installed (see [Running the modules](#running-the-modules)).

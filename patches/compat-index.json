@@ -29,6 +29,7 @@
       "status": "supported"
     }
   },
+  "patchset": "3300e17d626b0c5a",
   "payload_built_against": "wineland-11.0-20261124",
   "schema": 1
 }

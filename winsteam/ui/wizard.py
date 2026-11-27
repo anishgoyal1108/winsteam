@@ -45,7 +45,6 @@ from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import write_config
 from winsteam.ui import CommandRow
-import winsteam.compat as compat_mod
 import winsteam.detect as detect_module
 import winsteam.login as login_module
 import winsteam.perms as perms
@@ -200,6 +199,7 @@ class SetupWizard(QDialog):
         self._sync_rail()
         self.show_page(0)
         QTimer.singleShot(60, self.load_releases)
+        QTimer.singleShot(100, self.ask_for_newer_whitelist)
         QTimer.singleShot(80, self.detect_steam_install)
 
     # ---- chrome -----------------------------------------------------------
@@ -288,9 +288,9 @@ class SetupWizard(QDialog):
         # accumulate, which looks exactly like the duplicate entry this list
         # used to have on purpose.
         self.tool_combo.clear()
-        # A fresher index may whitelist builds the shipped one predates; the
-        # updater's `list` reads the fetched copy first.
-        compat_mod.refresh()
+        # Read from the copies of the whitelist that are on this machine, so
+        # the page is drawn without waiting for anything. Whether a newer
+        # one was published is asked beside it (ask_for_newer_whitelist).
         try:
             r = subprocess.run(
                 ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
@@ -326,6 +326,35 @@ class SetupWizard(QDialog):
              if count == 1 else f"{count} whitelisted builds. Each has been ")
             + "verified against the bundled patches, so any of them installs "
               "cleanly.")
+
+    def ask_for_newer_whitelist(self):
+        """Ask whether a newer whitelist was published, in a process of its
+        own, and read the list again when the answer is in.
+
+        A fresher index may whitelist builds the shipped one predates, and a
+        first-time setup is when that matters most. The updater asks at most
+        once a day and gives up after ten seconds; this window waits for
+        neither.
+        """
+        script = env.home / "winsteam-update.sh"
+        if not script.is_file():
+            return
+        self._index_runner = Runner(self, on_finished=self._whitelist_asked)
+        self._index_runner.start("sh", [str(script), "index", "--daily"])
+
+    def _whitelist_asked(self, _ok, code, _ran_for, _text):
+        if code != 0:
+            # Not reachable, refused, or turned off: the list stays as drawn.
+            return
+        # A build the user picked stays picked; the default stays "newest",
+        # which may be another build now.
+        picked = (self.tool_combo.currentData()
+                  if self.tool_combo.currentIndex() > 0 else None)
+        self.load_releases()
+        if picked is not None:
+            at = self.tool_combo.findData(picked)
+            if at >= 0:
+                self.tool_combo.setCurrentIndex(at)
 
     # ---- 4 prefix ----------------------------------------------------------
     def page_prefix(self):

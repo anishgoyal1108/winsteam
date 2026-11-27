@@ -1723,9 +1723,11 @@ class WinelandSelectTests(ServiceTestCase):
                  "v2": {"status": "supported", "epoch": 2},
                  "v1": {"status": "supported", "epoch": 1}}
 
-    def select(self, entries, installed):
+    def select(self, entries, installed, fetch=("off", "turned off")):
         self.env.installed_tag = lambda: installed
         with (
+            patch.object(services.compat_mod, "refresh_outcome",
+                         return_value=fetch) as self.asked,
             patch.object(services.compat_mod, "load_index",
                          return_value=entries),
             patch.object(services.QMessageBox, "information") as info,
@@ -1785,6 +1787,50 @@ class WinelandSelectTests(ServiceTestCase):
         self.select({"v9": {"status": "supported", "epoch": 9}}, "v1")
 
         self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
+
+    def test_the_button_asks_the_published_list_whatever_the_day_says(self):
+        self.select(self.WHITELIST, "v3", fetch=("updated", "fetched"))
+
+        self.asked.assert_called_once_with(force=True)
+        self.assertIsNone(services.QApplication.overrideCursor())
+
+    def test_a_list_that_was_read_adds_nothing_to_the_answer(self):
+        for outcome in ("updated", "unchanged", "off"):
+            with self.subTest(outcome=outcome):
+                info, _ = self.select(self.WHITELIST, "v3",
+                                      fetch=(outcome, "a sentence"))
+                self.assertNotIn("not read", info.call_args.args[2])
+                self.assertNotIn("a sentence", info.call_args.args[2])
+
+    def test_a_list_that_could_not_be_read_is_said_with_the_reason(self):
+        cases = {
+            "v3": "up to date",       # nothing newer known here
+            "v1": "newer whitelisted",  # something newer known here
+        }
+        for installed, heading in cases.items():
+            for outcome in ("unreachable", "malformed", "foreign"):
+                with self.subTest(installed=installed, outcome=outcome):
+                    info, _ = self.select(
+                        self.WHITELIST, installed,
+                        fetch=(outcome, "curl: (6) could not resolve host"))
+                    self.assertIn(heading, info.call_args.args[1].lower())
+                    text = info.call_args.args[2]
+                    self.assertIn("was not read just now", text)
+                    self.assertIn("curl: (6) could not resolve host", text)
+                    self.assertIn("the list on this machine", text)
+
+    def test_an_empty_whitelist_also_says_the_list_was_not_read(self):
+        _, warning = self.select({}, "v1", fetch=("unreachable", "no route"))
+
+        self.assertIn("no route", warning.call_args.args[2])
+
+    def test_the_wait_cursor_is_put_back_when_the_fetch_raises(self):
+        with patch.object(services.compat_mod, "refresh_outcome",
+                          side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.dialog.select_wineland()
+
+        self.assertIsNone(services.QApplication.overrideCursor())
 
 
 class SelfUpdateTests(ServiceTestCase):

@@ -473,7 +473,21 @@ class SettingsActions(QDialog):
         whitelist-wineland skill is how it gets measured and added.
         """
         installed = env.installed_tag()
-        compat_mod.refresh()
+        # The button is the question, so the address is asked now whatever
+        # the once-a-day rule says, and the window waits for the answer: ten
+        # seconds at the very worst.
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            outcome, said = compat_mod.refresh_outcome(force=True)
+        finally:
+            QApplication.restoreOverrideCursor()
+        # Said only when the published list was asked for and not read: the
+        # answer below is then what this machine already knew.
+        unread = ""
+        if outcome in compat_mod.INDEX_NOT_READ:
+            unread = ("\n\nThe published list of measured builds was not "
+                      f"read just now: {said}. This is from the list on "
+                      "this machine.")
         tags = compat_mod.whitelist(compat_mod.load_index())
         if not tags:
             QMessageBox.warning(
@@ -481,7 +495,7 @@ class SettingsActions(QDialog):
                 "No whitelisted builds",
                 "The whitelist is empty: no release has been measured "
                 "against the bundled patches, so there is nothing safe to "
-                "offer.",
+                f"offer.{unread}",
             )
             return
         newest = tags[0]
@@ -490,7 +504,7 @@ class SettingsActions(QDialog):
                 self,
                 "Wineland is up to date",
                 "The installed build is the newest whitelisted release:\n\n"
-                f"{newest}",
+                f"{newest}{unread}",
             )
             return
         QMessageBox.information(
@@ -500,7 +514,7 @@ class SettingsActions(QDialog):
             f"Newest whitelisted:\n{newest}\n\n"
             "Every build in the dropdown has been verified against the "
             "bundled patches. Replace the Proton version above, then press "
-            "Save to install it.",
+            f"Save to install it.{unread}",
         )
         # Put the one worth installing in front of the user rather than
         # making them find it.

@@ -29,9 +29,8 @@ WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 
 # Where releases are published. Overridable so a fork can point elsewhere:
 # WINSTEAM_SELF_REPO names the repository, and WINSTEAM_GITHUB_API and
-# WINSTEAM_GITHUB (winsteam-env.sh) say where the release feed and the tag
-# archive are fetched from.
-: "${WINSTEAM_SELF_REPO:=anishgoyal1108/winsteam}"
+# WINSTEAM_GITHUB say where the release feed and the tag archive are fetched
+# from. All three get their defaults in winsteam-env.sh.
 RELEASES_URL="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/releases"
 VERSION_FILE="$WINSTEAM_HOME/VERSION"
 

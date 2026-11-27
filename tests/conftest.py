@@ -10,6 +10,12 @@ import os
 import pytest
 
 
+# The suite never asks the published compatibility index: with the default
+# address every `winsteam-update.sh check` in a test would be a request to
+# GitHub. A test that is about the fetch names an address of its own.
+os.environ["WINSTEAM_COMPAT_INDEX_URL"] = "off"
+
+
 @pytest.fixture(autouse=True)
 def _isolated_process_state():
     saved_environ = dict(os.environ)
