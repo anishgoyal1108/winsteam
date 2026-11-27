@@ -82,7 +82,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from winsteam.env import env                              # noqa: E402
 from winsteam.games import GamesConf, install_state, installed_games, \
-    game_install_root                                     # noqa: E402
+    game_install_root, steam_game_metadata                # noqa: E402
 from winsteam.renderer.options import ALL_RENDERERS       # noqa: E402
 
 REPO = Path(__file__).resolve().parent
@@ -211,13 +211,16 @@ def check(appid: str, renderer: str) -> int:
            "" if renderer in ALL_RENDERERS
            else "want: " + " ".join(sorted(ALL_RENDERERS)))
 
-    games = installed_games()
+    # With the app cache, as the launcher judges an install since Section
+    # A Linux build in a shared library can hold an .exe too.
+    metadata = steam_game_metadata()
+    games = installed_games(metadata)
     entry = games.get(appid)
     if entry is None:
         report(False, f"appid {appid} has an installed manifest")
         return 1
     name, installdir = entry
-    state = install_state(installdir)
+    state = install_state(installdir, metadata)
     report(state == "ready", f"{name} ({appid}) install state", state)
 
     root = game_install_root(installdir)
@@ -2413,8 +2416,9 @@ def install_one(appid: str, verb: str = "install") -> int:
     Linux runtime depots (see memory dual-client-library-hazard), and that
     breakage is invisible until the next launch hangs.
     """
-    entry = installed_games().get(appid)
-    if verb == "install" and entry and install_state(entry[1]) == "ready":
+    metadata = steam_game_metadata()
+    entry = installed_games(metadata).get(appid)
+    if verb == "install" and entry and install_state(entry[1], metadata) == "ready":
         print(f"{appid} already installed: {entry[0]}")
         return 0
     # The runtime a launch actually goes through. Since WinSteam keeps its
@@ -2433,8 +2437,8 @@ def install_one(appid: str, verb: str = "install") -> int:
     deadline = time.time() + 2400
     time.sleep(10)                     # let the confirm dialog come up
     while time.time() < deadline:
-        entry = installed_games().get(appid)
-        state = install_state(entry[1]) if entry else "no manifest"
+        entry = installed_games(metadata).get(appid)
+        state = install_state(entry[1], metadata) if entry else "no manifest"
         if state == "ready":
             print(f"installed: {entry[0]} ({appid})")
             if had_runtime and not runtime.is_file():
