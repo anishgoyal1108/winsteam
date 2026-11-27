@@ -223,6 +223,7 @@ class WizardCase(unittest.TestCase):
             1: w.page_ack, 2: w.page_proton, 3: w.page_prefix,
             4: w.page_library, 5: w.page_stages, 6: w.page_perms,
             7: w.page_confirm, 8: w.page_install, 9: w.page_login,
+            10: w.page_done,
         }
         for index in range(len(STEP_TITLES)):
             build = builders.get(index)
@@ -2035,6 +2036,97 @@ class FinishingLaunchOptionsTests(WizardCase):
         self.assertTrue(commands)
         self.assertFalse([c for c in commands if "winsteam_migrate.py" in c])
         self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
+
+
+class WizardClientOutlivesTests(WizardCase):
+    """The client the sign-in page starts has a log file of its own, so
+    closing the wizard or the launcher does not end it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tools / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
+        self.runner = self.enterContext(patch.object(wizard, "Runner"))
+
+    def test_the_client_is_started_with_a_log_file_in_the_log_directory(self):
+        self.wiz._open_client()
+        kwargs = self.runner.call_args.kwargs
+        self.assertEqual(kwargs["log_path"],
+                         wizard.env.log_dir / "winsteam-wizard-client.log")
+        self.assertEqual(wizard.WIZARD_CLIENT_LOG, "winsteam-wizard-client.log")
+
+    def test_its_lines_still_reach_the_install_log(self):
+        self.wiz._open_client()
+        self.runner.call_args.kwargs["on_output"]("Steam> loaded")
+        self.assertIn("Steam> loaded", self.wiz.log.toPlainText())
+
+
+class FinishWithoutSignInTests(WizardCase):
+    """A way on from the sign-in page without an account."""
+
+    def setUp(self):
+        super().setUp()
+        self.goto(wizard.SetupWizard.PAGE_LOGIN)
+
+    def steps(self):
+        wiz = self.wiz
+        calls = []
+        wiz._stop_client = lambda: calls.append("stop") or "done"
+        wiz._migrate_launchopts = lambda: calls.append("migrate") or ""
+        wiz._rescan = lambda: calls.append("rescan") or ""
+        return calls
+
+    def test_the_way_on_is_offered_only_after_the_check_found_no_one(self):
+        self.assertFalse(self.wiz.skip_login_btn.isVisibleTo(self.wiz.pages))
+        with patch.object(wizard.login_module, "status",
+                          return_value={"signed_in": False}):
+            self.wiz.confirm_login()
+        self.assertTrue(self.wiz.skip_login_btn.isVisibleTo(self.wiz.pages))
+        self.assertIn("finish without signing in", self.wiz.login_note.text())
+
+    def test_a_found_account_does_not_offer_it(self):
+        with patch.object(wizard.login_module, "status",
+                          return_value={"signed_in": True, "matched": []}):
+            self.wiz.confirm_login()
+        self.assertFalse(self.wiz.skip_login_btn.isVisibleTo(self.wiz.pages))
+
+    def test_finishing_without_it_skips_only_the_launch_options(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
+        calls = self.steps()
+        self.wiz.skip_login_btn.click()
+        self.assertEqual(calls, ["stop", "rescan"])
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
+        self.assertFalse(self.wiz.signed_btn.isEnabled())
+
+    def test_the_last_page_says_the_sign_in_is_still_to_come(self):
+        self.steps()
+        self.wiz.finish_without_login()
+        self.assertEqual(self.wiz.done_note.text(), wizard.NOT_SIGNED_IN_NOTE)
+        self.assertIn("Windows Steam asks for it when it starts",
+                      wizard.NOT_SIGNED_IN_NOTE)
+
+    def test_with_the_launch_options_box_it_says_they_wait_too(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
+        self.steps()
+        self.wiz.finish_without_login()
+        self.assertEqual(self.wiz.done_note.text(),
+                         wizard.NOT_SIGNED_IN_NOTE + " "
+                         + wizard.LAUNCHOPTS_LATER_NOTE)
+
+    def test_after_a_sign_in_the_last_page_says_nothing_more(self):
+        self.steps()
+        self.wiz.run_finishing()
+        self.assertEqual(self.wiz.done_note.text(), "")
+
+    def test_a_stop_that_fails_gives_the_button_back(self):
+        wiz = self.wiz
+
+        def stop():
+            raise RuntimeError("Steam is still running: nope")
+
+        wiz._stop_client = stop
+        wiz.finish_without_login()
+        self.assertTrue(wiz.skip_login_btn.isEnabled())
+        self.assertEqual(wiz.index, wizard.SetupWizard.PAGE_LOGIN)
 
 
 if __name__ == "__main__":

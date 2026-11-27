@@ -70,7 +70,9 @@ What WinSteam adds over a stock proton-salkim build:
   the launch printed is kept in the log directory
   (`winsteam-launcher-game.log`, `winsteam-launcher-client.log`), and a
   launcher opened while such a launch runs shows what it prints from then
-  on.
+  on. The client first-time setup starts for the sign-in is started the
+  same way (`winsteam-wizard-client.log`); setup can also be finished
+  without signing in, and Windows Steam then asks for it when it starts.
 - **The desktop's primary monitor.** A game opens on the monitor Plasma or
   GNOME calls primary, where Wine by itself takes the one at the top-left
   corner. `WAYLANDDRV_PRIMARY_MONITOR`, per game or global, still wins.

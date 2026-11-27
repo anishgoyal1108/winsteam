@@ -140,6 +140,14 @@ LOGIN_TEXT = (
     "Press \u201cI've signed in\u201d once you are. WinSteam then closes "
     "Steam again and finishes the setup.")
 OPT_IN = {k for k, _t, d, _b in STAGES if not d}
+# The last page, after "Finish without signing in".
+NOT_SIGNED_IN_NOTE = ("You have not signed in yet: Windows Steam asks for it "
+                      "when it starts.")
+LAUNCHOPTS_LATER_NOTE = ("Launch options were not brought across. Once you have "
+                         "signed in, run first-time setup again from Settings "
+                         "with that box ticked.")
+# Where the client the sign-in page starts writes, in the log directory.
+WIZARD_CLIENT_LOG = "winsteam-wizard-client.log"
 
 ACK_TEXT = (
     "WinSteam technically still calls your Proton runtime from your system's "
@@ -1047,6 +1055,14 @@ class SetupWizard(QDialog):
         self.signed_btn.setObjectName("next")
         self.signed_btn.clicked.connect(self.confirm_login)
         row.addWidget(self.signed_btn)
+        # Offered once the check found no account: the page had no way on
+        # without a sign-in, and closing the wizard skipped the steps that
+        # follow it.
+        self.skip_login_btn = QPushButton("Finish without signing in")
+        self.skip_login_btn.setObjectName("copy")
+        self.skip_login_btn.clicked.connect(self.finish_without_login)
+        self.skip_login_btn.setVisible(False)
+        row.addWidget(self.skip_login_btn)
         row.addStretch(1)
         v.addLayout(row)
         self.login_note = ui.body("", ui.DIM)
@@ -1069,10 +1085,15 @@ class SetupWizard(QDialog):
         self.log.appendPlainText(f"$ {script}")
         # A new client: how it ends is news again.
         self._stopping_client = False
+        # With a log file of its own, as the launcher's start has: on a pipe,
+        # closing the wizard or the launcher killed the wrapper with them
+        # The client is not the wizard's to end; it goes on, and the
+        # launcher's stop and Force Kill reach it.
         self._client_runner = Runner(
             self,
             on_output=lambda line: self.log.appendPlainText(line),
-            on_finished=self._client_launch_finished)
+            on_finished=self._client_launch_finished,
+            log_path=env.log_dir / WIZARD_CLIENT_LOG)
         self._client_runner.start("sh", [str(script)],
                                   label="The Windows Steam client")
         self.login_note.setText("Starting the Windows Steam client\u2026")
@@ -1113,8 +1134,10 @@ class SetupWizard(QDialog):
         if not st.get("signed_in"):
             self.login_note.setText(
                 "We couldn't find an account signed in. Please log in and try "
-                "again.")
+                "again, or finish without signing in: Windows Steam then asks "
+                "for it when it starts.")
             ui.set_tone(self.login_note, "warning")
+            self.skip_login_btn.setVisible(True)
             return
         a = (st.get("matched") or [{}])[0]
         who = a.get("persona") or a.get("account") or "your account"
@@ -1125,16 +1148,25 @@ class SetupWizard(QDialog):
         self.login_bar.setBusy(True)
         QTimer.singleShot(120, self.run_finishing)
 
-    def run_finishing(self):
+    def finish_without_login(self):
+        """The steps after the sign-in, without the one that needs it."""
+        self.signed_btn.setEnabled(False)
+        self.skip_login_btn.setEnabled(False)
+        self.login_bar.setVisible(True)
+        self.run_finishing(signed_in=False)
+
+    def run_finishing(self, signed_in=True):
         if getattr(self, "_finishing", False):
             return
         self._finishing = True
+        self._signed_in = signed_in
         steps = [("Closing Steam", self._stop_client)]
         # Only when its box was ticked: this ran whatever the box said, and
         # the box starts unticked. It runs here rather than in setup
         # because the client writes the account's launch options file at
-        # the first sign-in, which is after setup.
-        if self.boxes["migrate-launchopts"].isChecked():
+        # the first sign-in, which is after setup; without one there is
+        # nothing to write them into.
+        if signed_in and self.boxes["migrate-launchopts"].isChecked():
             steps.append(("Bringing across launch options",
                           self._migrate_launchopts))
         steps.append(("Refreshing the library", self._rescan))
@@ -1152,6 +1184,7 @@ class SetupWizard(QDialog):
                 self.login_note.setText(f"{title}: {e}")
                 self.login_bar.setValue(0)
                 self._finishing = False
+                self.skip_login_btn.setEnabled(True)
                 self._refresh_nav()
                 return
             if out:
@@ -1232,6 +1265,9 @@ class SetupWizard(QDialog):
         h = ui.heading("Ready to play!", 24)
         h.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(h)
+        self.done_note = ui.body("", ui.DIM)
+        self.done_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(self.done_note)
         v.addSpacing(16)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1247,6 +1283,13 @@ class SetupWizard(QDialog):
         v.addLayout(row)
         v.addStretch(2)
         return w
+
+    def _done_text(self):
+        if getattr(self, "_signed_in", True):
+            return ""
+        if self.boxes["migrate-launchopts"].isChecked():
+            return NOT_SIGNED_IN_NOTE + " " + LAUNCHOPTS_LATER_NOTE
+        return NOT_SIGNED_IN_NOTE
 
     def _launcher_window(self):
         """The launcher this wizard was opened from, when it is on screen."""
@@ -1335,7 +1378,9 @@ class SetupWizard(QDialog):
         self.rail.set_current(self._rail_index(idx))
         page = self.pages.widget(idx)
         self._anim = ui.fade_in(page)
-        if idx == self.PAGE_STAGES:
+        if idx == self.PAGE_DONE:
+            self.done_note.setText(self._done_text())
+        elif idx == self.PAGE_STAGES:
             self._sync_beta_box()
         elif idx == self.PAGE_PERMS:
             self.refresh_perms()
