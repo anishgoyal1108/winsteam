@@ -17,7 +17,6 @@
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
-LS="$WINSTEAM_STEAM_ROOT"
 # The same folder winsteam-setup.sh writes its two entries into and looks
 # through when it hides the Linux client's. It was $HOME/.local/share here
 # whatever XDG_DATA_HOME said, so with that variable set the per-game entries
@@ -42,9 +41,28 @@ if [ "${CLEAN:-0}" = "1" ]; then
 fi
 
 made=0; skipped=0
-for acf in "$LS"/steamapps/appmanifest_*.acf; do
+# Every library the launcher lists games from: the detected install, the
+# folders added in Settings, and the prefix's own (a first install made from
+# Windows Steam lands there). Only the first was read here, so a game in any
+# other library was in the launcher's list and had no entry (seen 2026-11-27:
+# 60 entries for 69 games). One per line, because the prefix's path has
+# spaces in it; a game present in two libraries gets one entry.
+_libs=$(winsteam_library_list; printf '%s\n' "$WINSTEAM_STEAM_DIR")
+_ifs=$IFS
+IFS='
+'
+set -f
+# shellcheck disable=SC2086
+set -- $_libs
+set +f
+IFS=$_ifs
+seen=" "
+for lib in "$@"; do
+for acf in "$lib"/steamapps/appmanifest_*.acf; do
     [ -f "$acf" ] || continue
     aid=$(basename "$acf" | sed 's/appmanifest_\([0-9]*\)\.acf/\1/')
+    case "$seen" in *" $aid "*) continue ;; esac
+    seen="$seen$aid "
     name=$(grep -aoE '"name"[[:space:]]+"[^"]*"' "$acf" | head -1 \
            | sed 's/.*"name"[[:space:]]*"//;s/"$//')
     [ -n "$name" ] || { skipped=$((skipped + 1)); continue; }
@@ -84,6 +102,7 @@ X-WinSteam-Generated=true
 X-WinSteam-AppID=$aid
 EOF
     made=$((made + 1))
+done
 done
 
 [ "$DRY_RUN" = "1" ] || update-desktop-database "$APPS" 2>/dev/null

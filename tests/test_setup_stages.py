@@ -433,6 +433,55 @@ class EntryFolderTests(SetupStagesTestCase):
             capture_output=True, text=True, timeout=60,
             env=self.environment(**extra))
 
+    def manifest(self, steamapps, appid, name):
+        steamapps.mkdir(parents=True, exist_ok=True)
+        (steamapps / f"appmanifest_{appid}.acf").write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"name"\t\t"{name}"\n}}\n')
+
+    def test_every_library_the_launcher_lists_gets_entries(self):
+        # The launcher lists games from the detected install, the folders
+        # added in Settings and the prefix's own library. Only the first got
+        # entries: 60 for 69 listed games on the machine this was seen on.
+        # Both other paths have a space in them, as the prefix's always has.
+        added = self.base / "more games" / "SteamLibrary"
+        self.manifest(self.client / "steamapps", "38400", "Fallout")
+        self.manifest(added / "steamapps", "620", "Portal 2")
+
+        result = self.generate(WINSTEAM_LIBRARIES=str(added))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in self.apps.iterdir()),
+                         ["winsteam-38400.desktop", "winsteam-620.desktop",
+                          "winsteam-70.desktop"])
+        self.assertIn("entries created: 3", result.stdout)
+        self.assertIn("skipped (runtimes/redistributables): 1", result.stdout)
+        self.assertIn(
+            "Name=Fallout\n",
+            (self.apps / "winsteam-38400.desktop").read_text())
+
+    def test_a_game_in_two_libraries_gets_one_entry(self):
+        self.manifest(self.client / "steamapps", "70", "Half-Life")
+        self.manifest(self.client / "steamapps", "228980",
+                      "Steamworks Common Redistributables")
+
+        result = self.generate()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in self.apps.iterdir()),
+                         ["winsteam-70.desktop"])
+        self.assertIn("entries created: 1", result.stdout)
+        self.assertIn("skipped (runtimes/redistributables): 1", result.stdout)
+
+    def test_a_dry_run_names_the_other_libraries_games_and_writes_nothing(self):
+        self.manifest(self.client / "steamapps", "38400", "Fallout")
+
+        result = self.generate(DRY_RUN="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("would write 38400", result.stdout)
+        self.assertIn("entries that would be created: 2", result.stdout)
+        self.assertEqual(list(self.apps.iterdir()), [])
+
     def test_the_entries_go_where_xdg_data_home_says(self):
         result = self.generate()
 
