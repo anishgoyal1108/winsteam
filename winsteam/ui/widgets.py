@@ -380,23 +380,47 @@ def confirm_hdr_outputs(parent, problems) -> bool:
     return dialog.clickedButton() is launch_button
 
 
-def choose_close_action(parent) -> str:
+def choose_close_action(parent, starting=None) -> str:
     """Ask what to do when the launcher closes before Steam.
 
     Returns "close", "force" or "cancel".
+
+    starting: None while Windows Steam runs. For a launch of this window
+    still coming up, with no process of the prefix there yet, the name of
+    the game it starts, or "" for the client on its own. The question said
+    "still running under Proton" then, with no client anywhere. And
+    Force Kill is not offered then: winsteam-stop.sh stops the wrapper and
+    the prefix, and a launch that has not started the wrapper yet goes on
+    and starts the client after it (tests/test_stop_scope.py).
     """
     dialog = QMessageBox(parent)
-    dialog.setWindowTitle("Windows Steam is still running")
     dialog.setIcon(QMessageBox.Icon.Warning)
-    dialog.setText(
-        "Windows Steam is still running under Proton. Close WinSteam anyway?"
-    )
+    if starting is None:
+        dialog.setWindowTitle("Windows Steam is still running")
+        dialog.setText(
+            "Windows Steam is still running under Proton. Close WinSteam "
+            "anyway?"
+        )
+    elif starting:
+        dialog.setWindowTitle("A game is still starting")
+        dialog.setText(
+            f"WinSteam is still starting Windows Steam for {starting}. The "
+            "launch goes on without this window. Close WinSteam anyway?"
+        )
+    else:
+        dialog.setWindowTitle("Windows Steam is still starting")
+        dialog.setText(
+            "WinSteam is still starting Windows Steam. The start goes on "
+            "without this window. Close WinSteam anyway?"
+        )
     close_button = dialog.addButton(
         "Close WinSteam Anyway", QMessageBox.ButtonRole.AcceptRole
     )
-    force_button = dialog.addButton(
-        "Force Kill Steam", QMessageBox.ButtonRole.DestructiveRole
-    )
+    force_button = None
+    if starting is None:
+        force_button = dialog.addButton(
+            "Force Kill Steam", QMessageBox.ButtonRole.DestructiveRole
+        )
     cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
     dialog.setDefaultButton(cancel_button)
     dialog.setEscapeButton(cancel_button)
@@ -405,6 +429,6 @@ def choose_close_action(parent) -> str:
     clicked = dialog.clickedButton()
     if clicked is close_button:
         return "close"
-    if clicked is force_button:
+    if force_button is not None and clicked is force_button:
         return "force"
     return "cancel"

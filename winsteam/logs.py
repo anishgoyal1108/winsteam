@@ -637,6 +637,14 @@ class OutputDialog(QDialog):
         v.addLayout(row)
 
 
+def size_text(size: int) -> str:
+    """A log's size for the Logs window's list. Below 1 KB in bytes: a file
+    of 380 bytes read "(0 KB)", as if it were empty."""
+    if size < 1024:
+        return "1 byte" if size == 1 else f"{size} bytes"
+    return f"{size / 1024:.0f} KB"
+
+
 class LogViewer(QDialog):
     """The log files on disk, readable without leaving the application."""
 
@@ -710,7 +718,7 @@ class LogViewer(QDialog):
                 size = p.stat().st_size
             except OSError:
                 size = 0
-            self.picker.addItem(f"{p.name}   ({size/1024:.0f} KB)", str(p))
+            self.picker.addItem(f"{p.name}   ({size_text(size)})", str(p))
         self.picker.blockSignals(False)
         if current:
             i = self.picker.findData(current)

@@ -245,6 +245,53 @@ class WrapperScopeTests(StopTestCase):
         self.assertIn("wrapper: none", result.stdout)
 
 
+LAUNCH = '''#!/bin/sh
+# A winsteam-game.sh that has not started the wrapper yet (switching HDR,
+# the GPU profile, the Linux client's mapping): no process of the prefix
+# exists. $1: where to note a TERM; $2: the session-owner file to take, or "".
+trap 'echo TERM >> "$1"; exit 0' TERM
+[ -n "$2" ] && printf '%s\\n' "$$" > "$2"
+echo up >> "$1"
+while :; do sleep 0.1; done
+'''
+
+
+class ComingLaunchTests(StopTestCase):
+    """What Force Kill would do for a launch still coming up, before
+    any process of the prefix exists. The stop finds nothing to stop and
+    says so, and the launch goes on to start the client after it; that is
+    why the close question does not offer Force Kill then."""
+
+    def launch(self, take_session):
+        directory = self.base / "launch"
+        directory.mkdir()
+        script = directory / "winsteam-game.sh"
+        script.write_text(LAUNCH)
+        record = self.base / "launch.rec"
+        owner = self.state / "session-owner" if take_session else ""
+        process = subprocess.Popen(["sh", str(script), str(record), str(owner)],
+                                   start_new_session=True)
+        self.processes.append(process)
+        self.wait_for(record)
+        return process, record
+
+    def test_a_launch_before_its_wrapper_survives_a_forced_stop(self):
+        for take_session in (False, True):
+            with self.subTest(take_session=take_session):
+                self.setUp()
+                process, record = self.launch(take_session)
+
+                result = self.stop("--force")
+
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+                self.assertIn("Windows Steam is stopped.", result.stdout)
+                self.assertIsNone(process.poll())
+                self.assertNotIn("TERM", record.read_text())
+                self.reap()
+                self.processes.clear()
+
+
 class AskToExitTests(StopTestCase):
     """The client is asked through steam://exit, never with a start,
     and only a client that has not gone after that gets TERM."""

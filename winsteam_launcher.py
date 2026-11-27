@@ -2025,6 +2025,8 @@ class Launcher(QMainWindow):
         self.proc = Runner(self, on_output=self.out.appendPlainText,
                            on_finished=self._game_finished,
                            log_path=env.log_dir / GAME_RUN_LOG)
+        # Named in the question on closing while it comes up.
+        self._proc_game = self.games.get(appid, (appid, ""))[0] or appid
         self.proc.start("sh", [str(GAME_SH), appid],
                         env_extra={"FORCE_RESTART": force} if force else None)
 
@@ -2079,6 +2081,14 @@ class Launcher(QMainWindow):
                    for runner in (getattr(self, "proc", None),
                                   getattr(self, "_client_runner", None)))
 
+    def _coming_up_name(self):
+        """What the launch still coming up starts: the game's name, or ""
+        for the client on its own."""
+        proc = getattr(self, "proc", None)
+        if getattr(proc, "outliving", False) is True:
+            return getattr(self, "_proc_game", "") or "a game"
+        return ""
+
     def closeEvent(self, event):
         if getattr(self, "_stopped_for_close", False):
             event.accept()
@@ -2088,12 +2098,16 @@ class Launcher(QMainWindow):
             # window closes when it has ended.
             event.ignore()
             return
-        if not (winsteam_session_running()
-                or Launcher._launch_coming_up(self)):
+        running = winsteam_session_running()
+        if not (running or Launcher._launch_coming_up(self)):
             event.accept()
             return
 
-        action = choose_close_action(self)
+        if running:
+            action = choose_close_action(self)
+        else:
+            action = choose_close_action(
+                self, starting=Launcher._coming_up_name(self))
         if action == "close":
             event.accept()
             return

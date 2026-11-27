@@ -1480,6 +1480,23 @@ class LogViewerTests(unittest.TestCase):
             self.assertTrue(view.picker.itemText(0).startswith("run.log"))
             self.assertIn("2 KB", view.picker.itemText(0))
 
+    def test_a_log_under_one_kilobyte_is_listed_in_bytes(self):
+        # 380 bytes read "(0 KB)", which looks empty.
+        with tempfile.TemporaryDirectory() as d, self.viewer(d):
+            self.make_log(d, "run.log", content="x" * 380)
+
+            view = LogViewer()
+
+            self.assertEqual(view.picker.itemText(0), "run.log   (380 bytes)")
+
+    def test_sizes_are_bytes_below_a_kilobyte_and_kilobytes_from_there(self):
+        from winsteam.logs import size_text
+
+        self.assertEqual(
+            [size_text(n) for n in (0, 1, 2, 1023, 1024, 1535, 1536, 2048)],
+            ["0 bytes", "1 byte", "2 bytes", "1023 bytes", "1 KB", "1 KB",
+             "2 KB", "2 KB"])
+
     def test_the_newest_log_is_shown_without_being_asked_for(self):
         with tempfile.TemporaryDirectory() as d, self.viewer(d):
             self.make_log(d, "old.log", content="old content\n", mtime=1000)

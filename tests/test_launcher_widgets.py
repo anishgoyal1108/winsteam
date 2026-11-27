@@ -1704,6 +1704,23 @@ class LaunchCommandTests(LauncherWidgetTest):
         )
         self.assertIn("winsteam-game.sh 220", window.out.toPlainText())
 
+    def test_the_launch_keeps_the_name_of_the_game_it_starts(self):
+        # The question on closing while it comes up names it.
+        window = self.make_window()
+        window.current = "440"
+
+        self.run_launch(window)
+
+        self.assertEqual(window._proc_game, "Team Fortress 2")
+
+    def test_a_game_without_a_name_is_kept_by_its_appid(self):
+        window = self.make_window()
+        window.games = {"220": ("", "")}
+
+        self.run_launch(window)
+
+        self.assertEqual(window._proc_game, "220")
+
     def test_an_ordinary_launch_does_not_ask_for_a_restart(self):
         window = self.make_window()
 

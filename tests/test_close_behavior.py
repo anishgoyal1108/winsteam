@@ -118,6 +118,110 @@ class CloseBehaviorTests(unittest.TestCase):
                 asked.assert_called_once()
                 self.assertFalse(event.accepted)
 
+    def asked_with(self, window, session):
+        event, asked = self.close(window, session=session, action="cancel")
+        asked.assert_called_once()
+        self.assertFalse(event.accepted)
+        return asked.call_args
+
+    def test_a_launch_coming_up_is_asked_about_by_its_game(self):
+        # No prefix process yet, so the question says what is coming.
+        window = SimpleNamespace(proc=SimpleNamespace(outliving=True),
+                                 _proc_game="Terraria",
+                                 _client_runner=SimpleNamespace(outliving=True))
+
+        call = self.asked_with(window, session=False)
+
+        self.assertEqual(call.args, (window,))
+        self.assertEqual(call.kwargs, {"starting": "Terraria"})
+
+    def test_the_client_coming_up_on_its_own_is_asked_about_as_such(self):
+        for proc in (None, SimpleNamespace(outliving=False)):
+            with self.subTest(proc=proc):
+                window = SimpleNamespace(
+                    proc=proc, _proc_game="Terraria",
+                    _client_runner=SimpleNamespace(outliving=True))
+
+                call = self.asked_with(window, session=False)
+
+                self.assertEqual(call.kwargs, {"starting": ""})
+
+    def test_a_game_launch_with_no_name_kept_is_still_a_game(self):
+        window = SimpleNamespace(proc=SimpleNamespace(outliving=True))
+
+        self.assertEqual(self.asked_with(window, False).kwargs,
+                         {"starting": "a game"})
+
+    def test_a_running_session_is_asked_about_as_running(self):
+        window = SimpleNamespace(proc=SimpleNamespace(outliving=True),
+                                 _proc_game="Terraria")
+
+        call = self.asked_with(window, session=True)
+
+        self.assertEqual((call.args, call.kwargs), ((window,), {}))
+
+    def answer_close_question(self, label, starting, seen):
+        def click_button():
+            dialog = QApplication.activeModalWidget()
+            seen.append((dialog.windowTitle(), dialog.text(),
+                         sorted(b.text() for b in dialog.buttons()),
+                         dialog.defaultButton().text(),
+                         dialog.escapeButton().text()))
+            next(b for b in dialog.buttons() if b.text() == label).click()
+
+        QTimer.singleShot(0, click_button)
+        return choose_close_action(None, starting=starting)
+
+    def test_a_game_still_starting_is_asked_in_its_own_words(self):
+        seen = []
+
+        self.assertEqual(self.answer_close_question(
+            "Close WinSteam Anyway", "Terraria", seen), "close")
+        self.assertEqual(self.answer_close_question(
+            "Cancel", "Terraria", seen), "cancel")
+
+        self.assertEqual(seen[0], (
+            "A game is still starting",
+            "WinSteam is still starting Windows Steam for Terraria. The "
+            "launch goes on without this window. Close WinSteam anyway?",
+            ["Cancel", "Close WinSteam Anyway"], "Cancel", "Cancel"))
+
+    def test_the_client_still_starting_is_asked_in_its_own_words(self):
+        seen = []
+
+        self.assertEqual(self.answer_close_question(
+            "Close WinSteam Anyway", "", seen), "close")
+
+        self.assertEqual(seen[0], (
+            "Windows Steam is still starting",
+            "WinSteam is still starting Windows Steam. The start goes on "
+            "without this window. Close WinSteam anyway?",
+            ["Cancel", "Close WinSteam Anyway"], "Cancel", "Cancel"))
+
+    def test_a_question_closed_without_a_button_never_reads_as_force(self):
+        # Without a Force Kill button, "no button clicked" (None) must not
+        # be taken for it.
+        for starting in ("Terraria", ""):
+            with self.subTest(starting=starting):
+                def close_it():
+                    QApplication.activeModalWidget().reject()
+
+                QTimer.singleShot(0, close_it)
+                self.assertEqual(choose_close_action(None, starting=starting),
+                                 "cancel")
+
+    def test_running_steam_is_still_asked_as_before(self):
+        seen = []
+
+        self.assertEqual(self.answer_close_question(
+            "Force Kill Steam", None, seen), "force")
+
+        self.assertEqual(seen[0][:3], (
+            "Windows Steam is still running",
+            "Windows Steam is still running under Proton. Close WinSteam "
+            "anyway?",
+            ["Cancel", "Close WinSteam Anyway", "Force Kill Steam"]))
+
     def test_a_stand_in_runner_is_not_taken_for_a_running_launch(self):
         event, asked = self.close(SimpleNamespace(proc=Mock()), session=False)
 
