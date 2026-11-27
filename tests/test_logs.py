@@ -738,6 +738,121 @@ app.exec()
         self.assertFalse(restored)
 
 
+class OwnScopeTests(unittest.TestCase):
+    """A command that outlives the window goes into a user scope of its
+    own, so that a desktop which ends a service's leftover processes with
+    its main process does not end the launch. systemctl and systemd-run are
+    stand-ins on PATH: the first says what state the user manager is in,
+    the second writes down how it was called and runs the command as the
+    real one does, in its own process."""
+
+    # The helpers of the tests above, not their tests.
+    setUpClass = OutlivingCommandTests.__dict__["setUpClass"]
+    runner = OutlivingCommandTests.runner
+    script = OutlivingCommandTests.script
+    follow = OutlivingCommandTests.follow
+    run_to_end = OutlivingCommandTests.run_to_end
+
+    def setUp(self):
+        OutlivingCommandTests.setUp(self)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.state = self.dir / "manager-state"
+        self.recorded = self.dir / "systemd-run-args"
+        (self.bin / "systemctl").write_text(
+            f'#!/bin/sh\n[ "$*" = "--user is-system-running" ] || exit 9\n'
+            f'cat "{self.state}"\n')
+        (self.bin / "systemd-run").write_text(
+            "#!/bin/sh\n"
+            f'for a in "$@"; do echo "$a" >> "{self.recorded}"; done\n'
+            'while [ $# -gt 0 ]; do case "$1" in --*) shift ;; *) break ;; esac; done\n'
+            'exec "$@"\n')
+        for name in ("systemctl", "systemd-run"):
+            (self.bin / name).chmod(0o755)
+        environment = patch.dict(os.environ, {
+            "PATH": f"{self.bin}:{os.environ['PATH']}"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        # The suite turns scopes off; these tests are about them.
+        os.environ.pop("WINSTEAM_SCOPE", None)
+
+    def called_with(self):
+        return (self.recorded.read_text().splitlines()
+                if self.recorded.exists() else None)
+
+    def test_with_a_user_manager_the_command_runs_in_a_scope_of_its_own(self):
+        for state in ("running", "degraded"):
+            with self.subTest(state=state):
+                self.state.write_text(state + "\n")
+                self.recorded.unlink(missing_ok=True)
+                self.results.clear()
+                self.lines.clear()
+
+                _runner, (ok, code, _ran_for, text) = self.run_to_end(
+                    "echo inside\nexit 3\n")
+
+                self.assertEqual(self.called_with(), [
+                    "--user", "--scope", "--collect", "--quiet",
+                    "--description=WinSteam: command.sh",
+                    "sh", str(self.dir / "command.sh")])
+                # What the command says and how it ends come through as
+                # before.
+                self.assertEqual((ok, code, text), (False, 3, "inside"))
+
+    def test_without_a_user_manager_it_is_started_plainly(self):
+        for state in ("offline", "stopping", ""):
+            with self.subTest(state=state):
+                self.state.write_text(state + "\n")
+                self.results.clear()
+
+                _runner, (_ok, code, _ran_for, text) = self.run_to_end(
+                    "echo plain\n")
+
+                self.assertIsNone(self.called_with())
+                self.assertEqual((code, text), (0, "plain"))
+
+    def test_the_switch_turns_it_off(self):
+        self.state.write_text("running\n")
+        os.environ["WINSTEAM_SCOPE"] = "0"
+
+        _runner, (_ok, code, _ran_for, _text) = self.run_to_end("exit 0\n")
+
+        self.assertIsNone(self.called_with())
+        self.assertEqual(code, 0)
+
+    def test_no_systemd_run_means_plainly(self):
+        self.state.write_text("running\n")
+        real = winsteam.logs.shutil.which
+        with patch.object(winsteam.logs.shutil, "which",
+                          side_effect=lambda name, *a, **k:
+                          None if name == "systemd-run" else real(name, *a, **k)):
+            _runner, (_ok, code, _ran_for, _text) = self.run_to_end("exit 0\n")
+
+        self.assertIsNone(self.called_with())
+        self.assertEqual(code, 0)
+
+    def test_the_description_names_the_launch(self):
+        self.state.write_text("running\n")
+
+        self.assertEqual(
+            winsteam.logs.user_scope_command(
+                "sh", ["/usr/lib/winsteam/winsteam-game.sh", "220"])[-1],
+            "--description=WinSteam: winsteam-game.sh 220")
+
+    def test_a_command_on_a_pipe_gets_no_scope(self):
+        self.state.write_text("running\n")
+        runner = Runner(None, on_finished=lambda *a: self.results.append(a))
+        self.addCleanup(runner.stop)
+        runner.start("sh", [str(self.script("exit 0\n"))])
+        deadline = time.monotonic() + 15
+        while not self.results:
+            self.assertLess(time.monotonic(), deadline)
+            self.app.processEvents()
+            time.sleep(0.02)
+
+        self.assertIsNone(self.called_with())
+
+
 class LogTailTests(unittest.TestCase):
     def test_a_missing_file_has_no_tail(self):
         self.assertEqual(log_tail("/nonexistent/winsteam/run.log"), "")

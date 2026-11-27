@@ -23,6 +23,7 @@ So nothing is discarded any more. Two pieces:
 """
 import codecs
 import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -51,6 +52,47 @@ _STOP_SIGNALS = (1, 2, 9, 15)
 # what it wrote since the last look, and whether it has ended.
 FOLLOW_INTERVAL_MS = 150
 
+# The states in which `systemctl --user is-system-running` says a user
+# manager is there to take a new scope. "offline" (none, or none reachable)
+# and "stopping" (the session is ending) are not among them.
+SCOPE_STATES = frozenset({"running", "degraded", "starting", "initializing"})
+
+
+def user_scope_command(program: str, args: Sequence[str]) -> list[str]:
+    """The systemd-run words that start a command in a user scope of its own,
+    or [] to start it plainly.
+
+    A command that outlives the window must outlive the desktop's hold on
+    the window too. Plasma starts each application from its menu as a
+    transient user service with ExitType=cgroup, so what the launcher leaves
+    behind keeps running; a desktop whose services end with their main
+    process (ExitType=main) signals everything still in the service's
+    cgroup when the window closes, and winsteam-game.sh got SIGTERM there
+    (seen with a stand-in). A scope of its own is a cgroup
+    of its own. systemd-run --scope runs the command in its own process, so
+    the pid, the output and the exit code are the command's.
+
+    Only when a user manager answers; plainly otherwise. WINSTEAM_SCOPE=0
+    starts it plainly too: the test suite sets it, so that its commands make
+    no scopes on the machine.
+    """
+    if os.environ.get("WINSTEAM_SCOPE", "") in ("0", "off", "no"):
+        return []
+    if not shutil.which("systemd-run"):
+        return []
+    try:
+        state = subprocess.run(
+            ["systemctl", "--user", "is-system-running"],
+            capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if state not in SCOPE_STATES:
+        return []
+    name = " ".join(Path(str(a)).name for a in args) or Path(program).name
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet",
+            f"--description=WinSteam: {name}"]
+
+
 # A client that exits sooner than this never really started: the launcher
 # script blocks for as long as Steam runs, so a quick return is a failure even
 # when the exit code is zero.
@@ -76,7 +118,8 @@ class Runner:
     (seen 2026-11-27).
 
     With log_path the command is started in a session of its own, writing to
-    that file, and this follows the file. Nothing ties the command to the
+    that file, and this follows the file; in a user scope of its own as
+    well, where there is a user manager (user_scope_command). Nothing ties the command to the
     window: there is no pipe that loses its reader, and nothing that kills
     it when the window goes. While the window lives it is told the same
     things as before, the exit code and a stopping signal included.
@@ -145,7 +188,8 @@ class Runner:
             with open(self.log_path, "xb") as sink:
                 self._tail = open(self.log_path, "rb")
                 self.proc = subprocess.Popen(
-                    [program, *(str(a) for a in args)],
+                    [*user_scope_command(program, args),
+                     program, *(str(a) for a in args)],
                     stdin=subprocess.DEVNULL, stdout=sink,
                     stderr=subprocess.STDOUT, env=environment,
                     start_new_session=True)

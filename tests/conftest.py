@@ -14,6 +14,10 @@ import pytest
 # address every `winsteam-update.sh check` in a test would be a request to
 # GitHub. A test that is about the fetch names an address of its own.
 os.environ["WINSTEAM_COMPAT_INDEX_URL"] = "off"
+# Nor does it make systemd scopes: a command that outlives a window would
+# otherwise go into one on the machine running the tests (winsteam.logs).
+# A test that is about the scope takes the variable out.
+os.environ["WINSTEAM_SCOPE"] = "0"
 
 
 @pytest.fixture(autouse=True)
