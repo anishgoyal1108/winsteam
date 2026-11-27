@@ -92,9 +92,11 @@ STAGES = [
      "Copies each game's save data into the shared prefix. Existing files are "
      "never overwritten."),
     ("migrate-controllers", "Bring across controller layouts", False,
-     "Copies Steam Input configurations and per-game remappings."),
+     "Copies Steam Input configurations and per-game remappings. Windows "
+     "Steam uses them when the same account signs in there."),
     ("migrate-nonsteam", "Bring across non-Steam games", False,
-     "Copies your non-Steam shortcuts. Their paths will need repointing."),
+     "Copies your non-Steam shortcuts. Their paths will need repointing, "
+     "and Windows Steam shows them when the same account signs in there."),
     ("beta", "Use the Steam beta client", False,
      "The client updates itself onto the beta branch on first run."),
     ("shortcuts", "Add a menu entry per game", False,

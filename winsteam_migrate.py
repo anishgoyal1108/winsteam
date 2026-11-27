@@ -421,10 +421,13 @@ def migrate_saves(apply_, only_appid=None):
         print("\n(dry run, pass --apply to copy)")
         return 0
 
-    copied, skipped, already, failed = _copy_save_plan(plan, dest_user)
+    copied, skipped, already, blocked, failed = _copy_save_plan(plan, dest_user)
     print(f"copied {copied} file(s); {skipped} kept aside as .from-<appid>")
     if already:
         print(f"{already} file(s) were already migrated")
+    if blocked:
+        print(f"{blocked} file(s) not copied: a different copy set aside as "
+              ".from-<appid> by an earlier run is in the way")
     if failed:
         print(f"{failed} file(s) could not be copied", file=sys.stderr)
     return 1 if failed else 0
@@ -432,7 +435,7 @@ def migrate_saves(apply_, only_appid=None):
 
 def _copy_save_plan(plan, dest_user):
     """Copy each planned save file, keeping any the client already wrote."""
-    copied = skipped = already = failed = 0
+    copied = skipped = already = blocked = failed = 0
     for appid, _src_user, files, _n, _b in plan:
         for rel, p in files:
             d = dest_user / rel
@@ -451,14 +454,28 @@ def _copy_save_plan(plan, dest_user):
                     alt = d.with_name(d.name + f".from-{appid}")
                     if not alt.exists():
                         shutil.copy2(p, alt)
-                    skipped += 1
+                        skipped += 1
+                    elif same_file(p, alt):
+                        # Set aside by an earlier run already. Counting it
+                        # as kept aside again said "1 kept aside" at every
+                        # run, as if something new had been put there.
+                        already += 1
+                    else:
+                        blocked += 1
             except OSError as e:
                 failed += 1
                 print(f"  {appid}/{rel}: {e.strerror}", file=sys.stderr)
-    return copied, skipped, already, failed
+    return copied, skipped, already, blocked, failed
 
 
 # ---------------------------------------------------------------------------
+# Controller layouts and non-Steam games are kept per account, and they are
+# copied under the Linux account's id: the Windows client uses them only
+# when the same account signs in there.
+ACCOUNT_NOTE = ("the {what} go under the same account id as on Linux: the "
+                "Windows client uses them only when that account signs in.")
+
+
 def migrate_controllers(apply_):
     root = linux_root()
     if root is None:
@@ -483,6 +500,7 @@ def migrate_controllers(apply_):
         print(f"  {n:>5} files  {s}\n           -> {d}")
     print("\nexisting files at the destination are kept; a binding edited on "
           "the Windows side is not replaced.")
+    print(ACCOUNT_NOTE.format(what="controller layouts"))
     if not apply_:
         print("\n(dry run, pass --apply to copy)")
         return 0
@@ -536,7 +554,8 @@ def migrate_nonsteam(apply_):
         print("no non-Steam shortcuts found")
         return 0
     for s, d, names in found:
-        print(f"  {len(names)} non-Steam entries in {s}")
+        print(f"  {len(names)} non-Steam entries in {s}"
+              f" (account {s.parent.parent.name})")
         for n in names[:15]:
             print(f"    - {n}")
         if len(names) > 15:
@@ -544,18 +563,29 @@ def migrate_nonsteam(apply_):
     print("\nNOTE: each entry points at a Linux executable path. After copying, "
           "repoint them at a Windows path (or the D: mapping) in the client, "
           "a Linux path cannot resolve inside the prefix.")
+    print(ACCOUNT_NOTE.format(what="non-Steam games"))
     if not apply_:
         print("\n(dry run, pass --apply to copy)")
         return 0
+    copied = 0
     for s, d, _ in found:
+        if d.is_file() and same_file(s, d):
+            # A copy an earlier run made. Backing it up made a .bak of
+            # WinSteam's own copy, which is not the client's file the backup
+            # exists to keep (seen 2026-11-26, a second --apply).
+            print(f"shortcuts.vdf of account {s.parent.parent.name} was "
+                  "copied already")
+            continue
         d.parent.mkdir(parents=True, exist_ok=True)
         bak = d.with_name(d.name + ".bak")
-        # Only the first run has the client's own file to preserve. Backing up
-        # again would overwrite it with what the previous run wrote.
+        # Only the client's own file is preserved, once: a later backup would
+        # overwrite it with what an earlier run wrote.
         if d.exists() and not bak.exists():
             shutil.copy2(d, bak)
         shutil.copy2(s, d)
-    print("shortcuts.vdf copied")
+        copied += 1
+    if copied:
+        print("shortcuts.vdf copied")
     return 0
 
 

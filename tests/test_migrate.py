@@ -1828,5 +1828,113 @@ class SteamuserLookupTests(MigrateTestCase):
         self.assertIsNone(migrate.steamuser_dir(self.fx.prefix))
 
 
+class RepeatedApplyTests(MigrateTestCase):
+    """A second --apply says what is already there and makes nothing new
+    of WinSteam's own earlier copies."""
+
+    def shortcuts(self, steamid, names):
+        path = self.fx.account(steamid) / "config" / "shortcuts.vdf"
+        path.write_bytes(shortcuts_blob(names))
+        return path
+
+    def dest_shortcuts(self, steamid):
+        return (self.fx.steam_dir / "userdata" / str(steamid) / "config"
+                / "shortcuts.vdf")
+
+    def test_a_second_nonsteam_apply_backs_up_nothing(self):
+        source = self.shortcuts("11111111", ["Heroic Launcher"])
+        with captured():
+            migrate.migrate_nonsteam(True)
+        dest = self.dest_shortcuts("11111111")
+        with captured() as (out, _):
+            rc = migrate.migrate_nonsteam(True)
+        self.assertEqual(rc, 0)
+        self.assertFalse(dest.with_name("shortcuts.vdf.bak").exists())
+        self.assertEqual(dest.read_bytes(), source.read_bytes())
+        self.assertIn("shortcuts.vdf of account 11111111 was copied already",
+                      out.getvalue())
+        self.assertNotIn("shortcuts.vdf copied", out.getvalue())
+
+    def test_a_file_the_client_changed_since_is_still_backed_up_once(self):
+        source = self.shortcuts("11111111", ["Heroic Launcher"])
+        with captured():
+            migrate.migrate_nonsteam(True)
+        dest = self.dest_shortcuts("11111111")
+        edited = shortcuts_blob(["Added In Windows Steam"])
+        dest.write_bytes(edited)
+        with captured() as (out, _):
+            migrate.migrate_nonsteam(True)
+        self.assertEqual(dest.with_name("shortcuts.vdf.bak").read_bytes(), edited)
+        self.assertEqual(dest.read_bytes(), source.read_bytes())
+        self.assertIn("shortcuts.vdf copied", out.getvalue())
+
+    def test_only_the_account_already_copied_is_skipped(self):
+        self.shortcuts("11111111", ["First"])
+        with captured():
+            migrate.migrate_nonsteam(True)
+        second = self.shortcuts("22222222", ["Second"])
+        # The account copied already comes first, so a run that stopped at it
+        # would leave the second one out (the folder's own order is the
+        # filesystem's).
+        first_then_second = [self.fx.linux / "userdata" / "11111111",
+                             self.fx.linux / "userdata" / "22222222"]
+        with patch.object(migrate, "accounts", return_value=first_then_second), \
+                captured() as (out, _):
+            migrate.migrate_nonsteam(True)
+        self.assertEqual(self.dest_shortcuts("22222222").read_bytes(),
+                         second.read_bytes())
+        self.assertIn("account 11111111 was copied already", out.getvalue())
+        self.assertNotIn("account 22222222 was copied already", out.getvalue())
+
+    def test_a_save_set_aside_already_is_not_set_aside_again(self):
+        dest = self.fx.dest_steamuser()
+        existing = dest / "Documents" / "save.dat"
+        existing.parent.mkdir(parents=True)
+        existing.write_text("windows save")
+        self.fx.game_prefix(570, {"Documents/save.dat": "linux save"})
+        with captured() as (first, _):
+            migrate.migrate_saves(True)
+        self.assertIn("1 kept aside", first.getvalue())
+        with captured() as (out, _):
+            rc = migrate.migrate_saves(True)
+        self.assertEqual(rc, 0)
+        self.assertIn("copied 0 file(s); 0 kept aside", out.getvalue())
+        self.assertIn("1 file(s) were already migrated", out.getvalue())
+        self.assertEqual(
+            (dest / "Documents" / "save.dat.from-570").read_text(), "linux save")
+
+    def test_a_different_aside_copy_in_the_way_is_said(self):
+        dest = self.fx.dest_steamuser()
+        existing = dest / "Documents" / "save.dat"
+        existing.parent.mkdir(parents=True)
+        existing.write_text("windows save")
+        aside = dest / "Documents" / "save.dat.from-570"
+        aside.write_text("set aside by an older run")
+        self.fx.game_prefix(570, {"Documents/save.dat": "linux save, newer"})
+        with captured() as (out, _):
+            migrate.migrate_saves(True)
+        self.assertEqual(aside.read_text(), "set aside by an older run")
+        self.assertIn("copied 0 file(s); 0 kept aside", out.getvalue())
+        self.assertIn("1 file(s) not copied: a different copy set aside",
+                      out.getvalue())
+        self.assertNotIn("already migrated", out.getvalue())
+
+    def test_the_account_the_files_go_under_is_said(self):
+        self.shortcuts("11111111", ["Heroic Launcher"])
+        remote = self.fx.account("11111111") / "241100" / "remote"
+        remote.mkdir(parents=True)
+        (remote / "layout.vdf").write_text("layout")
+        with captured() as (shortcuts_out, _):
+            migrate.migrate_nonsteam(False)
+        with captured() as (controllers_out, _):
+            migrate.migrate_controllers(False)
+        self.assertIn("(account 11111111)", shortcuts_out.getvalue())
+        for out, what in ((shortcuts_out, "non-Steam games"),
+                          (controllers_out, "controller layouts")):
+            self.assertIn(f"the {what} go under the same account id as on "
+                          "Linux: the Windows client uses them only when that "
+                          "account signs in.", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,6 +120,15 @@ class StageCatalogueTests(unittest.TestCase):
         for key in REQUIRED_STAGES:
             self.assertTrue(STAGE_DEFAULTS[key], key)
 
+    def test_the_per_account_stages_say_which_account_uses_them(self):
+        # Controller layouts and non-Steam games are copied under the
+        # Linux account's id, which the Windows client reads only for the
+        # account that signs in there.
+        blurbs = {key: blurb for key, _t, _d, blurb in STAGES}
+        for key in ("migrate-controllers", "migrate-nonsteam"):
+            self.assertIn("when the same account signs in there", blurbs[key])
+        self.assertNotIn("same account", blurbs["migrate-saves"])
+
     def test_every_stage_explains_itself(self):
         for key, title, _default, blurb in STAGES:
             self.assertTrue(title.strip(), key)
