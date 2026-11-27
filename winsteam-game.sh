@@ -655,6 +655,23 @@ if [ -n "$GAME_ARGS" ] && [ -x "$DIR/winsteam_launchopts.py" ]; then
     fi
 fi
 
+# --- the Linux client leaves this game alone ---------------------------------
+# The Linux client changes a Windows game played in the last day or so as
+# soon as it logs on: one with a Linux build is switched to it, one without
+# loses its files, and Windows Steam downloads them again. It left every game
+# with a Proton mapping of its own alone, so one is written for this game
+# while the Linux client is down, when it has none (winsteam/linux_mapping.py;
+# Settings takes back the ones written). Not for a start that only opens the
+# session (NO_LAUNCH=1): nothing is played then.
+if [ "${NO_LAUNCH:-0}" != 1 ] && [ -x "$DIR/winsteam_linux_mapping.py" ]; then
+    _lm=$("$DIR/winsteam_linux_mapping.py" add "$APPID" 2>>"$LOG")
+    if [ -n "$_lm" ]; then
+        echo "  linux client: $_lm"
+        log "linux client: $_lm"
+    fi
+    unset _lm
+fi
+
 if [ "$running" = "0" ]; then
     echo "  starting Windows Steam with this game's environment..."
     # flatpak run propagates the caller's environment into the sandbox, which is

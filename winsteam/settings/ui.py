@@ -670,6 +670,7 @@ class MaintenanceSection(SettingsSection):
     backupRequested = pyqtSignal()
     restoreRequested = pyqtSignal()
     firstTimeSetupRequested = pyqtSignal()
+    linuxMappingsRequested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__("Maintenance", parent)
@@ -695,8 +696,17 @@ class MaintenanceSection(SettingsSection):
         setup = QPushButton("Run first-time setup…")
         set_themed_icon(setup, "refresh", 14)
         setup.clicked.connect(self.firstTimeSetupRequested)
+        # The Proton mappings written into the Linux client's config.
+        mappings = QPushButton("Remove WinSteam's Proton mappings")
+        set_themed_icon(mappings, "minus", 14)
+        mappings.setToolTip(
+            "WinSteam gives each game it starts a Proton mapping in the Linux "
+            "Steam client, so that the Linux client does not switch or remove "
+            "its Windows files. This takes back the ones it wrote.")
+        mappings.clicked.connect(self.linuxMappingsRequested)
         second.addWidget(winsteam)
         second.addWidget(setup)
+        second.addWidget(mappings)
         second.addStretch(1)
         self.body.addLayout(second)
 

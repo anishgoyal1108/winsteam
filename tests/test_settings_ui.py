@@ -905,6 +905,7 @@ class MaintenanceSectionTests(QtSectionTestCase):
             "logsRequested", "shortcutsRequested", "winelandUpdateRequested",
             "winsteamUpdateRequested", "resetRequested", "backupRequested",
             "restoreRequested", "firstTimeSetupRequested",
+            "linuxMappingsRequested",
         ):
             getattr(section, name).connect(
                 lambda name=name: seen.append(name)
@@ -918,6 +919,7 @@ class MaintenanceSectionTests(QtSectionTestCase):
             ("Back up WinSteam data…", "backupRequested"),
             ("Restore from backup…", "restoreRequested"),
             ("Reset WinSteam…", "resetRequested"),
+            ("Remove WinSteam's Proton mappings", "linuxMappingsRequested"),
         ):
             del seen[:]
             button_named(section, text).click()

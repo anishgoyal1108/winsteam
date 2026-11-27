@@ -1136,6 +1136,7 @@ class MaintenanceWiringTests(SettingsDialogTestCase):
             ("backup_winsteam", "backupRequested"),
             ("restore_winsteam", "restoreRequested"),
             ("run_first_time_setup", "firstTimeSetupRequested"),
+            ("remove_linux_mappings", "linuxMappingsRequested"),
         ):
             with self.subTest(slot=slot):
                 self.assertEqual(self.wired(slot, signal), [slot])

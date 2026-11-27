@@ -118,7 +118,12 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   games played recently it does so as soon as it logs on: one without a
   Linux build loses its files, one with a Linux build is switched to it.
   Windows Steam puts the second kind back by itself at its next start; the
-  first kind needs "Verify integrity of game files" in Windows Steam.
+  first kind needs "Verify integrity of game files" in Windows Steam. A
+  game with a Proton mapping of its own in the Linux client is left alone,
+  so WinSteam writes one (Proton Experimental, `WINSTEAM_LINUX_MAPPING_TOOL`
+  names another) for each game it starts that has none, while the Linux
+  client is not running; config.vdf is backed up once first, and Settings,
+  "Remove WinSteam's Proton mappings", takes back the ones it wrote.
 - **GPU acceleration of the Steam interface across two GPUs is not free.**
   The interface renders on the CPU by default. If you turn acceleration on
   and pick a GPU that none of your monitors is on, the supported build
@@ -179,7 +184,9 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
     game as still having its Linux files, even where that build ships an
     `.exe`: Steam's own app cache says which platform each installed depot
     is for. The marks stay in the library for days; the launcher refuses a
-    game for one only when a newer build is waiting.
+    game for one only when a newer build is waiting. A game WinSteam has
+    started has a Proton mapping in the Linux client (above), which keeps
+    it from being switched or emptied.
 - **In-game HDR output is unverified.** WinSteam switches desktop HDR on for
   the chosen monitor when a game starts and off when it exits, and that was
   measured. Whether a game then outputs HDR was not: the one game checked had

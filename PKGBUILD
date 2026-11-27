@@ -90,6 +90,7 @@ package() {
         winsteam_launcher.py
         winsteam_launchopts.py
         winsteam_library.py
+        winsteam_linux_mapping.py
         winsteam_login.py
         winsteam_migrate.py
         winsteam_perms.py

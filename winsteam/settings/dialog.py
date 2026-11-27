@@ -153,6 +153,8 @@ class SettingsDialog(SettingsActionsBase):
         self.maintenance_section = MaintenanceSection()
         self.maintenance_section.logsRequested.connect(self.open_logs)
         self.maintenance_section.shortcutsRequested.connect(self.regen_shortcuts)
+        self.maintenance_section.linuxMappingsRequested.connect(
+            self.remove_linux_mappings)
         self.maintenance_section.winelandUpdateRequested.connect(
             self.select_wineland
         )

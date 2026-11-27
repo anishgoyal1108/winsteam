@@ -609,6 +609,40 @@ class SettingsActions(QDialog):
 
         LogViewer(self).exec()
 
+    def remove_linux_mappings(self):
+        """Take back the Proton mappings WinSteam wrote for the games it
+        started (winsteam/linux_mapping.py)."""
+        from winsteam import linux_mapping
+        from winsteam.tools_library import linux_steam_running
+
+        record = env.state / linux_mapping.RECORD_NAME
+        written = linux_mapping.read_record(record)
+        if not written or not env.steam_root:
+            QMessageBox.information(
+                self, "No Proton mappings",
+                "WinSteam has written no Proton mapping into the Linux Steam "
+                "client.")
+            return
+        if linux_steam_running():
+            QMessageBox.warning(
+                self, "Linux Steam is running",
+                "Quit the Linux Steam client first: it writes its settings "
+                "back when it exits, and would put the mappings back.")
+            return
+        try:
+            removed, left = linux_mapping.remove(env.steam_root, record)
+        except OSError as error:
+            QMessageBox.warning(self, "Not removed",
+                                f"Could not change the Linux client's "
+                                f"settings:\n{error}")
+            return
+        text = (f"Removed {len(removed)} Proton mapping(s) from the Linux "
+                "Steam client. A game WinSteam starts again gets one again.")
+        if left:
+            text += (f"\n\n{len(left)} had been changed since and were left "
+                     "as they are: " + ", ".join(left))
+        QMessageBox.information(self, "Proton mappings removed", text)
+
     def regen_shortcuts(self):
         script = env.home / "gen-game-shortcuts.sh"
         if not script.is_file():
