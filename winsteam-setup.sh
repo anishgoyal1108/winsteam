@@ -105,9 +105,13 @@ for a in "$@"; do
     esac
 done
 # Progress is scaled to what was actually selected, so the bar is honest.
-TOTAL=$((1 + DO_TOOL + DO_PATCHES + DO_PREFIX + DO_CLIENT + DO_LIBRARY \
+# One for every `step` below: the dependency check, the runtime and the
+# verification always run, the client branch and the steam:// handler when
+# the run said anything about them. The runtime and the branch were not
+# counted, and a first-time setup from the wizard read "Step 12 of 10".
+TOTAL=$((1 + DO_TOOL + DO_PATCHES + 1 + DO_PREFIX + DO_CLIENT + DO_LIBRARY \
          + DO_MIG_LAUNCHOPTS + DO_MIG_SAVES + DO_MIG_CONTROLLERS \
-         + DO_MIG_NONSTEAM + DO_GRAPHICS + DO_DESKTOP + DO_SHORTCUTS \
+         + DO_MIG_NONSTEAM + BETA_SET + DO_GRAPHICS + DO_DESKTOP + DO_SHORTCUTS \
          + DO_REPLACE_ENTRIES + MIME_SET + 1))
 
 # A user-picked Steam directory overrides detection everywhere downstream.
@@ -373,6 +377,10 @@ run_setup() {
             _n=$((_n + 1)); sleep 2
         done
         rm -f "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe"
+        # The installer removed the appcache it found, which was the
+        # prefix's own directory. Put one back: with nothing there Proton
+        # links it to the Linux client's at the next start.
+        winsteam_own_appcache
         # The installer that did not install is not kept for the next run:
         # nothing here can tell a damaged one from a good one that failed
         # for another reason, and it is a small download.
@@ -515,7 +523,7 @@ run_setup() {
     else
         say "client branch left as-is (no --beta/--no-beta given)"
     fi
-    pct 78
+    pct 84
 
     # -- 8. graphics ---------------------------------------------------------
     # Without this the prefix renders through wined3d: no DXVK_HDR, no
@@ -586,23 +594,54 @@ run_setup() {
     step "Replacing Linux Steam application entries"
     _bk="$WINSTEAM_STATE/desktop-backup-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk"
-    _n=0
-    for _f in "$_apps"/*.desktop; do
+    _n=0 _nw=0 _already=0
+    # Every entry under the folder, not only the ones at its top: Wine puts
+    # the entries of programs installed in a prefix under wine/Programs/, and
+    # a Windows Steam installed in a plain Wine prefix is a "Steam" in the
+    # menu that starts a second client beside this one.
+    _list="$_bk/.entries"
+    find "$_apps" -type f -name '*.desktop' 2>/dev/null > "$_list"
+    while IFS= read -r _f; do
         [ -f "$_f" ] || continue
         case "$(basename "$_f")" in winsteam-*) continue ;; esac
-        # Only entries that actually launch Linux Steam. Matching on the Exec
+        # Only entries that actually launch a Steam. Matching on the Exec
         # line rather than the filename avoids touching unrelated entries that
         # merely mention Steam in a comment.
+        _kind=""
         if grep -qE '^Exec=.*(com\.valvesoftware\.Steam|/steam(\.sh)?( |$)|steam://)' "$_f" 2>/dev/null; then
-            cp -p "$_f" "$_bk/" 2>/dev/null
-            # Hidden rather than deleted: reversible, and the package manager
-            # will not fight a user-level override the way it would a deletion.
-            printf 'Hidden=true\n' >> "$_f"
-            _n=$((_n + 1))
+            _kind=linux
+        elif grep -qE '^Exec=.*(^|[ /"=])wine(64)?"? .*[\\/][Ss]team\.(lnk|exe)"?[[:space:]]*$' "$_f" 2>/dev/null; then
+            _kind=wine
         fi
-    done
-    say "hid $_n Linux Steam entries (backed up to $_bk)"
-    say "to undo: restore the .desktop files from that directory"
+        [ -n "$_kind" ] || continue
+        # An entry an earlier run hid is hidden. Each run used to add the
+        # line again, count the entry as newly hidden, and put the already
+        # hidden file into the new backup as if it were the original.
+        if grep -qx 'Hidden=true' "$_f" 2>/dev/null; then
+            _already=$((_already + 1))
+            continue
+        fi
+        # Under the path it has below the folder: two entries of one name in
+        # two sub-folders are two files to give back.
+        _rel=${_f#"$_apps"/}
+        mkdir -p "$_bk/$(dirname "$_rel")" 2>/dev/null
+        cp -p "$_f" "$_bk/$_rel" 2>/dev/null
+        # Hidden rather than deleted: reversible, and the package manager
+        # will not fight a user-level override the way it would a deletion.
+        printf 'Hidden=true\n' >> "$_f"
+        _n=$((_n + 1))
+        [ "$_kind" = wine ] && _nw=$((_nw + 1))
+    done < "$_list"
+    rm -f "$_list"
+    if [ "$_n" -gt 0 ]; then
+        say "hid $_n Steam entries (backed up to $_bk)"
+        [ "$_nw" -gt 0 ] && say "  $_nw of them start a Windows Steam installed in another Wine prefix"
+        say "to undo: restore the .desktop files from that directory"
+    else
+        rmdir "$_bk" 2>/dev/null
+        say "hid no Steam entries: none are left to hide in $_apps"
+    fi
+    [ "$_already" -gt 0 ] && say "  $_already were hidden already and were left as they are"
     if [ "$DO_SHORTCUTS" != 1 ] && [ -x "$WINSTEAM_HOME/gen-game-shortcuts.sh" ]; then
         # Otherwise hiding the Linux entries would leave no way to start games.
         "$WINSTEAM_HOME/gen-game-shortcuts.sh" >>"$SETUP_LOG" 2>&1 \
@@ -701,8 +740,21 @@ verify_install() {
     # fewer option, which is not a broken install.
     _vks=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" status 2>/dev/null)
     printf '  %-42s %s\n' "vkSumi colour grading layer" "${_vks:-not installed}"
+    # Whose steam:// links are is the user's choice, and the wizard's default
+    # leaves them with the handler they had. This line failed the whole
+    # verification unless WinSteam was that handler, so a first-time setup
+    # that had done everything it was asked ended "verification failed"
+    # (seen 2026-11-26 from nothing; it had only ever been run on a machine
+    # where WinSteam was the handler already). It fails a run that was asked
+    # to take the links over and did not. Anything else is reported.
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
-    [ "$_h" = "winsteam-url-handler.desktop" ] && _chk "steam:// handler" OK || _chk "steam:// handler" "$_h"
+    if [ "$_h" = "winsteam-url-handler.desktop" ]; then
+        _chk "steam:// handler" OK
+    elif [ "$MIME_SET" = 1 ] && [ "$DO_MIME" = 1 ]; then
+        _chk "steam:// handler" "${_h:-none} (WinSteam was asked for)"
+    else
+        printf '  %-42s %s\n' "steam:// handler" "${_h:-none} (not WinSteam, left as it is)"
+    fi
     # The same sandbox requirement list the wizard gates its install on. It
     # prints the flatpak override commands for anything unreachable.
     if python3 "$WINSTEAM_HOME/winsteam_perms.py"; then

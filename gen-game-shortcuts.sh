@@ -6,7 +6,8 @@
 # environment, HDR toggle and gamemode from winsteam-games.conf. Games with no
 # config section still launch, just with defaults.
 #
-# Entries are written to ~/.local/share/applications/winsteam-<appid>.desktop and
+# Entries are written to the user's applications folder
+# (~/.local/share/applications, or under XDG_DATA_HOME) as winsteam-<appid>.desktop and
 # marked with X-WinSteam-Generated=true so this script can safely clean up its
 # own output without touching anything hand-made.
 #
@@ -17,7 +18,11 @@ set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 LS="$WINSTEAM_STEAM_ROOT"
-APPS="$HOME/.local/share/applications"
+# The same folder winsteam-setup.sh writes its two entries into and looks
+# through when it hides the Linux client's. It was $HOME/.local/share here
+# whatever XDG_DATA_HOME said, so with that variable set the per-game entries
+# went to a folder the desktop does not read and setup did not look in.
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DIR="$WINSTEAM_HOME"
 CONF="$WINSTEAM_GAMES_CONF"
 DRY_RUN="${DRY_RUN:-0}"

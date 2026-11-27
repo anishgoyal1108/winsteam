@@ -123,9 +123,29 @@ class OwnAppcacheTests(AppcacheTestCase):
         self.assertEqual((self.own / "appinfo.vdf").read_text(),
                          "the Windows client's\n")
 
-    def test_nothing_is_created_where_there_is_no_link(self):
+    def test_nothing_is_created_where_there_is_no_client_folder(self):
         self.assertEqual(self.own_appcache().returncode, 0)
         self.assertFalse(self.prefix.exists())
+
+    def test_a_prefix_without_the_clients_folder_gets_nothing_either(self):
+        (self.prefix / "pfx" / "drive_c").mkdir(parents=True)
+
+        self.assertEqual(self.own_appcache().returncode, 0)
+        self.assertFalse((self.prefix / STEAM).exists())
+
+    def test_a_client_folder_with_no_appcache_gets_an_empty_one(self):
+        # What the installer leaves. With nothing there, Proton makes its
+        # link at the next start.
+        (self.prefix / STEAM).mkdir(parents=True)
+        (self.prefix / STEAM / "Steam.exe").write_bytes(b"MZ")
+
+        result = self.own_appcache()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.own.is_dir())
+        self.assertFalse(self.own.is_symlink())
+        self.assertEqual(list(self.own.iterdir()), [])
+        self.assertLinuxCacheIntact()
 
 
 class SetupTests(AppcacheTestCase):
@@ -166,6 +186,10 @@ class SetupTests(AppcacheTestCase):
                         result.stdout)
         self.assertLinuxCacheIntact()
         self.assertFalse(self.own.is_symlink())
+        # The installer took the directory away. It is back, or the first
+        # start is where Proton links it.
+        self.assertTrue(self.own.is_dir())
+        self.assertEqual(list(self.own.iterdir()), [])
 
     def test_the_link_is_gone_as_soon_as_the_prefix_exists(self):
         self.setup("--prefix", "--no-client")
@@ -226,6 +250,64 @@ class LaunchTests(AppcacheTestCase):
         self.assertIn(r"STARTED run C:\tool.exe", result.stdout, result.stderr)
         self.assertFalse(self.own.is_symlink())
         self.assertLinuxCacheIntact()
+
+
+# What Proton's own script does at every start (create_symlink): a link where
+# nothing is in the way, a link made again where one was, a real directory
+# left alone. Then the "client" writes its cache.
+PROTON_AS_MEASURED = """#!/bin/sh
+# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub
+a="$STEAM_COMPAT_DATA_PATH/pfx/drive_c/Program Files (x86)/Steam/appcache"
+linux="$STEAM_COMPAT_CLIENT_INSTALL_PATH/appcache"
+if [ -L "$a" ]; then rm -f "$a"; ln -s "$linux" "$a"
+elif [ ! -e "$a" ]; then ln -s "$linux" "$a"
+fi
+echo "the Windows client's" > "$a/appinfo.vdf"
+echo "STARTED $*"
+"""
+
+
+class FirstStartTests(LaunchTests):
+    """A prefix as first-time setup's installer leaves it: no appcache."""
+
+    def setUp(self):
+        super().setUp()
+        self.own.unlink()
+        (self.prefix / STEAM / "Steam.exe").write_bytes(b"MZ")
+        proton = self.steam / "compatibilitytools.d" / "a-build" / "proton"
+        proton.write_text(PROTON_AS_MEASURED)
+
+    def assertOwnCache(self):
+        self.assertFalse(self.own.is_symlink())
+        self.assertEqual((self.own / "appinfo.vdf").read_text(),
+                         "the Windows client's\n")
+        self.assertLinuxCacheIntact()
+
+    def test_the_first_start_keeps_its_cache_in_the_prefix(self):
+        result = self.run_script("run-winsteam-safe.sh")
+
+        self.assertIn("exited", result.stdout, result.stderr)
+        self.assertOwnCache()
+
+    def test_so_does_the_first_program_run_in_the_prefix(self):
+        result = self.run_script("winsteam-run-in-prefix.sh", r"C:\tool.exe")
+
+        self.assertIn("STARTED run", result.stdout, result.stderr)
+        self.assertOwnCache()
+
+    def test_the_stand_in_links_as_proton_does_when_nothing_owns_the_place(self):
+        # The stand-in on its own, so the two tests above cannot pass
+        # because it never links.
+        proton = self.steam / "compatibilitytools.d" / "a-build" / "proton"
+        subprocess.run(
+            ["sh", str(proton)], check=True, capture_output=True,
+            env={**os.environ,
+                 "STEAM_COMPAT_DATA_PATH": str(self.prefix),
+                 "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)})
+
+        self.assertTrue(self.own.is_symlink())
+        self.assertEqual((self.linux / "appinfo.vdf").read_text(),
+                         "the Windows client's\n")
 
 
 if __name__ == "__main__":

@@ -1475,6 +1475,42 @@ class SignInTests(WizardCase):
         self.wiz._client_launch_finished(True, 0, 30.0, "")
         self.assertFalse(self.output.called)
 
+    def test_a_client_the_wizard_closed_itself_is_not_one_that_did_not_start(self):
+        # After "I've signed in" the wizard stops the client; the wrapper
+        # then ends with the stop's code, 70 seconds after it started.
+        self.wiz._open_client()
+        with patch.object(wizard.subprocess, "run",
+                          return_value=completed()):
+            self.wiz._stop_client()
+
+        self.wiz._client_launch_finished(False, 15, 70.0, "ITER=2 RC=137")
+
+        self.assertFalse(self.output.called)
+        self.assertNotEqual(self.wiz.login_note.property("tone"), "warning")
+
+    def test_a_client_opened_again_after_that_is_reported_again(self):
+        self.wiz._open_client()
+        with patch.object(wizard.subprocess, "run",
+                          return_value=completed()):
+            self.wiz._stop_client()
+        self.wiz._open_client()
+
+        self.wiz._client_launch_finished(False, 1, 0.4, "could not open display")
+
+        self.assertTrue(self.output.return_value.exec.called)
+
+    def test_a_stop_that_fails_still_marks_the_end_as_the_wizards_doing(self):
+        # The forced stop is what ends the wrapper then; its end is no
+        # failed start either.
+        self.wiz._open_client()
+        with patch.object(wizard.subprocess, "run",
+                          side_effect=[completed(returncode=1), completed()]):
+            self.wiz._stop_client()
+
+        self.wiz._client_launch_finished(False, 137, 70.0, "")
+
+        self.assertFalse(self.output.called)
+
     def test_signing_in_is_not_taken_on_trust(self):
         self.goto(wizard.SetupWizard.PAGE_LOGIN)
         with self.status({"signed_in": False}):

@@ -116,8 +116,9 @@ fi
 unset _hid
 
 # A prefix set up before 2026-11-26 can still hold Proton's link from
-# Steam/appcache to the Linux client's appcache; the Windows client must not
-# keep its cache there (winsteam-env.sh).
+# Steam/appcache to the Linux client's appcache, and one whose appcache is
+# missing would be given that link by Proton in a moment; the Windows client
+# must not keep its cache there (winsteam-env.sh).
 winsteam_own_appcache
 
 echo "client_args='${CLIENT_ARGS:-<none>}'"

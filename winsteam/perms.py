@@ -185,9 +185,16 @@ def _proton_requirements(env) -> list["Requirement"]:
     grant = getattr(env, "compat_dir", None) or tool_dir
     proton = tool_dir / "proton"
     if not proton.is_file():
+        # Nothing to execute yet, so the question is about the folder the
+        # build is going to be installed into. On a machine that never had a
+        # build that folder is empty or missing, and neither could be
+        # answered: a first-time setup under Flatpak stopped at "could not
+        # verify sandbox access" with nothing to grant. So the folder may be
+        # made here (the installer makes it anyway), and check() can tell an
+        # empty one from the sandbox's stand-in.
         return [Requirement(
-            "Proton build", tool_dir, "read", grant_path=grant,
-            why="not installed yet")]
+            "Proton build", Path(grant), "read", grant_path=grant,
+            why="not installed yet", create=True)]
     reqs = [Requirement(
         f"Proton build ({tool_dir.name})", proton, "exec",
         grant_path=grant,
@@ -256,6 +263,9 @@ def _host_listing(path) -> str:
     location, which cannot match a real one. Empty or unreadable gives "",
     meaning the question cannot be answered rather than answered "no" - the
     sandbox's empty stand-in would otherwise match an empty real directory.
+
+    check() puts a file of its own into an empty folder before it asks, so
+    "empty" here is left for the folder nothing could be written into.
 
     Matches `ls -A | LC_ALL=C sort | md5sum`. UTF-8 sorts the same by byte as
     by code point, so the two orderings agree; a name containing a newline
@@ -344,6 +354,8 @@ def _check_native(reqs) -> list["Requirement"]:
                 r.ok = os.access(r.target, os.R_OK | os.X_OK)
                 r.detail = "" if r.ok else f"cannot execute {r.target}"
             else:
+                if r.create:
+                    _create_targets([r])
                 r.ok = os.access(r.target, os.R_OK)
                 r.detail = "" if r.ok else f"cannot read {r.target}"
         except OSError as e:
@@ -369,43 +381,82 @@ def check(env, app=None) -> list["Requirement"]:
         return _check_native(reqs)
     app = app or _flatpak_app(env)
 
-    _create_write_targets(reqs)
+    _create_targets(reqs)
 
     token = "winsteam-probe-" + uuid.uuid4().hex[:12]
+    marks = _mark_empty_folders(reqs, token)
     try:
-        proc = subprocess.run(
-            ["flatpak", "run", "--command=sh", app, "-c",
-             _build_script(reqs, token)],
-            capture_output=True, text=True, timeout=TIMEOUT)
-    except Exception as e:
-        for r in reqs:
-            r.detail = f"could not ask the sandbox ({e})"
-        return reqs
+        try:
+            proc = subprocess.run(
+                ["flatpak", "run", "--command=sh", app, "-c",
+                 _build_script(reqs, token)],
+                capture_output=True, text=True, timeout=TIMEOUT)
+        except Exception as e:
+            for r in reqs:
+                r.detail = f"could not ask the sandbox ({e})"
+            return reqs
 
-    # flatpak's own complaint is the useful part when the run itself failed,
-    # and dropping it leaves every requirement saying "no answer".
-    complaint_lines = (proc.stderr or "").strip().splitlines()
-    complaint = complaint_lines[-1].strip() if complaint_lines else ""
+        # flatpak's own complaint is the useful part when the run itself
+        # failed, and dropping it leaves every requirement saying "no answer".
+        complaint_lines = (proc.stderr or "").strip().splitlines()
+        complaint = complaint_lines[-1].strip() if complaint_lines else ""
 
-    answers = _parse_answers(proc.stdout or "")
-    for i, r in enumerate(reqs):
-        _apply_sandbox_answer(r, i, answers.get(i), token, complaint)
+        # While the marks are still there: the host's side of a folder
+        # comparison is read in here.
+        answers = _parse_answers(proc.stdout or "")
+        for i, r in enumerate(reqs):
+            _apply_sandbox_answer(r, i, answers.get(i), token, complaint)
+    finally:
+        for mark in marks:
+            try:
+                mark.unlink()
+            except OSError:
+                pass  # a mark left behind is an empty dot file
     return reqs
 
 
-def _create_write_targets(reqs) -> None:
-    """Make the one target the check may create, so its probe is exact.
+def _create_targets(reqs) -> None:
+    """Make the targets the check may create, so their probes are exact.
 
-    The prefix may not exist during a first install. Nothing else is created:
-    this is a query, and a library root missing because its drive is not
-    mounted must not gain a directory over the mount point.
+    The prefix may not exist during a first install, and neither may the
+    folder builds are installed into. Nothing else is created: this is a
+    query, and a library root missing because its drive is not mounted must
+    not gain a directory over the mount point.
+
+    The prefix is made with its parents, as setup makes it. The folder for
+    builds is made only inside a Steam installation that is there: a path
+    that names no installation must not grow one.
     """
     for r in reqs:
-        if r.mode == "write" and r.create:
-            try:
-                r.target.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass  # unmakeable path fails the write probe below instead
+        if not r.create:
+            continue
+        try:
+            r.target.mkdir(parents=(r.mode == "write"), exist_ok=True)
+        except OSError:
+            pass  # unmakeable path fails the probe below instead
+
+
+def _mark_empty_folders(reqs, token: str) -> list[Path]:
+    """Put a file named for this run into every empty folder to be read.
+
+    A folder is recognised by what it holds, and an empty one holds what the
+    sandbox's private stand-in holds: nothing. With one file in it whose name
+    nobody could guess, the two differ. The caller removes the files again.
+    A folder that cannot be written into gets none and stays unanswered.
+    """
+    made = []
+    for i, r in enumerate(reqs):
+        if r.mode != "read":
+            continue
+        try:
+            if not r.target.is_dir() or os.listdir(r.target):
+                continue
+            mark = r.target / f".{token}-{i}"
+            mark.touch()
+        except OSError:
+            continue
+        made.append(mark)
+    return made
 
 
 def _parse_answers(stdout: str) -> dict[int, list[str]]:

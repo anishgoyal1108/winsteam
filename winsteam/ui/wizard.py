@@ -987,6 +987,8 @@ class SetupWizard(QDialog):
         # Output is kept. This used to go to /dev/null, so a client that failed
         # left the wizard reading "Starting..." forever with nothing to look at.
         self.log.appendPlainText(f"$ {script}")
+        # A new client: how it ends is news again.
+        self._stopping_client = False
         self._client_runner = Runner(
             self,
             on_output=lambda line: self.log.appendPlainText(line),
@@ -998,6 +1000,13 @@ class SetupWizard(QDialog):
 
     def _client_launch_finished(self, ok, code, ran_for, output):
         if ok:
+            return
+        if getattr(self, "_stopping_client", False):
+            # The wizard closed this client itself, after "I've signed in".
+            # A wrapper that was told to stop ends with the stop's code, and
+            # reporting that as "Windows Steam did not start" put an error
+            # in front of everyone who followed the wizard to this point
+            # (seen 2026-11-26, the first time anyone did, in a sandbox).
             return
         summary, tail = failure_message(
             "The Windows Steam client", code, ran_for, output,
@@ -1066,6 +1075,9 @@ class SetupWizard(QDialog):
         pkill on steam.exe alone brought Steam back: the wrapper relaunches it
         when it exits with 42. winsteam-stop.sh stops the wrapper first.
         """
+        # Before the stop, not after: the client's own end is only heard of
+        # once this returns and events run again.
+        self._stopping_client = True
         r = subprocess.run(["sh", str(env.home / "winsteam-stop.sh")],
                            capture_output=True, text=True, timeout=180)
         if r.returncode == 0:

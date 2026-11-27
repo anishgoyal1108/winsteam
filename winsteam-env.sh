@@ -247,10 +247,26 @@ client_running() {
 # So the link is replaced by a directory of the prefix's own before anything
 # Windows-side runs in it. Only a symlink is ever removed; what it points at
 # is not touched. Proton leaves a real directory alone afterwards.
+#
+# And a client folder with no appcache at all gets an empty one. Proton does
+# not only link when it creates a prefix: at every start it makes the link
+# wherever nothing is in the way (create_symlink in its proton script). The
+# installer removes the directory this function had made, so the first start
+# after a first-time setup found nothing there, Proton linked, and the
+# Windows client moved into the Linux client's appcache after all (seen
+# 2026-11-26 in the first setup run from nothing, in a sandbox: appinfo.vdf,
+# packageinfo.vdf, httpcache and librarycache written through the link).
+#
+# Nothing is made before the client's folder exists: a directory here would
+# be a prefix out of nothing, and setup takes "drive_c is there" for "the
+# prefix is there".
 winsteam_own_appcache() {
     _oa="$WINSTEAM_STEAM_DIR/appcache"
-    [ -L "$_oa" ] || return 0
-    rm -f "$_oa" && mkdir -p "$_oa"
+    [ -d "$WINSTEAM_STEAM_DIR" ] || return 0
+    if [ -L "$_oa" ]; then
+        rm -f "$_oa" || return 1
+    fi
+    [ -d "$_oa" ] || mkdir "$_oa"
 }
 
 # --- user-settable global behaviour ------------------------------------------

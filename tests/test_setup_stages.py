@@ -1,0 +1,477 @@
+"""Setup's own bookkeeping, from the first progress line to the last check.
+
+Seen wrong on 2026-11-26, in the first first-time setup that was ever run
+from nothing through the wizard:
+
+- the progress lines counted two steps the total did not, so the wizard read
+  "Step 12 of 10", and the bar went back from 82 to 78;
+- the last stage failed the whole run unless WinSteam was the steam://
+  handler, which the wizard's default does not ask for;
+- "Hide the existing Steam menu entries" added its line again at every run,
+  backed the already hidden file up as if it were the original, and never
+  looked below the top of the folder, where Wine puts the entry of a Windows
+  Steam installed in another prefix;
+- the per-game entries went to ~/.local/share/applications whatever
+  XDG_DATA_HOME said, a folder setup itself was not looking in.
+
+Nothing is installed here. winsteam-setup.sh, winsteam-env.sh and
+gen-game-shortcuts.sh are the real ones, in a copy; every other script they
+call is a stand-in, and so are xdg-mime and update-desktop-database.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+WIZARD_DEFAULTS = ["--no-migrate-launchopts", "--no-migrate-saves",
+                   "--no-migrate-controllers", "--no-migrate-nonsteam",
+                   "--no-beta", "--no-shortcuts", "--no-replace-entries",
+                   "--no-mime"]
+EVERYTHING = ["--migrate-launchopts", "--migrate-saves",
+              "--migrate-controllers", "--migrate-nonsteam", "--beta",
+              "--shortcuts", "--replace-entries", "--mime"]
+NO_STAGE = ["--no-tool", "--no-patches", "--no-prefix", "--no-client",
+            "--no-library", "--no-graphics", "--no-desktop"]
+
+WINE_STEAM = ('env "WINEPREFIX=/home/u/.wine" wine "C:\\\\\\\\ProgramData'
+              '\\\\\\\\Microsoft\\\\\\\\Windows\\\\\\\\Start Menu\\\\\\\\Programs'
+              '\\\\\\\\Steam\\\\\\\\Steam.lnk"')
+WINE_OTHER = ('env "WINEPREFIX=/home/u/.wine" wine "C:\\\\\\\\ProgramData'
+              '\\\\\\\\Microsoft\\\\\\\\Windows\\\\\\\\Start Menu\\\\\\\\Programs'
+              '\\\\\\\\7-Zip\\\\\\\\7-Zip File Manager.lnk"')
+WINE_STEAMCMD = 'env "WINEPREFIX=/home/u/.wine" wine "C:\\\\\\\\tools\\\\\\\\steamcmd.exe"'
+
+
+def entry(exec_line, extra=""):
+    return ("[Desktop Entry]\nType=Application\nName=Something\n"
+            f"Exec={exec_line}\n{extra}")
+
+
+class SetupStagesTestCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.home = self.base / "winsteam"
+        (self.home / "patches").mkdir(parents=True)
+        for name in ("winsteam-setup.sh", "winsteam-env.sh",
+                     "gen-game-shortcuts.sh"):
+            shutil.copy2(ROOT / name, self.home / name)
+        shutil.copy2(ROOT / "patches" / "steam-runtimes.tsv",
+                     self.home / "patches" / "steam-runtimes.tsv")
+        for name in ("winsteam-update.sh", "reapply-wineland-patches.sh",
+                     "winsteam-runtime.sh", "winsteam-run-in-prefix.sh",
+                     "install-prefix-graphics.sh", "winsteam_library.py"):
+            self.script(self.home / name, "exit 0")
+        for name, body in (("winsteam_migrate.py",
+                            "import sys; print('migrate', *sys.argv[1:])"),
+                           ("winsteam_perms.py", "raise SystemExit(0)"),
+                           ("winsteam_vksumi.py", "print('stand-in')"),
+                           ("winsteam_icon.py", "print('icon stand-in')")):
+            (self.home / name).write_text(body + "\n")
+
+        # An install that is all there: every stage finds its work done.
+        self.steam = self.base / "steam"
+        (self.steam / "steamapps").mkdir(parents=True)
+        tool = self.steam / "compatibilitytools.d" / "build-1"
+        tool.mkdir(parents=True)
+        (tool / "proton").write_text("#!/bin/sh\n")
+        (tool / "version").write_text("1 build-1\n")
+        self.state = self.base / "state"
+        self.client = (self.state / "prefix-7777777" / "pfx" / "drive_c"
+                       / "Program Files (x86)" / "Steam")
+        self.client.mkdir(parents=True)
+        (self.client / "Steam.exe").write_bytes(b"MZ")
+
+        self.user = self.base / "user"
+        self.data = self.user / "share"
+        self.apps = self.data / "applications"
+        self.handler = self.base / "handler"
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.script(self.bin / "sleep", "exit 0")
+        self.script(self.bin / "update-desktop-database", "exit 0")
+        # `query default TYPE` answers what the file holds; `default ENTRY
+        # TYPE` writes it, unless the test says setting does nothing.
+        self.script(self.bin / "xdg-mime", """\
+if [ "$1" = query ]; then cat "$STUB_HANDLER" 2>/dev/null; exit 0; fi
+if [ "$1" = default ] && [ "$3" = x-scheme-handler/steam ] \\
+   && [ "${STUB_MIME_SETS:-1}" = 1 ]; then
+    printf '%s\\n' "$2" > "$STUB_HANDLER"
+fi
+exit 0""")
+
+    def script(self, path, body):
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    def environment(self, **extra):
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith(("WINSTEAM_", "XDG_"))}
+        environment.update({
+            "HOME": str(self.user),
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "XDG_DATA_HOME": str(self.data),
+            "WINSTEAM_HOME": str(self.home),
+            "WINSTEAM_CONFIG": str(self.base / "config"),
+            "WINSTEAM_GAMES_CONF": str(self.base / "games.conf"),
+            "WINSTEAM_STATE": str(self.state),
+            "WINSTEAM_CACHE": str(self.base / "cache"),
+            "WINSTEAM_STEAM_ROOT": str(self.steam),
+            "WINSTEAM_FLATPAK": "0",
+            "WINSTEAM_TOOL": "build-1",
+            "WINSTEAM_APPID": "7777777",
+            "STUB_HANDLER": str(self.handler),
+        })
+        for key, value in extra.items():
+            if value is None:
+                environment.pop(key, None)
+            else:
+                environment[key] = value
+        return environment
+
+    def setup(self, *args, **extra):
+        return subprocess.run(
+            ["sh", str(self.home / "winsteam-setup.sh"), *args],
+            capture_output=True, text=True, timeout=60,
+            env=self.environment(**extra))
+
+    def handled_by(self, name):
+        self.handler.write_text(name + "\n")
+
+    def handler_line(self, result):
+        # The verification's table line, not what the handler stage said.
+        lines = [line for line in result.stdout.splitlines()
+                 if re.match(r"  steam:// handler {3,}\S", line)]
+        self.assertEqual(len(lines), 1, result.stdout)
+        return lines[0]
+
+
+class ProgressLineTests(SetupStagesTestCase):
+    RUNS = {
+        "nothing said": ([], 10),
+        "the wizard's defaults": (WIZARD_DEFAULTS, 12),
+        "everything the wizard offers": (EVERYTHING, 18),
+        "no stage at all": (NO_STAGE, 3),
+        "the library stage alone, as the wizard runs it after sign-in":
+            (["--library"] + [a for a in NO_STAGE if a != "--no-library"], 4),
+    }
+
+    def steps(self, result):
+        found = re.findall(r"^@@STEP (\d+) (\d+) (.*)$", result.stdout, re.M)
+        return [(int(n), int(total), title) for n, total, title in found]
+
+    def test_the_steps_count_up_to_the_total_they_announce(self):
+        for name, (args, expected) in self.RUNS.items():
+            with self.subTest(run=name):
+                result = self.setup("run", *args)
+                steps = self.steps(result)
+
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual([n for n, _total, _title in steps],
+                                 list(range(1, len(steps) + 1)))
+                self.assertEqual({total for _n, total, _title in steps},
+                                 {len(steps)})
+                self.assertEqual(len(steps), expected,
+                                 [title for _n, _total, title in steps])
+                self.assertEqual(steps[-1][2], "Verifying")
+
+    def test_the_runtime_and_the_client_branch_are_steps_that_are_counted(self):
+        # The two the total left out.
+        titles = [title for _n, _total, title
+                  in self.steps(self.setup("run", *WIZARD_DEFAULTS))]
+
+        self.assertIn("Installing the Steam Linux Runtime", titles)
+        self.assertIn("Selecting the client branch", titles)
+
+    def test_the_bar_never_goes_back(self):
+        for name, (args, _expected) in self.RUNS.items():
+            with self.subTest(run=name):
+                result = self.setup("run", *args)
+                shown = [int(p) for p
+                         in re.findall(r"^@@PCT (\d+)$", result.stdout, re.M)]
+
+                self.assertEqual(shown, sorted(shown))
+                self.assertEqual((shown[0], shown[-1]), (0, 100))
+
+
+class VerificationTests(SetupStagesTestCase):
+    def test_a_run_that_left_the_links_alone_passes_with_another_handler(self):
+        self.handled_by("steam.desktop")
+
+        result = self.setup("run", *WIZARD_DEFAULTS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("@@DONE ok setup complete", result.stdout)
+        self.assertNotIn("@@DONE fail", result.stdout)
+        self.assertIn("steam.desktop (not WinSteam, left as it is)",
+                      self.handler_line(result))
+        self.assertEqual(self.handler.read_text(), "steam.desktop\n")
+
+    def test_a_run_that_said_nothing_about_the_links_passes_too(self):
+        self.handled_by("steam.desktop")
+
+        result = self.setup("run")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("left as it is", self.handler_line(result))
+
+    def test_no_handler_at_all_is_said_and_is_no_failure(self):
+        result = self.setup("run", *WIZARD_DEFAULTS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("none (not WinSteam, left as it is)",
+                      self.handler_line(result))
+
+    def test_winsteam_as_the_handler_reads_ok(self):
+        self.handled_by("winsteam-url-handler.desktop")
+
+        result = self.setup("run", *WIZARD_DEFAULTS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(self.handler_line(result).rstrip().endswith(" OK"))
+
+    def test_taking_the_links_over_is_checked_and_passes(self):
+        self.handled_by("steam.desktop")
+
+        result = self.setup("run", "--mime")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.handler.read_text(),
+                         "winsteam-url-handler.desktop\n")
+        self.assertTrue(self.handler_line(result).rstrip().endswith(" OK"))
+
+    def test_a_take_over_that_did_not_happen_fails_the_run(self):
+        self.handled_by("steam.desktop")
+
+        result = self.setup("run", "--mime", STUB_MIME_SETS="0")
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("@@DONE fail verification failed", result.stdout)
+        self.assertNotIn("@@DONE ok", result.stdout)
+        self.assertIn("steam.desktop (WinSteam was asked for)",
+                      self.handler_line(result))
+
+    def test_a_take_over_with_no_handler_afterwards_fails_the_run(self):
+        result = self.setup("run", "--mime", STUB_MIME_SETS="0")
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("none (WinSteam was asked for)",
+                      self.handler_line(result))
+
+    def test_verify_on_its_own_reports_the_handler_and_passes(self):
+        self.handled_by("steam.desktop")
+
+        result = self.setup("verify")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("left as it is", self.handler_line(result))
+
+    def test_what_is_really_missing_still_fails(self):
+        self.handled_by("winsteam-url-handler.desktop")
+        (self.client / "Steam.exe").unlink()
+
+        result = self.setup("verify")
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stdout, r"Windows Steam client\s+MISSING")
+
+
+class HideEntriesTests(SetupStagesTestCase):
+    ARGS = ["run", *NO_STAGE, "--replace-entries"]
+
+    def setUp(self):
+        super().setUp()
+        self.entries = {
+            "steam.desktop": entry("/usr/bin/steam %U"),
+            "Half-Life.desktop": entry("steam steam://rungameid/70"),
+            "flatpak-steam.desktop": entry(
+                "/usr/bin/flatpak run --branch=stable --command=/app/bin/steam "
+                "com.valvesoftware.Steam"),
+            "notes.desktop": entry(
+                "kate %U", "Comment=about steam and steam://rungameid/70\n"),
+            "wine/Programs/Steam/Steam.desktop": entry(WINE_STEAM),
+            "wine/Programs/7-Zip/7-Zip File Manager.desktop": entry(WINE_OTHER),
+            "wine/Programs/tools/steamcmd.desktop": entry(WINE_STEAMCMD),
+            "winsteam-launcher.desktop": entry(
+                "python3 /opt/winsteam/winsteam_launcher.py"),
+            "winsteam-70.desktop": entry(
+                "/opt/winsteam/winsteam-game.sh 70",
+                "X-WinSteam-Generated=true\n"),
+            # WinSteam kept inside the Steam Flatpak's own folder: the path
+            # alone reads like an entry that starts the Linux client.
+            "winsteam-440.desktop": entry(
+                "/home/u/.var/app/com.valvesoftware.Steam/winsteam/"
+                "winsteam-game.sh 440", "X-WinSteam-Generated=true\n"),
+        }
+        for rel, text in self.entries.items():
+            path = self.apps / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    LINUX = ("steam.desktop", "Half-Life.desktop", "flatpak-steam.desktop")
+    WINE = ("wine/Programs/Steam/Steam.desktop",)
+    LEFT = ("notes.desktop", "wine/Programs/7-Zip/7-Zip File Manager.desktop",
+            "wine/Programs/tools/steamcmd.desktop",
+            "winsteam-launcher.desktop", "winsteam-70.desktop",
+            "winsteam-440.desktop")
+
+    def hidden_lines(self, rel):
+        return (self.apps / rel).read_text().splitlines().count("Hidden=true")
+
+    def backups(self):
+        return sorted(self.state.glob("desktop-backup-*"))
+
+    def test_entries_that_start_linux_steam_are_hidden(self):
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for rel in self.LINUX:
+            with self.subTest(entry=rel):
+                self.assertEqual(self.hidden_lines(rel), 1)
+                self.assertEqual((self.apps / rel).read_text(),
+                                 self.entries[rel] + "Hidden=true\n")
+
+    def test_the_entry_wine_made_for_another_windows_steam_is_hidden(self):
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(self.hidden_lines(self.WINE[0]), 1)
+        self.assertIn("hid 4 Steam entries", result.stdout)
+        self.assertIn("1 of them start a Windows Steam installed in another "
+                      "Wine prefix", result.stdout)
+
+    def test_everything_else_is_left_byte_for_byte(self):
+        self.setup(*self.ARGS)
+
+        for rel in self.LEFT:
+            with self.subTest(entry=rel):
+                self.assertEqual((self.apps / rel).read_text(),
+                                 self.entries[rel])
+
+    def test_the_originals_are_kept_under_the_path_they_had(self):
+        self.setup(*self.ARGS)
+
+        (backup,) = self.backups()
+        kept = sorted(str(p.relative_to(backup))
+                      for p in backup.rglob("*") if p.is_file())
+        self.assertEqual(kept, sorted(self.LINUX + self.WINE))
+        for rel in self.LINUX + self.WINE:
+            self.assertEqual((backup / rel).read_text(), self.entries[rel])
+
+    def test_a_second_run_hides_nothing_a_second_time(self):
+        self.setup(*self.ARGS)
+        after_first = {rel: (self.apps / rel).read_text()
+                       for rel in self.entries}
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual({rel: (self.apps / rel).read_text()
+                          for rel in self.entries}, after_first)
+        self.assertIn("hid no Steam entries", result.stdout)
+        self.assertIn("4 were hidden already", result.stdout)
+        # No backup holds a file that was hidden when it was copied.
+        for backup in self.backups():
+            for path in backup.rglob("*.desktop"):
+                self.assertNotIn("Hidden=true", path.read_text())
+
+    def test_a_run_that_hides_nothing_leaves_no_empty_backup(self):
+        for rel in self.LINUX + self.WINE:
+            (self.apps / rel).unlink()
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.backups(), [])
+        self.assertIn("hid no Steam entries", result.stdout)
+
+    def test_an_entry_already_carrying_the_line_six_times_is_not_given_a_seventh(self):
+        # As found in a real applications folder after six runs.
+        text = entry("steam steam://rungameid/714010") + "Hidden=true\n" * 6
+        (self.apps / "Aimlabs.desktop").write_text(text)
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual((self.apps / "Aimlabs.desktop").read_text(), text)
+        self.assertIn("1 were hidden already", result.stdout)
+
+    def test_two_entries_of_one_name_in_two_folders_are_both_given_back(self):
+        other = self.apps / "wine" / "Programs" / "Steam (old)" / "Steam.desktop"
+        other.parent.mkdir(parents=True)
+        other.write_text(entry(WINE_STEAM, "Comment=the old one\n"))
+
+        self.setup(*self.ARGS)
+
+        (backup,) = self.backups()
+        self.assertEqual(
+            (backup / "wine/Programs/Steam (old)/Steam.desktop").read_text(),
+            entry(WINE_STEAM, "Comment=the old one\n"))
+        self.assertEqual(
+            (backup / "wine/Programs/Steam/Steam.desktop").read_text(),
+            self.entries["wine/Programs/Steam/Steam.desktop"])
+
+
+class EntryFolderTests(SetupStagesTestCase):
+    """gen-game-shortcuts.sh, the real one, and the folder it writes to."""
+
+    def setUp(self):
+        super().setUp()
+        for appid, name in (("70", "Half-Life"),
+                            ("228980", "Steamworks Common Redistributables")):
+            (self.steam / "steamapps" / f"appmanifest_{appid}.acf").write_text(
+                f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"name"\t\t"{name}"\n}}\n')
+
+    def generate(self, **extra):
+        return subprocess.run(
+            ["sh", str(self.home / "gen-game-shortcuts.sh")],
+            capture_output=True, text=True, timeout=60,
+            env=self.environment(**extra))
+
+    def test_the_entries_go_where_xdg_data_home_says(self):
+        result = self.generate()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in self.apps.iterdir()),
+                         ["winsteam-70.desktop"])
+        self.assertFalse((self.user / ".local").exists())
+
+    def test_without_the_variable_they_go_under_the_home_folder(self):
+        result = self.generate(XDG_DATA_HOME=None)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.user / ".local" / "share" / "applications"
+                         / "winsteam-70.desktop").is_file())
+        self.assertFalse(self.apps.exists())
+
+    def test_cleaning_looks_in_the_same_folder(self):
+        self.generate()
+
+        result = self.generate(CLEAN="1")
+
+        self.assertIn("removed 1 generated entries", result.stdout)
+        self.assertEqual(list(self.apps.iterdir()), [])
+
+    def test_setup_hides_and_generates_in_one_folder(self):
+        # Hiding the Linux client's entries writes the per-game ones in their
+        # place. Both have to mean the same folder.
+        self.apps.mkdir(parents=True)
+        (self.apps / "Half-Life.desktop").write_text(
+            entry("steam steam://rungameid/70"))
+
+        result = self.setup("run", *NO_STAGE, "--replace-entries")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Hidden=true",
+                      (self.apps / "Half-Life.desktop").read_text())
+        self.assertTrue((self.apps / "winsteam-70.desktop").is_file())
+        self.assertFalse((self.user / ".local").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

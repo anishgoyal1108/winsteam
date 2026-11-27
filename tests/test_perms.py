@@ -260,6 +260,33 @@ class RequirementDerivationTests(unittest.TestCase):
         self.assertEqual(reqs[0].target, tool)
         self.assertIn("not installed", reqs[0].why)
 
+    def test_a_build_not_installed_yet_asks_about_the_folder_builds_go_into(self):
+        with tempfile.TemporaryDirectory() as d:
+            compat = Path(d) / "Steam" / "compatibilitytools.d"
+            env = make_env(tool_dir=compat / "wineland-1", compat_dir=compat)
+            reqs = perms.requirements(env)
+
+        self.assertEqual([(r.mode, r.target, r.grant_path) for r in reqs],
+                         [("read", compat, compat)])
+        self.assertTrue(reqs[0].create)
+
+    def test_with_no_build_named_the_question_is_the_same_folder(self):
+        # No build installed and none chosen: the tool folder is the folder
+        # for builds itself.
+        with tempfile.TemporaryDirectory() as d:
+            compat = Path(d) / "Steam" / "compatibilitytools.d"
+            reqs = perms.requirements(make_env(tool_dir=compat, compat_dir=compat))
+
+        self.assertEqual(reqs[0].target, compat)
+        self.assertTrue(reqs[0].create)
+
+    def test_an_installed_build_is_never_a_folder_the_check_may_make(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = make_tool_dir(d, files={"lib/wine.so": "not empty"})
+            reqs = perms.requirements(make_env(tool_dir=tool, compat_dir=tool.parent))
+
+        self.assertEqual([r.create for r in reqs], [False, False])
+
     def test_the_wine_prefix_must_be_writable_rather_than_readable(self):
         with tempfile.TemporaryDirectory() as d:
             prefix = Path(d) / "prefix-9999998"
@@ -1114,14 +1141,138 @@ class DirectoryReadTests(unittest.TestCase):
         self.assertEqual([r.mode for r in reqs], ["read"])
         self.assertIs(reqs[0].ok, True, reqs[0].detail)
 
-    def test_a_first_install_with_no_proton_yet_is_unknown_not_denied(self):
+    def test_a_first_install_with_no_proton_yet_is_answered(self):
+        # It used to stay unanswered ("cannot tell whether the sandbox sees
+        # the host's ..."), and the wizard does not start an install on an
+        # unanswered check: first-time setup under Flatpak could not begin.
         with tempfile.TemporaryDirectory() as d:
             tool = Path(d) / "compatibilitytools.d" / "Proton"
             tool.mkdir(parents=True)
             reqs = self.check_against_a_sharing_sandbox(make_env(tool_dir=tool))
 
-        self.assertIsNone(reqs[0].ok, reqs[0].detail)
-        self.assertTrue(reqs[0].detail)
+            self.assertIs(reqs[0].ok, True, reqs[0].detail)
+            self.assertEqual(os.listdir(tool), [])
+
+    def test_an_empty_folder_for_builds_that_is_shared_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            compat.mkdir()
+            env = make_env(tool_dir=compat, compat_dir=compat)
+            reqs = self.check_against_a_sharing_sandbox(env)
+
+            self.assertEqual([r.label for r in reqs], ["Proton build"])
+            self.assertIs(reqs[0].ok, True, reqs[0].detail)
+            self.assertEqual(os.listdir(compat), [])
+
+    def test_a_folder_for_builds_that_does_not_exist_is_made_and_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            env = make_env(tool_dir=compat / "wineland-1", compat_dir=compat)
+            reqs = self.check_against_a_sharing_sandbox(env)
+
+            self.assertTrue(compat.is_dir())
+            self.assertFalse((compat / "wineland-1").exists())
+            self.assertIs(reqs[0].ok, True, reqs[0].detail)
+            self.assertEqual(os.listdir(compat), [])
+
+    def test_an_empty_folder_the_sandbox_shows_its_own_copy_of_is_denied(self):
+        # The sandbox's private home shows an empty folder of the same name.
+        # Its listing is the listing of nothing.
+        nothing = hashlib.md5(b"").hexdigest()
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            compat.mkdir()
+            stub = SandboxStub(replies={0: "L " + nothing})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(tool_dir=compat, compat_dir=compat))
+
+            self.assertIs(reqs[0].ok, False)
+            self.assertIn("different folder", reqs[0].detail)
+            with flatpak_env():
+                self.assertEqual(
+                    perms.override_commands(reqs, app="x.y.Z"),
+                    ["flatpak override --user --filesystem="
+                     + shlex.quote(str(compat)) + " x.y.Z"])
+            self.assertEqual(os.listdir(compat), [])
+
+    def test_the_mark_is_in_the_folder_while_the_sandbox_is_asked(self):
+        seen = {}
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            compat.mkdir()
+
+            def run(cmd, **kwargs):
+                seen["during"] = os.listdir(compat)
+                return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+            with flatpak_env(), patch.object(perms.subprocess, "run", run):
+                perms.check(make_env(tool_dir=compat, compat_dir=compat))
+
+            self.assertEqual(len(seen["during"]), 1)
+            self.assertRegex(seen["during"][0], r"^\.winsteam-probe-[0-9a-f]{12}-0$")
+            self.assertEqual(os.listdir(compat), [])
+
+    def test_the_mark_is_removed_when_the_sandbox_cannot_be_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            compat.mkdir()
+            stub = SandboxStub(raises=OSError("no flatpak"))
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(tool_dir=compat, compat_dir=compat))
+
+            self.assertIsNone(reqs[0].ok)
+            self.assertEqual(os.listdir(compat), [])
+
+    def test_a_folder_that_holds_something_gets_no_mark(self):
+        seen = {}
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+
+            def run(cmd, **kwargs):
+                seen["during"] = sorted(os.listdir(root))
+                return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+            with flatpak_env(), patch.object(perms.subprocess, "run", run):
+                perms.check(make_env(steam_root=root))
+
+        self.assertEqual(seen["during"], ["steamapps"])
+
+    def test_only_a_folder_that_is_read_is_marked(self):
+        # The prefix is empty before a first install too, and is tested by
+        # the sandbox writing into it, not by a mark of the host's.
+        seen = {}
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix-1"
+
+            def run(cmd, **kwargs):
+                seen["during"] = os.listdir(prefix)
+                return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+            with flatpak_env(), patch.object(perms.subprocess, "run", run):
+                perms.check(make_env(prefix_root=prefix))
+
+        self.assertEqual(seen["during"], [])
+
+    @unittest.skipIf(IS_ROOT, ROOT_SKIP)
+    def test_an_empty_folder_nothing_can_be_written_into_stays_unanswered(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            compat.mkdir()
+            compat.chmod(0o555)
+            try:
+                reqs = self.check_against_a_sharing_sandbox(
+                    make_env(tool_dir=compat, compat_dir=compat))
+            finally:
+                compat.chmod(0o755)
+
+        self.assertIsNone(reqs[0].ok)
+        self.assertIn("cannot tell", reqs[0].detail)
 
     def test_a_folder_the_sandbox_cannot_see_is_still_denied(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1159,6 +1310,38 @@ class CheckDoesNotCreateDirectoriesTests(unittest.TestCase):
 
             self.assertFalse(lib.exists())
             self.assertIs(reqs[0].ok, False)
+
+    def test_the_prefix_is_made_with_the_folders_above_it(self):
+        # As setup makes it. The sandbox says no here, so nothing but the
+        # check itself can have made the folder.
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "state" / "winsteam" / "prefix-1"
+            stub = SandboxStub(replies={0: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                perms.check(make_env(prefix_root=prefix))
+
+            self.assertTrue(prefix.is_dir())
+
+    def test_the_folder_for_builds_is_not_made_where_there_is_no_steam(self):
+        # One level only: a path that names no installation must not grow one.
+        with tempfile.TemporaryDirectory() as d:
+            compat = Path(d) / "no-such-steam" / "compatibilitytools.d"
+            stub = SandboxStub(replies={0: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                reqs = perms.check(make_env(tool_dir=compat, compat_dir=compat))
+
+            self.assertFalse(compat.parent.exists())
+            self.assertIs(reqs[0].ok, False)
+
+    def test_the_native_check_makes_the_folder_for_builds_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_steam_root(d)
+            compat = root / "compatibilitytools.d"
+            with native_env():
+                reqs = perms.check(make_env(tool_dir=compat, compat_dir=compat))
+
+            self.assertTrue(compat.is_dir())
+            self.assertIs(reqs[0].ok, True)
 
     def test_the_wine_prefix_is_still_created_so_it_can_be_tested(self):
         with tempfile.TemporaryDirectory() as d:
