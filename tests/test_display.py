@@ -433,6 +433,154 @@ class BackendTests(unittest.TestCase):
                         self.assertIn(display.backend(), self.KNOWN)
 
 
+def plasma(*outputs):
+    """kscreen-doctor -j for outputs given as (name, priority, enabled,
+    connected)."""
+    return json.dumps({"outputs": [
+        {"name": name, "priority": priority, "enabled": enabled,
+         "connected": connected}
+        for name, priority, enabled, connected in outputs]})
+
+
+def mutter(*outputs):
+    """busctl's GetResources reply for outputs given as (name, crtc,
+    primary); crtc -1 is an output that shows nothing."""
+    rows = []
+    for index, (name, crtc, primary) in enumerate(outputs):
+        properties = {"vendor": {"type": "s", "data": "ACME"}}
+        if primary is not None:
+            properties["primary"] = {"type": "b", "data": primary}
+        rows.append([index, index + 60, crtc, [0, 1], name, [], [], properties])
+    return json.dumps({"type": "(ua(uxiiiiiuaua{sv})a(uxiausauaua{sv})"
+                               "a(uxuudu)ii)",
+                       "data": [7, [], rows, [], 16384, 16384]})
+
+
+class PrimaryOutputTests(unittest.TestCase):
+    """Wine opens a game on its primary monitor, and the Proton build's own
+    question to the desktop never gets an answer inside Steam's runtime.
+    WinSteam asks outside it; this is what it takes the desktop to mean."""
+
+    KDE = ({"XDG_CURRENT_DESKTOP": "KDE"}, ["kscreen-doctor"])
+    GNOME = ({"XDG_CURRENT_DESKTOP": "GNOME"}, [])
+
+    def ask(self, desktop, reply):
+        runner = Runner(always(reply)).install(self)
+        env, tools = desktop
+        with session(env, tools=tools):
+            return display.primary_output(), runner
+
+    def test_plasmas_primary_is_the_output_with_priority_one(self):
+        name, runner = self.ask(self.KDE, completed(plasma(
+            ("DP-2", 2, True, True), ("DP-1", 1, True, True))))
+
+        self.assertEqual(name, "DP-1")
+        self.assertEqual(runner.calls, [["kscreen-doctor", "-j"]])
+        # Asked at every client start: a busy desktop is not waited for.
+        self.assertEqual(runner.kwargs[0]["timeout"], display.PRIMARY_TIMEOUT)
+        self.assertLessEqual(display.PRIMARY_TIMEOUT, 3)
+
+    def test_it_does_not_depend_on_where_the_outputs_are(self):
+        # The output at the top-left corner is what Wine takes by itself;
+        # the point is the one the desktop names.
+        name, _runner = self.ask(self.KDE, completed(plasma(
+            ("DP-1", 2, True, True), ("DP-2", 1, True, True))))
+
+        self.assertEqual(name, "DP-2")
+
+    def test_an_output_that_is_off_or_unplugged_is_not_the_primary(self):
+        for enabled, connected in ((False, True), (True, False)):
+            with self.subTest(enabled=enabled, connected=connected):
+                name, _runner = self.ask(self.KDE, completed(plasma(
+                    ("DP-1", 1, enabled, connected),
+                    ("DP-2", 2, True, True))))
+
+                self.assertIsNone(name)
+
+    def test_two_outputs_with_priority_one_are_no_answer(self):
+        name, _runner = self.ask(self.KDE, completed(plasma(
+            ("DP-1", 1, True, True), ("DP-2", 1, True, True))))
+
+        self.assertIsNone(name)
+
+    def test_a_plasma_reply_without_priorities_is_no_answer(self):
+        for reply in (json.dumps({"outputs": [{"name": "DP-1",
+                                               "enabled": True,
+                                               "connected": True}]}),
+                      json.dumps({"outputs": "none"}), json.dumps({}),
+                      json.dumps({"outputs": ["DP-1", None]}),
+                      json.dumps({"outputs": [{"priority": 1, "enabled": True,
+                                               "connected": True}]}),
+                      "not json"):
+            with self.subTest(reply=reply):
+                name, _runner = self.ask(self.KDE, completed(reply))
+
+                self.assertIsNone(name)
+
+    def test_a_desktop_that_does_not_answer_is_no_answer(self):
+        for outcome in (completed("", "no KScreen backend", 1),
+                        subprocess.TimeoutExpired("kscreen-doctor", 3),
+                        FileNotFoundError(2, "No such file or directory")):
+            with self.subTest(outcome=outcome):
+                name, _runner = self.ask(self.KDE, outcome)
+
+                self.assertIsNone(name)
+
+    def test_gnomes_primary_is_the_output_mutter_flags(self):
+        name, runner = self.ask(self.GNOME, completed(mutter(
+            ("DP-1", 0, False), ("HDMI-1", 1, True))))
+
+        self.assertEqual(name, "HDMI-1")
+        self.assertEqual(runner.calls[0][0], "busctl")
+        self.assertEqual(runner.calls[0][-4:], [
+            "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.gnome.Mutter.DisplayConfig", "GetResources"])
+        self.assertIn("--user", runner.calls[0])
+        self.assertIn("--json=short", runner.calls[0])
+
+    def test_a_flagged_gnome_output_that_shows_nothing_is_not_the_primary(self):
+        name, _runner = self.ask(self.GNOME, completed(mutter(
+            ("DP-1", -1, True), ("HDMI-1", 1, False))))
+
+        self.assertIsNone(name)
+
+    def test_gnome_outputs_with_no_flag_at_all_are_no_answer(self):
+        name, _runner = self.ask(self.GNOME, completed(mutter(
+            ("DP-1", 0, None), ("HDMI-1", 1, None))))
+
+        self.assertIsNone(name)
+
+    def test_a_mutter_reply_of_another_shape_is_no_answer(self):
+        good = json.loads(mutter(("DP-1", 0, True)))
+        short = dict(good, data=good["data"][:5])
+        row_short = json.loads(mutter(("DP-1", 0, True)))
+        row_short["data"][2][0] = row_short["data"][2][0][:7]
+        crtc_text = json.loads(mutter(("DP-1", 0, True)))
+        crtc_text["data"][2][0][2] = "0"
+        flag_text = json.loads(mutter(("DP-1", 0, True)))
+        flag_text["data"][2][0][7]["primary"] = True
+        for reply in (short, row_short, crtc_text, flag_text,
+                      {"data": None}, []):
+            with self.subTest(reply=reply):
+                name, _runner = self.ask(self.GNOME,
+                                         completed(json.dumps(reply)))
+
+                self.assertIsNone(name)
+
+    def test_desktops_with_no_such_notion_are_not_asked_anything(self):
+        for env, tools in (
+                ({"HYPRLAND_INSTANCE_SIGNATURE": "abc"}, ["hyprctl"]),
+                ({"SWAYSOCK": "/run/user/1000/sway.sock"}, ["swaymsg"]),
+                ({}, [])):
+            with self.subTest(env=env):
+                name, runner = self.ask((env, tools), completed(plasma(
+                    ("DP-1", 1, True, True))))
+
+                self.assertIsNone(name)
+                self.assertEqual(runner.calls, [])
+
+
 class CompositorStateTests(unittest.TestCase):
     def test_kde_state_is_read_from_the_json_report(self):
         runner = Runner(always(completed(KSCREEN_JSON))).install(self)

@@ -24,12 +24,30 @@ The file is edited line-wise; the rest of the config -- which holds a lot of
 state that is not ours -- is left exactly as it was found, down to the line
 endings and any byte that is not valid UTF-8.
 
+WHAT WINSTEAM WROTE
+-------------------
+`args` is `set` for a game's ARGS=: it also notes the value it wrote, in
+<state>/launch-options.json. Without that note there is no telling a launch
+option WinSteam put there from one the user typed into Steam, so emptying
+ARGS= for a game could take nothing back: the old option stayed for good.
+`reconcile` goes through the notes and, for every game whose ARGS= is empty
+now, empties the launch option if Steam still holds the text that was
+written, and leaves it if the user has changed it in Steam since. Either way
+the note is dropped.
+
+Plain `set` notes nothing. The migration writes the Linux client's launch
+options with it, and those are the user's: no ARGS= stands behind them, so a
+note would have them emptied at the next start.
+
 Usage:
     winsteam_launchopts.py get <appid>
     winsteam_launchopts.py set <appid> "<launch options>"
     winsteam_launchopts.py set <appid> --clear
+    winsteam_launchopts.py args <appid> "<the game's ARGS=>"
     winsteam_launchopts.py list
+    winsteam_launchopts.py reconcile
 """
+import json
 import re
 import shutil
 import subprocess
@@ -37,6 +55,7 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env, steam_client_running
+from winsteam.games import GamesConf
 from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
 
 
@@ -187,6 +206,95 @@ def set_launch_options(appid, value):
     print(f"set LaunchOptions for {appid}: {value or '(cleared)'}")
 
 
+# --- what WinSteam wrote -----------------------------------------------------
+def _record_path() -> Path:
+    return env.state / "launch-options.json"
+
+
+def _configured_args() -> dict[str, str]:
+    """appid -> ARGS= for every game that has a block in the games file."""
+    conf = GamesConf(env.games_conf)
+    return {appid: (conf.get(appid) or {}).get("ARGS", "")
+            for appid in conf.sections()}
+
+
+def _seed_record() -> dict[str, str]:
+    """The notes for an install that has none yet.
+
+    Every game whose launch option in Steam is its ARGS= word for word was
+    written by an earlier version, which kept no note. Without this, the
+    arguments such an install already has could never be taken back.
+    """
+    record = {}
+    for appid, args in _configured_args().items():
+        if args and launch_options(appid) == args:
+            record[appid] = args
+    return record
+
+
+def _load_record() -> dict[str, str]:
+    """The notes, seeded on first use. A file that cannot be read is no
+    notes at all: nothing is then taken back, which is the safe side."""
+    path = _record_path()
+    if not path.exists():
+        return _seed_record()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, str)}
+
+
+def _save_record(record: dict[str, str]) -> None:
+    path = _record_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n",
+                    encoding="utf-8")
+
+
+def note_written(appid: str, value: str) -> None:
+    """Remember that WinSteam wrote `value` for `appid` from its ARGS=."""
+    record = _load_record()
+    record[appid] = value
+    _save_record(record)
+
+
+def reconcile() -> list[str]:
+    """Take back the launch options of games whose ARGS= is empty now.
+
+    Returns one line for each game looked at. Nothing is touched while the
+    client runs: it would write its own copy back on exit, so the notes are
+    kept for the next start.
+    """
+    known = _record_path().exists()
+    try:
+        record = _load_record()
+    except LaunchOptsError:
+        return []       # no config to read yet: nothing written, nothing noted
+    args = _configured_args()
+    stale = sorted(appid for appid in record if not args.get(appid, "").strip())
+    if not stale:
+        if not known:
+            _save_record(record)
+        return []
+    if steam_client_running():
+        return []
+    said = []
+    for appid in stale:
+        wrote = record.pop(appid)
+        if launch_options(appid) == wrote:
+            set_launch_options(appid, "")
+            said.append(f"{appid}: its arguments were emptied, so the launch "
+                        f"option WinSteam wrote was removed ({wrote})")
+        else:
+            said.append(f"{appid}: its launch option was changed in Steam "
+                        "since WinSteam wrote it, left as it is")
+    _save_record(record)
+    return said
+
+
 def list_all():
     lines = _read_lines(config_path())
     _, o, c = apps_block(lines)
@@ -221,6 +329,10 @@ def _dispatch(argv):
     if cmd == "list":
         list_all()
         return 0
+    if cmd == "reconcile":
+        for line in reconcile():
+            print(line)
+        return 0
     if len(argv) < 2:
         print(__doc__)
         return 2
@@ -235,6 +347,14 @@ def _dispatch(argv):
                   "--clear.", file=sys.stderr)
             return 2
         set_launch_options(appid, "" if argv[2] == "--clear" else argv[2])
+        return 0
+    if cmd == "args":
+        if len(argv) < 3 or not argv[2]:
+            print("args needs the game's arguments. A game with none is "
+                  "handled by reconcile.", file=sys.stderr)
+            return 2
+        set_launch_options(appid, argv[2])
+        note_written(appid, argv[2])
         return 0
     print(__doc__)
     return 2

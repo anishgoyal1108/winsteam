@@ -1,5 +1,9 @@
 import os
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -423,6 +427,315 @@ class RunnerCompletionTests(unittest.TestCase):
             runner._finished(0)
 
         self.assertIsNone(runner.proc)
+
+
+class OutlivingCommandTests(unittest.TestCase):
+    """A runner given a log file starts its command in a session of its own
+    and follows the file. The command is winsteam-game.sh or the client's
+    wrapper: closing the launcher must leave it running, because its exit
+    trap is what turns HDR off again. Real commands here, short ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.log = self.dir / "logs" / "run.log"
+        self.lines = []
+        self.results = []
+        self.runners = []
+
+    def runner(self, **kwargs):
+        made = Runner(None, on_output=self.lines.append,
+                      on_finished=lambda *a: self.results.append(a),
+                      log_path=self.log, **kwargs)
+        self.runners.append(made)
+        self.addCleanup(made.stop)
+        return made
+
+    def script(self, body, name="command.sh"):
+        path = self.dir / name
+        path.write_text(body)
+        return path
+
+    def follow(self, runner, until, seconds=15):
+        """Look at the command the way the timer does, until `until()`."""
+        deadline = time.monotonic() + seconds
+        while not until():
+            self.assertLess(time.monotonic(), deadline, "the command hung")
+            runner._follow()
+            time.sleep(0.02)
+
+    def run_to_end(self, body):
+        runner = self.runner()
+        self.assertTrue(runner.start("sh", [str(self.script(body))]))
+        self.follow(runner, lambda: self.results)
+        return runner, self.results[0]
+
+    def test_what_the_command_prints_arrives_line_by_line(self):
+        _runner, (_ok, code, _ran_for, text) = self.run_to_end(
+            'echo first\necho second >&2\nprintf "no newline"\n')
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.lines, ["first", "second", "no newline"])
+        self.assertEqual(text, "first\nsecond\nno newline")
+
+    def test_the_output_is_kept_in_the_file_it_was_given(self):
+        self.run_to_end("echo kept\n")
+
+        self.assertEqual(self.log.read_text(), "kept\n")
+
+    def test_lines_arrive_while_the_command_is_still_running(self):
+        go = self.dir / "go"
+        runner = self.runner()
+        runner.start("sh", [str(self.script(
+            f'echo started\nwhile [ ! -e "{go}" ]; do sleep 0.05; done\n'
+            'echo finished\n'))])
+
+        self.follow(runner, lambda: self.lines)
+        self.assertEqual(self.lines, ["started"])
+        self.assertEqual(self.results, [])
+        self.assertTrue(runner.outliving)
+        go.touch()
+        self.follow(runner, lambda: self.results)
+
+        self.assertEqual(self.lines, ["started", "finished"])
+        self.assertFalse(runner.outliving)
+
+    def test_the_exit_code_is_reported(self):
+        runner, (ok, code, _ran_for, _text) = self.run_to_end("exit 3\n")
+
+        self.assertFalse(ok)
+        self.assertEqual(code, 3)
+        self.assertEqual(runner.signal, 0)
+        self.assertIsNone(runner.proc)
+
+    def test_a_command_ended_by_a_stop_signal_says_so(self):
+        runner = self.runner()
+        runner.start("sh", [str(self.script("echo up\nexec sleep 30\n"))])
+        self.follow(runner, lambda: self.lines)
+
+        os.kill(runner.proc.pid, signal.SIGTERM)
+        self.follow(runner, lambda: self.results)
+
+        ok, code, _ran_for, text = self.results[0]
+        self.assertFalse(ok)
+        self.assertEqual(code, 15)
+        self.assertEqual(runner.signal, 15)
+        self.assertTrue(runner.ended_by_stop)
+        self.assertIn("[ended by signal 15]", text)
+
+    def test_a_long_clean_run_is_a_success_and_a_quick_one_is_not(self):
+        for ran_for, expected in ((TOO_QUICK_SECONDS + 5, True), (0.5, False)):
+            with self.subTest(ran_for=ran_for):
+                del self.results[:]
+                runner = self.runner()
+                with fixed_clock(1000.0, 1000.0 + ran_for):
+                    runner.start("sh", ["-c", "exit 0"])
+                    self.follow(runner, lambda: self.results)
+
+                self.assertEqual(self.results[0][0], expected)
+
+    def test_the_command_runs_in_a_session_of_its_own(self):
+        runner = self.runner()
+        runner.start("sh", [str(self.script(
+            'echo "$$"\nexec sleep 30\n'))])
+        self.follow(runner, lambda: self.lines)
+        pid = int(self.lines[0])
+
+        self.assertEqual(os.getsid(pid), pid)
+        self.assertNotEqual(os.getsid(pid), os.getsid(0))
+        # Nothing of it is a pipe to this process: a pipe whose reader has
+        # gone ends a shell script at its next line.
+        for descriptor in ("0", "1", "2"):
+            target = os.readlink(f"/proc/{pid}/fd/{descriptor}")
+            self.assertNotIn("pipe:", target)
+        self.assertEqual(os.readlink(f"/proc/{pid}/fd/1"), str(self.log))
+
+    def test_extra_variables_are_added_to_the_inherited_environment(self):
+        with patch.dict(os.environ, {"WINSTEAM_TEST_INHERITED": "kept"}):
+            self.run_to_end('echo "$FORCE_RESTART/$WINSTEAM_TEST_INHERITED"\n')
+
+        self.assertEqual(self.lines, ["/kept"])
+        del self.lines[:], self.results[:]
+        runner = self.runner()
+        with patch.dict(os.environ, {"WINSTEAM_TEST_INHERITED": "kept"}):
+            runner.start("sh", ["-c", 'echo "$FORCE_RESTART/$WINSTEAM_TEST_INHERITED"'],
+                         env_extra={"FORCE_RESTART": "1"})
+        self.follow(runner, lambda: self.results)
+
+        self.assertEqual(self.lines, ["1/kept"])
+
+    def test_a_second_command_is_refused_while_one_is_running(self):
+        runner = self.runner()
+        runner.start("sh", ["-c", "exec sleep 30"])
+
+        self.assertFalse(runner.start("sh", ["-c", "echo second"]))
+
+    def test_a_command_that_cannot_be_started_says_so_after_start_returned(self):
+        runner = self.runner()
+
+        started = runner.start(str(self.dir / "no-such-program"), [])
+
+        # start() has returned and nothing was reported yet: the launcher
+        # shows its "Starting..." notice first, as it does for a pipe.
+        self.assertTrue(started)
+        self.assertEqual(self.results, [])
+        self.app.processEvents()
+        ok, code, _ran_for, text = self.results[0]
+        self.assertFalse(ok)
+        self.assertEqual(code, -1)
+        self.assertIn("[could not start: ", text)
+        self.assertIsNone(runner.proc)
+
+    def test_each_start_gets_a_file_of_its_own(self):
+        # A launch that was left running still holds the old file. Emptying
+        # that file for the next launch would put the old launch's last
+        # lines into the new one's output.
+        go = self.dir / "go"
+        first = self.runner()
+        first.start("sh", [str(self.script(
+            f'echo old\nwhile [ ! -e "{go}" ]; do sleep 0.05; done\n'
+            'echo "old, later"\n', "old.sh"))])
+        self.follow(first, lambda: self.lines)
+        first.release()
+        del self.lines[:]
+
+        second = self.runner()
+        second.start("sh", [str(self.script("echo new\n", "new.sh"))])
+        go.touch()
+        time.sleep(0.5)
+        self.follow(second, lambda: self.results)
+
+        self.assertEqual(self.lines, ["new"])
+        self.assertEqual(self.log.read_text(), "new\n")
+
+    def test_a_released_command_runs_on_and_reports_nothing_more(self):
+        go, done = self.dir / "go", self.dir / "done"
+        runner = self.runner()
+        runner.start("sh", [str(self.script(
+            f'echo "$$"\nwhile [ ! -e "{go}" ]; do sleep 0.05; done\n'
+            f'echo after\n: > "{done}"\n'))])
+        self.follow(runner, lambda: self.lines)
+        pid = int(self.lines[0])
+
+        runner.release()
+
+        self.assertIsNone(runner.proc)
+        self.assertFalse(runner.outliving)
+        # Nothing is left looking at it: no timer, no open file.
+        self.assertIsNone(runner._timer)
+        self.assertIsNone(runner._tail)
+        os.kill(pid, 0)                      # still there
+        go.touch()
+        deadline = time.monotonic() + 10
+        while not done.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        runner._follow()
+        self.app.processEvents()
+        self.assertEqual(self.lines, [str(pid)])
+        self.assertEqual(self.results, [])
+
+    def test_releasing_a_command_on_a_pipe_changes_nothing(self):
+        with fake_processes():
+            runner = Runner(None)
+            runner.start("sh", [])
+            runner.release()
+
+            self.assertIsNotNone(runner.proc)
+
+    def test_stop_ends_the_command(self):
+        runner = self.runner()
+        runner.start("sh", [str(self.script('echo "$$"\nexec sleep 30\n'))])
+        self.follow(runner, lambda: self.lines)
+        pid = int(self.lines[0])
+
+        runner.stop()
+
+        self.assertIsNone(runner.proc)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_a_timer_does_the_looking_in_a_running_application(self):
+        runner = self.runner()
+        runner.start("sh", ["-c", "echo seen"])
+
+        deadline = time.monotonic() + 10
+        while not self.results:
+            self.assertLess(time.monotonic(), deadline)
+            self.app.processEvents()
+            time.sleep(0.02)
+
+        self.assertEqual(self.lines, ["seen"])
+
+    # -- the point of it ---------------------------------------------------
+    WINDOW = r"""
+import os, sys, time
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, {root!r})
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QWidget
+from winsteam.logs import Runner
+app = QApplication([])
+window = QWidget()
+runner = Runner(window, log_path={log})
+runner.start("sh", [{script!r}])
+def close_when_up():
+    if os.path.exists({up!r}):
+        window.close(); app.quit()
+timer = QTimer(window); timer.timeout.connect(close_when_up); timer.start(20)
+QTimer.singleShot(15000, app.quit)
+app.exec()
+"""
+
+    def close_the_window_over(self, log):
+        """A launch whose exit trap puts things back, as winsteam-game.sh's
+        does, started from a window in a process of its own; the window is
+        then closed and its process ends, with the launch still waiting.
+        Returns what the launch left behind."""
+        up, gone = self.dir / "up", self.dir / "client-gone"
+        restored = self.dir / "restored"
+        script = self.script(
+            f'trap \': > "{restored}"\' EXIT\n'
+            f': > "{up}"\n'
+            'echo "waiting for the client"\n'
+            f'n=0; while [ ! -e "{gone}" ] && [ $n -lt 400 ]; do n=$((n+1)); sleep 0.05; done\n'
+            'echo "client exited"\n')
+        root = str(Path(winsteam.logs.__file__).resolve().parent.parent)
+        window = subprocess.run(
+            [sys.executable, "-B", "-c", self.WINDOW.format(
+                root=root, log=log, script=str(script), up=str(up))],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(window.returncode, 0, window.stderr)
+        self.assertTrue(up.exists(), window.stderr)
+        # The window is gone. Now the client exits.
+        time.sleep(0.3)
+        gone.touch()
+        deadline = time.monotonic() + 5
+        while not restored.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return restored.exists(), window.stderr
+
+    def test_closing_the_window_leaves_the_launch_to_finish_its_teardown(self):
+        restored, said = self.close_the_window_over(repr(str(self.log)))
+
+        self.assertTrue(restored)
+        self.assertEqual(self.log.read_text(),
+                         "waiting for the client\nclient exited\n")
+        # And the window's own exit said nothing about a process it lost.
+        self.assertNotIn("Traceback", said)
+        self.assertNotIn("Destroyed while process", said)
+
+    def test_the_same_launch_on_a_pipe_is_killed_with_its_window(self):
+        """What the launcher did before: the check above is only worth
+        something if the stand-in dies the way winsteam-game.sh did."""
+        restored, _said = self.close_the_window_over("None")
+
+        self.assertFalse(restored)
 
 
 class LogTailTests(unittest.TestCase):

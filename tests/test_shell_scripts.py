@@ -1342,30 +1342,79 @@ class ConfFieldTests(unittest.TestCase):
 
 class HdrPrimaryMonitorTests(unittest.TestCase):
     """An HDR10 swapchain only comes up as HDR10 on Wine's primary monitor on
-    the supported build, so the first output ticked for HDR becomes the
-    session's primary monitor unless something already chose one."""
+    the supported build, so the first output that was switched to HDR
+    becomes the session's primary monitor unless something already chose
+    one. The first one switched, not the first one ticked: an output the
+    switch passes over is not one Wine can be told to open a game on."""
 
-    def _run(self, hdr, game_env="", **environment):
-        source = (ROOT / "winsteam-game.sh").read_text()
-        start = source.index("if [ -n \"$GAME_HDR\" ] && [ -z \"${WAYLANDDRV_PRIMARY_MONITOR+set}\" ]")
-        end = source.index("\nhdr enable\n", start)
+    SOURCE = (ROOT / "winsteam-game.sh").read_text()
+
+    def block(self):
+        """From `hdr enable` to the start of the client: the switch, then
+        the choice that reads what it said."""
+        start = self.SOURCE.index("\nhdr enable\n")
+        end = self.SOURCE.index("\n# --- start the client with this game's "
+                                "environment", start)
+        return self.SOURCE[start:end]
+
+    def _run(self, hdr, said="", game_env="", **environment):
+        """`said` is what the HDR switch printed for this launch."""
         script = (
             "log() { :; }\n"
+            + _extract_function("hdr_accepted") + "\n"
+            # The switch itself, standing in: it leaves what it printed
+            # where the real hdr() does.
+            + "hdr() { HDR_SAID=$SAID; }\n"
             f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\n"
-            + source[start:end]
+            + self.block()
             + "\nprintf 'ENV=%s\\n' \"$GAME_ENV\"\n")
-        env = {"PATH": os.environ["PATH"]}
+        env = {"PATH": os.environ["PATH"], "SAID": said}
         env.update(environment)
         result = subprocess.run(["sh", "-c", script], capture_output=True,
                                 text=True, timeout=30, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def test_the_first_hdr_output_becomes_the_primary_monitor(self):
-        out = self._run("DP-2,HDMI-A-1")
+    ON = "HDR enabled on {} (with wide colour gamut)"
+
+    def test_the_first_output_switched_becomes_the_primary_monitor(self):
+        out = self._run("DP-2,HDMI-A-1", said="\n".join(
+            [self.ON.format("DP-2"), self.ON.format("HDMI-A-1")]))
 
         self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2\n", out)
         self.assertIn("hdr: DP-2 is the primary monitor for this session", out)
+
+    def test_an_output_the_switch_passed_over_is_not_made_primary(self):
+        # Ticked first, and a capture device: the game was told to open on
+        # a monitor Wine may not have.
+        out = self._run("HDMI-A-3,DP-2", said="\n".join([
+            "WARNING: output 'HDMI-A-3' is connected, but the desktop does "
+            "not use it, skipping",
+            self.ON.format("DP-2")]))
+
+        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2\n", out)
+        self.assertNotIn("HDMI-A-3 is the primary", out)
+
+    def test_with_no_output_switched_the_choice_is_left_to_the_desktop(self):
+        for said in (
+                "WARNING: output 'HDMI-A-3' is connected, but the desktop "
+                "does not use it, skipping",
+                "could not enable HDR on DP-2: no KScreen backend",
+                ""):
+            with self.subTest(said=said):
+                out = self._run("HDMI-A-3", said=said)
+
+                self.assertIn("ENV=\n", out)
+                self.assertIn("no output was switched to HDR, the primary "
+                              "monitor is left to the desktop", out)
+
+    def test_the_switch_runs_before_the_choice_is_made(self):
+        block = self.block()
+
+        self.assertTrue(block.startswith("\nhdr enable\n"))
+        self.assertIn('hdr_accepted "${HDR_SAID:-}"', block)
+        # And nowhere is the first ticked output taken unseen any more.
+        self.assertNotIn("${GAME_HDR%%,*}", self.SOURCE)
 
     def test_no_hdr_output_changes_nothing(self):
         out = self._run("")
@@ -1379,10 +1428,248 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
                 {"WAYLANDDRV_PRIMARY_MONITOR": "DP-1"},
                 {"WAYLANDDRV_PRIMARY_MONITOR": ""}):
             with self.subTest(**kwargs):
-                out = self._run("DP-2", **kwargs)
+                out = self._run("DP-2", said=self.ON.format("DP-2"), **kwargs)
 
                 self.assertNotIn("WAYLANDDRV_PRIMARY_MONITOR=DP-2", out)
                 self.assertNotIn("is the primary monitor", out)
+                self.assertNotIn("left to the desktop", out)
+
+    def test_the_real_switch_leaves_what_it_printed_for_the_choice(self):
+        """hdr() itself, with a stand-in for the Python tool."""
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "winsteam_hdr.py").write_text(
+                "import sys\n"
+                "print('WARNING: output \\'HDMI-A-3\\' is connected, but "
+                "the desktop does not use it, skipping')\n"
+                "print('HDR ' + sys.argv[1] + 'd on DP-2 (with wide colour "
+                "gamut)')\n")
+            script = (
+                "log() { :; }\n"
+                f"DIR='{directory}'\nLOG=/dev/null\nGAME_HDR='HDMI-A-3,DP-2'\n"
+                + _extract_function("hdr") + "\n"
+                + _extract_function("hdr_accepted") + "\n"
+                + 'hdr enable >/dev/null\nhdr_accepted "$HDR_SAID"\n')
+            result = subprocess.run(["sh", "-c", script], capture_output=True,
+                                    text=True, timeout=30)
+
+        self.assertEqual(result.stdout, "DP-2\n", result.stderr)
+
+    def test_the_line_it_reads_is_the_one_the_hdr_tool_prints(self):
+        """Both ends of the sentence, so neither can change alone: the real
+        tool's output for two outputs, one of them refused, read by the
+        launch script's own helper."""
+        import contextlib
+        import io
+        import json as json_module
+        from unittest.mock import patch
+
+        import winsteam.ui.display as display
+        import winsteam_hdr
+
+        def edid():
+            base = bytearray(128)
+            base[0:8] = bytes([0, 255, 255, 255, 255, 255, 255, 0])
+            base[126] = 1
+            base[127] = (-sum(base[:127])) & 0xFF
+            cta = bytearray(128)
+            payload = bytes([(7 << 5) | 3, 0x06, 0x0E, 0x01])
+            cta[0], cta[1], cta[2] = 0x02, 0x03, 4 + len(payload)
+            cta[4:4 + len(payload)] = payload
+            cta[127] = (-sum(cta[:127])) & 0xFF
+            return bytes(base) + bytes(cta)
+
+        def run(cmd, **_kwargs):
+            reply = json_module.dumps({"outputs": [
+                {"name": "DP-2", "enabled": True, "hdr": False},
+                {"name": "DP-1", "enabled": True, "hdr": False}]})
+            return subprocess.CompletedProcess(
+                cmd, 0, reply if list(cmd)[1:] == ["-j"] else "", "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("card1-DP-1", "card1-DP-2", "card3-HDMI-A-3"):
+                connector = Path(directory, name)
+                connector.mkdir()
+                (connector / "status").write_text("connected\n")
+                (connector / "edid").write_bytes(edid())
+            said = io.StringIO()
+            with patch.object(display, "DRM", Path(directory)), \
+                    patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "KDE"},
+                               clear=True), \
+                    patch("shutil.which", side_effect=lambda name, *a, **k:
+                          "/usr/bin/" + name), \
+                    patch.object(display.subprocess, "run", side_effect=run), \
+                    contextlib.redirect_stdout(said):
+                code = winsteam_hdr.main(
+                    ["winsteam_hdr.py", "enable", "HDMI-A-3,DP-2,DP-1"])
+
+        self.assertEqual(code, 1)        # one of the three was refused
+        self.assertIn("HDMI-A-3", said.getvalue())
+        script = (_extract_function("hdr_accepted")
+                  + '\nhdr_accepted "$SAID"\n')
+        result = subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=30,
+            env={"PATH": os.environ["PATH"], "SAID": said.getvalue()})
+
+        self.assertEqual(result.stdout, "DP-2\n", said.getvalue())
+
+
+class WrapperSessionStepsTests(unittest.TestCase):
+    """Two things run-winsteam-safe.sh settles before every start of the
+    client, cut from the script: the monitor Wine is told to open on, and
+    the launch options WinSteam wrote for games whose arguments are gone."""
+
+    SOURCE = (ROOT / "run-winsteam-safe.sh").read_text()
+
+    def cut(self, first, last):
+        start = self.SOURCE.index(first)
+        end = self.SOURCE.index(last, start)
+        return self.SOURCE[start:end]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.asked = self.home / "asked"
+
+    def tool(self, name, body):
+        (self.home / name).write_text(
+            "import sys\n"
+            f"open({str(self.asked)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            + body)
+
+    def run_step(self, step, tail, **environment):
+        env = {"PATH": os.environ["PATH"], "WINSTEAM_HOME": str(self.home)}
+        env.update(environment)
+        result = subprocess.run(["sh", "-uc", step + "\n" + tail],
+                                capture_output=True, text=True, timeout=30,
+                                env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asked = self.asked.read_text().split("\n")[:-1] \
+            if self.asked.exists() else []
+        return result.stdout, asked
+
+    # -- the primary monitor ------------------------------------------------
+    def primary(self, **environment):
+        step = self.cut('PRIMARY_WHY="left to Wine',
+                        "# --- launch options WinSteam wrote")
+        report = re.search(r'^echo "primary monitor: .*$', self.SOURCE, re.M)
+        assert report, "the wrapper no longer says which monitor it chose"
+        return self.run_step(
+            step,
+            report.group(0) + "\n"
+            'printf "EXPORTED=%s\\n" "$(sh -c \'printf %s '
+            '"${WAYLANDDRV_PRIMARY_MONITOR-unset}"\')"\n',
+            **environment)
+
+    def test_the_desktops_primary_monitor_is_passed_to_the_session(self):
+        self.tool("winsteam_hdr.py", "print('DP-2')\n")
+
+        out, asked = self.primary()
+
+        self.assertEqual(asked, ["primary"])
+        # Exported: the client is a child, in Steam's runtime.
+        self.assertIn("EXPORTED=DP-2\n", out)
+        self.assertIn("primary monitor: DP-2 (the desktop's primary monitor)",
+                      out)
+
+    def test_a_desktop_that_names_none_leaves_the_choice_to_wine(self):
+        for body in ("sys.exit(1)\n", "pass\n", "print('DP-2'); sys.exit(1)\n",
+                     "raise SystemExit('no display module')\n"):
+            with self.subTest(body=body):
+                self.tool("winsteam_hdr.py", body)
+
+                out, _asked = self.primary()
+
+                self.assertIn("EXPORTED=unset\n", out)
+                self.assertIn("primary monitor: <none> (left to Wine: the "
+                              "desktop names none)", out)
+
+    def test_a_monitor_already_chosen_for_the_session_is_not_asked_about(self):
+        # winsteam-game.sh puts a game's own value and the HDR output here.
+        self.tool("winsteam_hdr.py", "print('DP-2')\n")
+        for value in ("DP-1", ""):
+            with self.subTest(value=value):
+                out, asked = self.primary(WAYLANDDRV_PRIMARY_MONITOR=value)
+
+                self.assertEqual(asked, [])
+                self.assertIn(f"EXPORTED={value}\n", out)
+                self.assertIn(f"primary monitor: {value} (set for this "
+                              "session)", out)
+
+    def test_one_set_in_the_global_environment_is_left_to_apply(self):
+        self.tool("winsteam_hdr.py", "print('DP-2')\n")
+
+        out, asked = self.primary(
+            WINSTEAM_GLOBAL_ENV="MANGOHUD=1 WAYLANDDRV_PRIMARY_MONITOR=DP-1")
+
+        self.assertEqual(asked, [])
+        # Not exported here: the global environment is applied inside.
+        self.assertIn("EXPORTED=unset\n", out)
+        self.assertIn("(set in the global environment)", out)
+
+    def test_a_global_variable_that_only_looks_alike_does_not_count(self):
+        self.tool("winsteam_hdr.py", "print('DP-2')\n")
+
+        out, asked = self.primary(
+            WINSTEAM_GLOBAL_ENV="NOT_WAYLANDDRV_PRIMARY_MONITOR=DP-1")
+
+        self.assertEqual(asked, ["primary"])
+        self.assertIn("EXPORTED=DP-2\n", out)
+
+    def test_the_monitor_is_settled_before_the_client_is_started(self):
+        chosen = self.SOURCE.index('export WAYLANDDRV_PRIMARY_MONITOR="$_mon"')
+        started = self.SOURCE.index("winsteam_run_shell '")
+
+        self.assertLess(chosen, started)
+
+    # -- launch options -----------------------------------------------------
+    def reconcile(self, client_up):
+        step = self.cut("if ! client_running; then\n    python3 "
+                        '"$WINSTEAM_HOME/winsteam_launchopts.py" reconcile',
+                        "# A prefix set up before 2026-11-26")
+        return self.run_step(
+            "client_running() { [ \"$CLIENT_UP\" = 1 ]; }\n" + step,
+            "echo AFTER\n", CLIENT_UP="1" if client_up else "0")
+
+    def test_written_launch_options_are_looked_over_before_a_start(self):
+        self.tool("winsteam_launchopts.py",
+                  "print('440: its arguments were emptied')\n")
+
+        out, asked = self.reconcile(client_up=False)
+
+        self.assertEqual(asked, ["reconcile"])
+        self.assertEqual(out, "launch options: 440: its arguments were "
+                              "emptied\nAFTER\n")
+
+    def test_they_are_not_touched_while_a_client_is_up(self):
+        # This start then only hands over to the running client, which
+        # would write its own copy of the file back.
+        self.tool("winsteam_launchopts.py", "print('should not run')\n")
+
+        out, asked = self.reconcile(client_up=True)
+
+        self.assertEqual((out, asked), ("AFTER\n", []))
+
+    def test_a_tool_that_fails_is_shown_and_does_not_stop_the_start(self):
+        self.tool("winsteam_launchopts.py",
+                  "print('no \"apps\" block', file=sys.stderr)\nsys.exit(1)\n")
+
+        out, _asked = self.reconcile(client_up=False)
+
+        self.assertEqual(out, 'launch options: no "apps" block\nAFTER\n')
+
+    def test_the_options_are_settled_before_the_client_is_started(self):
+        settled = self.SOURCE.index("winsteam_launchopts.py\" reconcile")
+        started = self.SOURCE.index("winsteam_run_shell '")
+
+        self.assertLess(settled, started)
+
+    def test_a_launch_writes_its_arguments_through_the_noting_command(self):
+        game = (ROOT / "winsteam-game.sh").read_text()
+
+        self.assertIn('winsteam_launchopts.py" args "$APPID" "$GAME_ARGS"',
+                      game)
+        self.assertNotIn('winsteam_launchopts.py" set ', game)
 
 
 class GamemodePreloadTests(unittest.TestCase):

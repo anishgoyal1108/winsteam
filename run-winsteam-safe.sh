@@ -115,6 +115,43 @@ if _hid=$(python3 "$WINSTEAM_HOME/winsteam_hid.py" raw-list 2>/dev/null); then
 fi
 unset _hid
 
+# --- the desktop's primary monitor ----------------------------------------------
+# Wine opens a game on its primary monitor: the output at the top-left corner
+# unless WAYLANDDRV_PRIMARY_MONITOR names another. The Proton build asks the
+# desktop for it from inside Steam's runtime, where the desktop's tools are
+# not installed and, in a Flatpak, cannot be reached, so the answer never
+# arrives. It is asked here instead, outside the runtime, and only when
+# nothing has chosen already: the caller's environment (winsteam-game.sh puts
+# a game's own value and the HDR output there) and the global environment
+# both win, an empty value included.
+PRIMARY_WHY="left to Wine: the desktop names none"
+if [ -n "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
+    PRIMARY_WHY="set for this session"
+else
+    case " ${WINSTEAM_GLOBAL_ENV:-} " in
+        *" WAYLANDDRV_PRIMARY_MONITOR="*)
+            PRIMARY_WHY="set in the global environment" ;;
+        *)  if _mon=$(python3 "$WINSTEAM_HOME/winsteam_hdr.py" primary 2>/dev/null) \
+                    && [ -n "$_mon" ]; then
+                export WAYLANDDRV_PRIMARY_MONITOR="$_mon"
+                PRIMARY_WHY="the desktop's primary monitor"
+            fi
+            unset _mon ;;
+    esac
+fi
+
+# --- launch options WinSteam wrote ----------------------------------------------
+# winsteam-game.sh writes a game's ARGS into Steam's launch options. A game
+# whose ARGS was emptied afterwards kept the old option for good. The tool
+# remembers what it wrote and takes back exactly that, here, because every
+# start of the client comes through this script and the file can only be
+# edited while the client is down. An option the user typed into Steam is
+# not in its record and is left alone. Never a reason not to start.
+if ! client_running; then
+    python3 "$WINSTEAM_HOME/winsteam_launchopts.py" reconcile 2>&1 |
+        sed 's/^/launch options: /'
+fi
+
 # A prefix set up before 2026-11-26 can still hold Proton's link from
 # Steam/appcache to the Linux client's appcache, and one whose appcache is
 # missing would be given that link by Proton in a moment; the Windows client
@@ -130,6 +167,7 @@ client_running || winsteam_note_session "${WINSTEAM_SESSION_APPID:-}"
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
 echo "raw hid: ${HIDRAW_LIST:-<none>} ($HIDRAW_WHY)"
+echo "primary monitor: ${WAYLANDDRV_PRIMARY_MONITOR-<none>} ($PRIMARY_WHY)"
 winsteam_run_shell '
   S="$1"; PREFIX="$2"; TOOL="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"

@@ -100,11 +100,16 @@ from winsteam.game_env.ui import (
 from winsteam.ui import (
     choose_close_action,
     choose_gpu_alignment,
+    confirm_hdr_outputs,
 )
 
 DIR = env.home
 GAME_SH = DIR / "winsteam-game.sh"
 STOP_SCRIPT = DIR / "winsteam-stop.sh"
+# Where the output of the two commands that outlive this window goes, in the
+# log directory: the Run Log follows these files.
+GAME_RUN_LOG = "winsteam-launcher-game.log"
+CLIENT_RUN_LOG = "winsteam-launcher-client.log"
 
 
 def _games_conf() -> Path:
@@ -141,6 +146,37 @@ RENDERERS = [
      "Titles that render with Vulkan directly, such as id Tech games."),
 ]
 RENDERER_LABEL = {k: v for k, v, _ in RENDERERS}
+
+
+def hdr_output_problems(names, outputs, unused=()) -> list[str]:
+    """One sentence for each of `names` the HDR switch will pass over.
+
+    `outputs` is [(name, connected)] as the desktop reported them and
+    `unused` the connected ones it shows nothing on. winsteam_hdr.py skips
+    exactly these, so the game runs in SDR there with HDR ticked.
+    """
+    known = {n for n, _connected in outputs}
+    # Connected is what matters, and it was thrown away here: an output
+    # the desktop reports but has nothing plugged into it read as fine,
+    # and the warning could only ever fire for one that had vanished.
+    connected = {n for n, is_connected in outputs if is_connected}
+    problems = []
+    for name in names:
+        if name not in known:
+            problems.append(f"HDR output {name} is not among the outputs this "
+                            f"desktop reports "
+                            f"({', '.join(sorted(known)) or 'none detected'}). "
+                            "The HDR switch will do nothing and the game will "
+                            "run in SDR.")
+        elif name not in connected:
+            problems.append(f"HDR output {name} is not currently connected. "
+                            "The HDR switch will do nothing and the game will "
+                            "run in SDR.")
+        elif name in unused:
+            problems.append(f"HDR output {name} is connected, but the desktop "
+                            "does not use it. The HDR switch will do nothing "
+                            "and the game will run in SDR.")
+    return problems
 
 
 def renderer_overrides_detection(detected: str, selected: str) -> bool:
@@ -411,6 +447,7 @@ class Launcher(QMainWindow):
         # the same answer on every desktop.
         self.hdr = QListWidget()
         self.hdr.setMaximumHeight(84)
+        self.hdr.itemChanged.connect(self._hdr_ticks_changed)
         # The real GPUs on this machine, not a fixed amd/nvidia/auto list.
         # There is no "leave alone" entry: a blank setting did nothing and
         # meant nothing, so a choice is always made, and on a single-GPU
@@ -1260,10 +1297,27 @@ class Launcher(QMainWindow):
         state = install_state(installdir)
         self._needs_update = state == "needs-update"
         self._not_installed = state == "missing"
+        Launcher._show_warnings(self, hdr_output)
+
+    def _show_warnings(self, hdr_output):
         msgs = self._warning_messages(hdr_output)
         self.warn.setText("\n".join(msgs) if msgs else "")
         self.warn_box.setVisible(bool(msgs))
         self._style_warning_box()
+
+    def _ticked_hdr_outputs(self):
+        return [self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
+                for i in range(self.hdr.count())
+                if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
+
+    def _hdr_ticks_changed(self, _item=None):
+        """The warning under the title follows the ticks. It was written
+        once, when the game was loaded, so ticking an output the desktop
+        does not use said nothing until the game was saved and opened
+        again."""
+        if self._loading_game or not self.current:
+            return
+        self._show_warnings(self._ticked_hdr_outputs())
 
     def _warning_messages(self, hdr_output):
         """The install-state and HDR warnings for the current game."""
@@ -1276,26 +1330,9 @@ class Launcher(QMainWindow):
             msgs.append("This game still has its Linux files, so it cannot "
                         "start here yet. Open Windows Steam and let it update "
                         "the game, then press Refresh.")
-        known = {n for n, _connected in self.outputs}
-        # Connected is what matters, and it was thrown away here: an output
-        # the desktop reports but has nothing plugged into it read as fine,
-        # and the warning could only ever fire for one that had vanished.
-        connected = {n for n, is_connected in self.outputs if is_connected}
-        for name in (hdr_output or []):
-            if name not in known:
-                msgs.append(f"HDR output {name} is not among the outputs this "
-                            f"desktop reports "
-                            f"({', '.join(sorted(known)) or 'none detected'}). "
-                            "The HDR switch will do nothing and the game will "
-                            "run in SDR.")
-            elif name not in connected:
-                msgs.append(f"HDR output {name} is not currently connected. "
-                            "The HDR switch will do nothing and the game will "
-                            "run in SDR.")
-            elif name in getattr(self, "unused_outputs", ()):
-                msgs.append(f"HDR output {name} is connected, but the desktop "
-                            "does not use it. The HDR switch will do nothing "
-                            "and the game will run in SDR.")
+        msgs.extend(hdr_output_problems(
+            hdr_output or [], self.outputs,
+            getattr(self, "unused_outputs", ())))
         if hdr_output and self.hdr_backend in ("none", "gnome"):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "
@@ -1602,10 +1639,13 @@ class Launcher(QMainWindow):
         # into /dev/null.
         self.out.clear()
         self.out.appendPlainText(f"$ {script}")
+        # The wrapper outlives this window (Runner has the story): it is
+        # what starts the client again when Steam asks to be restarted.
         self._client_runner = Runner(
             self,
             on_output=lambda line: self.out.appendPlainText(line),
-            on_finished=self._client_finished)
+            on_finished=self._client_finished,
+            log_path=env.log_dir / CLIENT_RUN_LOG)
         if not self._client_runner.start("sh", [str(script)],
                                          label="The Windows Steam client"):
             return
@@ -1695,6 +1735,15 @@ class Launcher(QMainWindow):
         hdr_on = [self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
                   for i in range(self.hdr.count())
                   if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
+        # A ticked output the switch will pass over. The warning under the
+        # title says so too, but Play went ahead without a word and the game
+        # ran in SDR (seen 2026-11-27 with a capture device's output).
+        outputs = getattr(self, "outputs", None)
+        if hdr_on and outputs is not None:
+            problems = hdr_output_problems(
+                hdr_on, outputs, getattr(self, "unused_outputs", ()))
+            if problems and not confirm_hdr_outputs(self, problems):
+                return False
         envs = self._effective_env_pairs()
 
         # NVIDIA before native HDR WSI needs the layer, or the swapchain has
@@ -1871,8 +1920,16 @@ class Launcher(QMainWindow):
                 force = "1"
         self.out.clear()
         self.out.appendPlainText(f"$ winsteam-game.sh {appid}")
+        # A launch this one replaces is let go, not ended: it still owes its
+        # own teardown, and says nothing more here.
+        previous = self.proc
+        if previous is not None and hasattr(previous, "release"):
+            previous.release()
+        # The launch outlives this window (Runner has the story): its exit
+        # trap is what turns HDR off and puts the GPU profile back.
         self.proc = Runner(self, on_output=self.out.appendPlainText,
-                           on_finished=self._game_finished)
+                           on_finished=self._game_finished,
+                           log_path=env.log_dir / GAME_RUN_LOG)
         self.proc.start("sh", [str(GAME_SH), appid],
                         env_extra={"FORCE_RESTART": force} if force else None)
 
@@ -1889,8 +1946,20 @@ class Launcher(QMainWindow):
         OutputDialog(self, "The game session failed", summary, tail,
                      log_path=env.log_dir / "winsteam-game.log").exec()
 
+    def _launch_coming_up(self):
+        """Whether a launch this window started is still running.
+
+        It outlives the window, so closing now leaves it to bring the client
+        up with nobody watching. Before the client is there no process of
+        the prefix exists yet, and the window used to close without a word
+        and take the half-started launch down with it."""
+        return any(getattr(runner, "outliving", False) is True
+                   for runner in (getattr(self, "proc", None),
+                                  getattr(self, "_client_runner", None)))
+
     def closeEvent(self, event):
-        if not winsteam_session_running():
+        if not (winsteam_session_running()
+                or Launcher._launch_coming_up(self)):
             event.accept()
             return
 

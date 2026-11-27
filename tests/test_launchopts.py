@@ -54,6 +54,12 @@ class LaunchOptsCase(unittest.TestCase):
         # Nothing in these tests may look for, or wait on, a real client.
         self.enterContext(patch.object(launchopts, "steam_client_running",
                                        return_value=False))
+        # Nor may any of them reach the notes of the install they run on:
+        # a broken `set` that noted what it wrote left a file in the real
+        # state directory (2026-11-27, from a mutation run).
+        self.record = Path(self._tmp.name) / "state" / "launch-options.json"
+        self.enterContext(patch.object(launchopts, "_record_path",
+                                       lambda: self.record))
 
     def write_config(self, apps=None, user="123", text=None):
         directory = self.steam / "userdata" / user / "config"
@@ -683,6 +689,303 @@ class ClearingTests(LaunchOptsCase):
                 self.assertEqual(self.run_main(argv)[0], 0)
         self.assertEqual(launchopts.launch_options("620"), "")
         self.assertEqual(launchopts.launch_options("440"), "")
+
+
+class WhatWinSteamWroteTests(LaunchOptsCase):
+    """Emptying a game's ARGS= wrote nothing at all, so the launch option
+    from before stayed in Steam for good (Sekiro kept a test's argument).
+    The tool now notes what it wrote from ARGS= and takes back exactly
+    that; what the user typed into Steam is not in its notes."""
+
+    # The real function, kept before the base class replaces it.
+    REAL_RECORD_PATH = staticmethod(launchopts._record_path)
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.record.parent
+        self.conf = Path(self._tmp.name) / "games.conf"
+        self.conf.write_text("")
+        self.enterContext(patch.object(launchopts, "env", SimpleNamespace(
+            state=self.state, games_conf=self.conf,
+            prefix=Path(self._tmp.name) / "pfx")))
+
+    def games(self, **args):
+        """The games file: appid -> its ARGS= (a block each)."""
+        self.conf.write_text("".join(
+            f"[{appid[1:]}]\nNAME=game {appid[1:]}\nARGS={value}\n\n"
+            for appid, value in args.items()))
+
+    def notes(self):
+        import json
+        return json.loads(self.record.read_text())
+
+    def run_main(self, *argv):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(launchopts.sys, "stderr", stderr), \
+                patch("sys.stdout", stdout):
+            code = launchopts.main(["winsteam_launchopts.py", *argv])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    # -- noting ---------------------------------------------------------
+    def test_arguments_written_for_a_game_are_noted(self):
+        self.write_config()
+        self.games(_440="-console")
+
+        code, _out, _err = self.run_main("args", "440", "-console")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(launchopts.launch_options("440"), "-console")
+        self.assertEqual(self.notes(), {"440": "-console"})
+
+    def test_a_later_value_replaces_the_note(self):
+        self.write_config()
+        self.games(_440="-b")
+
+        self.run_main("args", "440", "-a")
+        self.run_main("args", "440", "-b")
+
+        self.assertEqual(self.notes(), {"440": "-b"})
+
+    def test_a_plain_set_notes_nothing(self):
+        # The migration writes the Linux client's launch options this way.
+        # No ARGS= stands behind them, so a note would have them emptied at
+        # the next start of the client.
+        self.write_config()
+        self.run_main("reconcile")
+
+        self.run_main("set", "440", "-from-linux")
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual(self.notes(), {})
+        self.assertEqual(out, "")
+        self.assertEqual(launchopts.launch_options("440"), "-from-linux")
+
+    def test_args_refuses_an_empty_value_instead_of_noting_it(self):
+        self.write_config()
+
+        for argv in (("args", "620"), ("args", "620", "")):
+            with self.subTest(argv=argv):
+                code, _out, err = self.run_main(*argv)
+
+                self.assertEqual(code, 2)
+                self.assertIn("reconcile", err)
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
+        self.assertFalse(self.record.exists())
+
+    def test_a_write_that_is_refused_is_not_noted(self):
+        self.write_config()
+        self.games(_620="-novid")
+        self.run_main("reconcile")
+
+        with patch.object(launchopts, "steam_client_running",
+                          return_value=True):
+            code, _out, _err = self.run_main("args", "440", "-lost")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.notes(), {"620": "-novid"})
+
+    # -- taking back ----------------------------------------------------
+    def test_emptied_arguments_take_the_written_option_back(self):
+        self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games(_440="")
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(launchopts.launch_options("440"), "")
+        self.assertIn("440: its arguments were emptied", out)
+        self.assertIn("(-console)", out)
+        self.assertEqual(self.notes(), {})
+
+    def test_a_game_whose_block_is_gone_is_taken_back_too(self):
+        self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games()
+
+        self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("440"), "")
+
+    def test_arguments_of_spaces_only_count_as_emptied(self):
+        self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games(_440="   ")
+
+        self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("440"), "")
+
+    def test_an_option_the_user_changed_in_steam_is_left_alone(self):
+        self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games(_440="")
+        launchopts.set_launch_options("440", "-console -typed-in-steam")
+
+        _code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("440"),
+                         "-console -typed-in-steam")
+        self.assertIn("440: its launch option was changed in Steam", out)
+        # And it is not looked at again: it is the user's now.
+        self.assertEqual(self.notes(), {})
+
+    def test_an_option_the_user_typed_for_another_game_is_never_touched(self):
+        self.write_config()             # 620 holds -novid, typed in Steam
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games(_440="")
+        before = launchopts.launch_options("620")
+
+        self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("620"), before)
+        self.assertEqual(launchopts.launch_options("1091500"), "")
+
+    def test_a_game_that_still_has_arguments_keeps_its_option(self):
+        self.write_config()
+        self.games(_440="-console", _620="-w 800")
+        self.run_main("args", "440", "-console")
+        self.run_main("args", "620", "-w 800")
+        self.games(_440="-console", _620="")
+
+        _code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("440"), "-console")
+        self.assertEqual(launchopts.launch_options("620"), "")
+        self.assertEqual(self.notes(), {"440": "-console"})
+        self.assertNotIn("440:", out)
+
+    def test_nothing_to_take_back_leaves_the_config_untouched(self):
+        path = self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        before = path.read_bytes()
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_nothing_is_taken_back_while_the_client_runs(self):
+        # It would write its own copy of the file back on exit.
+        path = self.write_config()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.games(_440="")
+        before = path.read_bytes()
+
+        with patch.object(launchopts, "steam_client_running",
+                          return_value=True):
+            code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(path.read_bytes(), before)
+        # Kept for the next start, when the client is down.
+        self.assertEqual(self.notes(), {"440": "-console"})
+
+    # -- an install from before the notes ---------------------------------
+    def test_the_first_use_notes_what_an_earlier_version_wrote(self):
+        """Every game whose launch option is its ARGS= word for word."""
+        path = self.write_config()      # 620: -novid; 1091500: empty
+        self.games(_620="-novid", _440="-never-launched", _70="",
+                   _1091500="")
+        before = path.read_bytes()
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(self.notes(), {"620": "-novid"})
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_what_an_earlier_version_wrote_can_then_be_taken_back(self):
+        self.write_config()
+        self.games(_620="-novid")
+        self.run_main("reconcile")
+        self.games(_620="")
+
+        self.run_main("reconcile")
+
+        self.assertEqual(launchopts.launch_options("620"), "")
+
+    def test_the_first_write_keeps_what_an_earlier_version_wrote(self):
+        self.write_config()
+        self.games(_620="-novid", _440="-console")
+
+        self.run_main("args", "440", "-console")
+
+        self.assertEqual(self.notes(), {"440": "-console", "620": "-novid"})
+
+    def test_an_option_typed_in_steam_is_not_taken_for_an_earlier_write(self):
+        self.write_config()             # 620: -novid, and no ARGS= for it
+        self.games(_440="")
+
+        self.run_main("reconcile")
+
+        self.assertEqual(self.notes(), {})
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
+
+    def test_an_emptied_note_file_is_not_seeded_again(self):
+        self.write_config()
+        self.games(_440="")
+        self.run_main("reconcile")
+        self.assertEqual(self.notes(), {})
+        # Typed into Steam and into the games file alike, afterwards.
+        self.games(_620="-novid")
+
+        self.run_main("reconcile")
+
+        self.assertEqual(self.notes(), {})
+
+    # -- things that are not there ----------------------------------------
+    def test_before_the_client_ever_signed_in_there_is_nothing_to_do(self):
+        self.games(_440="-console")
+
+        code, out, err = self.run_main("reconcile")
+
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertFalse(self.record.exists())
+
+    def test_without_a_games_file_nothing_is_taken_back_or_noted_wrongly(self):
+        self.write_config()
+        self.conf.unlink()
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(self.notes(), {})
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
+
+    def test_notes_that_cannot_be_read_take_nothing_back(self):
+        path = self.write_config()
+        self.games(_620="")
+        self.state.mkdir(parents=True)
+        before = path.read_bytes()
+        for rubbish in ("{not json", '["620"]', '{"620": 5}'):
+            with self.subTest(rubbish=rubbish):
+                self.record.write_text(rubbish)
+
+                code, out, _err = self.run_main("reconcile")
+
+                self.assertEqual((code, out), (0, ""))
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_the_notes_live_in_the_state_directory(self):
+        with patch.object(launchopts, "env",
+                          SimpleNamespace(state=Path("/somewhere/state"))):
+            path = WhatWinSteamWroteTests.REAL_RECORD_PATH()
+
+        self.assertEqual(path, Path("/somewhere/state/launch-options.json"))
+
+    def test_usage_names_the_two_new_commands(self):
+        _code, out, _err = self.run_main()
+
+        self.assertIn("args <appid>", out)
+        self.assertIn("reconcile", out)
 
 
 if __name__ == "__main__":

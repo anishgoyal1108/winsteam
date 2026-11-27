@@ -106,13 +106,19 @@ class FakeRunner:
 
     instances = []
 
-    def __init__(self, parent, on_output=None, on_finished=None):
+    def __init__(self, parent, on_output=None, on_finished=None,
+                 log_path=None):
         self.parent = parent
         self.on_output = on_output
         self.on_finished = on_finished
+        self.log_path = log_path
         self.started = None
         self.env_extra = None
+        self.released = False
         FakeRunner.instances.append(self)
+
+    def release(self):
+        self.released = True
 
     def start(self, program, args, label="", env_extra=None):
         self.started = (program, list(args))
@@ -714,6 +720,67 @@ class WarningBannerTests(LauncherWidgetTest):
         self.check(window, "Half-Life 2", ["DP-1"])
 
         self.assertEqual(window.warn.text(), "")
+
+    def ticking(self, loading=False, current="220"):
+        """A loaded, ready game on a desktop with a capture device's output,
+        nothing ticked."""
+        window = self.make_window(
+            outputs=[("DP-1", True), ("HDMI-A-2", True)])
+        window.unused_outputs = {"HDMI-A-2"}
+        window.hdr = hdr_list([("DP-1", False), ("HDMI-A-2", False)])
+        window.current = current
+        window._loading_game = False
+        window._needs_update = window._not_installed = False
+        bind(window, "_ticked_hdr_outputs", "_hdr_ticks_changed",
+             "_show_warnings")
+        # Through a function: Qt cannot hold a method of a stand-in. That
+        # the real window makes this connection is checked where one is
+        # built (LauncherConstructionTests).
+        window.hdr.itemChanged.connect(
+            lambda item: window._hdr_ticks_changed(item))
+        window._loading_game = loading
+        return window
+
+    def test_ticking_an_output_the_desktop_does_not_use_says_so_at_once(self):
+        """The warning was written when the game was loaded and never
+        again, so it only appeared after Save and a second look."""
+        window = self.ticking()
+
+        window.hdr.item(1).setCheckState(Qt.CheckState.Checked)
+
+        self.assertIn("HDMI-A-2 is connected, but the desktop does not use it",
+                      window.warn.text())
+        self.assertFalse(window.warn_box.isHidden())
+
+        window.hdr.item(1).setCheckState(Qt.CheckState.Unchecked)
+
+        self.assertEqual(window.warn.text(), "")
+        self.assertTrue(window.warn_box.isHidden())
+
+    def test_ticking_a_usable_output_warns_of_nothing(self):
+        window = self.ticking()
+
+        window.hdr.item(0).setCheckState(Qt.CheckState.Checked)
+
+        self.assertEqual(window.warn.text(), "")
+
+    def test_ticks_set_while_a_game_is_loading_are_left_to_the_load(self):
+        # The load writes the box itself, with the install state it has
+        # just worked out; a half-applied list must not write over it.
+        window = self.ticking(loading=True)
+        window.warn.setText("from the load")
+
+        window.hdr.item(1).setCheckState(Qt.CheckState.Checked)
+
+        self.assertEqual(window.warn.text(), "from the load")
+
+    def test_ticks_with_no_game_selected_write_nothing(self):
+        window = self.ticking(current=None)
+        window.warn.setText("untouched")
+
+        window.hdr.item(1).setCheckState(Qt.CheckState.Checked)
+
+        self.assertEqual(window.warn.text(), "untouched")
 
     def test_an_advisory_warning_uses_the_quieter_styling(self):
         window = self.make_window(outputs=[])
@@ -1550,6 +1617,39 @@ class LaunchCommandTests(LauncherWidgetTest):
 
         self.assertIsNone(window.proc.env_extra)
 
+    def test_the_launch_is_started_to_outlive_the_window(self):
+        """winsteam-game.sh's exit trap turns HDR off and puts the GPU
+        profile back. As a child on a pipe it was killed with the window
+        ("Close WinSteam Anyway") and the session went on without it."""
+        window = self.make_window()
+
+        self.run_launch(window)
+
+        self.assertEqual(
+            window.proc.log_path,
+            launcher.env.log_dir / "winsteam-launcher-game.log")
+
+    def test_the_launch_it_replaces_is_let_go_not_ended(self):
+        window = self.make_window()
+        self.run_launch(window)
+        first = window.proc
+
+        self.run_launch(window)
+
+        self.assertTrue(first.released)
+        self.assertIsNot(window.proc, first)
+        self.assertFalse(window.proc.released)
+
+    def test_a_launch_that_was_refused_lets_nothing_go(self):
+        window = self.make_window()
+        self.run_launch(window)
+        first = window.proc
+
+        self.run_launch(window, linux=True)
+
+        self.assertFalse(first.released)
+        self.assertIs(window.proc, first)
+
     def test_a_running_linux_client_blocks_the_launch(self):
         window = self.make_window()
 
@@ -1711,7 +1811,8 @@ class ClientLaunchTests(LauncherWidgetTest):
         runner.return_value.start.return_value = True
 
         with (
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher, "env", SimpleNamespace(
+                home=self.dir, log_dir=self.dir / "logs")),
             patch.object(launcher, "steam_client_running", return_value=False),
             patch.object(launcher, "Runner", runner),
         ):
@@ -1723,6 +1824,25 @@ class ClientLaunchTests(LauncherWidgetTest):
         self.assertIn(str(script), window.out.toPlainText())
         self.assertTrue(window.toast.messages)
 
+    def test_the_clients_wrapper_is_started_to_outlive_the_window(self):
+        """It is what starts the client again when Steam asks to be
+        restarted, and Qt killed it with the window when it was a child on
+        a pipe."""
+        window = self.make_window()
+        (self.dir / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
+        del FakeRunner.instances[:]
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(
+                home=self.dir, log_dir=self.dir / "logs")),
+            patch.object(launcher, "steam_client_running", return_value=False),
+            patch.object(launcher, "Runner", FakeRunner),
+        ):
+            launcher.Launcher.launch_client(window)
+
+        self.assertEqual(window._client_runner.log_path,
+                         self.dir / "logs" / "winsteam-launcher-client.log")
+
     def test_a_client_that_refuses_to_start_says_nothing_encouraging(self):
         window = self.make_window()
         (self.dir / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
@@ -1730,7 +1850,8 @@ class ClientLaunchTests(LauncherWidgetTest):
         runner.return_value.start.return_value = False
 
         with (
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
+            patch.object(launcher, "env", SimpleNamespace(
+                home=self.dir, log_dir=self.dir / "logs")),
             patch.object(launcher, "steam_client_running", return_value=False),
             patch.object(launcher, "Runner", runner),
         ):
@@ -2586,6 +2707,75 @@ class HdrAdviceTests(LauncherWidgetTest):
             result = launcher.Launcher.hdr_advice(window)
         return result, question, warning
 
+    def ask_about_outputs(self, window, answer):
+        with (
+            patch.object(launcher.display, "nvidia_needs_hdr_layer",
+                         return_value=False),
+            patch.object(launcher, "confirm_hdr_outputs",
+                         return_value=answer) as confirm,
+            patch.object(launcher.QMessageBox, "information"),
+        ):
+            result = launcher.Launcher.hdr_advice(window)
+        return result, confirm
+
+    def test_a_ticked_output_the_desktop_does_not_use_is_asked_about(self):
+        """Ticking a capture device's output and pressing Play went through
+        every other question and launched with nothing said; the game ran
+        in SDR."""
+        window = self.make_window(["HDMI-A-1"], {})
+        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
+        window.unused_outputs = {"HDMI-A-1"}
+
+        result, confirm = self.ask_about_outputs(window, answer=False)
+
+        self.assertFalse(result)
+        (parent, problems), _kwargs = confirm.call_args
+        self.assertIs(parent, window)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("HDMI-A-1 is connected, but the desktop does not use it",
+                      problems[0])
+
+    def test_launching_anyway_goes_on(self):
+        window = self.make_window(["HDMI-A-1"], {})
+        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
+        window.unused_outputs = {"HDMI-A-1"}
+
+        result, confirm = self.ask_about_outputs(window, answer=True)
+
+        self.assertTrue(result)
+        confirm.assert_called_once()
+
+    def test_an_unplugged_and_a_vanished_output_are_asked_about_too(self):
+        window = self.make_window(["DP-1", "HDMI-A-1"], {})
+        window.outputs = [("HDMI-A-1", False)]
+
+        _result, confirm = self.ask_about_outputs(window, answer=False)
+
+        problems = confirm.call_args.args[1]
+        self.assertEqual(len(problems), 2)
+        self.assertIn("DP-1 is not among the outputs", problems[0])
+        self.assertIn("HDMI-A-1 is not currently connected", problems[1])
+
+    def test_outputs_that_can_be_switched_raise_no_question(self):
+        window = self.make_window(["DP-1"], {})
+        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
+        window.unused_outputs = {"HDMI-A-1"}
+
+        result, confirm = self.ask_about_outputs(window, answer=False)
+
+        self.assertTrue(result)
+        confirm.assert_not_called()
+
+    def test_an_unusable_output_that_is_not_ticked_raises_no_question(self):
+        window = self.make_window([], {})
+        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
+        window.unused_outputs = {"HDMI-A-1"}
+
+        result, confirm = self.ask_about_outputs(window, answer=False)
+
+        self.assertTrue(result)
+        confirm.assert_not_called()
+
     def test_a_game_with_no_hdr_output_and_no_hdr_variable_asks_nothing(self):
         window = self.make_window([], {})
 
@@ -3263,4 +3453,22 @@ class LauncherConstructionTests(LauncherWidgetTest):
             with self.subTest(widget=name):
                 self.assertIsNotNone(getattr(window, name))
         self.assertEqual(window.conf.get("220"), {"NAME": "Half-Life 2"})
+
+        # The HDR list tells the window when a row is ticked: the warning
+        # under the title is rewritten from the ticks.
+        launcher.Launcher._apply_outputs(window, ([
+            launcher.display.Output(name="DP-1", connected=True,
+                                    hdr_capable=True, source="kde"),
+            launcher.display.Output(name="HDMI-A-2", connected=True,
+                                    hdr_capable=True, source="drm"),
+        ], "kde"))
+        window.current = "220"
+        window._needs_update = window._not_installed = False
+        rows = {window.hdr.item(i).data(Qt.ItemDataRole.UserRole):
+                window.hdr.item(i) for i in range(window.hdr.count())}
+
+        rows["HDMI-A-2"].setCheckState(Qt.CheckState.Checked)
+
+        self.assertIn("HDMI-A-2 is connected, but the desktop does not use it",
+                      window.warn.text())
 

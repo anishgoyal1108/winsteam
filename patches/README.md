@@ -353,9 +353,12 @@ Wine's traces on:
 - **An HDR10 swapchain is HDR10 only on Wine's primary monitor.** On the
   other monitor of two it came up sRGB although Windows reported HDR there
   and the call succeeded. Not fixed in Wine; `winsteam-game.sh` makes the
-  first output ticked for HDR the session's primary monitor
+  first output that was switched to HDR the session's primary monitor
   (`WAYLANDDRV_PRIMARY_MONITOR`), which is also where a fullscreen game
-  opens. A value set by the user wins.
+  opens. A value set by the user wins. Without an HDR output,
+  `run-winsteam-safe.sh` passes the desktop's primary monitor, which the
+  release asks for itself but from inside Steam's runtime, where the answer
+  never arrives.
 - With both in place the compositor received a PQ, BT.2020 image description
   for the HDR10 swapchain (primaries 6, transfer function 11, the
   application's mastering metadata) and an scRGB one for the half-float

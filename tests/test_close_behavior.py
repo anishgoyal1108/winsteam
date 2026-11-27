@@ -13,7 +13,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam.ui.icons import system_icon
-from winsteam.ui import choose_close_action
+from winsteam.ui import choose_close_action, confirm_hdr_outputs
 
 
 import winsteam_launcher as launcher
@@ -54,6 +54,88 @@ class CloseBehaviorTests(unittest.TestCase):
 
         QTimer.singleShot(0, click_button)
         return choose_close_action(None)
+
+    def answer_hdr_question(self, label, seen):
+        def click_button():
+            dialog = QApplication.activeModalWidget()
+            seen.append((dialog.windowTitle(), dialog.text(),
+                         [b.text() for b in dialog.buttons()],
+                         dialog.defaultButton().text(),
+                         dialog.escapeButton().text()))
+            next(b for b in dialog.buttons() if b.text() == label).click()
+
+        QTimer.singleShot(0, click_button)
+        return confirm_hdr_outputs(None, ["first problem", "second problem"])
+
+    def test_the_hdr_question_launches_only_on_launch_anyway(self):
+        seen = []
+
+        self.assertTrue(self.answer_hdr_question("Launch Anyway", seen))
+        self.assertFalse(self.answer_hdr_question("Cancel", seen))
+
+        title, text, buttons, default, escape = seen[0]
+        self.assertEqual(title, "HDR will not be switched on")
+        self.assertEqual(text, "first problem\n\nsecond problem")
+        self.assertEqual(sorted(buttons), ["Cancel", "Launch Anyway"])
+        # Pressing Return or Escape on it starts nothing.
+        self.assertEqual((default, escape), ("Cancel", "Cancel"))
+
+    def close(self, window, session, action="close"):
+        event = FakeCloseEvent()
+        with (
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=session),
+            patch.object(launcher, "choose_close_action",
+                         return_value=action) as asked,
+        ):
+            launcher.Launcher.closeEvent(window, event)
+        return event, asked
+
+    def test_nothing_running_closes_without_a_question(self):
+        for window in (SimpleNamespace(),
+                       SimpleNamespace(proc=None, _client_runner=None),
+                       SimpleNamespace(proc=SimpleNamespace(outliving=False))):
+            with self.subTest(window=window):
+                event, asked = self.close(window, session=False)
+
+                self.assertTrue(event.accepted)
+                asked.assert_not_called()
+
+    def test_a_launch_still_coming_up_is_asked_about_too(self):
+        """Before the client is there, no process of the prefix exists. The
+        launch outlives the window, so closing without a word would leave
+        it bringing the client up with nobody watching."""
+        for window in (
+                SimpleNamespace(proc=SimpleNamespace(outliving=True)),
+                SimpleNamespace(
+                    proc=None,
+                    _client_runner=SimpleNamespace(outliving=True))):
+            with self.subTest(window=window):
+                event, asked = self.close(window, session=False,
+                                          action="cancel")
+
+                asked.assert_called_once()
+                self.assertFalse(event.accepted)
+
+    def test_a_stand_in_runner_is_not_taken_for_a_running_launch(self):
+        event, asked = self.close(SimpleNamespace(proc=Mock()), session=False)
+
+        self.assertTrue(event.accepted)
+        asked.assert_not_called()
+
+    def test_closing_anyway_ends_nothing(self):
+        proc = Mock(outliving=True)
+        client = Mock(outliving=True)
+        stop_backend = Mock()
+        window = SimpleNamespace(proc=proc, _client_runner=client,
+                                 _force_stop_steam=stop_backend)
+
+        event, _asked = self.close(window, session=True, action="close")
+
+        self.assertTrue(event.accepted)
+        stop_backend.assert_not_called()
+        proc.stop.assert_not_called()
+        client.stop.assert_not_called()
 
     def test_close_dialog_offers_all_three_actions(self):
         self.assertEqual(

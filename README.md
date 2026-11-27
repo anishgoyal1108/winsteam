@@ -55,7 +55,19 @@ What WinSteam adds over a stock proton-salkim build:
   validated against the renderer each game uses.
 - **HDR switching.** proton-salkim enables HDR in a game when the monitor's
   desktop HDR is on. WinSteam turns desktop HDR on for the chosen output when
-  the game starts and back off when it exits.
+  the game starts and back off when it exits. An output that cannot be
+  switched (not plugged in, or one the desktop shows nothing on) is named in
+  the game editor as soon as it is ticked, and Play asks before launching
+  with it.
+- **The session does not depend on the launcher window.** Closing the
+  launcher with "Close WinSteam Anyway" leaves Steam and the game running,
+  and HDR and the GPU profile are still put back when the session ends. What
+  the launch printed is kept in the log directory
+  (`winsteam-launcher-game.log`, `winsteam-launcher-client.log`).
+- **The desktop's primary monitor.** A game opens on the monitor Plasma or
+  GNOME calls primary, where Wine by itself takes the one at the top-left
+  corner. `WAYLANDDRV_PRIMARY_MONITOR`, per game or global, still wins.
+  Hyprland and Sway have no primary monitor, so nothing changes there.
 - **The overlay in DirectDraw and Direct3D 3-7 games**, through D7VK. No
   upstream build has this. Native Vulkan games get the overlay through a
   staged Khronos loader.
@@ -111,10 +123,16 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
   one machine (RTX 5090 rendering, RX 9060 XT displaying, KDE Plasma);
   `patches/README.md` has the numbers.
 - **In-game HDR works on the monitor ticked for it.** WinSteam makes the
-  first monitor ticked under HDR the game's primary monitor for the session,
-  because on this build a game only gets an HDR10 picture on its primary
-  monitor. Checked with a test program and by the game's own request for
-  HDR10, not by eye.
+  first monitor that was switched to HDR the game's primary monitor for the
+  session, because on this build a game only gets an HDR10 picture on its
+  primary monitor. Checked with a test program and by the game's own request
+  for HDR10, not by eye.
+- **Launch arguments live in Steam's own launch options.** WinSteam writes a
+  game's arguments there when it starts the game, and empties them again at
+  the next start of Steam once you have emptied the arguments in the
+  launcher. It only takes back what it wrote itself: an option you typed
+  into Steam, or changed there afterwards, is left alone. Arguments an older
+  WinSteam wrote are recognised when they still match the launcher's.
 - **Steam's Flatpak overrides beat a game's GPU choice.** If Steam is a
   Flatpak and its overrides set GPU variables such as `DRI_PRIME`, every game
   renders on the GPU they name, whatever the game is set to. WinSteam warns

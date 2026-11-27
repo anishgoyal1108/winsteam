@@ -4,6 +4,7 @@
     winsteam_hdr.py enable  DP-2,HDMI-A-1
     winsteam_hdr.py disable DP-2
     winsteam_hdr.py status
+    winsteam_hdr.py primary          the desktop's primary monitor, if it has one
 
 Wide colour gamut is switched with HDR. On KDE they are separate settings, and
 enabling HDR alone gives the brightness range while leaving colour primaries at
@@ -21,6 +22,14 @@ def main(argv: list[str]) -> int:
     action = argv[1]
     if action == "status":
         print(display.describe())
+        return 0
+    if action == "primary":
+        # One name, or nothing and exit 1: run-winsteam-safe.sh passes it to
+        # Wine as it is.
+        name = display.primary_output()
+        if not name:
+            return 1
+        print(name)
         return 0
     if action not in ("enable", "disable"):
         print(__doc__)

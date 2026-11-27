@@ -327,6 +327,26 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu) -> str:
     return "cancel"
 
 
+def confirm_hdr_outputs(parent, problems) -> bool:
+    """Ask before launching with HDR ticked for an output that cannot be
+    switched. True to launch anyway."""
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("HDR will not be switched on")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText("\n\n".join(problems))
+    dialog.setInformativeText(
+        "Untick it under HDR output, or launch anyway."
+    )
+    launch_button = dialog.addButton(
+        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
+    )
+    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(cancel_button)
+    dialog.setEscapeButton(cancel_button)
+    dialog.exec()
+    return dialog.clickedButton() is launch_button
+
+
 def choose_close_action(parent) -> str:
     """Ask what to do when the launcher closes before Steam.
 

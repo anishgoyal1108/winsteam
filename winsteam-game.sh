@@ -116,10 +116,17 @@ echo "launching: $GAME_NAME ($APPID)"
 hdr() {
     [ -n "$GAME_HDR" ] || return 0
     out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$GAME_HDR" 2>&1); rc=$?
+    HDR_SAID=$out
     printf '%s\n' "$out" >>"$LOG"
     printf '%s\n' "$out" | sed 's/^/  /'
     log "hdr $1 on $GAME_HDR rc=$rc"
 }
+
+# The first output the HDR switch reports as switched on, from what it
+# printed ("HDR enabled on NAME ..."), or nothing. An output it passed over
+# (not plugged in, not used by the desktop, no HDR in its EDID) or could not
+# switch has no such line.
+hdr_accepted() { printf '%s\n' "$1" | sed -n 's/^HDR enabled on \([^ ]*\) .*/\1/p' | head -1; }
 
 # Ownership token. Overlapping invocations used to stomp each other: launching
 # game B restarts the client, game A's still-running instance sees steam.exe
@@ -443,24 +450,36 @@ if [ -x "$DIR/winsteam_renderer.py" ]; then
     [ -n "$RENDER_OUT" ] && GAME_ENV="$GAME_ENV $(printf '%s' "$RENDER_OUT" | tr '\n' ' ')"
 fi
 
+hdr enable
+
 # A game asks Windows whether HDR is on for the monitor it is on, and on this
 # build an HDR10 swapchain only comes up as HDR10 on Wine's primary monitor
 # (measured 2026-11-26 with a D3D11 test program: on the other monitor of two
 # the swapchain was sRGB although Windows reported HDR for it). So the first
-# output ticked for HDR is made Wine's primary monitor for this session,
-# which is also where a fullscreen game opens. An explicit
+# output that was switched to HDR is made Wine's primary monitor for this
+# session, which is also where a fullscreen game opens. An explicit
 # WAYLANDDRV_PRIMARY_MONITOR, per game, global or from the caller, wins.
+#
+# The first one switched, not the first one ticked: this used to name the
+# first ticked output before the switch had looked at it, so with an output
+# the switch passes over (a capture device, an unplugged monitor) the game
+# was told to open on a monitor Wine may not have. With none switched the
+# choice is left to run-winsteam-safe.sh, which asks the desktop.
 if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
     case " $GAME_ENV ${WINSTEAM_GLOBAL_ENV:-} " in
         *" WAYLANDDRV_PRIMARY_MONITOR="*) ;;
-        *)  _hdr_primary=${GAME_HDR%%,*}
-            GAME_ENV="$GAME_ENV WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary"
-            echo "  hdr: $_hdr_primary is the primary monitor for this session"
-            log "hdr: WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary (first HDR output)"
+        *)  _hdr_primary=$(hdr_accepted "${HDR_SAID:-}")
+            if [ -n "$_hdr_primary" ]; then
+                GAME_ENV="$GAME_ENV WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary"
+                echo "  hdr: $_hdr_primary is the primary monitor for this session"
+                log "hdr: WAYLANDDRV_PRIMARY_MONITOR=$_hdr_primary (first output switched to HDR)"
+            else
+                echo "  hdr: no output was switched to HDR, the primary monitor is left to the desktop"
+                log "hdr: no output was switched to HDR; WAYLANDDRV_PRIMARY_MONITOR is left to the desktop"
+            fi
             unset _hdr_primary ;;
     esac
 fi
-hdr enable
 
 # --- start the client with this game's environment, if needed ---
 # --- client UI mode -----------------------------------------------------------
@@ -514,9 +533,13 @@ fi
 # localconfig.vdf, which the client appends to the game's command line.
 # The client rewrites that file when it exits, so this only works while it is
 # down -- which is exactly the case on the path that starts it below.
+#
+# The tool notes what it wrote, and run-winsteam-safe.sh has it take back
+# the launch option of a game whose ARGS has since been emptied: Sekiro kept
+# a test's argument for good, because an empty ARGS wrote nothing at all.
 if [ -n "$GAME_ARGS" ] && [ -x "$DIR/winsteam_launchopts.py" ]; then
     if [ "$running" = "0" ]; then
-        if "$DIR/winsteam_launchopts.py" set "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
+        if "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
             echo "  args: launch options set"
             log "args set: $GAME_ARGS"
         else

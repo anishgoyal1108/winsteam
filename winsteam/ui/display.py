@@ -192,9 +192,9 @@ def _run(cmd, timeout=TIMEOUT):
 # ---------------------------------------------------------------------------
 # per-compositor state
 # ---------------------------------------------------------------------------
-def _json(cmd, expect):
+def _json(cmd, expect, timeout=TIMEOUT):
     """Run a compositor query and decode its JSON, or None on any failure."""
-    r = _run(cmd)
+    r = _run(cmd, timeout=timeout)
     if not r or r.returncode != 0:
         return None
     try:
@@ -299,6 +299,76 @@ def desktop_outputs(rows: Sequence[Output] | None = None) -> set[str] | None:
     rows = outputs() if rows is None else rows
     names = {o.name for o in rows if o.source not in ("", "drm")}
     return names or None
+
+
+# ---------------------------------------------------------------------------
+# the desktop's primary monitor
+# ---------------------------------------------------------------------------
+# Wine opens a game on its primary monitor, and takes the output at the
+# top-left corner unless WAYLANDDRV_PRIMARY_MONITOR names another. The Proton
+# build asks the desktop itself, but from inside Steam's runtime, where the
+# desktop's tools do not exist (and, as a Flatpak, cannot be reached), so the
+# answer never arrived and a game opened on the left-hand monitor whatever
+# the desktop called primary. WinSteam asks out here, before the runtime.
+#
+# What "primary" means is the desktop's own notion and nothing else:
+#   kde        the enabled, connected output with priority 1
+#   gnome      the output Mutter flags as primary
+#   hyprland   none: there is no such setting, so nothing is passed
+#   sway       none, likewise
+# The two that have one are read with the same query the Proton build makes.
+PRIMARY_TIMEOUT = 3      # asked at every client start; a busy desktop is not waited for
+
+_MUTTER_RESOURCES = (
+    "busctl", "--user", "--json=short", "--timeout=2", "--auto-start=no",
+    "--allow-interactive-authorization=no", "call",
+    "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig", "GetResources")
+
+
+def _kde_primaries():
+    data = _json(["kscreen-doctor", "-j"], dict, PRIMARY_TIMEOUT)
+    if data is None or not isinstance(data.get("outputs"), list):
+        return []
+    return [o.get("name") for o in data["outputs"]
+            if isinstance(o, dict) and o.get("connected") and o.get("enabled")
+            and o.get("priority") == 1 and o.get("name")]
+
+
+def _gnome_primaries():
+    # GetResources: (serial, crtcs, outputs, modes, max width, max height).
+    # An output is (id, winsys id, current crtc, possible crtcs, name, modes,
+    # clones, properties); one with no crtc shows nothing.
+    reply = _json(list(_MUTTER_RESOURCES), dict, PRIMARY_TIMEOUT)
+    data = reply.get("data") if reply is not None else None
+    if not isinstance(data, list) or len(data) != 6 or not isinstance(data[2], list):
+        return []
+    names = []
+    for output in data[2]:
+        if (not isinstance(output, list) or len(output) != 8
+                or type(output[2]) is not int
+                or not isinstance(output[7], dict)):
+            return []
+        primary = output[7].get("primary", {})
+        if not isinstance(primary, dict):
+            return []
+        if output[2] >= 0 and primary.get("data") is True:
+            names.append(output[4])
+    return names
+
+
+def primary_output() -> str | None:
+    """The one output the desktop calls primary, or None.
+
+    None when the desktop has no such notion, cannot be asked, or does not
+    give exactly one usable name: a guess here would move a game to a monitor
+    nobody chose.
+    """
+    names = {"kde": _kde_primaries,
+             "gnome": _gnome_primaries}.get(backend(), list)()
+    if len(names) == 1 and isinstance(names[0], str) and names[0]:
+        return names[0]
+    return None
 
 
 # ---------------------------------------------------------------------------

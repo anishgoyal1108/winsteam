@@ -148,6 +148,43 @@ class StatusTests(HdrCliTestCase):
         self.assertIn("compositor backend: none", out)
 
 
+class PrimaryTests(HdrCliTestCase):
+    """`primary` prints the desktop's primary monitor for
+    run-winsteam-safe.sh, which hands the line to Wine as it is."""
+
+    def test_the_name_is_printed_alone_on_one_line(self):
+        self.kscreen_outputs = [
+            {"name": "DP-2", "enabled": True, "connected": True, "priority": 2},
+            {"name": "DP-1", "enabled": True, "connected": True, "priority": 1},
+        ]
+
+        code, out = self.run_command("primary")
+
+        self.assertEqual((code, out), (0, "DP-1\n"))
+        self.assertEqual(self.control_calls, [])
+
+    def test_no_answer_prints_nothing_and_says_so_by_its_exit_code(self):
+        self.kscreen_outputs = [
+            {"name": "DP-1", "enabled": True, "connected": True}]
+
+        code, out = self.run_command("primary")
+
+        self.assertEqual((code, out), (1, ""))
+
+    def test_a_desktop_without_the_notion_is_no_answer(self):
+        self.tools = set()
+        self.env = {}
+
+        code, out = self.run_command("primary")
+
+        self.assertEqual((code, out), (1, ""))
+
+    def test_usage_names_the_command(self):
+        _code, out = self.run_command()
+
+        self.assertIn("winsteam_hdr.py primary", out)
+
+
 class OutputValidationTests(HdrCliTestCase):
     def setUp(self):
         super().setUp()

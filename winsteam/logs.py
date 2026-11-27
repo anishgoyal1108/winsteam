@@ -13,12 +13,17 @@ So nothing is discarded any more. Two pieces:
   Runner     starts a command, streams its output somewhere it can be read,
              and reports a failure rather than swallowing it. It also notices
              the case that has no exit code to check: a client that exits
-             almost immediately, which means it never really started.
+             almost immediately, which means it never really started. Given
+             a log file, the command is one that outlives the window (see
+             "A COMMAND THAT OUTLIVES THE WINDOW" at the class).
 
   LogViewer  the log files on disk, in the application, because the useful
              detail is usually written by the shell scripts rather than
              printed to the pipe.
 """
+import codecs
+import os
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -42,6 +47,10 @@ _CRASH_EXIT = QProcess.ExitStatus.CrashExit
 # is the process failing by itself.
 _STOP_SIGNALS = (1, 2, 9, 15)
 
+# How often a command that outlives the window is looked at, in milliseconds:
+# what it wrote since the last look, and whether it has ended.
+FOLLOW_INTERVAL_MS = 150
+
 # A client that exits sooner than this never really started: the launcher
 # script blocks for as long as Steam runs, so a quick return is a failure even
 # when the exit code is zero.
@@ -54,12 +63,35 @@ class Runner:
     Not a dialog: the caller decides where the text goes, because the launcher
     shows it in a panel it already has and the wizard shows it on the install
     page. What is fixed is that the output is kept and a failure is surfaced.
+
+    A COMMAND THAT OUTLIVES THE WINDOW
+    ----------------------------------
+    A session is not the window's to end. winsteam-game.sh waits for as long
+    as the client runs, and its exit trap is what turns HDR off, puts the
+    Flatpak GPU profile back and gives up the session; run-winsteam-safe.sh
+    is what starts the client again when Steam asks to be restarted. Both
+    used to be children on a pipe: closing the window with "Close WinSteam
+    Anyway" had Qt kill them on the way out, with no trap run, so the
+    session went on with HDR switched on and nobody left to switch it off
+    (seen 2026-11-27).
+
+    With log_path the command is started in a session of its own, writing to
+    that file, and this follows the file. Nothing ties the command to the
+    window: there is no pipe that loses its reader, and nothing that kills
+    it when the window goes. While the window lives it is told the same
+    things as before, the exit code and a stopping signal included.
     """
 
-    def __init__(self, parent, on_output=None, on_finished=None):
+    def __init__(self, parent, on_output=None, on_finished=None,
+                 log_path: str | Path | None = None):
         self.parent = parent
         self.on_output = on_output
         self.on_finished = on_finished
+        self.log_path = Path(log_path) if log_path is not None else None
+        self._tail = None
+        self._decoder = None
+        self._timer = None
+        self._start_error = None
         self.proc = None
         self.buffer = []
         # Whatever arrived after the last newline. A read returns whatever the
@@ -78,6 +110,11 @@ class Runner:
         self.buffer = []
         self._partial = ""
         self.signal = 0
+        if self.log_path is not None:
+            self._start_error = None
+            self._started_at = _now()
+            self._start_outliving(program, args, env_extra)
+            return True
         self.proc = QProcess(self.parent)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         if env_extra:
@@ -93,11 +130,103 @@ class Runner:
         self.proc.start(program, args)
         return True
 
+    def _start_outliving(self, program, args, env_extra):
+        """Start the command in a session of its own, writing to log_path."""
+        environment = None
+        if env_extra:
+            environment = dict(os.environ)
+            environment.update(env_extra)
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            # A new file, not the old one emptied: a launch that was left
+            # running, or replaced by this one, still holds the old file and
+            # would write its last lines into this launch's output.
+            self.log_path.unlink(missing_ok=True)
+            with open(self.log_path, "xb") as sink:
+                self._tail = open(self.log_path, "rb")
+                self.proc = subprocess.Popen(
+                    [program, *(str(a) for a in args)],
+                    stdin=subprocess.DEVNULL, stdout=sink,
+                    stderr=subprocess.STDOUT, env=environment,
+                    start_new_session=True)
+        except OSError as error:
+            self._close_tail()
+            # Reported the way a pipe start that fails is: in the output,
+            # and to the listener once start() has returned.
+            self._start_error = error
+            # Bound now: the name is gone when the except block ends.
+            QTimer.singleShot(0, lambda e=error: self._could_not_start(e))
+            return
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._timer = QTimer(self.parent)
+        self._timer.timeout.connect(self._follow)
+        self._timer.start(FOLLOW_INTERVAL_MS)
+
+    def _could_not_start(self, error):
+        if self._start_error is not error:
+            return      # released, or started again since
+        self._start_error = None
+        self._emit(f"[could not start: {error.strerror or error}]")
+        self._finished(-1)
+
+    def _follow(self):
+        """One look at a command that outlives the window."""
+        proc = self.proc
+        if proc is None or self._tail is None:
+            return
+        # Asked before reading, so that what it wrote last is not missed.
+        code = proc.poll()
+        try:
+            data = self._tail.read()
+        except OSError:
+            data = b""
+        if data or code is not None:
+            self._take(self._decoder.decode(data, code is not None))
+        if code is None:
+            return
+        self._stop_following()
+        if code < 0:
+            self._finished(-code, _CRASH_EXIT)
+        else:
+            self._finished(code)
+
+    def _stop_following(self):
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        self._close_tail()
+
+    def _close_tail(self):
+        if self._tail is not None:
+            try:
+                self._tail.close()
+            except OSError:
+                pass  # nothing more to read from it either way
+            self._tail = None
+
+    @property
+    def outliving(self) -> bool:
+        """True while a command that outlives the window is running."""
+        return self.log_path is not None and self.proc is not None
+
+    def release(self):
+        """Stop following a command that outlives the window, and leave it
+        running. For the launch that replaces it; nothing more is reported
+        about the one let go. A command on a pipe is not affected."""
+        if self.log_path is None:
+            return
+        self._stop_following()
+        self._start_error = None
+        self.proc = None
+
     def _read(self):
         try:
             text = bytes(self.proc.readAll()).decode("utf-8", "replace")
         except Exception:
             return
+        self._take(text)
+
+    def _take(self, text):
         parts = (self._partial + text).split("\n")
         # The last piece is whatever came after the final newline, which is
         # only a line once the rest of it has arrived.
@@ -164,6 +293,14 @@ class Runner:
         """Kill the child and free the slot without waiting for its signals."""
         proc, self.proc = self.proc, None
         if proc is None:
+            return
+        if self.log_path is not None:
+            self._stop_following()
+            proc.kill()
+            try:
+                proc.wait(timeout_ms / 1000)
+            except subprocess.TimeoutExpired:
+                pass  # killed; whoever reaps it is not this window's wait
             return
         proc.kill()
         proc.waitForFinished(timeout_ms)
