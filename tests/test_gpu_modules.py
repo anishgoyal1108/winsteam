@@ -606,18 +606,21 @@ class ProfileScriptTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = Path(self.dir.name)
+        # A config file of the test's own, empty unless a test writes it:
+        # the setting is read from there too, as winsteam-env.sh reads it.
+        self.config = self.root / "config"
 
     def test_no_helper_configured(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {"WINSTEAM_CONFIG": str(self.config)}, clear=True):
             self.assertEqual(gpu.profile_script(), "")
 
     def test_an_empty_setting_is_the_same_as_none(self):
-        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": ""}, clear=True):
+        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": "", "WINSTEAM_CONFIG": str(self.config)}, clear=True):
             self.assertEqual(gpu.profile_script(), "")
 
     def test_a_helper_that_does_not_exist_is_not_offered(self):
         missing = str(self.root / "nope.sh")
-        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": missing}, clear=True):
+        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": missing, "WINSTEAM_CONFIG": str(self.config)}, clear=True):
             self.assertEqual(gpu.profile_script(), "")
 
     @unittest.skipIf(os.geteuid() == 0, "root can execute anything")
@@ -625,7 +628,8 @@ class ProfileScriptTests(unittest.TestCase):
         script = self.root / "profile.sh"
         script.write_text("#!/bin/sh\n")
         script.chmod(0o644)
-        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script)},
+        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script),
+                                     "WINSTEAM_CONFIG": str(self.config)},
                         clear=True):
             self.assertEqual(gpu.profile_script(), "")
 
@@ -633,9 +637,32 @@ class ProfileScriptTests(unittest.TestCase):
         script = self.root / "profile.sh"
         script.write_text("#!/bin/sh\nexit 0\n")
         script.chmod(0o755)
-        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script)},
+        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script),
+                                     "WINSTEAM_CONFIG": str(self.config)},
                         clear=True):
             self.assertEqual(gpu.profile_script(), str(script))
+
+    def test_a_helper_named_in_the_config_file_is_reported(self):
+        # Where the launch script finds it too; the environment has none.
+        script = self.root / "profile.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o755)
+        self.config.write_text(f"WINSTEAM_CEF_MODE=gpu\nWINSTEAM_GPU_TOOL={script}\n")
+        with patch.dict(os.environ, {"WINSTEAM_CONFIG": str(self.config)},
+                        clear=True):
+            self.assertEqual(gpu.profile_script(), str(script))
+
+    def test_the_environment_wins_over_the_config_file(self):
+        first, second = self.root / "env.sh", self.root / "file.sh"
+        for script in (first, second):
+            script.write_text("#!/bin/sh\nexit 0\n")
+            script.chmod(0o755)
+        self.config.write_text(f"WINSTEAM_GPU_TOOL={second}\n")
+        with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(first),
+                                     "WINSTEAM_CONFIG": str(self.config)},
+                        clear=True):
+            self.assertEqual(gpu.profile_script(), str(first))
+
 
 
 class SeamTests(unittest.TestCase):

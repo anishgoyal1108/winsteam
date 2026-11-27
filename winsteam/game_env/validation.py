@@ -99,6 +99,11 @@ class GameGpu:
 
     exports: Mapping[str, str] = field(default_factory=dict)
     agrees: Callable[[str, str], bool] = lambda _key, _value: False
+    # A GPU profile script (WINSTEAM_GPU_TOOL) rewrites the overrides' GPU
+    # variables for each game at launch, so what they hold when the window
+    # looks says nothing about this game: the two GPU findings below are
+    # off. The other sandbox findings stand.
+    scripted: bool = False
 
 
 @dataclass(frozen=True)
@@ -1963,6 +1968,8 @@ def _report_sandbox_overridden(effective, sandbox, collector):
 # a finding. Not told, every GPU name is, as before.
 def _report_sandbox_managed_cleared(effective, sandbox, collector,
                                     game_gpu=None):
+    if game_gpu is not None and game_gpu.scripted:
+        return
     managed_cleared = sorted(
         key for key in sandbox.cleared
         if key not in effective and key in MANAGED_GPU_NAMES
@@ -1990,6 +1997,8 @@ def _report_sandbox_managed_cleared(effective, sandbox, collector,
 # a finding: the overrides and the profile say the same thing.
 def _report_sandbox_managed_forced(effective, sandbox, collector,
                                    game_gpu=None):
+    if game_gpu is not None and game_gpu.scripted:
+        return
     managed_forced = sorted(
         key for key in sandbox.assigned
         if key not in effective and key in MANAGED_GPU_NAMES

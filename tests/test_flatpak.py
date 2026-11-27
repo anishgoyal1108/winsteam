@@ -618,6 +618,29 @@ class GameGpuToldTests(unittest.TestCase):
         self.assertEqual(self._marks(issues), {
             ("Overridden by the Flatpak sandbox", key) for key in self.PINS})
 
+    def test_with_a_profile_script_the_gpu_overrides_are_no_finding(self):
+        """The script rewrites the GPU variables of the overrides for
+        each game at launch. Every pin here steers elsewhere and every name
+        is one WinSteam exports, so only the flag can silence them; a
+        variable that is not the GPU's is still reported."""
+        assigned = dict(self.PINS, MANGOHUD="1")
+        game_gpu = GameGpu({key: "x" for key in self.CLEARED},
+                           lambda key, value: False, scripted=True)
+
+        issues = self._check(self.sandbox(assigned, self.CLEARED), game_gpu)
+
+        self.assertEqual({issue.entry.key for issue in issues}, {"MANGOHUD"})
+
+    def test_without_the_script_the_same_overrides_are_findings(self):
+        assigned = dict(self.PINS, MANGOHUD="1")
+        game_gpu = GameGpu({key: "x" for key in self.CLEARED},
+                           lambda key, value: False)
+
+        issues = self._check(self.sandbox(assigned, self.CLEARED), game_gpu)
+
+        self.assertEqual({issue.entry.key for issue in issues},
+                         set(self.PINS) | set(self.CLEARED) | {"MANGOHUD"})
+
     def test_the_nvidia_layer_switch_is_known_by_the_name_the_driver_reads(self):
         """It was catalogued in capitals, which no driver reads and no
         override file holds, so the pin was never listed."""

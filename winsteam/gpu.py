@@ -394,7 +394,16 @@ def sandbox_pins() -> dict[str, str]:
 
     Read from the override files themselves, the way the launcher's
     environment check does, so nothing is run to find out.
+
+    Empty too with a GPU profile script (WINSTEAM_GPU_TOOL): the script
+    rewrites the overrides for each game at launch, so what they hold now is
+    the last game's card and not where the next game will render. Read as
+    they were, a game set to another card was told "the overrides win"
+    although the script would switch them. winsteam-game.sh does not warn
+    about pins either when it has a script to run.
     """
+    if profile_script():
+        return {}
     try:
         from winsteam.env import env
         if not env.flatpak:
@@ -455,7 +464,13 @@ def profile_script() -> str:
     sandbox can point at a script that applies them. Nothing here depends on
     that script existing.
     """
+    # The environment, then the config file, as winsteam-env.sh has it: the
+    # launch script reads the setting from either, and this answer has to
+    # be the one the launch acts on.
     p = os.environ.get("WINSTEAM_GPU_TOOL", "")
+    if not p:
+        from winsteam.env import load_config
+        p = load_config().get("WINSTEAM_GPU_TOOL", "")
     if p and os.access(p, os.X_OK):
         return p
     return ""

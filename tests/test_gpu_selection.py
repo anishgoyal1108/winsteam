@@ -151,6 +151,36 @@ class PinAgreesTests(unittest.TestCase):
         with patch.object(gpu, "sandbox_pins", return_value={}):
             self.assertFalse(gpu.pinned_elsewhere("card1"))
 
+    def test_with_a_profile_script_no_override_is_a_pin(self):
+        """The script rewrites the overrides for each game at launch,
+        so the ones there now are the last game's. They pin another card
+        here, and only the script makes the answer empty."""
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from winsteam import flatpak
+        from winsteam.env import env
+
+        sandbox = flatpak.SandboxEnvironment(assigned={
+            "DRI_PRIME": "10de:3333", "__NV_PRIME_RENDER_OFFLOAD": "1"})
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "profile.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            script.chmod(0o755)
+            with (patch.object(flatpak, "sandbox_environment",
+                               return_value=sandbox),
+                  patch.object(env, "flatpak", True)):
+                with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script)}):
+                    self.assertEqual(gpu.sandbox_pins(), {})
+                    self.assertFalse(gpu.pinned_elsewhere("card1"))
+                with patch.dict(os.environ, {
+                        "WINSTEAM_GPU_TOOL": "",
+                        "WINSTEAM_CONFIG": str(Path(directory) / "none")}):
+                    self.assertEqual(sorted(gpu.sandbox_pins()),
+                                     ["DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD"])
+                    self.assertTrue(gpu.pinned_elsewhere("card1"))
+
     def test_only_the_gpu_variables_of_a_flatpak_install_count_as_pins(self):
         from winsteam import flatpak
         from winsteam.env import env
@@ -232,6 +262,21 @@ class DefaultGameGpuTests(unittest.TestCase):
 
     def test_overrides_no_card_satisfies_fall_back_to_the_display_card(self):
         self.assertEqual(self.default({"DRI_PRIME": "1234:5678"}), DEVICES[1])
+
+    def test_with_a_profile_script_the_overrides_do_not_decide(self):
+        # The pins name the NVIDIA card, which the second step would offer;
+        # with a script they are the last game's, so the display card is.
+        from winsteam import flatpak
+        from winsteam.env import env
+
+        sandbox = flatpak.SandboxEnvironment(assigned={
+            "DRI_PRIME": "10de:3333", "__NV_PRIME_RENDER_OFFLOAD": "1"})
+        with (patch.object(flatpak, "sandbox_environment", return_value=sandbox),
+              patch.object(env, "flatpak", True)):
+            with patch.object(gpu, "profile_script", return_value="/x/p.sh"):
+                self.assertEqual(gpu.default_game_gpu(), DEVICES[1])
+            with patch.object(gpu, "profile_script", return_value=""):
+                self.assertEqual(gpu.default_game_gpu(), DEVICES[2])
 
     def test_with_nothing_pinned_it_is_the_display_card(self):
         self.assertEqual(self.default(), DEVICES[1])

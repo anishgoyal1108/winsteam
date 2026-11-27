@@ -350,9 +350,14 @@ GPU_PREV=""
 # DRI_PRIME=10de:2b85 names the same card the game selected by its PCI slot,
 # and VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp* switches off drivers an NVIDIA
 # game never uses. winsteam_gpu.py pin-agrees compares what they select.
+#
+# One warning for all of them: it is one fact (the overrides choose the GPU),
+# and it used to be one two-line warning per variable, five for one machine,
+# each with its own command. The command removes them all at once.
 flatpak_pin_warnings() {
     _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
           flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
+    _pins=""; _unset=""
     for _k in DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME \
               __VK_LAYER_NV_optimus VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE; do
         _pin=$(printf '%s\n' "$_ov" | grep -m1 "^$_k=." || true)
@@ -360,11 +365,15 @@ flatpak_pin_warnings() {
         case " $GPU_ENV " in *" $_pin "*) continue ;; esac
         python3 "$DIR/winsteam_gpu.py" pin-agrees "$GAME_GPU" "$_pin" \
             2>/dev/null && continue
-        echo "  WARNING: Steam's Flatpak overrides pin $_pin, which wins over this game's GPU choice." >&2
-        echo "           Remove it (flatpak override --user --unset-env=$_k $WINSTEAM_FLATPAK_APP) or set WINSTEAM_GPU_TOOL." >&2
-        log "gpu: WARNING flatpak override pins $_pin; it wins over '$GPU_ENV'"
+        _pins="${_pins:+$_pins, }$_pin"
+        _unset="$_unset --unset-env=$_k"
     done
-    unset _ov _k _pin
+    if [ -n "$_pins" ]; then
+        echo "  WARNING: Steam's Flatpak overrides pin $_pins, which win over this game's GPU choice." >&2
+        echo "           Remove them (flatpak override --user$_unset $WINSTEAM_FLATPAK_APP) or set WINSTEAM_GPU_TOOL." >&2
+        log "gpu: WARNING flatpak overrides pin $_pins; they win over '$GPU_ENV'"
+    fi
+    unset _ov _k _pin _pins _unset
 }
 
 # GPU-accelerated CEF and games launched by Steam inherit the same graphics

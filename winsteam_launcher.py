@@ -1423,7 +1423,8 @@ class Launcher(QMainWindow):
             exports = gpumod.env_for(selector)
         except OSError:
             exports = {}
-        return GameGpu(exports, agrees)
+        return GameGpu(exports, agrees,
+                       scripted=bool(gpumod.profile_script()))
 
     def environment_issues(self):
         renderer = self.renderer.currentData() or self._auto_renderer

@@ -1181,16 +1181,35 @@ class FlatpakPinWarningTests(unittest.TestCase):
         # pinned NVIDIA card whatever was chosen for it.
         result, _asked = self.warnings("card1", "DRI_PRIME=pci-0000_07_00_0")
 
-        for pin, variable in (
-                ("__NV_PRIME_RENDER_OFFLOAD=1", "__NV_PRIME_RENDER_OFFLOAD"),
-                ("DRI_PRIME=10de:2b85", "DRI_PRIME"),
-                ("VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*",
-                 "VK_LOADER_DRIVERS_DISABLE")):
-            with self.subTest(pin=pin):
-                self.assertIn(f"overrides pin {pin}, which wins", result.stderr)
-                self.assertIn(f"--unset-env={variable} ", result.stderr)
-                self.assertIn(f"LOG gpu: WARNING flatpak override pins {pin}",
-                              result.stdout)
+        # In the order the script asks about the variables.
+        pins = ("DRI_PRIME=10de:2b85, __NV_PRIME_RENDER_OFFLOAD=1, "
+                "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*")
+        # One warning naming every pin, with one command for all of them
+        # (it was a warning and a command per variable).
+        self.assertEqual(result.stderr.splitlines(), [
+            f"  WARNING: Steam's Flatpak overrides pin {pins}, which win "
+            "over this game's GPU choice.",
+            "           Remove them (flatpak override --user "
+            "--unset-env=DRI_PRIME --unset-env=__NV_PRIME_RENDER_OFFLOAD "
+            "--unset-env=VK_LOADER_DRIVERS_DISABLE com.valvesoftware.Steam) "
+            "or set WINSTEAM_GPU_TOOL."])
+        self.assertEqual(
+            [l for l in result.stdout.splitlines() if l.startswith("LOG")],
+            [f"LOG gpu: WARNING flatpak overrides pin {pins}; they win over "
+             "'DRI_PRIME=pci-0000_07_00_0'"])
+
+    def test_only_the_pins_that_steer_elsewhere_are_named(self):
+        result, _asked = self.warnings(
+            "card1", "DRI_PRIME=pci-0000_07_00_0",
+            agrees=["__NV_PRIME_RENDER_OFFLOAD=1",
+                    "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*"])
+
+        self.assertEqual(result.stderr.count("WARNING"), 1)
+        self.assertIn("overrides pin DRI_PRIME=10de:2b85, which win",
+                      result.stderr)
+        self.assertIn("--user --unset-env=DRI_PRIME com.valvesoftware.Steam)",
+                      result.stderr)
+        self.assertNotIn("__NV_PRIME", result.stderr)
 
     def test_an_empty_override_is_not_a_pin(self):
         result, asked = self.warnings("card1", "DRI_PRIME=pci-0000_07_00_0",

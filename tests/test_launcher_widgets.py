@@ -1084,6 +1084,22 @@ class EnvironmentTests(LauncherWidgetTest):
 
         self.assertIs(check.call_args.kwargs["game_gpu"], profile)
 
+    def test_the_gpu_profile_says_whether_a_profile_script_runs(self):
+        # With a script the overrides' GPU variables are rewritten at
+        # launch, and the check is told so.
+        window = SimpleNamespace(
+            gpu=SimpleNamespace(currentData=lambda: "card1"))
+        for script, scripted in (("/home/me/gpu-profile.sh", True), ("", False)):
+            with self.subTest(script=script), \
+                    patch.object(winsteam_gpu, "profile_script",
+                                 return_value=script), \
+                    patch.object(winsteam_gpu, "env_for",
+                                 return_value={"DRI_PRIME": "x"}):
+                profile = launcher.Launcher._game_gpu_profile(window)
+
+                self.assertIs(profile.scripted, scripted)
+                self.assertEqual(dict(profile.exports), {"DRI_PRIME": "x"})
+
     def test_syntax_problems_are_reported_before_semantic_ones(self):
         syntax = [
             EnvIssue("conflict", "syntax",
