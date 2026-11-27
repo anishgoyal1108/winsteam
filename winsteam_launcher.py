@@ -883,7 +883,8 @@ class Launcher(QMainWindow):
             states = self._install_states
             state = states.get(appid)
             if state is None:
-                state = states[appid] = install_state(_d)
+                state = states[appid] = install_state(
+                    _d, self.game_metadata)
             # Only hides games that are not installed at all. A game that is
             # installed but still needs its update is exactly the one the user
             # has to act on, so hiding it would bury the problem.
@@ -919,7 +920,8 @@ class Launcher(QMainWindow):
             it.setForeground(QBrush(QColor(color("warning"))))
             installdir = self.games.get(appid, ("", ""))[1]
             it.setToolTip(f"appid {appid}\n"
-                          + update_texts(update_reason(installdir))[0])
+                          + update_texts(update_reason(
+                              installdir, self.game_metadata))[0])
         elif gone:
             it.setForeground(QBrush(QColor(color("disabled"))))
             it.setToolTip(f"appid {appid}\nNot installed. Install it in "
@@ -1310,9 +1312,11 @@ class Launcher(QMainWindow):
 
     def check_warnings(self, appid, installdir, hdr_output):
         # One walk of the install tree, three questions asked of the answer.
-        state = install_state(installdir)
+        # With the client's own record of each depot's platform, where it
+        # has one: the tree of a Linux build can hold an .exe.
+        state = install_state(installdir, self.game_metadata)
         self._needs_update = state == "needs-update"
-        self._update_reason = (update_reason(installdir)
+        self._update_reason = (update_reason(installdir, self.game_metadata)
                                if self._needs_update else "")
         self._not_installed = state == "missing"
         Launcher._show_warnings(self, hdr_output)

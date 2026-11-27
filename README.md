@@ -162,8 +162,11 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
     differently "update required". One played in the last day or so it
     changes at once: it switches the game to its Linux build, or removes the
     files of a game it has no build for. Windows Steam downloads both again
-    by itself at its next start. The marks stay in the library for days; the
-    launcher refuses a game for one only when a newer build is waiting.
+    by itself at its next start. Until it has, the launcher shows a switched
+    game as still having its Linux files, even where that build ships an
+    `.exe`: Steam's own app cache says which platform each installed depot
+    is for. The marks stay in the library for days; the launcher refuses a
+    game for one only when a newer build is waiting.
 - **In-game HDR output is unverified.** WinSteam switches desktop HDR on for
   the chosen monitor when a game starts and off when it exits, and that was
   measured. Whether a game then outputs HDR was not: the one game checked had

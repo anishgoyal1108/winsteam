@@ -101,21 +101,28 @@ class InstallStateTests(unittest.TestCase):
         self.assertIn("Linux files", item.toolTip())
 
     def test_the_row_of_a_game_with_a_newer_build_says_so(self):
+        metadata = {"123": {"name": "Example Game", "type": "game",
+                            "release_date": 0}}
         window = SimpleNamespace(
             games={"123": ("Example Game", "Example Game")},
+            game_metadata=metadata,
             _art_icons={},
         )
         seen = []
         with (
             patch.object(launcher, "update_reason",
-                         side_effect=lambda d: seen.append(d)
+                         side_effect=lambda d, m: seen.append((d, m))
                          or games_module.REASON_NEW_BUILD),
             patch.object(launcher, "art_icon", return_value=None),
         ):
             item = launcher.Launcher._game_list_item(
                 window, "123", "Example Game", "needs-update")
 
-        self.assertEqual(seen, ["Example Game"])
+        # The reason is asked with the launcher's metadata: without it the
+        # row could not say what the app cache knows about the depots.
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], "Example Game")
+        self.assertIs(seen[0][1], metadata)
         self.assertIn("appid 123\n", item.toolTip())
         self.assertIn("newer build", item.toolTip())
         self.assertNotIn("Linux files", item.toolTip())
@@ -195,7 +202,7 @@ WINDOWS_CLIENT = "C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"
 
 
 def write_state(library, installdir, flags, *, build="100", target=None,
-                launcher_path=None, size="5000", appid="123"):
+                launcher_path=None, size="5000", appid="123", depots=()):
     """A manifest with the fields that say what its state is about."""
     library.mkdir(parents=True, exist_ok=True)
     lines = ['"AppState"', "{", f'\t"appid"\t\t"{appid}"']
@@ -206,6 +213,13 @@ def write_state(library, installdir, flags, *, build="100", target=None,
               f'\t"SizeOnDisk"\t\t"{size}"', f'\t"buildid"\t\t"{build}"']
     if target is not None:
         lines.append(f'\t"TargetBuildID"\t\t"{target}"')
+    if depots:
+        lines += ['\t"InstalledDepots"', "\t{"]
+        for depot in depots:
+            lines += [f'\t\t"{depot}"', "\t\t{",
+                      '\t\t\t"manifest"\t\t"6582930167153291234"',
+                      '\t\t\t"size"\t\t"5000"', "\t\t}"]
+        lines.append("\t}")
     lines.append("}")
     path = library / f"appmanifest_{appid}.acf"
     path.write_text("\n".join(lines) + "\n")
@@ -359,6 +373,169 @@ class SharedLibraryMarkTests(unittest.TestCase):
         write_tree(self.library, "Game")
 
         self.assertEqual(self.verdict(), ("ready", ""))
+
+
+def cached(depots=None, appid="123"):
+    """What steam_game_metadata() holds for one app."""
+    app = {"name": "Game", "type": "game", "release_date": 0}
+    if depots is not None:
+        app["depots"] = depots
+    return {appid: app}
+
+
+# Terraria's depots, as the app cache has them.
+WINDOWS_DEPOT, LINUX_DEPOT, MAC_DEPOT = "105601", "105602", "105603"
+PLATFORMS = {WINDOWS_DEPOT: ("windows",), LINUX_DEPOT: ("linux",),
+             MAC_DEPOT: ("macos",)}
+
+
+class InstalledPlatformTests(unittest.TestCase):
+    """The Linux client switches a game it was told was played lately to its
+    Linux build (Terraria, at every logon). That build ships an .exe, the
+    manifest says "fully installed", and nothing in the file says the depot
+    is a Linux one. The app cache does."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.library = self.dir / "steamapps"
+
+    def verdict(self, metadata, installdir="Game", libraries=None):
+        with _patched_libraries(libraries or [self.library]):
+            return (games_module.install_state(installdir, metadata),
+                    games_module.update_reason(installdir, metadata))
+
+    LINUX_FILES = ("needs-update", games_module.REASON_LINUX_FILES)
+
+    def test_a_linux_depot_with_an_exe_in_its_tree_is_not_ready(self):
+        write_state(self.library, "Game", 4, depots=[LINUX_DEPOT])
+        write_tree(self.library, "Game", ["Terraria.exe", "Terraria.bin.x86_64"])
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+
+    def test_without_the_cache_the_tree_still_decides(self):
+        write_state(self.library, "Game", 4, depots=[LINUX_DEPOT])
+        write_tree(self.library, "Game")
+
+        for metadata in (None, {}, cached(), cached({}),
+                         cached(PLATFORMS, appid="999")):
+            with self.subTest(metadata=metadata):
+                self.assertEqual(self.verdict(metadata), ("ready", ""))
+
+    def test_the_mark_of_the_other_client_does_not_hide_it(self):
+        # Flag 6 with no newer build is a mark; the depot is still Linux's.
+        write_state(self.library, "Game", 6, build="100", target="100",
+                    depots=[LINUX_DEPOT])
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+
+    def test_a_windows_depot_is_ready(self):
+        for flags in (4, 6):
+            with self.subTest(flags=flags):
+                write_state(self.library, "Game", flags, depots=[WINDOWS_DEPOT])
+                write_tree(self.library, "Game")
+
+                self.assertEqual(self.verdict(cached(PLATFORMS)), ("ready", ""))
+
+    def test_a_depot_for_windows_and_others_is_ready(self):
+        write_state(self.library, "Game", 4, depots=["7"])
+        write_tree(self.library, "Game")
+
+        for platforms in (("windows", "linux"), ("macos", "windows")):
+            with self.subTest(platforms=platforms):
+                self.assertEqual(self.verdict(cached({"7": platforms})),
+                                 ("ready", ""))
+
+    def test_a_depot_the_cache_does_not_tie_to_a_platform_says_nothing(self):
+        # Content for every platform has no oslist, and a depot of another
+        # app's (a DLC, a shared runtime) may not be listed at all.
+        write_state(self.library, "Game", 4, depots=["731", "228988"])
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), ("ready", ""))
+
+    def test_one_foreign_depot_among_windows_ones_is_enough(self):
+        write_state(self.library, "Game", 4,
+                    depots=[WINDOWS_DEPOT, "731", LINUX_DEPOT])
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+
+    def test_any_platform_but_windows_is_another_platform(self):
+        write_state(self.library, "Game", 4, depots=[MAC_DEPOT])
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+
+    def test_no_installed_depots_named_is_no_evidence(self):
+        write_state(self.library, "Game", 4)
+        write_tree(self.library, "Game")
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), ("ready", ""))
+
+    def test_the_depots_are_looked_up_under_the_manifests_own_app(self):
+        # Depot numbers are only told apart by the app that owns them here.
+        write_state(self.library, "Game", 4, appid="456", depots=["7"])
+        write_tree(self.library, "Game")
+        metadata = {**cached({"7": ("linux",)}, appid="123"),
+                    **cached({"7": ("windows",)}, appid="456")}
+
+        self.assertEqual(self.verdict(metadata), ("ready", ""))
+
+        metadata["456"]["depots"] = {"7": ("linux",)}
+        metadata["123"]["depots"] = {"7": ("windows",)}
+        self.assertEqual(self.verdict(metadata), self.LINUX_FILES)
+
+    def test_a_newer_build_and_an_unfinished_install_keep_their_own_reason(self):
+        write_tree(self.library, "Game")
+        for flags, target, reason in (
+                (6, "101", games_module.REASON_NEW_BUILD),
+                (2, "100", games_module.REASON_UNFINISHED),
+                (1026, None, games_module.REASON_UNFINISHED)):
+            with self.subTest(flags=flags):
+                write_state(self.library, "Game", flags, build="100",
+                            target=target, depots=[LINUX_DEPOT])
+
+                self.assertEqual(self.verdict(cached(PLATFORMS)),
+                                 ("needs-update", reason))
+
+    def test_linux_files_with_no_exe_are_what_they_were(self):
+        write_state(self.library, "Game", 4, depots=[LINUX_DEPOT])
+        write_tree(self.library, "Game", ["game.x86_64"])
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)), self.LINUX_FILES)
+        self.assertEqual(self.verdict(None), self.LINUX_FILES)
+
+    def test_an_emptied_install_is_still_called_emptied(self):
+        write_state(self.library, "Game", 4, size="0")
+        (self.library / "common" / "Game").mkdir(parents=True)
+
+        self.assertEqual(self.verdict(cached(PLATFORMS)),
+                         ("needs-update", games_module.REASON_NO_FILES))
+
+    def test_a_windows_install_in_a_second_library_is_ready(self):
+        other = self.dir / "other" / "steamapps"
+        write_state(self.library, "Game", 4, depots=[LINUX_DEPOT])
+        write_tree(self.library, "Game")
+        write_state(other, "Game", 4, depots=[WINDOWS_DEPOT])
+        write_tree(other, "Game")
+
+        for libraries in ([self.library, other], [other, self.library]):
+            with self.subTest(first=libraries[0].parent.name):
+                self.assertEqual(
+                    self.verdict(cached(PLATFORMS), libraries=libraries),
+                    ("ready", ""))
+
+    def test_a_linux_install_in_both_libraries_is_not_ready(self):
+        other = self.dir / "other" / "steamapps"
+        for library in (self.library, other):
+            write_state(library, "Game", 4, depots=[LINUX_DEPOT])
+            write_tree(library, "Game")
+
+        self.assertEqual(
+            self.verdict(cached(PLATFORMS), libraries=[self.library, other]),
+            self.LINUX_FILES)
 
 
 class ManifestFieldTests(unittest.TestCase):

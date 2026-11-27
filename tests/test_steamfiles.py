@@ -66,5 +66,96 @@ class FindBlockTests(unittest.TestCase):
         self.assertIsNone(steamfiles.find_block(['"other"', "{", "}"], 0, "apps"))
 
 
+# An appmanifest as either client writes one, cut to what matters here.
+TERRARIA = '''"AppState"
+{
+	"appid"		"105600"
+	"name"		"Terraria"
+	"StateFlags"		"4"
+	"installdir"		"Terraria"
+	"buildid"		"16547892"
+	"InstalledDepots"
+	{
+		"105601"
+		{
+			"manifest"		"6582930167153291234"
+			"size"		"563318743"
+		}
+		"731"
+		{
+			"manifest"		"7"
+			"size"		"10"
+			"dlcappid"		"409210"
+		}
+	}
+	"SharedDepots"
+	{
+		"228988"		"228980"
+	}
+	"UserConfig"
+	{
+		"language"		"english"
+	}
+}
+'''
+
+
+class InstalledDepotsTests(unittest.TestCase):
+    """Which depots a manifest calls installed. The app cache says what
+    platform each is for; together they say whose build is on disk."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "appmanifest_105600.acf"
+
+    def depots(self, text):
+        self.path.write_text(text)
+        return steamfiles.installed_depots(self.path)
+
+    def test_the_depots_of_the_block_are_listed_in_order(self):
+        self.assertEqual(self.depots(TERRARIA), ("105601", "731"))
+
+    def test_a_shared_depot_is_not_an_installed_one(self):
+        only_shared = TERRARIA.replace('"InstalledDepots"', '"FormerDepots"')
+        self.assertEqual(self.depots(only_shared), ())
+
+    def test_a_number_inside_a_depot_is_not_a_depot(self):
+        nested = TERRARIA.replace(
+            '\t\t\t"dlcappid"\t\t"409210"\n',
+            '\t\t\t"dlcappid"\t\t"409210"\n'
+            '\t\t\t"9001"\n\t\t\t{\n\t\t\t\t"1"\n\t\t\t\t{\n\t\t\t\t}\n\t\t\t}\n')
+        self.assertIn('"9001"', nested)
+        self.assertEqual(self.depots(nested), ("105601", "731"))
+
+    def test_a_depot_after_a_nested_one_is_still_listed(self):
+        nested = TERRARIA.replace(
+            '\t\t"731"\n',
+            '\t\t"7"\n\t\t{\n\t\t\t"8"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t\t"731"\n')
+        self.assertEqual(self.depots(nested), ("105601", "7", "731"))
+
+    def test_only_a_number_names_a_depot(self):
+        odd = TERRARIA.replace('\t\t"731"\n', '\t\t"branch"\n')
+        self.assertEqual(self.depots(odd), ("105601",))
+
+    def test_an_empty_block_and_no_block_list_nothing(self):
+        self.assertEqual(
+            self.depots('"AppState"\n{\n\t"InstalledDepots"\n\t{\n\t}\n}\n'), ())
+        self.assertEqual(self.depots('"AppState"\n{\n\t"appid"\t\t"5"\n}\n'), ())
+
+    def test_what_follows_the_block_is_not_in_it(self):
+        # A numbered table in a later block sits as deep as a depot does.
+        after = TERRARIA.replace(
+            '\t\t"language"\t\t"english"\n',
+            '\t\t"language"\t\t"english"\n\t\t"4242"\n\t\t{\n\t\t}\n')
+        self.assertIn('"4242"', after)
+        self.assertEqual(self.depots(after), ("105601", "731"))
+
+    def test_an_unreadable_manifest_lists_nothing(self):
+        self.assertEqual(steamfiles.installed_depots(self.path), ())
+        self.path.mkdir()
+        self.assertEqual(steamfiles.installed_depots(self.path), ())
+
+
 if __name__ == "__main__":
     unittest.main()

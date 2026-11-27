@@ -14,7 +14,7 @@ from pathlib import Path
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
 from winsteam.env import env, steam_client_running
-from winsteam.steamfiles import manifest_appid, read_manifest
+from winsteam.steamfiles import installed_depots, manifest_appid, read_manifest
 from winsteam.pinned_archive import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
@@ -216,8 +216,13 @@ def steam_game_metadata() -> MetadataMap:
                 current = merged.get(appid)
                 if current is None:
                     merged[appid] = values.copy()
-                elif not current.get("release_date") and values.get("release_date"):
+                    continue
+                if not current.get("release_date") and values.get("release_date"):
                     current["release_date"] = values["release_date"]
+                # Depot platforms are the same public record in every client;
+                # a client that has not fetched them yet has none to give.
+                if "depots" not in current and "depots" in values:
+                    current["depots"] = values["depots"]
     except (OSError, ValueError, KeyError):
         pass  # an unreadable or malformed appcache yields no metadata
     return merged
@@ -348,7 +353,7 @@ REASON_UNFINISHED = "unfinished"     # the install never completed
 REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
 
 
-def install_state(installdir: str) -> str:
+def install_state(installdir: str, metadata: MetadataMap | None = None) -> str:
     """'ready' | 'needs-update' | 'missing'.
 
     The interesting case is 'needs-update'. This library was adopted from a
@@ -359,16 +364,21 @@ def install_state(installdir: str) -> str:
     Derived entirely from what is on disk, never from a list of app ids: the
     same game flips to 'ready' the moment its update lands, and a title that
     was never installed on Linux is 'ready' from the start.
+
+    `metadata` is what steam_game_metadata() returns. With it, a game whose
+    installed depots are another platform's is 'needs-update' even when its
+    tree holds an .exe; without it, the tree alone decides that.
     """
-    return _install_verdict(installdir)[0]
+    return _install_verdict(installdir, metadata)[0]
 
 
-def update_reason(installdir: str) -> str:
+def update_reason(installdir: str, metadata: MetadataMap | None = None) -> str:
     """Which REASON_* is behind 'needs-update', or "" for any other state."""
-    return _install_verdict(installdir)[1]
+    return _install_verdict(installdir, metadata)[1]
 
 
-def _install_verdict(installdir: str) -> tuple[str, str]:
+def _install_verdict(installdir: str,
+                     metadata: MetadataMap | None = None) -> tuple[str, str]:
     if not installdir:
         return "missing", ""
     found_install = False
@@ -377,7 +387,7 @@ def _install_verdict(installdir: str) -> tuple[str, str]:
         d = lib / "common" / installdir
         if d.is_dir():
             found_install = True
-            verdict = _manifest_verdict(lib, installdir)
+            verdict = _manifest_verdict(lib, installdir, metadata)
             if verdict is not None:
                 # For a tree Steam calls ready, the reason is only what to
                 # say should the tree then turn out to hold nothing to run.
@@ -391,7 +401,9 @@ def _install_verdict(installdir: str) -> tuple[str, str]:
     return "needs-update", reason or REASON_LINUX_FILES
 
 
-def _manifest_verdict(library: Path, installdir: str) -> tuple[str, str] | None:
+def _manifest_verdict(library: Path, installdir: str,
+                      metadata: MetadataMap | None = None,
+                      ) -> tuple[str, str] | None:
     """Steam's explicit (state, reason) for one installed tree, when it has one.
 
     The library is shared with the Linux Steam client, and each client marks
@@ -400,12 +412,16 @@ def _manifest_verdict(library: Path, installdir: str) -> tuple[str, str] | None:
     stays: the Windows client rewrites the manifest and keeps the flag until
     the game is next started or the other client's schedule comes up (measured
     2026-11-27: ten games, days each). So the flag refuses a game only when
-    the file also names a build newer than the installed one. Without that,
-    the tree decides: the caller looks for a Windows executable.
+    the file also names a build newer than the installed one.
 
-    The file cannot say which platform a depot belongs to, so a tree of
-    Linux files that happens to hold an .exe passes; Windows Steam then
-    fetches its own build before it starts the game.
+    The file names the depots that are installed and not the platform each
+    is for; the client's app cache has that (`metadata`). A game whose
+    installed depots include one for another platform holds that platform's
+    build, whatever its tree looks like: the Linux build of a game can ship
+    an .exe. Windows Steam fetches its own build before it starts such a
+    game, so it is not ready here. Without the cache, or for a depot the
+    cache does not tie to a platform, the tree decides as before: the caller
+    looks for a Windows executable.
 
     A manifest that calls the game installed with nothing on disk
     (SizeOnDisk 0) is what the Linux client leaves after removing a game it
@@ -421,13 +437,31 @@ def _manifest_verdict(library: Path, installdir: str) -> tuple[str, str] | None:
         flags = int(fields["StateFlags"])
         if not flags & STATE_FULLY_INSTALLED:
             return "needs-update", REASON_UNFINISHED
-        emptied = REASON_NO_FILES if fields["SizeOnDisk"] == "0" else ""
-        if not flags & STATE_UPDATE_REQUIRED:
-            return "ready", emptied
-        if fields["TargetBuildID"] not in ("", "0", fields["buildid"]):
+        if (flags & STATE_UPDATE_REQUIRED
+                and fields["TargetBuildID"] not in ("", "0", fields["buildid"])):
             return "needs-update", REASON_NEW_BUILD
+        if _another_platform_installed(manifest, metadata):
+            return "needs-update", REASON_LINUX_FILES
+        emptied = REASON_NO_FILES if fields["SizeOnDisk"] == "0" else ""
         return "ready", emptied
     return None
+
+
+def _another_platform_installed(manifest: Path,
+                                metadata: MetadataMap | None) -> bool:
+    """Whether a depot this manifest calls installed is not one for Windows.
+
+    Only a depot the app cache ties to platforms can say so. One it does not
+    know, or one with no platform, is no evidence either way.
+    """
+    cached = (metadata or {}).get(manifest_appid(manifest))
+    platforms = cached.get("depots") if cached else None
+    if not platforms:
+        return False
+    return any(
+        "windows" not in platforms[depot]
+        for depot in installed_depots(manifest) if depot in platforms
+    )
 
 
 def has_windows_exe(installdir: str) -> bool:

@@ -507,6 +507,71 @@ class LibraryScanTests(unittest.TestCase):
 
         self.assertEqual(metadata["220"]["release_date"], 42)
 
+    def test_depot_platforms_are_merged_across_steam_installations(self):
+        import winsteam.appinfo
+
+        def client(**apps):
+            return SimpleNamespace(metadata=lambda types=(): {
+                appid: dict(values) for appid, values in apps.items()})
+
+        linux, windows = {"105602": ("linux",)}, {"105601": ("windows",)}
+        first = client(a={"name": "A"}, b={"name": "B", "depots": windows},
+                       c={"name": "C"})
+        second = client(a={"name": "A", "depots": linux},
+                        b={"name": "B", "depots": linux},
+                        c={"name": "C"}, d={"name": "D", "depots": linux})
+        with (
+            patch.object(games_module, "steam_client_roots",
+                         return_value=(self.dir / "a", self.dir / "b")),
+            patch.object(winsteam.appinfo, "load_appinfo",
+                         side_effect=[first, second]),
+        ):
+            metadata = launcher.steam_game_metadata()
+
+        # A client that has not fetched an app's depots yet has none to
+        # give; the first client that has them is the one believed.
+        self.assertEqual(metadata["a"]["depots"], linux)
+        self.assertEqual(metadata["b"]["depots"], windows)
+        self.assertNotIn("depots", metadata["c"])
+        self.assertEqual(metadata["d"]["depots"], linux)
+
+    def test_the_whole_library_is_named_from_a_cache_of_shards(self):
+        # The client of 2026-11-26 keeps its app cache as a directory of
+        # shards. Read as the single file it replaced, the cache was "not
+        # there", and the launcher listed the installed games and no others.
+        from tests.test_appinfo import game
+        from tests.test_appinfo_shards import Shard, depot
+
+        portal = game("Portal 2")
+        portal["depots"] = {"621": depot("windows"), "622": depot("linux")}
+        shards = [
+            Shard(0).app(220, game("Half-Life 2")).app(620, portal),
+            Shard(1).app(1493710, game("Proton Experimental", "Tool")),
+            Shard(2),
+        ]
+        cache = self.dir / "appcache" / "appinfo"
+        cache.mkdir(parents=True)
+        for number, shard in enumerate(shards):
+            (cache / f"appinfo_{number:02x}.vdf").write_bytes(shard.to_bytes())
+        write_manifest(self.library, "220", "appid_220", "Half-Life 2")
+        write_manifest(self.library, "1493710", "Proton Experimental",
+                       "Proton - Experimental")
+
+        with (
+            _patched_libraries([self.library]),
+            patch.object(games_module, "steam_client_roots",
+                         return_value=(self.dir,)),
+        ):
+            metadata = launcher.steam_game_metadata()
+            games = launcher.all_games(metadata)
+
+        # The installed game gets its title, the tool is dropped by its
+        # type, and the game that is owned and not installed is listed.
+        self.assertEqual(games, {"220": ("Half-Life 2", "Half-Life 2"),
+                                 "620": ("Portal 2", "")})
+        self.assertEqual(metadata["620"]["depots"],
+                         {"621": ("windows",), "622": ("linux",)})
+
     def test_a_steam_install_with_no_cache_contributes_nothing(self):
         import winsteam.appinfo
 

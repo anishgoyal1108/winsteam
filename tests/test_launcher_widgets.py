@@ -255,19 +255,38 @@ class LibraryListTests(LauncherWidgetTest):
             patch.object(launcher, "art_icon", return_value=None),
             patch.object(
                 launcher, "install_state",
-                side_effect=lambda installdir: states.get(installdir, "ready"),
+                side_effect=lambda installdir, metadata: states.get(
+                    installdir, "ready"),
             ),
             patch.object(launcher, "update_reason", return_value=""),
         ):
             launcher.Launcher.refill(window)
         return [window.list.item(i) for i in range(window.list.count())]
 
+    def test_each_game_is_judged_with_what_the_app_cache_says(self):
+        # install_state() can only tell a Linux build that ships an .exe
+        # from a Windows one with the depot platforms in the metadata.
+        window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
+        window.game_metadata = {"220": {"name": "Half-Life 2", "type": "game",
+                                        "release_date": 0,
+                                        "depots": {"221": ("linux",)}}}
+        asked = Mock(return_value="ready")
+
+        with (
+            patch.object(launcher, "art_icon", return_value=None),
+            patch.object(launcher, "install_state", asked),
+        ):
+            launcher.Launcher.refill(window)
+
+        asked.assert_called_once_with("Half-Life 2", window.game_metadata)
+        self.assertIs(asked.call_args.args[1], window.game_metadata)
+
     def test_the_install_tree_is_walked_once_per_game_not_once_per_keystroke(self):
         window = self.make_window({
             "220": ("Half-Life 2", "Half-Life 2"),
             "440": ("Team Fortress 2", "Team Fortress 2"),
         })
-        counter = Mock(side_effect=lambda installdir: "ready")
+        counter = Mock(side_effect=lambda installdir, metadata: "ready")
 
         with (
             patch.object(launcher, "art_icon", return_value=None),
@@ -295,7 +314,7 @@ class LibraryListTests(LauncherWidgetTest):
     def test_a_refresh_forgets_what_it_remembered(self):
         window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
         window.reload_game_data = lambda: None
-        counter = Mock(side_effect=lambda installdir: "ready")
+        counter = Mock(side_effect=lambda installdir, metadata: "ready")
 
         with (
             patch.object(launcher, "art_icon", return_value=None),
@@ -627,10 +646,17 @@ class RefreshReloadsTests(LauncherWidgetTest):
 
 
 class WarningBannerTests(LauncherWidgetTest):
+    # What the launcher read from the app cache; check_warnings() hands it
+    # to both questions it asks about the install.
+    metadata = {"220": {"name": "Half-Life 2", "type": "game",
+                        "release_date": 0,
+                        "depots": {"221": ("windows",)}}}
+
     def make_window(self, outputs=(), backend="kde"):
         return bind(SimpleNamespace(
             outputs=list(outputs),
             hdr_backend=backend,
+            game_metadata=self.metadata,
             warn=QLabel(),
             warn_box=QWidget(),
             warn_icon=QLabel(),
@@ -640,11 +666,13 @@ class WarningBannerTests(LauncherWidgetTest):
 
     def check(self, window, installdir, hdr, state="ready", reason=""):
         with (
-            patch.object(launcher, "install_state", return_value=state),
+            patch.object(launcher, "install_state",
+                         return_value=state) as state_asked,
             patch.object(launcher, "update_reason",
                          return_value=reason) as asked,
         ):
             launcher.Launcher.check_warnings(window, "220", installdir, hdr)
+        self.state_asked = state_asked
         self.reason_asked = asked
 
     def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
@@ -666,7 +694,8 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertFalse(window.launch_btn.isEnabled())
         self.assertIn("updating", window.launch_btn.toolTip())
         self.assertEqual(window.warn_box.property("tone"), "warning-banner")
-        self.reason_asked.assert_called_once_with("Undertale")
+        self.state_asked.assert_called_once_with("Undertale", self.metadata)
+        self.reason_asked.assert_called_once_with("Undertale", self.metadata)
 
     def test_the_banner_says_why_the_game_cannot_start_yet(self):
         for reason, words in (
@@ -3366,6 +3395,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
             warn_icon=QLabel(),
             outputs=[],
             hdr_backend="kde",
+            game_metadata={},
         ), "_warning_messages", "_style_warning_box")
         with (
             patch.object(launcher, "install_state", return_value=state),

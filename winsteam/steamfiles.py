@@ -37,6 +37,35 @@ def manifest_appid(path: Path) -> str:
     return path.name[len("appmanifest_"):-len(".acf")]
 
 
+def installed_depots(path: Path) -> tuple[str, ...]:
+    """The depot ids one appmanifest lists under InstalledDepots.
+
+    () when the file cannot be read or has no such block. Only the block's
+    own entries count: a number further in belongs to a depot, it is not one.
+    """
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return ()
+    block = find_block(lines, 0, "InstalledDepots")
+    if block is None:
+        return ()
+    _key, opened, closed = block
+    depots = []
+    depth = 0
+    for line in lines[opened + 1:closed]:
+        text = line.strip()
+        if text == "{":
+            depth += 1
+        elif text == "}":
+            depth -= 1
+        elif depth == 0:
+            entry = re.fullmatch(r'"(\d+)"', text)
+            if entry:
+                depots.append(entry.group(1))
+    return tuple(depots)
+
+
 def vdf_escape(value: str) -> str:
     """VDF escaping for a value string: only backslash and quote matter."""
     return value.replace("\\", "\\\\").replace('"', '\\"')
