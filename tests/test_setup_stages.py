@@ -925,5 +925,111 @@ class EntryFolderTests(SetupStagesTestCase):
         self.assertFalse((self.user / ".local").exists())
 
 
+class HandlerEntryHideTests(SetupStagesTestCase):
+    """With the links not taken, the entry they stay with is taken out
+    of the menu with NoDisplay=true, which leaves it an application that
+    opens them; Hidden=true made it not exist."""
+
+    ARGS = ["run", *NO_STAGE, "--replace-entries"]
+
+    def setUp(self):
+        super().setUp()
+        self.write("steam.desktop", entry("/usr/bin/steam %U",
+                                          "NoDisplay=false\n"
+                                          "MimeType=x-scheme-handler/steam;\n"))
+        self.write("Half-Life.desktop", entry("steam steam://rungameid/70"))
+
+    def write(self, rel, text, share=None):
+        path = (share or self.data) / "applications" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def text(self, rel):
+        return (self.apps / rel).read_text()
+
+    def test_the_entry_the_links_stay_with_leaves_the_menu_only(self):
+        self.handled_by("steam.desktop")
+        result = self.setup(*self.ARGS, "--no-mime")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        lines = self.text("steam.desktop").splitlines()
+        self.assertNotIn("Hidden=true", lines)
+        self.assertEqual(lines.count("NoDisplay=true"), 1)
+        self.assertNotIn("NoDisplay=false", lines)
+        self.assertEqual(lines[:2], ["[Desktop Entry]", "NoDisplay=true"])
+        self.assertIn("MimeType=x-scheme-handler/steam;", lines)
+        self.assertIn("Hidden=true", self.text("Half-Life.desktop").splitlines())
+        self.assertIn("1 of them still open steam:// links", result.stdout)
+        self.assertEqual(self.handler.read_text(), "steam.desktop\n")
+
+    def test_saying_nothing_about_the_links_keeps_them_too(self):
+        self.handled_by("steam.desktop")
+        self.setup(*self.ARGS)
+        self.assertIn("NoDisplay=true", self.text("steam.desktop").splitlines())
+        self.assertNotIn("Hidden=true", self.text("steam.desktop").splitlines())
+
+    def test_links_taken_by_winsteam_hide_it_as_before(self):
+        self.handled_by("steam.desktop")
+        result = self.setup(*self.ARGS, "--mime")
+        self.assertIn("Hidden=true", self.text("steam.desktop").splitlines())
+        self.assertNotIn("still open steam:// links", result.stdout)
+
+    def test_an_entry_that_is_not_the_handler_is_hidden(self):
+        self.handled_by("org.kde.kate.desktop")
+        self.setup(*self.ARGS, "--no-mime")
+        self.assertIn("Hidden=true", self.text("steam.desktop").splitlines())
+        self.assertNotIn("NoDisplay=true", self.text("steam.desktop").splitlines())
+
+    def test_a_second_run_counts_it_as_done(self):
+        self.handled_by("steam.desktop")
+        self.setup(*self.ARGS, "--no-mime")
+        first = self.text("steam.desktop")
+        result = self.setup(*self.ARGS, "--no-mime")
+        self.assertEqual(self.text("steam.desktop"), first)
+        self.assertIn("2 were hidden already", result.stdout)
+
+    def test_an_entry_in_a_sub_folder_is_named_by_its_desktop_id(self):
+        self.write("wine/Programs/Steam/Steam.desktop", entry(WINE_STEAM))
+        self.handled_by("wine-Programs-Steam-Steam.desktop")
+        self.setup(*self.ARGS, "--no-mime")
+        lines = self.text("wine/Programs/Steam/Steam.desktop").splitlines()
+        self.assertIn("NoDisplay=true", lines)
+        self.assertNotIn("Hidden=true", lines)
+
+    def test_a_system_entry_the_links_stay_with_is_written_whole(self):
+        (self.apps / "steam.desktop").unlink()
+        system = self.system / "applications" / "steam.desktop"
+        system.parent.mkdir(parents=True, exist_ok=True)
+        original = entry("/usr/bin/flatpak run com.valvesoftware.Steam %U",
+                         "MimeType=x-scheme-handler/steam;\n"
+                         "\n[Desktop Action BigPicture]\nName=Big Picture\n"
+                         "Exec=steam steam://open/bigpicture\n")
+        system.write_text(original)
+        self.handled_by("steam.desktop")
+        result = self.setup(*self.ARGS, "--no-mime")
+        lines = self.text("steam.desktop").splitlines()
+        self.assertTrue(lines[0].startswith("# Written by WinSteam setup"))
+        self.assertIn("still opens the steam:// links", lines[1])
+        self.assertEqual(lines[2:], original.replace(
+            "[Desktop Entry]\n", "[Desktop Entry]\nNoDisplay=true\n").splitlines())
+        self.assertNotIn("Hidden=true", lines)
+        self.assertEqual(system.read_text(), original)
+        self.assertIn("1 of them still open steam:// links", result.stdout)
+        (backup,) = sorted(self.state.glob("desktop-backup-*"))
+        self.assertIn(str(self.apps / "steam.desktop"),
+                      (backup / "made-by-winsteam.txt").read_text().splitlines())
+
+    def test_a_system_entry_that_is_not_the_handler_gets_the_short_file(self):
+        (self.apps / "steam.desktop").unlink()
+        system = self.system / "applications" / "steam.desktop"
+        system.parent.mkdir(parents=True, exist_ok=True)
+        system.write_text(entry("/usr/bin/steam %U"))
+        self.handled_by("winsteam-url-handler.desktop")
+        self.setup(*self.ARGS, "--no-mime")
+        self.assertIn("Hidden=true", self.text("steam.desktop").splitlines())
+        self.assertNotIn("Exec=/usr/bin/steam %U",
+                         self.text("steam.desktop").splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

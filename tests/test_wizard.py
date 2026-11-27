@@ -129,6 +129,12 @@ class StageCatalogueTests(unittest.TestCase):
             self.assertIn("when the same account signs in there", blurbs[key])
         self.assertNotIn("same account", blurbs["migrate-saves"])
 
+    def test_hiding_the_entries_says_the_link_handler_stays_usable(self):
+        # The entry the links stay with gets NoDisplay, not Hidden.
+        blurbs = {key: blurb for key, _t, _d, blurb in STAGES}
+        self.assertIn("The one steam:// links stay with is only taken out of "
+                      "the menu.", blurbs["replace-entries"])
+
     def test_every_stage_explains_itself(self):
         for key, title, _default, blurb in STAGES:
             self.assertTrue(title.strip(), key)

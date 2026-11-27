@@ -102,7 +102,8 @@ STAGES = [
     ("shortcuts", "Add a menu entry per game", False,
      "One application menu entry per installed game."),
     ("replace-entries", "Hide the existing Steam menu entries", False,
-     "Reversible: the originals are backed up and marked hidden, not deleted."),
+     "Reversible: the originals are backed up and marked hidden, not deleted. "
+     "The one steam:// links stay with is only taken out of the menu."),
     ("mime", "Open steam:// links with WinSteam", False,
      "Leave unticked to keep your current Steam as the handler."),
 ]

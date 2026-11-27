@@ -616,7 +616,7 @@ run_setup() {
     step "Replacing Linux Steam application entries"
     _bk="$WINSTEAM_STATE/desktop-backup-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk"
-    _n=0 _nw=0 _already=0 _made=0
+    _n=0 _nw=0 _already=0 _made=0 _kept=0
     # Every entry under the folder, not only the ones at its top: Wine puts
     # the entries of programs installed in a prefix under wine/Programs/, and
     # a Windows Steam installed in a plain Wine prefix is a "Steam" in the
@@ -627,21 +627,29 @@ run_setup() {
         [ -f "$_f" ] || continue
         case "$(basename "$_f")" in winsteam-*) continue ;; esac
         _kind=$(steam_entry_kind "$_f") || continue
-        # An entry an earlier run hid is hidden. Each run used to add the
-        # line again, count the entry as newly hidden, and put the already
-        # hidden file into the new backup as if it were the original.
-        if [ "$(entry_key "$_f" Hidden)" = true ]; then
-            _already=$((_already + 1))
-            continue
-        fi
         # Under the path it has below the folder: two entries of one name in
         # two sub-folders are two files to give back.
         _rel=${_f#"$_apps"/}
+        _id=$(printf '%s' "$_rel" | tr / -)
+        # An entry an earlier run hid is hidden. Each run used to add the
+        # line again, count the entry as newly hidden, and put the already
+        # hidden file into the new backup as if it were the original.
+        if [ "$(entry_key "$_f" Hidden)" = true ] || { keeps_links "$_id" \
+             && [ "$(entry_key "$_f" NoDisplay)" = true ]; }; then
+            _already=$((_already + 1))
+            continue
+        fi
         mkdir -p "$_bk/$(dirname "$_rel")" 2>/dev/null
         cp -p "$_f" "$_bk/$_rel" 2>/dev/null
         # Hidden rather than deleted: reversible, and the package manager
         # will not fight a user-level override the way it would a deletion.
-        hide_entry "$_f" || continue
+        # The entry that keeps the links is only taken out of the menu.
+        if keeps_links "$_id"; then
+            menu_hide_entry "$_f" || continue
+            _kept=$((_kept + 1))
+        else
+            hide_entry "$_f" || continue
+        fi
         _n=$((_n + 1))
         [ "$_kind" = wine ] && _nw=$((_nw + 1))
     done < "$_list"
@@ -669,12 +677,24 @@ run_setup() {
             case "$(basename "$_f")" in winsteam-*) continue ;; esac
             _kind=$(steam_entry_kind "$_f") || continue
             mkdir -p "$(dirname "$_apps/$_rel")" 2>/dev/null
+            if keeps_links "$(printf '%s' "$_rel" | tr / -)"; then
+                # The links stay with this entry: a file with Hidden=true
+                # would make it not exist, so the whole entry is written,
+                # out of the menu only.
+                {
+                    printf '# Written by WinSteam setup to take %s out of the menu.\n' "$_f"
+                    printf '# It still opens the steam:// links. Delete this file to show it again.\n'
+                    menu_hidden_text "$_f"
+                } > "$_apps/$_rel" || continue
+                _kept=$((_kept + 1))
+            else
             {
                 printf '# Written by WinSteam setup to take %s out of the menu.\n' "$_f"
                 printf '# Delete this file to show it again.\n'
                 printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' \
                     "$(entry_key "$_f" Name)"
             } > "$_apps/$_rel" || continue
+            fi
             printf '%s\n' "$_apps/$_rel" >> "$_bk/made-by-winsteam.txt"
             _n=$((_n + 1)); _made=$((_made + 1))
             [ "$_kind" = wine ] && _nw=$((_nw + 1))
@@ -687,6 +707,7 @@ run_setup() {
         [ "$_nw" -gt 0 ] && say "  $_nw of them start a Windows Steam installed in another Wine prefix"
         [ "$_n" -gt "$_made" ] && say "to undo: restore the .desktop files from that directory"
         [ "$_made" -gt 0 ] && say "  $_made of them are system entries, hidden by a file of the same name in $_apps; to show one again, delete that file (listed in $_bk/made-by-winsteam.txt)"
+        [ "$_kept" -gt 0 ] && say "  $_kept of them still open steam:// links, which stay with them: taken out of the menu (NoDisplay=true), not hidden"
     else
         rmdir "$_bk" 2>/dev/null
         say "hid no Steam entries: none are left to hide in $_apps or the system's application folders"
@@ -763,6 +784,31 @@ hide_entry() {
     # Written back into the same file, so that it keeps its mode and owner.
     _he=$(awk '{ print } $0 == "[Desktop Entry]" && !done { print "Hidden=true"; done = 1 }' "$1") \
         && printf '%s\n' "$_he" > "$1"
+}
+
+# NoDisplay=true in FILE's [Desktop Entry] group, in place of any NoDisplay
+# line there: out of the menu, and still an application that opens what it
+# is the default for. Hidden=true means the entry does not exist: when the
+# links were left with the Linux client's entry and the hide stage hid it,
+# KDE's xdg-mime still named it and gio sent the links to WinSteam.
+menu_hidden_text() {
+    awk '/^\[/ { main = ($0 == "[Desktop Entry]") }
+         main && index($0, "NoDisplay=") == 1 { next }
+         { print }
+         $0 == "[Desktop Entry]" && !done { print "NoDisplay=true"; done = 1 }' "$1"
+}
+menu_hide_entry() {
+    # Written back into the same file, so that it keeps its mode and owner.
+    _mh=$(menu_hidden_text "$1") && printf '%s\n' "$_mh" > "$1"
+}
+
+# Whether the entry with desktop ID $1 is the one steam:// or steamlink://
+# links stay with after this run: they were not taken (--mime), and it is
+# what answered them before.
+keeps_links() {
+    [ "$DO_MIME" = 1 ] && return 1
+    [ -n "$1" ] || return 1
+    [ "$1" = "${HANDLER_BEFORE_STEAM:-}" ] || [ "$1" = "${HANDLER_BEFORE_STEAMLINK:-}" ]
 }
 
 # The desktop entry that answers SCHEME:// links now, as xdg-mime says.
