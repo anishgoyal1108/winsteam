@@ -79,6 +79,7 @@ from winsteam.game_env.validation import (
 )
 import winsteam.ui.display as display
 from winsteam.settings.dialog import SettingsDialog
+from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
     clear_needs_setup, needs_first_time_setup, normalize_prefix_root,
     prefix_registered, read_config, register_prefix, write_config,
@@ -1131,34 +1132,6 @@ class Launcher(QMainWindow):
         self._update_tag = m.group(1) if m else ""
         self.update_status()
 
-    def run_update(self):
-        if QMessageBox.question(
-                self, "Install wineland update",
-                "Download and install the newest wineland release, then "
-                "re-apply the Proton and DXVK patches?\n\nThe previous build "
-                "is kept for rollback.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        self.out.clear()
-        self.out.appendPlainText("$ winsteam-update.sh update")
-        self.proc = Runner(self, on_output=self.out.appendPlainText,
-                           on_finished=self._update_done)
-        self.proc.start("sh", [str(env.home / "winsteam-update.sh"), "update"])
-
-    def _update_done(self, _ok, code, _ran_for, _text):
-        self.proc = None
-        self.out.appendPlainText(f"[exited rc={code}]")
-        if code == 0:
-            self._update_tag = ""
-            QMessageBox.information(self, "Update complete",
-                                    "The new build is installed and patched.")
-        else:
-            QMessageBox.warning(self, "Update failed",
-                                "See the output above. The previous build is "
-                                "still in place.")
-        self.update_status()
-
     # ---- renderer ----------------------------------------------------------
     def _mark_override(self):
         """Tint the combo when the engine is not the detected one."""
@@ -1550,9 +1523,13 @@ class Launcher(QMainWindow):
         response, and its periodic refresh overwrote the messages that did
         matter, such as a save confirmation, after three seconds.
         """
+        # Where it is installed is said with it. The launcher had its own
+        # install dialog, which nothing ever opened; Settings is the one place
+        # a build is chosen and installed.
         if self._update_tag:
             self.toast.show_message(
-                f"Update available: {self._update_tag}", 8000, "warn")
+                f"Wineland update available: {self._update_tag}. Settings "
+                f"\u2192 {SELECT_WINELAND} installs it.", 8000, "warn")
 
     def refresh_force_stop_button(self):
         stopping = self._force_stop_process is not None

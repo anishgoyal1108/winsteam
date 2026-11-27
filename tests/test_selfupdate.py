@@ -111,10 +111,11 @@ class SelfUpdateTests(FeedTestCase):
 
         self.assertEqual(self.selfupdate("check").returncode, 0)
 
-    def test_a_feed_that_cannot_be_reached_is_said_and_is_not_an_error(self):
+    def test_a_feed_that_cannot_be_reached_is_said_with_a_code_of_its_own(self):
+        # Not 0: the settings window put this under "Up to date" when it was.
         result = self.selfupdate("check")
 
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 12)
         self.assertIn("Could not reach the release feed", result.stdout)
         # The page a person would open is named, on the configured host.
         self.assertIn(f"file://{self.feed / 'web'}/{REPO}/releases",
@@ -249,9 +250,29 @@ class SelfUpdateTests(FeedTestCase):
 
         result = self.selfupdate("check")
 
-        self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
+        # Not 10, which is "install puts it in here": install refuses a
+        # checkout, and the settings window offered it all the same.
+        self.assertEqual(result.returncode, 11, result.stdout + result.stderr)
         self.assertIn("git checkout", result.stdout)
         self.assertIn(f'git -C "{self.home}" pull', result.stdout)
+
+    def test_check_tells_a_package_to_use_pacman_with_the_same_code(self):
+        self.publish("v1.2.0")
+        path = self.shim("pacman", "#!/bin/sh\nexit 0\n")
+
+        result = self.selfupdate("check", PATH=path)
+
+        self.assertEqual(result.returncode, 11, result.stdout + result.stderr)
+        self.assertIn("installed as a package", result.stdout)
+        self.assertIn("Available: v1.2.0", result.stdout)
+        # And install refuses it, which is why check does not say 10.
+        self.assertEqual(self.selfupdate("install", PATH=path).returncode, 3)
+
+    def test_a_package_that_is_up_to_date_is_up_to_date(self):
+        self.publish("v1.0.0")
+        path = self.shim("pacman", "#!/bin/sh\nexit 0\n")
+
+        self.assertEqual(self.selfupdate("check", PATH=path).returncode, 0)
 
     def test_check_says_nothing_about_git_to_a_plain_copy(self):
         self.publish("v1.2.0")

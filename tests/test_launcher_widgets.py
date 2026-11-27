@@ -37,6 +37,7 @@ import winsteam.games as games_module
 
 
 import winsteam_launcher as launcher
+import winsteam.settings.ui as settings_ui
 
 
 class FakeToast:
@@ -2634,31 +2635,24 @@ class UpdateNoticeTests(LauncherWidgetTest):
         self.assertIn("v9.1", window.toast.messages[0][0])
         self.assertEqual(window.toast.messages[0][2], "warn")
 
-    def test_a_completed_update_clears_the_notice(self):
-        window = SimpleNamespace(
-            proc=Mock(), out=QPlainTextEdit(), _update_tag="v9.1",
-            update_status=Mock(),
-        )
+    def test_the_notice_names_where_the_update_is_installed(self):
+        # The launcher had an install dialog of its own that nothing opened;
+        # Settings' button is the way, and the notice names it.
+        window = SimpleNamespace(_update_tag="v9.1", toast=FakeToast())
 
-        with patch.object(launcher.QMessageBox, "information") as information:
-            launcher.Launcher._update_done(window, True, 0, 5.0, "")
+        launcher.Launcher.update_status(window)
 
-        self.assertEqual(window._update_tag, "")
-        self.assertIsNone(window.proc)
-        self.assertIn("[exited rc=0]", window.out.toPlainText())
-        information.assert_called_once()
+        text = window.toast.messages[0][0]
+        self.assertIn("Settings", text)
+        self.assertIn(launcher.SELECT_WINELAND, text)
+        section = settings_ui.MaintenanceSection()
+        self.addCleanup(section.deleteLater)
+        buttons = [b.text() for b in section.findChildren(QPushButton)]
+        self.assertIn(launcher.SELECT_WINELAND, buttons)
 
-    def test_a_failed_update_keeps_the_notice_and_says_what_happened(self):
-        window = SimpleNamespace(
-            proc=Mock(), out=QPlainTextEdit(), _update_tag="v9.1",
-            update_status=Mock(),
-        )
-
-        with patch.object(launcher.QMessageBox, "warning") as warning:
-            launcher.Launcher._update_done(window, False, 1, 5.0, "")
-
-        self.assertEqual(window._update_tag, "v9.1")
-        self.assertIn("previous build", warning.call_args.args[2])
+    def test_the_launcher_offers_no_install_of_its_own(self):
+        for name in ("run_update", "_update_done"):
+            self.assertFalse(hasattr(launcher.Launcher, name), name)
 
 
 class HdrAdviceTests(LauncherWidgetTest):
@@ -3066,41 +3060,6 @@ class WinelandUpdateTests(LauncherWidgetTest):
             window._upd.started,
             ("sh", [str(self.dir / "winsteam-update.sh"), "check"]),
         )
-
-    def test_a_declined_update_starts_nothing(self):
-        del FakeRunner.instances[:]
-        window = SimpleNamespace(out=QPlainTextEdit(), proc=None,
-                                 _update_done=Mock())
-
-        with (
-            patch.object(launcher, "Runner", FakeRunner),
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher.QMessageBox, "question",
-                         return_value=QMessageBox.StandardButton.No),
-        ):
-            launcher.Launcher.run_update(window)
-
-        self.assertEqual(FakeRunner.instances, [])
-        self.assertEqual(window.out.toPlainText(), "")
-
-    def test_an_accepted_update_runs_the_script_and_shows_its_output(self):
-        window = SimpleNamespace(out=QPlainTextEdit(), proc=None,
-                                 _update_done=Mock())
-
-        with (
-            patch.object(launcher, "Runner", FakeRunner),
-            patch.object(launcher, "env", SimpleNamespace(home=self.dir)),
-            patch.object(launcher.QMessageBox, "question",
-                         return_value=QMessageBox.StandardButton.Yes),
-        ):
-            launcher.Launcher.run_update(window)
-
-        self.assertEqual(
-            window.proc.started,
-            ("sh", [str(self.dir / "winsteam-update.sh"), "update"]),
-        )
-        self.assertIn("winsteam-update.sh update", window.out.toPlainText())
-
 
 class CompatibilityPanelTests(LauncherWidgetTest):
     def make_window(self, entries=(), renderer="dxvk"):

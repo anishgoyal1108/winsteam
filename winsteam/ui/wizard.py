@@ -105,6 +105,38 @@ STAGES = [
      "Leave unticked to keep your current Steam as the handler."),
 ]
 REQUIRED_STAGES = {"patches"}
+
+# The permissions page, by what the check found: (heading, first paragraph).
+PERM_TEXTS = {
+    "ok": ("The Steam sandbox can reach these folders",
+           "Your Steam is a Flatpak, so it runs in a sandbox. Proton has to "
+           "read and write these paths, and the sandbox allows it."),
+    "missing": ("Flatpak needs permission for these folders",
+                "Your Steam is a Flatpak, so it runs in a sandbox and cannot "
+                "reach these paths yet. Proton has to read and write them, so "
+                "the install would fail partway through."),
+    "capabilities": ("The Steam sandbox needs more permissions",
+                     "Your Steam is a Flatpak, so it runs in a sandbox. It "
+                     "can reach these folders, but something the client "
+                     "needs is not available in it yet."),
+    "unknown": ("Sandbox access could not be checked",
+                "Your Steam is a Flatpak, so it runs in a sandbox. Whether it "
+                "can reach these paths was not answered, so the install is "
+                "not started."),
+}
+PERM_HOWTO = "Run each command in a terminal, then press Re-check."
+PERM_NOTHING_ELSE = ("Nothing else is granted: environment variables, display "
+                     "control and GPU selection all work without extra "
+                     "permissions.")
+
+# The sign-in page. It opens before anything was started (the client starts
+# when "Open Windows Steam" is pressed), and it said "Now that Steam is
+# downloading". What follows the sign-in is named by the bar as it goes.
+LOGIN_TEXT = (
+    "Press \u201cOpen Windows Steam\u201d and sign in to your account. The "
+    "client updates itself before it asks, which can take a few minutes.\n\n"
+    "Press \u201cI've signed in\u201d once you are. WinSteam then closes "
+    "Steam again and finishes the setup.")
 OPT_IN = {k for k, _t, d, _b in STAGES if not d}
 
 ACK_TEXT = (
@@ -636,15 +668,15 @@ class SetupWizard(QDialog):
     # ---- 7 flatpak permissions --------------------------------------------
     def page_perms(self):
         w, v = self._page()
-        v.addWidget(ui.heading("Flatpak needs permission for these folders"))
-        v.addWidget(ui.body(
-            "Your Steam is a Flatpak, so it runs in a sandbox and cannot reach "
-            "these paths yet. Proton has to read and write them, so the install "
-            "would fail partway through."))
-        v.addWidget(ui.body(
-            "Run each command in a terminal, then press Re-check. Nothing else "
-            "is granted: environment variables, display control and GPU "
-            "selection all work without extra permissions.", ui.DIM))
+        # Written by refresh_perms from what the check found. Fixed texts said
+        # "cannot reach these paths yet ... would fail partway through" above
+        # "The sandbox can reach everything it needs." (seen 2026-11-26).
+        self.perm_heading = ui.heading(PERM_TEXTS["missing"][0])
+        v.addWidget(self.perm_heading)
+        self.perm_intro = ui.body(PERM_TEXTS["missing"][1])
+        v.addWidget(self.perm_intro)
+        self.perm_howto = ui.body(PERM_HOWTO + " " + PERM_NOTHING_ELSE, ui.DIM)
+        v.addWidget(self.perm_howto)
         self.perm_box = QWidget()
         self.perm_layout = QVBoxLayout(self.perm_box)
         self.perm_layout.setContentsMargins(0, 0, 0, 0)
@@ -701,6 +733,11 @@ class SetupWizard(QDialog):
             err = f"{type(e).__name__}: {e}"
         missing = failed
         self._perm_missing = missing
+        self._say_perm_outcome(
+            "unknown" if err and not missing and not caps
+            else "missing" if missing
+            else "capabilities" if caps
+            else "ok", bool(caps))
         if err and not missing and not caps:
             # Cannot verify: block, and say why, rather than waving it through.
             self._perm_ok = False
@@ -742,6 +779,18 @@ class SetupWizard(QDialog):
                 self.perm_layout.addWidget(CommandRow(fix))
         self.perm_layout.addStretch(1)
         self._refresh_nav()
+
+    def _say_perm_outcome(self, outcome, caps):
+        """The heading and the two paragraphs above the list, for OUTCOME
+        (ok, missing, capabilities, unknown). The commands' paragraph is only
+        there when there are commands, and it says that nothing else is
+        granted only when no capability is among them."""
+        head, intro = PERM_TEXTS[outcome]
+        self.perm_heading.setText(head)
+        self.perm_intro.setText(intro)
+        self.perm_howto.setText(
+            PERM_HOWTO + ("" if caps else " " + PERM_NOTHING_ELSE))
+        self.perm_howto.setVisible(outcome in ("missing", "capabilities"))
 
     # ---- 8 confirm ---------------------------------------------------------
     def page_confirm(self):
@@ -941,10 +990,7 @@ class SetupWizard(QDialog):
         w, v = self._page()
         v.addStretch(1)
         v.addWidget(ui.heading("Almost there"))
-        v.addWidget(ui.body(
-            "Now that Steam is downloading, please log into your account.\n\n"
-            "Press the button below once you're signed in, and we will migrate "
-            "your game library over."))
+        v.addWidget(ui.body(LOGIN_TEXT))
         v.addSpacing(6)
         # Said plainly and given its own emphasis, because the consequence is
         # not obvious: your library folders are attached in the step after this

@@ -181,25 +181,33 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # ---------------------------------------------------------------------------
 # 0. preflight, report everything missing at once rather than one per run
 # ---------------------------------------------------------------------------
+# What is missing, in words: these reach the wizard as they are, in its log
+# and in the line under its bar. They were the names of the checks
+# ("steam-library", "flatpak:com.valvesoftware.Steam"), and the line under
+# the bar said only "dependencies missing".
+need() { MISSING="${MISSING:+$MISSING; }$1"; }
+
 preflight() {
-    _miss=""
+    MISSING=""
     for c in curl tar patch python3; do
-        have "$c" || _miss="$_miss $c"
+        have "$c" || need "the command $c"
     done
-    python3 -c "import pefile" 2>/dev/null || _miss="$_miss python-pefile"
-    [ -n "$WINSTEAM_STEAM_ROOT" ] || _miss="$_miss steam-library"
+    python3 -c "import pefile" 2>/dev/null \
+        || need "the Python module pefile (python-pefile)"
+    [ -n "$WINSTEAM_STEAM_ROOT" ] \
+        || need "a Steam installation (none was found; WINSTEAM_STEAM_ROOT names one)"
     # Flatpak is only a dependency when Steam IS a Flatpak. Requiring it
     # unconditionally made setup refuse to run on a native install, which is
     # the one case that has no sandbox to talk to in the first place.
     if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
-        have flatpak || _miss="$_miss flatpak"
+        have flatpak || need "the command flatpak"
         flatpak info "$WINSTEAM_FLATPAK_APP" >/dev/null 2>&1 \
-            || _miss="$_miss flatpak:$WINSTEAM_FLATPAK_APP"
+            || need "the Steam Flatpak ($WINSTEAM_FLATPAK_APP is not installed)"
     fi
 
-    if [ -n "$_miss" ]; then
-        say "missing:$_miss"
-        printf '@@DONE fail missing:%s\n' "$_miss"
+    if [ -n "$MISSING" ]; then
+        say "missing: $MISSING"
+        printf '@@DONE fail missing: %s\n' "$MISSING"
         return 1
     fi
     say "all dependencies present"
@@ -218,7 +226,10 @@ run_setup() {
     pct 0
 
     step "Checking dependencies"
-    preflight >/dev/null 2>&1 || { preflight; die "dependencies missing"; }
+    preflight >/dev/null 2>&1 || { preflight; die "missing: $MISSING"; }
+    # Before the desktop stage writes WinSteam's entry, which can open them.
+    HANDLER_BEFORE_STEAM=$(handler_now steam)
+    HANDLER_BEFORE_STEAMLINK=$(handler_now steamlink)
     pct 8
 
     # -- 1. the compatibility tool ------------------------------------------
@@ -605,7 +616,7 @@ run_setup() {
     step "Replacing Linux Steam application entries"
     _bk="$WINSTEAM_STATE/desktop-backup-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk"
-    _n=0 _nw=0 _already=0
+    _n=0 _nw=0 _already=0 _made=0
     # Every entry under the folder, not only the ones at its top: Wine puts
     # the entries of programs installed in a prefix under wine/Programs/, and
     # a Windows Steam installed in a plain Wine prefix is a "Steam" in the
@@ -615,20 +626,11 @@ run_setup() {
     while IFS= read -r _f; do
         [ -f "$_f" ] || continue
         case "$(basename "$_f")" in winsteam-*) continue ;; esac
-        # Only entries that actually launch a Steam. Matching on the Exec
-        # line rather than the filename avoids touching unrelated entries that
-        # merely mention Steam in a comment.
-        _kind=""
-        if grep -qE '^Exec=.*(com\.valvesoftware\.Steam|/steam(\.sh)?( |$)|steam://)' "$_f" 2>/dev/null; then
-            _kind=linux
-        elif grep -qE '^Exec=.*(^|[ /"=])wine(64)?"? .*[\\/][Ss]team\.(lnk|exe)"?[[:space:]]*$' "$_f" 2>/dev/null; then
-            _kind=wine
-        fi
-        [ -n "$_kind" ] || continue
+        _kind=$(steam_entry_kind "$_f") || continue
         # An entry an earlier run hid is hidden. Each run used to add the
         # line again, count the entry as newly hidden, and put the already
         # hidden file into the new backup as if it were the original.
-        if grep -qx 'Hidden=true' "$_f" 2>/dev/null; then
+        if [ "$(entry_key "$_f" Hidden)" = true ]; then
             _already=$((_already + 1))
             continue
         fi
@@ -639,18 +641,55 @@ run_setup() {
         cp -p "$_f" "$_bk/$_rel" 2>/dev/null
         # Hidden rather than deleted: reversible, and the package manager
         # will not fight a user-level override the way it would a deletion.
-        printf 'Hidden=true\n' >> "$_f"
+        hide_entry "$_f" || continue
         _n=$((_n + 1))
         [ "$_kind" = wine ] && _nw=$((_nw + 1))
     done < "$_list"
-    rm -f "$_list"
+    # Entries outside the user's folder: a package's, a system-wide
+    # Flatpak's. The Linux client's own entry is normally one of these, and
+    # this stage looked at the user's folder only, so it stayed in the menu.
+    # Such a file is not ours to edit. A file of the same name in the user's
+    # folder decides for it, and one with Hidden=true takes it out of the
+    # menu: deleting that file is the undo.
+    _seen="$_bk/.seen"; : > "$_seen"
+    _oifs=$IFS; IFS=:
+    for _d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        IFS=$_oifs
+        _sys="${_d%/}/applications"
+        [ -d "$_sys" ] || continue
+        find "$_sys" -type f -name '*.desktop' 2>/dev/null > "$_list"
+        while IFS= read -r _f; do
+            _rel=${_f#"$_sys"/}
+            # The first folder that has a name decides it; later ones are
+            # not in the menu under it anyway.
+            grep -qxF "$_rel" "$_seen" && continue
+            printf '%s\n' "$_rel" >> "$_seen"
+            # The user's folder decides for this name already.
+            [ -e "$_apps/$_rel" ] && continue
+            case "$(basename "$_f")" in winsteam-*) continue ;; esac
+            _kind=$(steam_entry_kind "$_f") || continue
+            mkdir -p "$(dirname "$_apps/$_rel")" 2>/dev/null
+            {
+                printf '# Written by WinSteam setup to take %s out of the menu.\n' "$_f"
+                printf '# Delete this file to show it again.\n'
+                printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' \
+                    "$(entry_key "$_f" Name)"
+            } > "$_apps/$_rel" || continue
+            printf '%s\n' "$_apps/$_rel" >> "$_bk/made-by-winsteam.txt"
+            _n=$((_n + 1)); _made=$((_made + 1))
+            [ "$_kind" = wine ] && _nw=$((_nw + 1))
+        done < "$_list"
+    done
+    IFS=$_oifs
+    rm -f "$_list" "$_seen"
     if [ "$_n" -gt 0 ]; then
         say "hid $_n Steam entries (backed up to $_bk)"
         [ "$_nw" -gt 0 ] && say "  $_nw of them start a Windows Steam installed in another Wine prefix"
-        say "to undo: restore the .desktop files from that directory"
+        [ "$_n" -gt "$_made" ] && say "to undo: restore the .desktop files from that directory"
+        [ "$_made" -gt 0 ] && say "  $_made of them are system entries, hidden by a file of the same name in $_apps; to show one again, delete that file (listed in $_bk/made-by-winsteam.txt)"
     else
         rmdir "$_bk" 2>/dev/null
-        say "hid no Steam entries: none are left to hide in $_apps"
+        say "hid no Steam entries: none are left to hide in $_apps or the system's application folders"
     fi
     [ "$_already" -gt 0 ] && say "  $_already were hidden already and were left as they are"
     if [ "$DO_SHORTCUTS" != 1 ] && [ -x "$WINSTEAM_HOME/gen-game-shortcuts.sh" ]; then
@@ -675,10 +714,13 @@ run_setup() {
             say "WARNING: xdg-mime not available; handler unchanged"
         fi
     else
-        say "steam:// links left with the existing handler (Linux Steam)"
+        keep_handler steam "$HANDLER_BEFORE_STEAM"
+        keep_handler steamlink "$HANDLER_BEFORE_STEAMLINK"
     fi
     else
-        say "steam:// handler left as-is (no --mime/--no-mime given)"
+        say "steam:// handler: neither --mime nor --no-mime was given"
+        keep_handler steam "$HANDLER_BEFORE_STEAM"
+        keep_handler steamlink "$HANDLER_BEFORE_STEAMLINK"
     fi
     pct 96
 
@@ -687,6 +729,73 @@ run_setup() {
     verify_install || die "verification failed"
     pct 100
     ok "setup complete"
+}
+
+# The value of KEY in FILE's [Desktop Entry] group. Only that group: an
+# entry's actions have Exec lines of their own (the user's "Steam (Windows)"
+# entry was taken for Linux Steam by its "Native Linux Steam" action), and a
+# key in an action group says nothing about the entry.
+entry_key() {
+    awk -v k="$2" '
+        /^\[/ { main = ($0 == "[Desktop Entry]"); next }
+        main && index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }
+    ' "$1" 2>/dev/null
+}
+
+# linux or wine for an entry that starts a Steam client, by its Exec line;
+# nothing and status 1 for any other. Matching on the Exec line rather than
+# the filename avoids touching entries that merely mention Steam.
+steam_entry_kind() {
+    _sek=Exec=$(entry_key "$1" Exec)
+    if printf '%s\n' "$_sek" | grep -qE '^Exec=.*(com\.valvesoftware\.Steam|/steam(\.sh)?( |$)|steam://)'; then
+        echo linux
+    elif printf '%s\n' "$_sek" | grep -qE '^Exec=.*(^|[ /"=])wine(64)?"? .*[\\/][Ss]team\.(lnk|exe)"?[[:space:]]*$'; then
+        echo wine
+    else
+        return 1
+    fi
+}
+
+# Hidden=true into FILE's [Desktop Entry] group. It was appended to the end
+# of the file, which is the last group: in an entry with actions (Linux
+# Steam's has eleven) that is an action, and the entry stayed in the menu.
+hide_entry() {
+    # Written back into the same file, so that it keeps its mode and owner.
+    _he=$(awk '{ print } $0 == "[Desktop Entry]" && !done { print "Hidden=true"; done = 1 }' "$1") \
+        && printf '%s\n' "$_he" > "$1"
+}
+
+# The desktop entry that answers SCHEME:// links now, as xdg-mime says.
+handler_now() {
+    have xdg-mime || return 0
+    xdg-mime query default "x-scheme-handler/$1" 2>/dev/null
+}
+
+# A run that was not asked to take SCHEME:// links over leaves them with the
+# handler that answered before it (BEFORE). WinSteam's entry can open them,
+# and where no default was ever chosen it is the one xdg-mime and gio answer
+# with once it is written: setup said "left with the existing handler" and
+# the links went to WinSteam (measured 2026-11-26 with a system-wide
+# steam.desktop). So the handler from before is written down as the default.
+keep_handler() {
+    _kh_s=$1; _kh_was=$2
+    if ! have xdg-mime; then
+        say "$_kh_s:// links: xdg-mime is not available, so the handler was neither asked nor changed"
+        return 0
+    fi
+    _kh_now=$(handler_now "$_kh_s")
+    if [ "$_kh_now" != winsteam-url-handler.desktop ]; then
+        say "$_kh_s:// links left with ${_kh_now:-no handler}"
+    elif [ "$_kh_was" = winsteam-url-handler.desktop ]; then
+        say "$_kh_s:// links: WinSteam answered them before this run already; left as they are"
+    elif [ -z "$_kh_was" ]; then
+        say "$_kh_s:// links: no handler was set before, so WinSteam's entry answers them now"
+    elif xdg-mime default "$_kh_was" "x-scheme-handler/$_kh_s" 2>/dev/null \
+         && [ "$(handler_now "$_kh_s")" = "$_kh_was" ]; then
+        say "$_kh_s:// links left with $_kh_was (written down as the default, so WinSteam's entry does not take them)"
+    else
+        say "WARNING: $_kh_s:// links: $_kh_was could not be written down as the default; WinSteam's entry answers them now"
+    fi
 }
 
 install_desktop() {

@@ -437,6 +437,19 @@ class _PendingEnv:
         return out
 
 
+def proton_installed_text(new: str, old: str, compat_dir) -> str:
+    """What a finished install did. It said "The previous build was kept for
+    rollback", and there is no rollback: the build it replaces stays in its
+    own folder, unused, and a prefix does not go back to an older build
+    safely (winsteam-update.sh refuses to move one there on its own)."""
+    text = f"{new} is now in use."
+    if old and old != new:
+        text += (f"\n\nThe build it replaces, {old}, stays in {compat_dir} "
+                 "and is no longer used. It is not a way back: a wine prefix "
+                 "does not go back to an older build safely.")
+    return text
+
+
 class SettingsActions(QDialog):
     """Operational settings slots used by the composed dialog.
 
@@ -547,33 +560,50 @@ class SettingsActions(QDialog):
             self.proton_combo.setCurrentIndex(idx)
 
     def check_winsteam(self):
+        """Ask winsteam-selfupdate.sh, and offer an install only where it can
+        put one in.
+
+        Its exit codes: 0 up to date, 10 a newer release it can install here,
+        11 a newer release this copy takes from pacman or git (its own text
+        says which), 12 the feed was not read. Every answer used to be either
+        "Install?" or "Up to date": a package or a checkout was asked
+        "WinSteam has updates! Install?" and Yes could only show the refusal,
+        and a feed that could not be reached was titled "Up to date".
+        """
         script = env.home / "winsteam-selfupdate.sh"
         if not script.is_file():
             QMessageBox.warning(self, "Not available", "The updater is not installed.")
             return
-        r = subprocess.run(
-            ["sh", str(script), "check"], capture_output=True, text=True, timeout=60
-        )
+        r = self._run_selfupdate(script, "check", 60, "Could not check")
+        if r is None:
+            return
         out = (r.stdout or "").strip()
         if r.returncode == 10:
             if (
                 QMessageBox.question(
                     self,
-                    "Update available",
-                    f"WinSteam has updates! Install?\n\n{out}",
+                    "WinSteam update available",
+                    f"{out}\n\nInstall it now? The files as they are now are "
+                    "kept in WinSteam's state folder.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
-                == QMessageBox.StandardButton.Yes
+                != QMessageBox.StandardButton.Yes
             ):
-                ri = subprocess.run(
-                    ["sh", str(script), "install"],
-                    capture_output=True,
-                    text=True,
-                    timeout=600,
-                )
+                return
+            ri = self._run_selfupdate(script, "install", 600, "Update failed")
+            if ri is None:
+                return
+            if ri.returncode == 0:
                 QMessageBox.information(
-                    self, "Update", (ri.stdout or ri.stderr or "done").strip()[-1200:]
-                )
+                    self, "WinSteam updated",
+                    (ri.stdout or "done").strip()[-1200:])
+            else:
+                QMessageBox.warning(
+                    self, "Update failed",
+                    ((ri.stderr or "") + (ri.stdout or "")).strip()[-1200:]
+                    or f"winsteam-selfupdate.sh install ended with {ri.returncode}")
+        elif r.returncode == 11:
+            QMessageBox.information(self, "WinSteam update available", out)
         elif r.returncode == 0:
             QMessageBox.information(
                 self, "Up to date", out or "WinSteam is up to date."
@@ -584,6 +614,25 @@ class SettingsActions(QDialog):
                 "Could not check",
                 (r.stderr or out or "unknown error").strip()[-800:],
             )
+
+    def _run_selfupdate(self, script, command, timeout, title):
+        """One call of the self-updater with the wait cursor up; None, and the
+        reason shown under TITLE, when it could not be run or did not end in
+        time. A timeout raised out of this slot would end the program."""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            return subprocess.run(
+                ["sh", str(script), command],
+                capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            reason = (f"winsteam-selfupdate.sh {command} did not finish "
+                      f"within {timeout} s.")
+        except (OSError, subprocess.SubprocessError) as error:
+            reason = str(error)
+        finally:
+            QApplication.restoreOverrideCursor()
+        QMessageBox.warning(self, title, reason)
+        return None
 
     # ---- backup / restore -------------------------------------------------
     def backup_winsteam(self) -> bool:
@@ -1062,10 +1111,9 @@ class SettingsActions(QDialog):
         QApplication.restoreOverrideCursor()
         if r.returncode == 0:
             QMessageBox.information(
-                self,
-                "Proton build installed",
-                f"{want} is now in use.\n\nThe previous build was kept for rollback.",
-            )
+                self, "Proton build installed",
+                proton_installed_text(want, self._proton_start,
+                                      env.compat_dir))
             env.reload()
         else:
             QMessageBox.warning(

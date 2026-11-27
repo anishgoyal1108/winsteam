@@ -93,6 +93,7 @@ class SetupStagesTestCase(unittest.TestCase):
         self.data = self.user / "share"
         self.apps = self.data / "applications"
         self.handler = self.base / "handler"
+        self.system = self.base / "system-share"
         self.bin = self.base / "bin"
         self.bin.mkdir()
         self.script(self.bin / "sleep", "exit 0")
@@ -118,6 +119,9 @@ exit 0""")
             "HOME": str(self.user),
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "XDG_DATA_HOME": str(self.data),
+            # The system's application folders: the hide stage reads them
+            # and the machine's own are not the tests' business.
+            "XDG_DATA_DIRS": str(self.system),
             "WINSTEAM_HOME": str(self.home),
             "WINSTEAM_CONFIG": str(self.base / "config"),
             "WINSTEAM_GAMES_CONF": str(self.base / "games.conf"),
@@ -335,8 +339,12 @@ class HideEntriesTests(SetupStagesTestCase):
         for rel in self.LINUX:
             with self.subTest(entry=rel):
                 self.assertEqual(self.hidden_lines(rel), 1)
-                self.assertEqual((self.apps / rel).read_text(),
-                                 self.entries[rel] + "Hidden=true\n")
+                # In the [Desktop Entry] group, right under its header: at
+                # the end of the file it was in the last group.
+                self.assertEqual(
+                    (self.apps / rel).read_text(),
+                    self.entries[rel].replace(
+                        "[Desktop Entry]\n", "[Desktop Entry]\nHidden=true\n"))
 
     def test_the_entry_wine_made_for_another_windows_steam_is_hidden(self):
         result = self.setup(*self.ARGS)
@@ -415,6 +423,319 @@ class HideEntriesTests(SetupStagesTestCase):
         self.assertEqual(
             (backup / "wine/Programs/Steam/Steam.desktop").read_text(),
             self.entries["wine/Programs/Steam/Steam.desktop"])
+
+
+FLATPAK_STEAM = (
+    "[Desktop Entry]\nName=Steam\nType=Application\n"
+    "Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 "
+    "--command=/app/bin/steam --file-forwarding com.valvesoftware.Steam @@u %U @@\n"
+    "Actions=Store;\n\n[Desktop Action Store]\nName=Store\n"
+    "Exec=/usr/bin/flatpak run --command=/app/bin/steam com.valvesoftware.Steam "
+    "steam://store\n")
+
+
+class HideEntryGroupTests(SetupStagesTestCase):
+    """Only the [Desktop Entry] group counts, for what an entry starts and
+    for where Hidden=true goes."""
+
+    ARGS = ["run", *NO_STAGE, "--replace-entries"]
+
+    def test_an_entry_with_actions_is_hidden_in_its_main_group(self):
+        path = self.apps / "com.valvesoftware.Steam.desktop"
+        path.parent.mkdir(parents=True)
+        path.write_text(FLATPAK_STEAM)
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        text = path.read_text()
+        main = text.split("[Desktop Action")[0]
+        self.assertIn("Hidden=true", main.splitlines())
+        self.assertEqual(text.count("Hidden=true"), 1)
+
+    def test_a_line_left_in_an_action_group_does_not_count_as_hidden(self):
+        # What the old code left behind: the line six times, under the last
+        # action, and the entry still in the menu.
+        path = self.apps / "com.valvesoftware.Steam.desktop"
+        path.parent.mkdir(parents=True)
+        path.write_text(FLATPAK_STEAM + "Hidden=true\n" * 6)
+
+        result = self.setup(*self.ARGS)
+
+        main = path.read_text().split("[Desktop Action")[0]
+        self.assertIn("Hidden=true", main.splitlines())
+        self.assertIn("hid 1 Steam entries", result.stdout)
+        self.assertNotIn("were hidden already", result.stdout)
+
+    def test_an_entry_whose_action_starts_steam_is_not_a_steam_entry(self):
+        # The user's own "Steam (Windows)" entry has a "Native Linux Steam"
+        # action: its main Exec is WinSteam's wrapper.
+        text = ("[Desktop Entry]\nType=Application\nName=Steam (Windows)\n"
+                "Exec=/home/u/WinSteam/run-winsteam-safe.sh\n"
+                "Actions=NativeLinux;\n\n[Desktop Action NativeLinux]\n"
+                "Name=Native Linux Steam (flatpak)\n"
+                "Exec=/usr/bin/flatpak run --command=/app/bin/steam "
+                "com.valvesoftware.Steam\n")
+        path = self.apps / "com.valvesoftware.Steam.desktop"
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(path.read_text(), text)
+        self.assertIn("hid no Steam entries", result.stdout)
+
+    def test_hiding_keeps_the_files_mode(self):
+        path = self.apps / "wine" / "Programs" / "Steam" / "Steam.desktop"
+        path.parent.mkdir(parents=True)
+        path.write_text(entry(WINE_STEAM))
+        path.chmod(0o755)
+
+        self.setup(*self.ARGS)
+
+        self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+        self.assertIn("Hidden=true", path.read_text())
+
+
+class SystemEntryTests(SetupStagesTestCase):
+    """An entry outside the user's folder (a package's, a system-wide
+    Flatpak's) is hidden by a file of its name in the user's folder."""
+
+    ARGS = ["run", *NO_STAGE, "--replace-entries"]
+
+    def system_entry(self, rel, text, share=None):
+        path = (share or self.system) / "applications" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def made_list(self):
+        (backup,) = sorted(self.state.glob("desktop-backup-*"))
+        return (backup / "made-by-winsteam.txt").read_text().splitlines()
+
+    def test_the_linux_clients_system_entry_is_hidden_from_the_users_folder(self):
+        original = self.system_entry("com.valvesoftware.Steam.desktop",
+                                     FLATPAK_STEAM)
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(original.read_text(), FLATPAK_STEAM)
+        made = self.apps / "com.valvesoftware.Steam.desktop"
+        lines = made.read_text().splitlines()
+        self.assertEqual(lines[lines.index("[Desktop Entry]"):],
+                         ["[Desktop Entry]", "Type=Application",
+                          "Name=Steam", "Hidden=true"])
+        self.assertEqual(self.made_list(), [str(made)])
+        self.assertIn("hid 1 Steam entries", result.stdout)
+        self.assertIn("1 of them are system entries", result.stdout)
+        self.assertIn("delete that file", result.stdout)
+        self.assertNotIn("restore the .desktop files", result.stdout)
+
+    def test_an_entry_under_a_sub_folder_keeps_its_name(self):
+        self.system_entry("wine/Programs/Steam/Steam.desktop", entry(WINE_STEAM))
+
+        result = self.setup(*self.ARGS)
+
+        self.assertIn("Hidden=true", (self.apps / "wine/Programs/Steam/"
+                                      "Steam.desktop").read_text())
+        self.assertIn("1 of them start a Windows Steam", result.stdout)
+
+    def test_a_name_the_users_folder_has_is_left_to_that_file(self):
+        self.system_entry("steam.desktop", entry("/usr/bin/steam %U"))
+        mine = self.apps / "steam.desktop"
+        mine.parent.mkdir(parents=True)
+        mine.write_text(entry("kate %U"))
+
+        self.setup(*self.ARGS)
+
+        self.assertEqual(mine.read_text(), entry("kate %U"))
+
+    def test_other_system_entries_are_left_alone(self):
+        self.system_entry("org.kde.kate.desktop", entry("kate %U"))
+
+        result = self.setup(*self.ARGS)
+
+        self.assertFalse((self.apps / "org.kde.kate.desktop").exists())
+        self.assertIn("hid no Steam entries", result.stdout)
+
+    def test_the_first_folder_with_a_name_decides_it(self):
+        first = self.base / "share-first"
+        self.system_entry("steam.desktop", entry("kate %U"), share=first)
+        self.system_entry("steam.desktop", entry("/usr/bin/steam %U"))
+
+        self.setup(*self.ARGS,
+                   XDG_DATA_DIRS=f"{first}:{self.system}")
+
+        self.assertFalse((self.apps / "steam.desktop").exists())
+
+    def test_every_system_folder_is_looked_through(self):
+        later = self.base / "share-later"
+        self.system_entry("steam.desktop", entry("/usr/bin/steam %U"),
+                          share=later)
+
+        self.setup(*self.ARGS, XDG_DATA_DIRS=f"{self.system}:{later}")
+
+        self.assertIn("Hidden=true", (self.apps / "steam.desktop").read_text())
+
+    def test_a_second_run_makes_nothing_more(self):
+        self.system_entry("steam.desktop", entry("/usr/bin/steam %U"))
+        self.setup(*self.ARGS)
+        made = (self.apps / "steam.desktop").read_text()
+
+        result = self.setup(*self.ARGS)
+
+        self.assertEqual((self.apps / "steam.desktop").read_text(), made)
+        self.assertIn("hid no Steam entries", result.stdout)
+
+    def test_deleting_the_file_is_the_undo(self):
+        original = self.system_entry("steam.desktop", entry("/usr/bin/steam %U"))
+        self.setup(*self.ARGS)
+
+        for listed in self.made_list():
+            Path(listed).unlink()
+
+        self.assertEqual(list(self.apps.rglob("steam.desktop")), [])
+        self.assertEqual(original.read_text(), entry("/usr/bin/steam %U"))
+
+
+HANDLER_STUB = r"""
+# A desktop's answer: the default written for
+# a scheme, else WinSteam's entry when the user's folder has it claiming the
+# scheme, else the system's handler ($STUB_SYSTEM_HANDLER).
+s=${3#x-scheme-handler/}
+case "$1" in
+query)
+    v=$(sed -n "s/^$s=//p" "$STUB_MIMEAPPS" 2>/dev/null)
+    if [ -n "$v" ]; then echo "$v"
+    elif grep -q "x-scheme-handler/$s;" \
+            "$XDG_DATA_HOME/applications/winsteam-url-handler.desktop" 2>/dev/null; then
+        echo winsteam-url-handler.desktop
+    elif [ -n "${STUB_SYSTEM_HANDLER:-}" ]; then echo "$STUB_SYSTEM_HANDLER"
+    fi ;;
+default)
+    [ "${STUB_MIME_SETS:-1}" = 1 ] || exit 0
+    { grep -v "^$s=" "$STUB_MIMEAPPS" 2>/dev/null; echo "$s=$2"; } > "$STUB_MIMEAPPS.new"
+    mv "$STUB_MIMEAPPS.new" "$STUB_MIMEAPPS" ;;
+esac
+exit 0"""
+
+
+class HandlerKeptTests(SetupStagesTestCase):
+    """A run not asked to take steam:// links over leaves them with the
+    handler that answered before WinSteam's entry was written."""
+
+    DESKTOP_ONLY = ["run", *[a for a in NO_STAGE if a != "--no-desktop"]]
+
+    def setUp(self):
+        super().setUp()
+        self.mimeapps = self.base / "mimeapps"
+        self.script(self.bin / "xdg-mime", HANDLER_STUB)
+
+    def run_setup(self, *args, **extra):
+        extra.setdefault("STUB_SYSTEM_HANDLER", "steam.desktop")
+        return self.setup(*self.DESKTOP_ONLY, *args,
+                          STUB_MIMEAPPS=str(self.mimeapps), **extra)
+
+    def answer(self, scheme, **extra):
+        return subprocess.run(
+            ["xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],
+            capture_output=True, text=True,
+            env=self.environment(STUB_MIMEAPPS=str(self.mimeapps),
+                                 STUB_SYSTEM_HANDLER="steam.desktop",
+                                 **extra)).stdout.strip()
+
+    def test_unticked_the_links_stay_with_the_handler_from_before(self):
+        result = self.run_setup("--no-mime")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.answer("steam"), "steam.desktop")
+        self.assertEqual(self.answer("steamlink"), "steam.desktop")
+        self.assertIn("steam:// links left with steam.desktop (written down",
+                      result.stdout)
+        self.assertIn("steamlink:// links left with steam.desktop",
+                      result.stdout)
+
+    def test_saying_nothing_about_the_links_keeps_them_too(self):
+        result = self.run_setup()
+
+        self.assertEqual(self.answer("steam"), "steam.desktop")
+        self.assertIn("neither --mime nor --no-mime", result.stdout)
+
+    def test_the_entry_still_claims_the_links(self):
+        # So that taking them over later is one `xdg-mime default`.
+        self.run_setup("--no-mime")
+
+        text = (self.apps / "winsteam-url-handler.desktop").read_text()
+        self.assertIn("MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;",
+                      text)
+
+    def test_with_no_handler_before_nothing_is_written_and_it_is_said(self):
+        result = self.run_setup("--no-mime", STUB_SYSTEM_HANDLER="")
+
+        self.assertFalse(self.mimeapps.exists())
+        self.assertIn("no handler was set before, so WinSteam's entry answers",
+                      result.stdout)
+
+    def test_ticked_the_links_go_to_winsteam(self):
+        result = self.run_setup("--mime")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.answer("steam"), "winsteam-url-handler.desktop")
+
+    def test_winsteam_from_an_earlier_run_is_left_as_it_is(self):
+        self.mimeapps.write_text("steam=winsteam-url-handler.desktop\n"
+                                 "steamlink=winsteam-url-handler.desktop\n")
+
+        result = self.run_setup("--no-mime")
+
+        self.assertEqual(self.mimeapps.read_text(),
+                         "steam=winsteam-url-handler.desktop\n"
+                         "steamlink=winsteam-url-handler.desktop\n")
+        self.assertIn("WinSteam answered them before this run already",
+                      result.stdout)
+
+    def test_a_default_that_did_not_take_is_a_warning(self):
+        result = self.run_setup("--no-mime", STUB_MIME_SETS="0")
+
+        self.assertIn("WARNING: steam:// links: steam.desktop could not be "
+                      "written down as the default", result.stdout)
+
+
+class PreflightWordsTests(SetupStagesTestCase):
+    """What is missing reaches the wizard's log and the line under its bar
+    in words, not as the names of the checks."""
+
+    def test_no_steam_installation_is_said_in_words(self):
+        result = self.setup("run", WINSTEAM_STEAM_ROOT="")
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        last = [l for l in result.stdout.splitlines() if l.startswith("@@DONE")][-1]
+        self.assertEqual(
+            last, "@@DONE fail missing: a Steam installation (none was found; "
+                  "WINSTEAM_STEAM_ROOT names one)")
+        self.assertNotIn("steam-library", result.stdout)
+        self.assertNotIn("dependencies missing", result.stdout)
+
+    def test_a_missing_flatpak_app_is_named_as_the_steam_flatpak(self):
+        self.script(self.bin / "flatpak", "exit 1")
+
+        result = self.setup("run", WINSTEAM_FLATPAK="1")
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("@@DONE fail missing: the Steam Flatpak "
+                      "(com.valvesoftware.Steam is not installed)",
+                      result.stdout)
+        self.assertNotIn("flatpak:com.valvesoftware.Steam", result.stdout)
+
+    def test_two_missing_things_are_both_named(self):
+        self.script(self.bin / "flatpak", "exit 1")
+
+        result = self.setup("run", WINSTEAM_FLATPAK="1", WINSTEAM_STEAM_ROOT="")
+
+        last = [l for l in result.stdout.splitlines() if l.startswith("@@DONE")][-1]
+        self.assertIn("a Steam installation", last)
+        self.assertIn("; the Steam Flatpak", last)
 
 
 class EntryFolderTests(SetupStagesTestCase):

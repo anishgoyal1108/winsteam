@@ -2,7 +2,10 @@
 # winsteam-selfupdate.sh: check for and install a new release of WinSteam
 # itself (these scripts), as opposed to the Proton build they drive.
 #
-#   winsteam-selfupdate.sh check     exit 0 up to date, 10 update available
+#   winsteam-selfupdate.sh check     exit 0 up to date, 10 a newer release
+#                                    `install` puts in here, 11 a newer
+#                                    release this copy takes from pacman or
+#                                    git instead, 12 the feed was not read
 #   winsteam-selfupdate.sh install   download and unpack the newest release
 #   winsteam-selfupdate.sh version   print the installed version
 #   winsteam-selfupdate.sh releases  print the releases page URL
@@ -81,24 +84,31 @@ latest_release() {
 cmd_check() {
     _cur=$(installed_version)
     _new=$(latest_release || true)
+    # Not "up to date": nothing is known about what is published. It had
+    # exit 0, and the settings window then put this under "Up to date".
     if [ -z "$_new" ]; then
         echo "WinSteam $_cur is installed."
         echo "Could not reach the release feed at $RELEASES_URL"
-        return 0
+        return 12
     fi
     if version_gt "${_new#v}" "$_cur"; then
         echo "Installed: $_cur"
         echo "Available: $_new"
+        # A copy `install` refuses has its own code, so that whoever asks
+        # does not offer an install that can only end in that refusal (the
+        # settings window did: "Install?", and Yes showed the refusal).
         if package_managed; then
             echo
             echo "This copy was installed as a package, so update it with pacman"
             echo "rather than from here. Download the package from:"
             echo "  $RELEASES_URL"
+            return 11
         elif git_checkout; then
             echo
             echo "This copy is a git checkout, so update it with git rather than"
             echo "from here:"
             echo "  git -C \"$WINSTEAM_HOME\" pull"
+            return 11
         fi
         return 10
     fi

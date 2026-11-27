@@ -1985,6 +1985,126 @@ class SelfUpdateTests(ServiceTestCase):
 
         self.assertEqual(info.call_args.args[2], "done")
 
+    # What each of the updater's answers is called.
+    def run_answer(self, results, answer=QMessageBox.StandardButton.Yes):
+        self.script.write_text("#!/bin/sh\n")
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return results.pop(0)
+
+        with (
+            patch.object(services.subprocess, "run", fake_run),
+            patch.object(services.QMessageBox, "question",
+                         return_value=answer) as question,
+            patch.object(services.QMessageBox, "information") as info,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.check_winsteam()
+        return calls, question, info, warning
+
+    def test_a_release_this_copy_cannot_install_is_not_offered(self):
+        # A package or a checkout: install would only refuse it.
+        text = "Installed: 1.0.0\nAvailable: v1.2.0\n\nThis copy is a git checkout"
+        calls, question, info, warning = self.run_answer(
+            [completed(stdout=text + "\n", returncode=11)])
+
+        self.assertEqual([c[-1] for c in calls], ["check"])
+        self.assertFalse(question.called)
+        self.assertEqual(info.call_args.args[1], "WinSteam update available")
+        self.assertEqual(info.call_args.args[2], text)
+        self.assertFalse(warning.called)
+
+    def test_an_unread_feed_is_not_called_up_to_date(self):
+        text = "WinSteam 1.0.0 is installed.\nCould not reach the release feed at x"
+        calls, question, info, warning = self.run_answer(
+            [completed(stdout=text + "\n", returncode=12)])
+
+        self.assertEqual([c[-1] for c in calls], ["check"])
+        self.assertFalse(question.called)
+        self.assertFalse(info.called)
+        self.assertEqual(warning.call_args.args[1], "Could not check")
+        self.assertIn("Could not reach the release feed", warning.call_args.args[2])
+
+    def test_only_an_installable_release_is_offered(self):
+        _calls, question, _info, _warning = self.run_answer(
+            [completed(stdout="Available: v1.2.0\n", returncode=10),
+             completed(stdout="updated to v1.2.0\n")])
+
+        question.assert_called_once()
+        self.assertIn("Available: v1.2.0", question.call_args.args[2])
+        self.assertNotIn("has updates!", question.call_args.args[2])
+
+    def test_a_failed_install_is_a_warning_with_what_it_said(self):
+        _calls, _question, info, warning = self.run_answer(
+            [completed(stdout="Available: v1.2.0\n", returncode=10),
+             completed(stderr="ERROR: download failed; nothing was changed\n",
+                       returncode=1)])
+
+        self.assertFalse(info.called)
+        self.assertEqual(warning.call_args.args[1], "Update failed")
+        self.assertIn("download failed", warning.call_args.args[2])
+
+    def test_a_check_that_does_not_finish_is_said_and_does_not_escape(self):
+        self.script.write_text("#!/bin/sh\n")
+
+        def too_slow(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+        with (
+            patch.object(services.subprocess, "run", too_slow),
+            patch.object(services.QMessageBox, "question") as question,
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.check_winsteam()
+
+        self.assertFalse(question.called)
+        self.assertEqual(warning.call_args.args[1], "Could not check")
+        self.assertIn("did not finish", warning.call_args.args[2])
+        self.assertIsNone(QApplication.overrideCursor())
+
+    def test_the_wait_cursor_is_up_while_the_updater_runs(self):
+        self.script.write_text("#!/bin/sh\n")
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            cursor = QApplication.overrideCursor()
+            seen.append(cursor.shape() if cursor is not None else None)
+            return completed(stdout="Available: v1.2.0\n", returncode=10) \
+                if argv[-1] == "check" else completed(stdout="updated\n")
+
+        with (
+            patch.object(services.subprocess, "run", fake_run),
+            patch.object(services.QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.Yes),
+            patch.object(services.QMessageBox, "information"),
+        ):
+            self.dialog.check_winsteam()
+
+        self.assertEqual(seen, [Qt.CursorShape.WaitCursor] * 2)
+        self.assertIsNone(QApplication.overrideCursor())
+
+
+class ProtonInstalledTextTests(unittest.TestCase):
+    """What a finished build install says. It said "The previous build
+    was kept for rollback", and there is no rollback."""
+
+    def test_the_replaced_build_is_named_with_where_it_stays(self):
+        text = services.proton_installed_text("v2", "v1", "/x/compat")
+
+        self.assertTrue(text.startswith("v2 is now in use."))
+        self.assertIn("v1, stays in /x/compat", text)
+        self.assertIn("no longer used", text)
+        self.assertIn("not a way back", text)
+        self.assertNotIn("rollback", text)
+
+    def test_nothing_is_said_of_a_build_that_was_not_there(self):
+        self.assertEqual(services.proton_installed_text("v2", "", "/x"),
+                         "v2 is now in use.")
+        self.assertEqual(services.proton_installed_text("v2", "v2", "/x"),
+                         "v2 is now in use.")
+
 
 class ProtonInstallTests(ServiceTestCase):
     def setUp(self):
@@ -2056,6 +2176,9 @@ class ProtonInstallTests(ServiceTestCase):
             ["sh", str(self.env.home / "winsteam-update.sh"), "update", "v2"],
         )
         self.assertIn("v2", info.call_args.args[2])
+        self.assertEqual(
+            info.call_args.args[2],
+            services.proton_installed_text("v2", "v1", self.env.compat_dir))
         self.assertFalse(warning.called)
 
     def test_a_failed_install_reports_the_error_rather_than_success(self):

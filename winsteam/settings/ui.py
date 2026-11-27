@@ -24,6 +24,10 @@ from winsteam.ui.theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
                             theme_preferences)
 
 
+# The button that installs a Proton build. The launcher's update notice names
+# it, so the two cannot drift apart.
+SELECT_WINELAND = "Select Wineland version"
+
 SAREK_WARNING = (
     "DXVK Sarek replaces DXVK for GPUs that only support Vulkan 1.1 or 1.2. "
     "It is built from the DXVK async branch, so it SHOULD NOT be used with "
@@ -648,7 +652,7 @@ class MaintenanceSection(SettingsSection):
         shortcuts = QPushButton("Regenerate desktop shortcuts")
         set_themed_icon(shortcuts, "refresh", 14)
         shortcuts.clicked.connect(self.shortcutsRequested)
-        wineland = QPushButton("Select Wineland version")
+        wineland = QPushButton(SELECT_WINELAND)
         set_themed_icon(wineland, "download", 14)
         wineland.clicked.connect(self.winelandUpdateRequested)
         first.addWidget(logs)

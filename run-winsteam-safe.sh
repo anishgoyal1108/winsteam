@@ -90,13 +90,48 @@ CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 # pgrep -x (comm match): the Linux client binary is exactly "steam"; Windows
 # Steam under wine is "steam.exe". Do NOT use pgrep -f here, any shell whose
 # command line quotes a path pattern self-matches and causes false refusals.
+#
+# A Windows Steam from another Wine prefix is the same conflict: a second
+# client on the account, and it holds the controller's raw HID as well. A
+# plain-Wine install (~/.wine) puts a "Steam" of its own in the menu, and
+# that one started beside this client took the controller (2026-11-26).
+# Its prefix is read from its environment; no WINEPREFIX is Wine's default.
+# Proton's own steam.exe, from C:\windows\system32, starts every game of the
+# Linux client and is no client at all.
+other_windows_steam() {
+    _ows_our=$(cd "$WINSTEAM_PREFIX" 2>/dev/null && pwd -P) || _ows_our=${WINSTEAM_PREFIX%/}
+    for _ows_p in $(pgrep -u "$(id -u)" -x steam.exe 2>/dev/null); do
+        case "$(tr '\0' ' ' < "/proc/$_ows_p/cmdline" 2>/dev/null)" in
+            *[Ss]ystem32[\\/][Ss]team.exe*) continue ;;
+        esac
+        _ows_pfx=$(tr '\0' '\n' < "/proc/$_ows_p/environ" 2>/dev/null \
+                   | sed -n 's/^WINEPREFIX=//p' | head -1)
+        [ -n "$_ows_pfx" ] || _ows_pfx=$HOME/.wine
+        if _ows_real=$(cd "$_ows_pfx" 2>/dev/null && pwd -P); then
+            _ows_pfx=$_ows_real
+        else
+            _ows_pfx=${_ows_pfx%/}
+        fi
+        [ "$_ows_pfx" = "$_ows_our" ] && continue
+        printf '%s\n' "$_ows_pfx"
+        return 0
+    done
+    return 1
+}
+
+refuse() {
+    echo "NOT LAUNCHING: $1" >&2
+    command -v notify-send >/dev/null 2>&1 && \
+        notify-send -u critical -a "Windows Steam" "Not launching" "$1"
+    exit 1
+}
+
 if [ "${SAFE_FORCE:-0}" != "1" ]; then
     if pgrep -x steam >/dev/null 2>&1; then
-        msg="Native Linux Steam is running, launching Windows Steam would kick its session (one session per account). Quit Linux Steam first, or run with SAFE_FORCE=1."
-        echo "NOT LAUNCHING: $msg" >&2
-        command -v notify-send >/dev/null 2>&1 && \
-            notify-send -u critical -a "Windows Steam" "Not launching" "$msg"
-        exit 1
+        refuse "Native Linux Steam is running, launching Windows Steam would kick its session (one session per account). Quit Linux Steam first, or run with SAFE_FORCE=1."
+    fi
+    if _other=$(other_windows_steam); then
+        refuse "Windows Steam from another Wine prefix ($_other) is running, launching this one would kick its session (one session per account) and take the controller from it. Quit that Steam first, or run with SAFE_FORCE=1."
     fi
 fi
 

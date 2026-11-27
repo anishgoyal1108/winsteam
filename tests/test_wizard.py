@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
+    QLabel,
     QPushButton,
     QStackedWidget,
     QWidget,
@@ -1085,6 +1086,87 @@ class PermissionPageTests(WizardCase):
     def command_rows(self):
         return [row.command for row in
                 self.wiz.perm_box.findChildren(wizard.CommandRow)]
+
+
+class PermissionPageWordingTests(WizardCase):
+    """What the page says above its list follows what the check found. It
+    read "cannot reach these paths yet ... the install would fail partway
+    through" above "The sandbox can reach everything it needs." once."""
+
+    flatpak = True
+
+    def page(self, reqs=(), caps=(), error=None):
+        check = (patch.object(wizard.perms, "check", side_effect=error)
+                 if error is not None else
+                 patch.object(wizard.perms, "check", return_value=list(reqs)))
+        with check, patch.object(wizard.perms, "missing_capabilities",
+                                 return_value=list(caps)):
+            self.goto(wizard.SetupWizard.PAGE_PERMS)
+        w = self.wiz
+        page = w.pages.widget(wizard.SetupWizard.PAGE_PERMS)
+        howto = w.perm_howto.text() if w.perm_howto.isVisibleTo(page) else None
+        return w.perm_heading.text(), w.perm_intro.text(), howto
+
+    def test_everything_reachable_is_not_called_unreachable(self):
+        ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
+
+        head, intro, howto = self.page([ok])
+
+        self.assertEqual(head, "The Steam sandbox can reach these folders")
+        self.assertNotIn("cannot reach", intro)
+        self.assertNotIn("fail", intro)
+        self.assertIsNone(howto)
+
+    def test_an_unreachable_folder_keeps_the_warning_and_the_commands(self):
+        denied = requirement("Wine prefix", self.prefix_root, "write", ok=False)
+
+        head, intro, howto = self.page([denied])
+
+        self.assertEqual(head, "Flatpak needs permission for these folders")
+        self.assertIn("cannot reach these paths yet", intro)
+        self.assertIn("Run each command", howto)
+        self.assertIn("Nothing else is granted", howto)
+
+    def test_a_missing_capability_is_not_called_a_folder(self):
+        head, intro, howto = self.page(
+            caps=[("Controllers (raw HID)", "flatpak override --device=all")])
+
+        self.assertEqual(head, "The Steam sandbox needs more permissions")
+        self.assertNotIn("cannot reach", intro)
+        self.assertIn("Run each command", howto)
+        # The command grants a device, so "nothing else is granted" is not said.
+        self.assertNotIn("Nothing else is granted", howto)
+
+    def test_a_check_that_could_not_run_says_so_above_the_list(self):
+        head, intro, howto = self.page(error=AttributeError("no such api"))
+
+        self.assertEqual(head, "Sandbox access could not be checked")
+        self.assertNotIn("cannot reach these paths", intro)
+        self.assertIsNone(howto)
+
+    def test_re_checking_rewrites_the_texts(self):
+        denied = requirement("Wine prefix", self.prefix_root, "write", ok=False)
+        self.page([denied])
+        ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
+
+        head, _intro, howto = self.page([ok])
+
+        self.assertEqual(head, "The Steam sandbox can reach these folders")
+        self.assertIsNone(howto)
+
+
+class SignInPageWordingTests(WizardCase):
+    def test_the_page_does_not_say_steam_is_downloading(self):
+        # It opens before anything has been started: the client starts when
+        # its button is pressed.
+        self.goto(wizard.SetupWizard.PAGE_LOGIN)
+        page = self.wiz.pages.widget(wizard.SetupWizard.PAGE_LOGIN)
+        said = " ".join(label.text() for label in page.findChildren(QLabel))
+
+        self.assertNotIn("Steam is downloading", said)
+        self.assertNotIn("migrate your game library", said)
+        self.assertIn(self.wiz.open_steam_btn.text().strip(), said)
+        self.assertIn(self.wiz.signed_btn.text(), said)
 
 
 class CommandRowTests(WizardCase):

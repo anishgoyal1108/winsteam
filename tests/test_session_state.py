@@ -18,6 +18,7 @@ file is written now. The wrapper runs here whole, with a Proton that only
 prints (the stand-ins of tests/test_prefix_appcache.py).
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -111,6 +112,113 @@ class WrapperRecordsTheSessionTests(LaunchTests):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("NOT LAUNCHING", result.stderr)
         self.assertEqual(self.state.read_text(), "220")
+
+
+class OtherPrefixGuardTests(LaunchTests):
+    """The wrapper refuses to start beside a Windows Steam of another Wine
+    prefix, as it does beside Linux Steam (a plain-Wine
+    Steam from the menu took the controller, 2026-11-26)."""
+
+    def setUp(self):
+        super().setUp()
+        # pgrep answers for the clients a test starts, and only those: Linux
+        # Steam or a client of the machine's own is not the subject here.
+        self.pids = self.base / "steam-exe-pids"
+        self.pids.write_text("")
+        shim = self.base / "shim"
+        shim.mkdir()
+        (shim / "pgrep").write_text(
+            '#!/bin/sh\n'
+            'case " $* " in\n'
+            f'  *" steam.exe "*) [ -s "{self.pids}" ] && cat "{self.pids}" ;;\n'
+            '  *) exit 1 ;;\n'
+            'esac\n')
+        (shim / "pgrep").chmod(0o755)
+        self.path = f"{shim}:{os.environ['PATH']}"
+
+    def fake_client(self, prefix, *argv):
+        """A process called steam.exe, with PREFIX as its WINEPREFIX (None:
+        not set) and ARGV after the program, as a client's command line."""
+        environment = {} if prefix is None else {"WINEPREFIX": str(prefix)}
+        client = subprocess.Popen(
+            [sys.executable, "-c",
+             "open('/proc/self/comm', 'w').write('steam.exe'); "
+             "import time; time.sleep(60)", *argv],
+            env=environment)
+        self.addCleanup(client.wait)
+        self.addCleanup(client.kill)
+        deadline = time.time() + 10
+        while (Path(f"/proc/{client.pid}/comm").read_text().strip() != "steam.exe"
+               and time.time() < deadline):
+            time.sleep(0.05)
+        with self.pids.open("a") as pids:
+            pids.write(f"{client.pid}\n")
+        return client
+
+    def start(self, **extra):
+        return subprocess.run(
+            ["sh", str(ROOT / "run-winsteam-safe.sh")],
+            capture_output=True, text=True, timeout=60,
+            env=self.environment(
+                WINSTEAM_TOOL="a-build", PATH=self.path,
+                WINSTEAM_PATCH_DIR=str(self.base / "modules"),
+                WINSTEAM_CEF_MODE="software", WINSTEAM_HIDRAW_AUTO="0",
+                **extra))
+
+    def assertStarted(self, result):
+        # "exited" is the wrapper's line after the client it started.
+        self.assertNotIn("NOT LAUNCHING", result.stderr)
+        self.assertIn("exited", result.stdout, result.stderr)
+
+    def assertRefused(self, result, prefix):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NOT LAUNCHING: Windows Steam from another Wine prefix "
+                      f"({prefix}) is running", result.stderr)
+        self.assertIn("SAFE_FORCE=1", result.stderr)
+        self.assertNotIn("exited", result.stdout)
+
+    def test_with_no_other_client_it_starts(self):
+        self.assertStarted(self.start())
+
+    def test_another_prefixs_client_is_refused(self):
+        other = self.base / "other" / "pfx"
+        other.mkdir(parents=True)
+        self.fake_client(other, r"C:\Program Files (x86)\Steam\steam.exe")
+
+        self.assertRefused(self.start(), other)
+
+    def test_a_client_with_no_prefix_set_is_in_wines_default_one(self):
+        self.fake_client(None, r"C:\Program Files (x86)\Steam\steam.exe")
+
+        self.assertRefused(self.start(), self.base / "user" / ".wine")
+
+    def test_this_prefixs_own_client_is_no_conflict(self):
+        # The menu entry pressed while the client is up hands over to it.
+        self.fake_client(f"{self.prefix / 'pfx'}/")
+
+        self.assertStarted(self.start())
+
+    def test_a_client_reaching_this_prefix_through_a_link_is_no_conflict(self):
+        link = self.base / "pfx-link"
+        link.symlink_to(self.prefix / "pfx")
+        self.fake_client(link)
+
+        self.assertStarted(self.start())
+
+    def test_protons_own_steam_exe_is_no_client(self):
+        # Proton starts every game of the Linux client through it.
+        other = self.base / "compatdata" / "220" / "pfx"
+        other.mkdir(parents=True)
+        self.fake_client(other, r"c:\windows\system32\steam.exe", "hl2.exe")
+
+        self.assertStarted(self.start())
+
+    def test_safe_force_starts_beside_it_all_the_same(self):
+        other = self.base / "other" / "pfx"
+        other.mkdir(parents=True)
+        self.fake_client(other)
+
+        self.assertStarted(self.start(SAFE_FORCE="1"))
 
 
 class GameScriptTests(unittest.TestCase):
