@@ -72,7 +72,7 @@ from winsteam.ui.icons import (
     system_icon, themed_svg_icon,
 )
 from winsteam.logs import (LogViewer, OutputDialog, Runner,
-                           failure_message)
+                           failure_message, launch_writing_to)
 from winsteam.ui.theme import apply_app_theme, color, set_tone
 from winsteam.game_env.validation import (
     CONFLICT as ENV_CONFLICT,
@@ -308,6 +308,7 @@ class Launcher(QMainWindow):
         self._session_timer.timeout.connect(self.refresh_force_stop_button)
         self._session_timer.start(1500)
         self.refresh_force_stop_button()
+        self._follow_earlier_launch()
         self.show_gate()
 
     def build_library_pane(self):
@@ -1941,6 +1942,14 @@ class Launcher(QMainWindow):
                 ) != QMessageBox.StandardButton.Yes:
                     return
                 force = "1"
+        if force:
+            # The restart ends the client this window started on its own;
+            # what its runner would say about that ("exited", "[client
+            # exited normally after 56s]") is not this launch's, and used to
+            # land in its Run Log. It is let go, as a replaced launch is.
+            client = getattr(self, "_client_runner", None)
+            if client is not None and hasattr(client, "release"):
+                client.release()
         self.out.clear()
         self.out.appendPlainText(f"$ winsteam-game.sh {appid}")
         # A launch this one replaces is let go, not ended: it still owes its
@@ -1969,6 +1978,33 @@ class Launcher(QMainWindow):
         OutputDialog(self, "The game session failed", summary, tail,
                      log_path=env.log_dir / "winsteam-game.log").exec()
 
+    def _follow_earlier_launch(self):
+        """A launch an earlier window started and that still runs: its
+        output from here on, in the Run Log.
+
+        A launch outlives the window that started it, and writes into
+        GAME_RUN_LOG as long as it runs; a new window showed an empty Run
+        Log meanwhile. It is found by the session's owner, and only
+        when that is a launch writing into this file (launch_writing_to).
+        """
+        log_path = env.log_dir / GAME_RUN_LOG
+        pid = launch_writing_to(env.state / "session-owner", log_path)
+        if pid is None:
+            return
+        runner = Runner(self, on_output=self.out.appendPlainText,
+                        on_finished=self._earlier_launch_finished,
+                        log_path=log_path)
+        if not runner.adopt(pid):
+            return
+        self.proc = runner
+        self.out.appendPlainText(
+            "[a launch started from an earlier window is running; "
+            "what it prints from now on]")
+
+    def _earlier_launch_finished(self, *_result):
+        # Its exit code went to the window that started it.
+        self.out.appendPlainText("[the launch ended]")
+
     def _launch_coming_up(self):
         """Whether a launch this window started is still running.
 
@@ -1981,6 +2017,14 @@ class Launcher(QMainWindow):
                                   getattr(self, "_client_runner", None)))
 
     def closeEvent(self, event):
+        if getattr(self, "_stopped_for_close", False):
+            event.accept()
+            return
+        if getattr(self, "_close_when_stopped", False):
+            # The stop the close question started is still running; the
+            # window closes when it has ended.
+            event.ignore()
+            return
         if not (winsteam_session_running()
                 or Launcher._launch_coming_up(self)):
             event.accept()
@@ -1990,42 +2034,53 @@ class Launcher(QMainWindow):
         if action == "close":
             event.accept()
             return
-        if action != "force":
-            event.ignore()
-            return
+        event.ignore()
+        if action == "force":
+            self._stop_then_close()
 
-        stopped, detail = self._force_stop_steam()
-        if stopped:
-            event.accept()
+    def _stop_then_close(self):
+        """Force Kill Steam, chosen in the close question: the stop runs in
+        the background as the button's does, and the window closes when it
+        has ended. It used to run in the window's own thread, which then
+        answered nothing for as long as the stop took, and said nothing
+        (seconds with a client up)."""
+        if not STOP_SCRIPT.is_file():
+            self._could_not_stop_for_close(
+                f"The stop command is missing: {STOP_SCRIPT}")
             return
+        self._close_when_stopped = True
+        running = getattr(self, "_force_stop_process", None)
+        if running is not None:
+            # The button's stop is already under way: close when it ends.
+            running.on_finished = self._close_stop_finished
+        else:
+            self._force_stop_process = Runner(
+                self, on_finished=self._close_stop_finished)
+            self._force_stop_process.start(
+                "/bin/sh", [str(STOP_SCRIPT), "--force"])
+        self.refresh_force_stop_button()
+        self.toast.show_message(
+            "Force stopping Steam\u2026 WinSteam closes when it has stopped.",
+            8000)
 
+    def _close_stop_finished(self, _ok, code, _ran_for, text):
+        self._force_stop_process = None
+        self._close_when_stopped = False
+        self.refresh_force_stop_button()
+        if code == 0:
+            self._stopped_for_close = True
+            self.close()
+            return
+        self._could_not_stop_for_close(
+            text.strip()[-1500:] or "The force-stop command failed.")
+
+    def _could_not_stop_for_close(self, detail):
         QMessageBox.warning(
             self,
             "Could not stop Windows Steam",
             "Windows Steam could not be stopped, so WinSteam will remain "
             f"open.\n\n{detail}",
         )
-        event.ignore()
-
-    @staticmethod
-    def _force_stop_steam():
-        script = STOP_SCRIPT
-        if not script.is_file():
-            return False, f"The stop command is missing: {script}"
-        try:
-            result = subprocess.run(
-                ["/bin/sh", str(script), "--force"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except subprocess.TimeoutExpired:
-            return False, "The force-stop command did not finish within 60 seconds."
-
-        if result.returncode == 0:
-            return True, ""
-        output = (result.stderr or result.stdout).strip()
-        return False, output[-1500:] or "The force-stop command failed."
 
     def regen_shortcuts(self):
         script = env.home / "gen-game-shortcuts.sh"

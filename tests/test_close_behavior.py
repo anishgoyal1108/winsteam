@@ -2,6 +2,7 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -128,7 +129,7 @@ class CloseBehaviorTests(unittest.TestCase):
         client = Mock(outliving=True)
         stop_backend = Mock()
         window = SimpleNamespace(proc=proc, _client_runner=client,
-                                 _force_stop_steam=stop_backend)
+                                 _stop_then_close=stop_backend)
 
         event, _asked = self.close(window, session=True, action="close")
 
@@ -145,18 +146,6 @@ class CloseBehaviorTests(unittest.TestCase):
         self.assertEqual(self.choose_dialog_button("Cancel"), "cancel")
 
     @patch.object(launcher, "winsteam_session_running", return_value=True)
-    @patch.object(launcher, "choose_close_action", return_value="force")
-    def test_force_close_uses_stop_backend(self, _confirm, _running):
-        event = FakeCloseEvent()
-        stop_backend = Mock(return_value=(True, ""))
-        window = SimpleNamespace(_force_stop_steam=stop_backend)
-
-        launcher.Launcher.closeEvent(window, event)
-
-        self.assertTrue(event.accepted)
-        stop_backend.assert_called_once_with()
-
-    @patch.object(launcher, "winsteam_session_running", return_value=True)
     @patch.object(launcher, "choose_close_action", return_value="cancel")
     def test_cancel_keeps_launcher_open(self, _confirm, _running):
         event = FakeCloseEvent()
@@ -164,24 +153,6 @@ class CloseBehaviorTests(unittest.TestCase):
         launcher.Launcher.closeEvent(SimpleNamespace(), event)
 
         self.assertFalse(event.accepted)
-
-    def test_force_stop_calls_existing_backend(self):
-        with tempfile.TemporaryDirectory() as directory:
-            stop_script = Path(directory) / "winsteam-stop.sh"
-            stop_script.touch()
-            completed = SimpleNamespace(returncode=0, stdout="", stderr="")
-            with (
-                patch.object(launcher, "STOP_SCRIPT", stop_script),
-                patch.object(launcher.subprocess, "run", return_value=completed) as run,
-            ):
-                self.assertEqual(launcher.Launcher._force_stop_steam(), (True, ""))
-
-        run.assert_called_once_with(
-            ["/bin/sh", str(stop_script), "--force"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
 
     @patch.object(launcher, "winsteam_session_running", return_value=True)
     def test_force_button_is_enabled_for_running_prefix(self, _running):
@@ -237,6 +208,145 @@ class CloseBehaviorTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertIn(str(process.pid), result.stdout.split("prefix :", 1)[1])
+
+
+
+class CloseForceKillTests(unittest.TestCase):
+    """Force Kill Steam in the close question runs the stop in the
+    background, as the button does, and closes the window when the stop has
+    ended. It ran it in the window's own thread: the window answered
+    nothing while the stop took its time, and said nothing either."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.stop = self.dir / "winsteam-stop.sh"
+        self.stop.write_text("exit 0\n")
+        for name, value in (("STOP_SCRIPT", self.stop),
+                            ("winsteam_session_running", Mock(return_value=True))):
+            patcher = patch.object(launcher, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.asked = []
+
+    def window(self, **extra):
+        window = SimpleNamespace(
+            _force_stop_process=None, toast=Mock(), close=Mock(),
+            refresh_force_stop_button=Mock(), **extra)
+        for name in ("closeEvent", "_stop_then_close", "_close_stop_finished",
+                     "_could_not_stop_for_close"):
+            setattr(window, name,
+                    getattr(launcher.Launcher, name).__get__(window))
+        return window
+
+    def close(self, window, action="force"):
+        event = FakeCloseEvent()
+        with patch.object(launcher, "choose_close_action",
+                          side_effect=lambda _w: self.asked.append(1) or action):
+            window.closeEvent(event)
+        return event
+
+    def test_the_window_answers_while_the_stop_runs_and_closes_after_it(self):
+        # A real stop that takes a second: the old code sat in it.
+        self.stop.write_text("sleep 1\nexit 0\n")
+        warning = patch.object(launcher.QMessageBox, "warning")
+        warning.start()
+        self.addCleanup(warning.stop)
+        window = self.window()
+        window.close.side_effect = lambda: self.close(window, action="cancel")
+
+        real_runner = launcher.Runner
+        started = time.monotonic()
+        with patch.object(launcher, "Runner",
+                          lambda _parent, **kw: real_runner(None, **kw)):
+            event = self.close(window)
+        took = time.monotonic() - started
+
+        self.assertLess(took, 0.5)
+        self.assertFalse(event.accepted)
+        runner = window._force_stop_process
+        # Stopped at the end with nobody listening: a failed assertion must
+        # not leave it to report into a later test.
+        self.addCleanup(lambda: (setattr(runner, "on_finished", None),
+                                 runner.stop()))
+        self.assertIsNotNone(runner.proc)
+        window.refresh_force_stop_button.assert_called()
+        self.assertIn("Force stopping Steam", window.toast.show_message.call_args.args[0])
+        # Closing again meanwhile asks nothing and waits for the stop.
+        self.assertFalse(self.close(window).accepted)
+        self.assertEqual(len(self.asked), 1)
+        deadline = time.monotonic() + 15
+        while not window.close.called:
+            self.assertLess(time.monotonic(), deadline)
+            self.app.processEvents()
+            time.sleep(0.02)
+        # The window's own close() then goes through without a question.
+        self.assertTrue(window._stopped_for_close)
+        self.assertEqual(len(self.asked), 1)
+        self.assertIsNone(window._force_stop_process)
+
+    def test_the_stop_is_the_force_stop_in_the_background(self):
+        started = []
+        with patch.object(launcher, "Runner") as runner_class:
+            runner_class.return_value.start.side_effect = (
+                lambda *a, **k: started.append(a) or True)
+            window = self.window()
+            self.close(window)
+
+        self.assertEqual(started, [("/bin/sh", [str(self.stop), "--force"])])
+        self.assertEqual(runner_class.call_args.kwargs["on_finished"],
+                         window._close_stop_finished)
+
+    def test_a_stop_that_fails_keeps_the_window_open_and_says_why(self):
+        window = self.window()
+        with patch.object(launcher, "Runner"):
+            self.close(window)
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            window._close_stop_finished(False, 1, 2.0, "x" * 2000 + "still up\n")
+
+        window.close.assert_not_called()
+        self.assertIsNone(window._force_stop_process)
+        text = warning.call_args.args[2]
+        self.assertTrue(text.startswith("Windows Steam could not be stopped, "
+                                        "so WinSteam will remain open."))
+        self.assertTrue(text.endswith("still up"))
+        self.assertLess(len(text), 1600)
+        # The next close asks again.
+        self.assertFalse(self.close(window, action="cancel").accepted)
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_silent_failure_still_says_something(self):
+        window = self.window()
+        with patch.object(launcher.QMessageBox, "warning") as warning:
+            window._close_stop_finished(False, 1, 2.0, "")
+        self.assertIn("The force-stop command failed.", warning.call_args.args[2])
+
+    def test_a_missing_stop_command_is_said_and_nothing_runs(self):
+        self.stop.unlink()
+        window = self.window()
+        with (patch.object(launcher, "Runner") as runner_class,
+              patch.object(launcher.QMessageBox, "warning") as warning):
+            event = self.close(window)
+
+        self.assertFalse(event.accepted)
+        runner_class.assert_not_called()
+        self.assertIn("The stop command is missing", warning.call_args.args[2])
+        self.assertFalse(getattr(window, "_close_when_stopped", False))
+
+    def test_a_stop_from_the_button_already_running_is_waited_for(self):
+        button_stop = SimpleNamespace(on_finished=Mock())
+        window = self.window()
+        window._force_stop_process = button_stop
+        with patch.object(launcher, "Runner") as runner_class:
+            self.close(window)
+
+        runner_class.assert_not_called()
+        self.assertEqual(button_stop.on_finished, window._close_stop_finished)
 
 
 if __name__ == "__main__":

@@ -68,7 +68,9 @@ What WinSteam adds over a stock proton-salkim build:
   window does not end it either; when `systemd-run` cannot make the scope,
   the launch is started without one and the Run Log says so. What
   the launch printed is kept in the log directory
-  (`winsteam-launcher-game.log`, `winsteam-launcher-client.log`).
+  (`winsteam-launcher-game.log`, `winsteam-launcher-client.log`), and a
+  launcher opened while such a launch runs shows what it prints from then
+  on.
 - **The desktop's primary monitor.** A game opens on the monitor Plasma or
   GNOME calls primary, where Wine by itself takes the one at the top-left
   corner. `WAYLANDDRV_PRIMARY_MONITOR`, per game or global, still wins.

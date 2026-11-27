@@ -945,6 +945,133 @@ class OwnScopeTests(unittest.TestCase):
         self.assertIsNone(self.called_with())
 
 
+class EarlierLaunchTests(unittest.TestCase):
+    """A launcher opened while a launch an earlier window started still
+    runs follows that launch's output from its end on. The launch is found
+    by session-owner; stand-ins named winsteam-game.sh with their standard
+    output where the case needs it."""
+
+    setUpClass = OutlivingCommandTests.__dict__["setUpClass"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.owner = self.dir / "session-owner"
+        self.log = self.dir / "logs" / "winsteam-launcher-game.log"
+        self.log.parent.mkdir()
+        self.gate = self.dir / "gate"
+        self.lines, self.results = [], []
+
+    def launch(self, name="winsteam-game.sh", output=None, body=None):
+        script = self.dir / name
+        script.write_text(body or (
+            "echo before\n"
+            f'while [ ! -e "{self.gate}" ]; do sleep 0.02; done\n'
+            "echo after\n"
+            f'while [ ! -e "{self.gate}.2" ]; do sleep 0.02; done\n'))
+        with open(output or self.log, "ab") as sink:
+            proc = subprocess.Popen(["sh", str(script), "220"], stdout=sink,
+                                    stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+
+        def end():
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        self.addCleanup(end)
+        self.owner.write_text(f"{proc.pid}")
+        deadline = time.monotonic() + 10
+        while b"before" not in Path(output or self.log).read_bytes():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        return proc
+
+    def test_a_launch_writing_into_the_file_is_the_one(self):
+        proc = self.launch()
+
+        self.assertEqual(winsteam.logs.launch_writing_to(self.owner, self.log),
+                         proc.pid)
+
+    def test_a_launch_writing_elsewhere_is_not(self):
+        # A desktop entry's launch owns the session and writes nothing there.
+        self.launch(output=self.dir / "elsewhere.log")
+
+        self.assertIsNone(winsteam.logs.launch_writing_to(self.owner, self.log))
+
+    def test_another_command_writing_into_the_file_is_not(self):
+        self.launch(name="something-else.sh")
+
+        self.assertIsNone(winsteam.logs.launch_writing_to(self.owner, self.log))
+
+    def test_an_owner_that_names_nobody_alive_is_not(self):
+        proc = self.launch()
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        self.assertIsNone(winsteam.logs.launch_writing_to(self.owner, self.log))
+        for text in ("", "abc", "-1"):
+            self.owner.write_text(text)
+            self.assertIsNone(
+                winsteam.logs.launch_writing_to(self.owner, self.log))
+        self.owner.unlink()
+        self.assertIsNone(winsteam.logs.launch_writing_to(self.owner, self.log))
+
+    def adopted(self, proc):
+        runner = Runner(None, on_output=self.lines.append,
+                        on_finished=lambda *a: self.results.append(a),
+                        log_path=self.log)
+        self.addCleanup(runner.stop)
+        self.assertTrue(runner.adopt(proc.pid))
+        return runner
+
+    def follow(self, runner, until):
+        deadline = time.monotonic() + 10
+        while not until():
+            self.assertLess(time.monotonic(), deadline)
+            runner._follow()
+            time.sleep(0.02)
+
+    def test_adopted_it_is_followed_from_the_end_until_it_ends(self):
+        proc = self.launch()
+        runner = self.adopted(proc)
+
+        self.assertTrue(runner.outliving)
+        self.gate.touch()
+        self.follow(runner, lambda: self.lines)
+        self.assertEqual(self.lines, ["after"])
+        self.assertEqual(self.results, [])
+        Path(f"{self.gate}.2").touch()
+        self.follow(runner, lambda: self.results)
+
+        ok, code, _ran_for, text = self.results[0]
+        self.assertEqual((ok, code, text), (None, None, "after"))
+        self.assertFalse(runner.outliving)
+
+    def test_stopping_the_follower_leaves_the_launch_running(self):
+        proc = self.launch()
+        runner = self.adopted(proc)
+
+        runner.stop()
+        time.sleep(0.2)
+
+        self.assertIsNone(proc.poll())
+
+    def test_released_it_is_followed_no_more(self):
+        proc = self.launch()
+        runner = self.adopted(proc)
+
+        runner.release()
+        self.gate.touch()
+        Path(f"{self.gate}.2").touch()
+        proc.wait(timeout=10)
+        runner._follow()
+
+        self.assertEqual((self.lines, self.results), ([], []))
+
+
 class LogTailTests(unittest.TestCase):
     def test_a_missing_file_has_no_tail(self):
         self.assertEqual(log_tail("/nonexistent/winsteam/run.log"), "")

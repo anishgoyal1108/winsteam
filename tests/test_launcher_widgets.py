@@ -1821,6 +1821,60 @@ class LaunchCommandTests(LauncherWidgetTest):
                          ("sh", [str(self.dir / "winsteam-game.sh"), "220"]))
         self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
 
+    # What the client's runner says once a restart ends that client
+    # ("exited", "[client exited normally after 56s]") is not the launch's.
+    def test_an_accepted_restart_lets_the_clients_runner_go(self):
+        for answer, session, gpu_restart, let_go in (
+                (QMessageBox.StandardButton.Yes, "", False, True),
+                (QMessageBox.StandardButton.Yes, "440", False, True),
+                (QMessageBox.StandardButton.No, "", False, False),
+                (QMessageBox.StandardButton.No, "220", False, False),
+                (QMessageBox.StandardButton.No, "440", True, True)):
+            with self.subTest(answer=answer, session=session,
+                              gpu_restart=gpu_restart):
+                window = self.make_window()
+                window._restart_for_gpu_alignment = gpu_restart
+                window._client_runner = FakeRunner(None)
+
+                self.run_launch(window, winsteam=True, session=session,
+                                answer=answer)
+
+                self.assertIs(window._client_runner.released, let_go)
+
+    def test_the_old_clients_end_stays_out_of_the_launchs_run_log(self):
+        """A real runner following a stand-in client that says "exited" and
+        ends once the restart is under way."""
+        gate = self.dir / "gate"
+        client = self.dir / "client.sh"
+        client.write_text(f'echo up\nwhile [ ! -e "{gate}" ]; do sleep 0.02; done\n'
+                          'echo exited\n')
+        window = self.make_window()
+        window._client_finished = Mock()
+        runner = launcher.Runner(None, on_output=window.out.appendPlainText,
+                                 on_finished=window._client_finished,
+                                 log_path=self.dir / "client.log")
+        window._client_runner = runner
+        self.addCleanup(runner.stop)
+        self.assertTrue(runner.start("sh", [str(client)]))
+        import time
+        deadline = time.monotonic() + 10
+        while "up" not in window.out.toPlainText():
+            self.assertLess(time.monotonic(), deadline)
+            runner._follow()
+            time.sleep(0.02)
+
+        self.run_launch(window, winsteam=True, session="",
+                        answer=QMessageBox.StandardButton.Yes)
+        gate.touch()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            runner._follow()
+            self.app.processEvents()
+            time.sleep(0.05)
+
+        self.assertEqual(window.out.toPlainText(), "$ winsteam-game.sh 220")
+        window._client_finished.assert_not_called()
+
     def test_no_client_running_means_no_question_whatever_the_state_says(self):
         # A name left over from the last session describes nothing.
         window = self.make_window()
@@ -3475,6 +3529,84 @@ class InstallStateButtonTests(LauncherWidgetTest):
 class LauncherConstructionTests(LauncherWidgetTest):
     """One real construction, so the builder methods and the stand-ins used
     everywhere else cannot drift apart silently."""
+
+    def construct(self):
+        conf = self.dir / "games.conf"
+        conf.write_text("[220]\nNAME=Half-Life 2\n")
+        with (
+            patch.object(launcher, "_games_conf", lambda: conf),
+            patch.object(games_module, "steam_game_metadata",
+                         return_value={}),
+            patch.object(games_module, "steam_last_played", return_value={}),
+            patch.object(games_module, "installed_games", return_value={}),
+            patch.object(launcher.display, "outputs", return_value=[]),
+            patch.object(launcher.display, "backend", return_value="none"),
+            patch.object(launcher.Launcher, "_start_output_load",
+                         lambda self: None),
+            patch.object(launcher.gpumod, "gpus", return_value=[]),
+            patch.object(launcher.gpumod, "display_gpu", return_value=None),
+            patch.object(launcher, "winsteam_session_running",
+                         return_value=False),
+            patch.object(launcher.QTimer, "singleShot"),
+        ):
+            window = launcher.Launcher()
+        self.addCleanup(window.deleteLater)
+        window._session_timer.stop()
+        return window
+
+    def test_a_launch_from_an_earlier_window_is_followed_from_its_end(self):
+        """A stand-in winsteam-game.sh writing where a launch from the
+        launcher writes, named in session-owner."""
+        import signal
+        import subprocess
+        import time
+        state, logs = self.dir / "state", self.dir / "state" / "logs"
+        logs.mkdir(parents=True)
+        log = logs / launcher.GAME_RUN_LOG
+        gate = self.dir / "gate"
+        script = self.dir / "winsteam-game.sh"
+        script.write_text(f'echo earlier\nwhile [ ! -e "{gate}" ]; do sleep 0.02; done\n'
+                          "echo later\n")
+        with open(log, "wb") as sink:
+            proc = subprocess.Popen(["sh", str(script), "220"], stdout=sink,
+                                    stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+        self.addCleanup(lambda: (proc.poll() is None
+                                 and os.killpg(proc.pid, signal.SIGKILL),
+                                 proc.wait()))
+        (state / "session-owner").write_text(str(proc.pid))
+        while b"earlier" not in log.read_bytes():
+            time.sleep(0.02)
+        with (patch.object(launcher.env, "state", state),
+              patch.object(launcher.env, "log_dir", logs)):
+            window = self.construct()
+        self.addCleanup(lambda: window.proc and window.proc.stop())
+
+        self.assertTrue(window.proc.outliving)
+        self.assertEqual(window.out.toPlainText().splitlines(), [
+            "[a launch started from an earlier window is running; "
+            "what it prints from now on]"])
+        gate.touch()
+        proc.wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while "[the launch ended]" not in window.out.toPlainText():
+            self.assertLess(time.monotonic(), deadline)
+            window.proc._follow()
+            time.sleep(0.02)
+
+        self.assertEqual(window.out.toPlainText().splitlines()[1:],
+                         ["later", "[the launch ended]"])
+
+    def test_with_no_earlier_launch_the_run_log_is_empty(self):
+        state = self.dir / "state"
+        (state / "logs").mkdir(parents=True)
+        (state / "session-owner").write_text(str(os.getpid()))
+        with (patch.object(launcher.env, "state", state),
+              patch.object(launcher.env, "log_dir", state / "logs")):
+            window = self.construct()
+
+        self.assertIsNone(window.proc)
+        self.assertEqual(window.out.toPlainText(), "")
 
     def test_the_window_builds_and_carries_the_widgets_methods_reach_for(self):
         conf = self.dir / "games.conf"

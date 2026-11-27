@@ -114,6 +114,71 @@ def user_scope_command(program: str, args: Sequence[str]) -> list[str]:
 TOO_QUICK_SECONDS = 12
 
 
+def _start_time(pid: int) -> str | None:
+    """The process's start time in clock ticks, which tells it from a later
+    process given the same pid; None when it is gone or a zombie."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    fields = stat.rsplit(")", 1)[-1].split()
+    if len(fields) < 20 or fields[0] == "Z":
+        return None
+    return fields[19]
+
+
+def launch_writing_to(owner_file: str | Path, log_path: str | Path) -> int | None:
+    """The launch that owns the session, when an earlier launcher window
+    started it and it still writes to `log_path`; None otherwise.
+
+    The owner is the pid winsteam-game.sh writes into session-owner. It
+    counts when it is a live winsteam-game.sh of this user (the test the
+    script itself makes, launch_alive) whose standard output is that file:
+    a launch from a desktop entry or a terminal owns the session too, and
+    writes nothing there.
+    """
+    try:
+        text = Path(owner_file).read_text().strip()
+    except OSError:
+        return None
+    if not text.isdigit():
+        return None
+    proc = Path("/proc") / text
+    try:
+        if proc.stat().st_uid != os.getuid():
+            return None
+        words = (proc / "cmdline").read_bytes().split(b"\0")[:3]
+        output = os.readlink(proc / "fd" / "1")
+    except OSError:
+        return None
+    if not any(w.endswith(b"winsteam-game.sh") for w in words):
+        return None
+    if output != os.path.realpath(log_path):
+        return None
+    return int(text)
+
+
+class _Adopted:
+    """A command an earlier window started. Only whether it still runs can
+    be known: its exit code went to that window."""
+
+    adopted = True
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._start = _start_time(pid)
+
+    def poll(self):
+        alive = self._start is not None and _start_time(self.pid) == self._start
+        return None if alive else 0
+
+    def kill(self):
+        pass  # not this window's to end
+
+    def wait(self, timeout=None):
+        return None
+
+
 class Runner:
     """Start a command, keep its output, and report failure.
 
@@ -293,6 +358,30 @@ class Runner:
             self._emit(f"[could not start: {error.strerror or error}]")
             self._finished(-1)
 
+    def adopt(self, pid: int) -> bool:
+        """Follow a command an earlier window started with this log_path:
+        what it writes from now on, and its end (reported with no exit
+        code, which went to that window). Nothing is started, and stop()
+        leaves it running."""
+        if self.proc is not None or self.log_path is None:
+            return False
+        try:
+            tail = open(self.log_path, "rb")
+        except OSError:
+            return False
+        tail.seek(0, os.SEEK_END)
+        self._tail = tail
+        self.buffer = []
+        self._partial = ""
+        self.signal = 0
+        self._started_at = _now()
+        self.proc = _Adopted(pid)
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._timer = QTimer(self.parent)
+        self._timer.timeout.connect(self._follow)
+        self._timer.start(FOLLOW_INTERVAL_MS)
+        return True
+
     def _could_not_start(self, error):
         if self._start_error is not error:
             return      # released, or started again since
@@ -322,6 +411,13 @@ class Runner:
             self._start_plainly()
             return
         self._stop_following()
+        if getattr(proc, "adopted", False):
+            self.proc = None
+            self._flush()
+            if self.on_finished:
+                self.on_finished(None, None, _now() - self._started_at,
+                                 "\n".join(self.buffer))
+            return
         if code < 0:
             self._finished(-code, _CRASH_EXIT)
         else:
