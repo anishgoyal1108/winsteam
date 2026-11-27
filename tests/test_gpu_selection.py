@@ -177,5 +177,70 @@ class PinAgreesTests(unittest.TestCase):
             ["winsteam-gpu", "pin-agrees", "card1", "not-an-assignment"]), 2)
 
 
+
+class DefaultGameGpuTests(unittest.TestCase):
+    """What a game with no saved GPU is offered: the accelerated interface's
+    GPU, else the one Steam's Flatpak overrides leave a game on, else the
+    display GPU. DEVICES[1] shows the desktop."""
+
+    def setUp(self):
+        for name, value in (("gpus", DEVICES), ("display_gpu", DEVICES[1])):
+            patcher = patch.object(gpu, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def default(self, pins=None, interface=None):
+        with patch.object(gpu, "sandbox_pins", return_value=pins or {}):
+            return gpu.default_game_gpu(interface)
+
+    def test_the_accelerated_interfaces_gpu_comes_first(self):
+        pins = {"DRI_PRIME": "pci-0000_01_00_0"}
+
+        for selector in ("0000:03:00.0", "card2", "10de:3333"):
+            with self.subTest(selector=selector):
+                self.assertEqual(self.default(pins, selector), DEVICES[2])
+
+    def test_without_it_the_card_the_overrides_pin_is_offered(self):
+        pins = {"DRI_PRIME": "10de:3333", "__NV_PRIME_RENDER_OFFLOAD": "1",
+                "VK_LOADER_DRIVERS_DISABLE": "*radeon*,*lvp*"}
+
+        self.assertEqual(self.default(pins), DEVICES[2])
+        self.assertEqual(self.default(pins, ""), DEVICES[2])
+
+    def test_a_card_has_to_pass_every_pin_not_just_one_of_them(self):
+        # Every card passes the second; only the NVIDIA card passes both.
+        pins = {"DRI_PRIME": "10de:3333", "VK_LOADER_DRIVERS_DISABLE": "*lvp*"}
+
+        self.assertEqual(self.default(pins), DEVICES[2])
+
+    def test_an_interface_selector_that_names_no_card_is_no_answer(self):
+        self.assertEqual(
+            self.default({"DRI_PRIME": "10de:3333"}, "card9"), DEVICES[2])
+
+    def test_overrides_that_leave_the_display_card_usable_change_nothing(self):
+        # Every card passes the first, both AMD cards pass the second.
+        for pins in ({"VK_LOADER_DRIVERS_DISABLE": "*lvp*"},
+                     {"VK_LOADER_DRIVERS_DISABLE": "*nvidia*"}):
+            with self.subTest(pins=pins):
+                self.assertEqual(self.default(pins), DEVICES[1])
+
+    def test_several_cards_the_overrides_allow_and_none_shows_the_desktop(self):
+        with patch.object(gpu, "display_gpu", return_value=DEVICES[2]):
+            self.assertEqual(
+                self.default({"VK_LOADER_DRIVERS_DISABLE": "*nvidia*"}),
+                DEVICES[0])
+
+    def test_overrides_no_card_satisfies_fall_back_to_the_display_card(self):
+        self.assertEqual(self.default({"DRI_PRIME": "1234:5678"}), DEVICES[1])
+
+    def test_with_nothing_pinned_it_is_the_display_card(self):
+        self.assertEqual(self.default(), DEVICES[1])
+
+    def test_a_machine_with_no_cards_is_offered_none(self):
+        with (patch.object(gpu, "gpus", return_value=[]),
+              patch.object(gpu, "display_gpu", return_value=None)):
+            self.assertIsNone(self.default({"DRI_PRIME": "10de:3333"}))
+
+
 if __name__ == "__main__":
     unittest.main()

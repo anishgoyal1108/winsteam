@@ -118,10 +118,12 @@ in [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases
 - **Steam's Flatpak overrides beat a game's GPU choice.** If Steam is a
   Flatpak and its overrides set GPU variables such as `DRI_PRIME`, every game
   renders on the GPU they name, whatever the game is set to. WinSteam warns
-  at launch when an override steers a game to another GPU than the one
-  chosen.
-- **The game editor's Warnings tab lists those Flatpak overrides for every
-  game**, including when they select the GPU the game would use anyway.
+  when an override steers a game to another GPU than the one chosen: in the
+  game editor's Warnings tab, in a question before Play starts the game, and
+  in the Run Log. Overrides that name the GPU the game is set to are not
+  listed. A game you have not configured yet opens on the GPU the overrides
+  name, or on the Steam interface's GPU when the interface is
+  GPU-accelerated, so that Play starts it without a question.
 - **Two Steam clients share one library.** The Windows client removes the
   files of Linux-only tools in it (Steam Linux Runtimes, Proton builds) when
   it is the first to see an update for them. WinSteam keeps its own copy of

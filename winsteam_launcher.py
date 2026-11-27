@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam.compat import (cef_big_picture_software, cef_cross_gpu,
-                             cef_gpu_usable)
+                             cef_gpu_usable, cef_interface_gpu)
 from winsteam.env import env, steam_client_running
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
@@ -71,6 +71,7 @@ from winsteam.ui.theme import apply_app_theme, color, set_tone
 from winsteam.game_env.validation import (
     CONFLICT as ENV_CONFLICT,
     FALSE_VALUES as ENV_FALSE_VALUES,
+    GameGpu,
     effective_environment_values,
     parse_environment,
     serialize_environment_entries,
@@ -185,6 +186,7 @@ class Launcher(QMainWindow):
         self._art_icons = {}
         self._layers = None
         self._sandbox = None
+        self._offered_gpu = None
         self._default_gpu = ""
         self.hdr_backend = "none"
         self.unused_outputs = set()
@@ -562,6 +564,8 @@ class Launcher(QMainWindow):
         self._sandbox = None
         # A layer can be installed while the launcher is open too.
         self._layers = None
+        # The overrides are half of what a game with no saved GPU is offered.
+        self._offered_gpu = None
         self.refill()
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
@@ -908,8 +912,28 @@ class Launcher(QMainWindow):
             if g:
                 idx = self.gpu.findData(g.card)
         if idx < 0:
-            idx = self.gpu.findData(self._default_gpu)
+            idx = self.gpu.findData(self._game_gpu_default())
         self.gpu.setCurrentIndex(max(0, idx))
+
+    def _game_gpu_default(self):
+        """The card a game with no saved GPU opens on, worked out once per
+        refresh: the one such a game would start on (gpumod.default_game_gpu),
+        and the display card when that cannot be told.
+
+        Asking means reading the overrides and, with an accelerated
+        interface, asking the compositor, which is too much for every game
+        the selection passes over.
+        """
+        cached = self._offered_gpu
+        if cached is None:
+            try:
+                device = gpumod.default_game_gpu(
+                    cef_interface_gpu(read_config()))
+            except OSError:
+                device = None
+            cached = device.card if device else self._default_gpu
+            self._offered_gpu = cached
+        return cached
 
     def _check_hdr_outputs(self, want):
         """Check the wanted outputs, keeping any that are not detected now."""
@@ -1024,6 +1048,9 @@ class Launcher(QMainWindow):
     def reload_env(self, note=""):
         keep = self.current
         env.reload()
+        # Settings may have changed how the Steam interface is drawn, which
+        # is the other half of what a game with no saved GPU is offered.
+        self._offered_gpu = None
         self.reload_game_data()
         # Detection is keyed by appid but answered from the libraries, which
         # just moved with the environment.
@@ -1322,6 +1349,24 @@ class Launcher(QMainWindow):
         except OSError:
             return ""
 
+    def _game_gpu_profile(self):
+        """What the GPU profile does for the selected game GPU, so that the
+        sandbox check reports the overrides that beat it and not the ones
+        that agree with it."""
+        selector = self.gpu.currentData() or ""
+
+        def agrees(key, value):
+            try:
+                return gpumod.pin_agrees(selector, key, value)
+            except OSError:
+                return False
+
+        try:
+            exports = gpumod.env_for(selector)
+        except OSError:
+            exports = {}
+        return GameGpu(exports, agrees)
+
     def environment_issues(self):
         renderer = self.renderer.currentData() or self._auto_renderer
         entries = self._environment_entries()
@@ -1340,6 +1385,7 @@ class Launcher(QMainWindow):
             # backend decides whether the Steam Input settings mean anything.
             wayland=read_config().get("WINSTEAM_WAYLAND", "1") == "1",
             installed_layers=self._installed_layers(),
+            game_gpu=self._game_gpu_profile(),
         )
         return self._game_environment_syntax_issues() + issues
 

@@ -13,7 +13,8 @@ from winsteam.flatpak import (
     read_metadata,
     sandbox_environment,
 )
-from winsteam.game_env.validation import EnvEntry, validate_environment
+from winsteam.game_env.validation import (EnvEntry, GameGpu,
+                                          validate_environment)
 
 
 class ParseLayerTests(unittest.TestCase):
@@ -509,3 +510,131 @@ class ManagedVariableBlindSpotTests(unittest.TestCase):
         )
 
         self.assertEqual(self._check("", sandbox), [])
+
+
+
+class GameGpuToldTests(unittest.TestCase):
+    """Told which GPU the game uses, the check reports the overrides that
+    beat that choice and not the ones that agree with it.
+
+    Untold, it reported every GPU variable in the overrides. A game set to
+    the card the overrides pin then raised "Environment settings need
+    attention" at every Play, for five pins that named its own card and two
+    cleared names WinSteam exports for no card (2026-11-27).
+    """
+
+    PINS = {
+        "DRI_PRIME": "10de:2222",
+        "__NV_PRIME_RENDER_OFFLOAD": "1",
+        "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+        "__VK_LAYER_NV_optimus": "NVIDIA_only",
+        "VK_LOADER_DRIVERS_DISABLE": "*radeon*,*lvp*",
+    }
+    CLEARED = ("MESA_VK_DEVICE_SELECT", "VK_DRIVER_FILES")
+    NVIDIA_EXPORTS = {
+        "__NV_PRIME_RENDER_OFFLOAD": "1",
+        "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+        "__VK_LAYER_NV_optimus": "NVIDIA_only",
+        "VK_ICD_FILENAMES": "/icd/nvidia_icd.json",
+    }
+
+    def sandbox(self, assigned=None, cleared=()):
+        names = list(assigned or {}) + list(cleared)
+        return SandboxEnvironment(
+            dict(assigned or {}), frozenset(cleared),
+            {name: "your override" for name in names},
+            {name: "/home/me/overrides/steam" for name in names},
+        )
+
+    def _check(self, sandbox, game_gpu, text=""):
+        from winsteam.game_env.validation import parse_environment
+
+        return validate_environment(
+            parse_environment(text, "game").entries, "dxvk", "nvidia",
+            sandbox=sandbox, game_gpu=game_gpu,
+        )
+
+    def _marks(self, issues):
+        return {(issue.category, issue.entry.key) for issue in issues}
+
+    def test_overrides_that_pin_the_games_own_card_are_not_findings(self):
+        game_gpu = GameGpu(self.NVIDIA_EXPORTS, lambda key, value: True)
+
+        issues = self._check(self.sandbox(self.PINS, self.CLEARED), game_gpu)
+
+        self.assertEqual(issues, [])
+
+    def test_overrides_that_pin_another_card_are_all_named(self):
+        game_gpu = GameGpu({"DRI_PRIME": "pci-0000_0b_00_0"},
+                           lambda key, value: False)
+
+        issues = self._check(self.sandbox(self.PINS, self.CLEARED), game_gpu)
+
+        self.assertEqual(self._marks(issues), {
+            ("Overridden by the Flatpak sandbox", key) for key in self.PINS})
+        for key, value in self.PINS.items():
+            with self.subTest(key=key):
+                self.assertIn(f"{key}={value}", issues[0].reason)
+
+    def test_only_a_pin_that_steers_elsewhere_is_named(self):
+        asked = []
+
+        def agrees(key, value):
+            asked.append((key, value))
+            return key != "DRI_PRIME"
+
+        issues = self._check(self.sandbox(self.PINS),
+                             GameGpu(self.NVIDIA_EXPORTS, agrees))
+
+        self.assertEqual(
+            self._marks(issues),
+            {("Overridden by the Flatpak sandbox", "DRI_PRIME")})
+        # It is asked about the value the sandbox sets, for every pin.
+        self.assertEqual(sorted(asked), sorted(self.PINS.items()))
+        self.assertNotIn("__NV_PRIME_RENDER_OFFLOAD", issues[0].reason)
+
+    def test_a_cleared_name_winsteam_exports_for_that_card_is_a_finding(self):
+        sandbox = self.sandbox(
+            cleared=("VK_ICD_FILENAMES", "MESA_VK_DEVICE_SELECT"))
+
+        issues = self._check(
+            sandbox, GameGpu(self.NVIDIA_EXPORTS, lambda key, value: True))
+
+        self.assertEqual(
+            self._marks(issues),
+            {("Removed by the Flatpak sandbox", "VK_ICD_FILENAMES")})
+        self.assertNotIn("MESA_VK_DEVICE_SELECT", issues[0].reason)
+
+    def test_a_check_that_is_not_told_the_gpu_reports_every_gpu_override(self):
+        issues = self._check(self.sandbox(self.PINS, self.CLEARED), None)
+
+        self.assertEqual(
+            {issue.entry.key for issue in issues},
+            set(self.PINS) | set(self.CLEARED))
+
+    def test_a_profile_nothing_was_filled_into_agrees_with_no_pin(self):
+        issues = self._check(self.sandbox(self.PINS, self.CLEARED), GameGpu())
+
+        self.assertEqual(self._marks(issues), {
+            ("Overridden by the Flatpak sandbox", key) for key in self.PINS})
+
+    def test_the_nvidia_layer_switch_is_known_by_the_name_the_driver_reads(self):
+        """It was catalogued in capitals, which no driver reads and no
+        override file holds, so the pin was never listed."""
+        sandbox = self.sandbox({"__VK_LAYER_NV_optimus": "NVIDIA_only"})
+
+        issues = self._check(sandbox, None)
+
+        self.assertEqual(
+            self._marks(issues),
+            {("Overridden by the Flatpak sandbox", "__VK_LAYER_NV_optimus")})
+        self.assertIn("GPU profile", issues[0].reason)
+
+    def test_a_name_typed_into_the_editor_is_reported_whatever_agrees(self):
+        issues = self._check(
+            self.sandbox(self.PINS),
+            GameGpu(self.NVIDIA_EXPORTS, lambda key, value: True),
+            "DRI_PRIME=1")
+
+        self.assertIn(("Overridden by the Flatpak sandbox", "DRI_PRIME"),
+                      self._marks(issues))

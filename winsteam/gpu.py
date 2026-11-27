@@ -417,6 +417,37 @@ def pinned_elsewhere(selector: str | int | None) -> bool:
                for key, value in sandbox_pins().items())
 
 
+def default_game_gpu(interface_selector: str | int | None = None) -> Gpu | None:
+    """The GPU a game with no saved choice is offered: the one it would
+    start on if nothing were chosen for it.
+
+    interface_selector is the GPU an accelerated Steam interface is drawn
+    on, empty when the interface is not accelerated. A game inherits the
+    client's graphics environment, so that GPU comes first; winsteam-game.sh
+    gives a game with no GPU of its own the same one. Without it, Steam's
+    Flatpak overrides decide where everything in the sandbox renders, and
+    the GPU they leave a game on is the answer. Only then the display GPU,
+    which avoids a cross-GPU copy of every frame.
+
+    The display GPU used to be offered whatever the other two said. Where
+    they point at another card, that made the first Play of every game ask
+    "GPU settings do not match", and the answer was the choice the overrides
+    beat (measured 2026-11-27).
+    """
+    interface = resolve(interface_selector)
+    if interface is not None:
+        return interface
+    shown = display_gpu()
+    pins = sandbox_pins()
+    if pins:
+        kept = [g for g in gpus()
+                if all(pin_agrees(g.card, key, value)
+                       for key, value in pins.items())]
+        if kept and not (shown and any(g.card == shown.card for g in kept)):
+            return kept[0]
+    return shown
+
+
 def profile_script() -> str:
     """An external profile helper, if the user configured one.
 

@@ -21,6 +21,10 @@ For each machine the tests state four things:
 One more machine states a fifth, the controllers Windows gets as raw HID
 (winsteam_hid.py raw-list), because that decides whether Steam Input exists.
 
+Three machines state a sixth: what Play does with a game nobody has
+configured, which card it opens on and what the launcher asks before it
+starts (the launcher's own methods, on a stand-in window).
+
 The PCI ids, slots and connector names are made up for each fixture. None of
 them is the hardware the suite happens to run on, and no expectation is
 written as a literal that the fixture did not put there.
@@ -186,6 +190,9 @@ class OneNvidiaGpu(MachineTestCase):
         self.assertIn("does not report HDR support", result.stdout)
         self.assertEqual(self.machine.compositor_calls(), [])
 
+    def test_play_asks_nothing_about_a_game_nobody_configured(self):
+        self.assertEqual(self.machine.play(), ("card0", []))
+
     def test_no_override_pins_anything(self):
         # 1: Steam's overrides do not send rendering elsewhere.
         self.assertEqual(
@@ -328,6 +335,18 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
 
         self.assertAccelerated(report, self.nvidia)
 
+    def test_a_new_game_opens_on_the_card_the_interface_is_drawn_on(self):
+        # No overrides here: what ties a game to a card is the client it
+        # inherits its graphics environment from.
+        self.machine.build(native=False, payload=True)
+
+        self.assertEqual(self.machine.play(), ("card1", []))
+
+    def test_with_a_software_interface_it_opens_on_the_display_card(self):
+        self.machine.build(native=False, payload=False)
+
+        self.assertEqual(self.machine.play(), ("card0", []))
+
     def test_each_vendor_name_selects_its_own_card(self):
         self.machine.build()
 
@@ -421,6 +440,49 @@ class RenderCardDisplayCardAndIntegrated(MachineTestCase):
         self.assertEqual(self.machine.gpu_rc("pinned-elsewhere", self.display), 0)
         self.assertEqual(
             self.machine.gpu_rc("pinned-elsewhere", self.integrated), 0)
+
+    PINNED = ("DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD",
+              "__GLX_VENDOR_LIBRARY_NAME", "__VK_LAYER_NV_optimus",
+              "VK_LOADER_DRIVERS_DISABLE")
+
+    def clear_two_more(self):
+        """The overrides as the measured machine has them: the pins, and two
+        Mesa names blanked that WinSteam exports for no card."""
+        self.machine.flatpak_overrides({
+            "DRI_PRIME": "10de:7777",
+            "__NV_PRIME_RENDER_OFFLOAD": "1",
+            "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+            "__VK_LAYER_NV_optimus": "NVIDIA_only",
+            "VK_LOADER_DRIVERS_DISABLE": "*radeon*,*lvp*",
+            "MESA_VK_DEVICE_SELECT": "",
+            "VK_DRIVER_FILES": "",
+        })
+
+    def test_play_asks_nothing_about_a_game_nobody_configured(self):
+        # It opens on the card the interface and the overrides both mean,
+        # and overrides that agree with that card are not a finding.
+        self.machine.build(payload=True)
+        self.clear_two_more()
+
+        self.assertEqual(self.machine.play(), ("card2", []))
+
+    def test_without_acceleration_it_opens_on_the_card_the_overrides_pin(self):
+        self.machine.build(native=False, payload=False)
+        self.clear_two_more()
+
+        self.assertEqual(self.machine.play(), ("card2", []))
+
+    def test_a_game_moved_to_another_card_is_told_the_overrides_win(self):
+        self.machine.build(native=False, payload=False)
+        self.clear_two_more()
+
+        for card in ("card0", "card1"):
+            with self.subTest(card=card):
+                _offered, findings = self.machine.play(card)
+
+                self.assertEqual(sorted(findings), sorted(
+                    ("Overridden by the Flatpak sandbox", name)
+                    for name in self.PINNED))
 
     def test_the_display_card_cannot_be_accelerated_past_the_overrides(self):
         # Selected, shown on, and still not where the interface would be

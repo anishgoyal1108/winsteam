@@ -319,6 +319,40 @@ class Machine:
         lines = result.stdout.splitlines() + ["", ""]
         return lines[0] == "1", lines[1]
 
+    def play(self, card=None):
+        """What the launcher does with a game nobody has configured, by its
+        own methods on a stand-in window: (the card the game opens on, the
+        (category, variable) pairs the environment check raises at Play).
+        With `card`, the check is for a game moved to that card."""
+        result = self.run(
+            "python3", "-B", "-c",
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "from types import MethodType, SimpleNamespace\n"
+            "import winsteam_launcher as launcher\n"
+            "class Box:\n"
+            "    def __init__(self, data): self.data = data\n"
+            "    def currentData(self): return self.data\n"
+            "window = SimpleNamespace(\n"
+            "    _offered_gpu=None, _default_gpu='', _sandbox=None,\n"
+            "    _layers=frozenset(), current='', _auto_renderer='dxvk',\n"
+            "    renderer=Box('dxvk'), _game_environment_entries=list,\n"
+            "    _game_environment_syntax_issues=list)\n"
+            "for name in ('_game_gpu_default', '_game_gpu_profile',\n"
+            "             '_game_gpu_vendor', '_sandbox_environment',\n"
+            "             '_installed_layers', '_environment_entries',\n"
+            "             'environment_issues'):\n"
+            "    setattr(window, name,\n"
+            "            MethodType(getattr(launcher.Launcher, name), window))\n"
+            "offered = window._game_gpu_default()\n"
+            "window.gpu = Box(sys.argv[2] or offered)\n"
+            "print(offered)\n"
+            "for issue in window.environment_issues():\n"
+            "    print(issue.category + '\\t' + issue.entry.key)\n",
+            str(ROOT), card or "")
+        assert result.returncode == 0, result.stderr
+        lines = result.stdout.splitlines()
+        return lines[0], [tuple(line.split("\t")) for line in lines[1:]]
+
     def gpu_env(self, selector):
         """The environment a game set to this GPU is given."""
         result = self.python("winsteam_gpu.py", "env", selector)

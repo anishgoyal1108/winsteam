@@ -687,9 +687,20 @@ def write_renderer_config(
     values: Mapping[str, str],
     root: str | Path | None = None,
 ) -> Path:
+    """Save a game's settings for one renderer, and return where they go.
+
+    A profile with nothing in it has no file. Every Play saves, so writing
+    the two header lines regardless left a renderers/<appid>/ directory for
+    each game that was ever started, none of which said anything. A profile
+    that has just lost its last setting loses its file with it: left behind,
+    the file would go on saying what the editor no longer shows.
+    """
     path = renderer_config_path(appid, renderer, root)
-    path.parent.mkdir(parents=True, exist_ok=True)
     if renderer == "dxwrapper":
+        if not values:
+            _discard_empty_profile(path, dxwrapper_backend_path(appid, root))
+            return path
+        path.parent.mkdir(parents=True, exist_ok=True)
         wrapper_values = {
             key: value for key, value in values.items()
             if key.startswith("dxwrapper.")
@@ -716,6 +727,10 @@ def write_renderer_config(
         and not line.lstrip().startswith(("#", ";"))
         and not LINE_PATTERN.match(line)
     ]
+    if not values and not unparsed:
+        _discard_empty_profile(path)
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# per-game renderer settings managed by winsteam",
         f"# renderer: {renderer}",
@@ -724,6 +739,20 @@ def write_renderer_config(
     lines.extend(unparsed)
     _atomic_write(path, "\n".join(lines).rstrip() + "\n")
     return path
+
+
+def _discard_empty_profile(*paths: Path) -> None:
+    """Remove the files of a profile that holds nothing, and the game's
+    directory when that leaves it empty."""
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    try:
+        paths[0].parent.rmdir()
+    except OSError:
+        pass        # other profiles are still in it, or it was never made
 
 
 def _bool_word(option: RendererOption, value: str) -> str:

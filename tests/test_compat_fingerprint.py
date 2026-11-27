@@ -1264,6 +1264,37 @@ class IndexReaderTests(unittest.TestCase):
               patch.object(reader, "cef_payload_active", return_value=True)):
             self.assertFalse(reader.cef_big_picture_software("bigpicture"))
 
+    def test_the_interface_gpu_is_named_only_while_acceleration_holds(self):
+        from winsteam import compat as reader
+
+        def interface(config, uimode=None, usable=True, big_picture=False,
+                      cross=False):
+            with (patch.object(reader, "cef_gpu_usable", return_value=usable),
+                  patch.object(reader, "cef_big_picture_software",
+                               return_value=big_picture) as mode,
+                  patch.object(reader, "cef_cross_gpu",
+                               return_value=cross) as crossing):
+                answer = reader.cef_interface_gpu(config, uimode)
+            return answer, mode, crossing
+
+        on = {"WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": " 0000:01:00.0 "}
+        answer, mode, crossing = interface(on, "desktop")
+        self.assertEqual(answer, "0000:01:00.0")
+        mode.assert_called_once_with("desktop")
+        crossing.assert_called_once_with("0000:01:00.0")
+
+        self.assertEqual(interface(on, usable=False)[0], "")
+        self.assertEqual(interface(on, big_picture=True)[0], "")
+        self.assertEqual(interface(on, cross=True)[0], "")
+        # Not configured: nothing is asked, least of all the compositor.
+        for config in ({}, {"WINSTEAM_CEF_MODE": "software",
+                            "WINSTEAM_CEF_GPU": "0000:01:00.0"}):
+            answer, mode, crossing = interface(config)
+            self.assertEqual(answer, "")
+            mode.assert_not_called()
+            crossing.assert_not_called()
+        self.assertEqual(interface({"WINSTEAM_CEF_MODE": "gpu"})[0], "")
+
     def test_an_interface_gpu_off_the_display_drops_acceleration(self):
         from winsteam import compat as reader
         from winsteam import gpu

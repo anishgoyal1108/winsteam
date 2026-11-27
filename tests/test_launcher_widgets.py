@@ -925,6 +925,7 @@ class EnvironmentTests(LauncherWidgetTest):
             _game_environment_syntax_issues=lambda: list(syntax_issues),
             _environment_entries=lambda: list(entries),
             _game_gpu_vendor=lambda: "nvidia",
+            _game_gpu_profile=lambda: None,
             # A native install, so nothing rewrites the environment on the way
             # in. The sandbox findings have their own tests.
             _sandbox_environment=SandboxEnvironment,
@@ -941,6 +942,17 @@ class EnvironmentTests(LauncherWidgetTest):
 
         self.assertEqual(issues, [])
         bitness.assert_not_called()
+
+    def test_the_check_is_told_what_the_gpu_profile_does(self):
+        window = self.make_issue_window([])
+        profile = object()
+        window._game_gpu_profile = lambda: profile
+
+        with patch.object(launcher, "validate_environment",
+                          return_value=[]) as check:
+            launcher.Launcher.environment_issues(window)
+
+        self.assertIs(check.call_args.kwargs["game_gpu"], profile)
 
     def test_syntax_problems_are_reported_before_semantic_ones(self):
         syntax = [
@@ -1072,6 +1084,7 @@ class GameLoadTests(LauncherWidgetTest):
             hdr=hdr_list([("DP-1", False), ("HDMI-A-1", False)]),
             env_panel=FakeEnvPanel(),
             _default_gpu="card1",
+            _offered_gpu="card1",
             _auto_renderer="",
             _no_windows_build=False,
             _loading_renderer=False,
@@ -1085,7 +1098,7 @@ class GameLoadTests(LauncherWidgetTest):
         window.uimode.addItem("Desktop", "desktop")
         window.uimode.addItem("Big Picture", "bigpicture")
         return bind(window, "_environment_context", "_select_stored_gpu",
-                    "_check_hdr_outputs")
+                    "_game_gpu_default", "_check_hdr_outputs")
 
     def load(self, window, detected="dxvk", config=None):
         with (
@@ -1950,6 +1963,129 @@ class OutputListTests(LauncherWidgetTest):
         self.assertEqual(window.hdr.count(), 1)
         self.assertEqual(window.hdr.item(0).checkState(),
                          Qt.CheckState.Unchecked)
+
+
+class OfferedGpuTests(LauncherWidgetTest):
+    """What a game with no saved GPU opens on, and what the sandbox check is
+    told about the GPU that is selected."""
+
+    CONFIG = {"WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": "0000:03:00.0"}
+
+    def make_window(self, **fields):
+        window = SimpleNamespace(
+            gpu=gpu_combo(("card0", "card1", "card2")),
+            _offered_gpu=None,
+            _default_gpu="card0",
+        )
+        vars(window).update(fields)
+        return bind(window, "_game_gpu_default", "_select_stored_gpu",
+                    "_game_gpu_profile")
+
+    def asking(self, device=None, fail=False):
+        """The three questions behind the offer, each answered here."""
+        return (
+            patch.object(launcher, "read_config", return_value=self.CONFIG),
+            patch.object(launcher, "cef_interface_gpu",
+                         return_value="0000:03:00.0"),
+            patch.object(winsteam_gpu, "default_game_gpu",
+                         side_effect=OSError if fail else None,
+                         return_value=device),
+        )
+
+    def test_a_game_with_no_saved_gpu_opens_on_the_card_it_would_start_on(self):
+        window = self.make_window()
+        config, interface, default = self.asking(Gpu(card="card2", vendor="nvidia"))
+
+        with config, interface as asked, default as offered:
+            window._select_stored_gpu("")
+
+        self.assertEqual(window.gpu.currentData(), "card2")
+        # The interface is asked about with the settings on file, and its
+        # answer is what the offer is made from.
+        asked.assert_called_once_with(self.CONFIG)
+        offered.assert_called_once_with("0000:03:00.0")
+
+    def test_a_saved_gpu_is_shown_and_nothing_is_asked(self):
+        window = self.make_window()
+        config, interface, default = self.asking(Gpu(card="card2", vendor="nvidia"))
+
+        with config, interface, default as offered:
+            window._select_stored_gpu("card1")
+
+        self.assertEqual(window.gpu.currentData(), "card1")
+        offered.assert_not_called()
+
+    def test_the_display_card_stands_in_when_nothing_can_be_told(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                window = self.make_window()
+                config, interface, default = self.asking(None, fail=fail)
+
+                with config, interface, default:
+                    window._select_stored_gpu("")
+
+                self.assertEqual(window.gpu.currentData(), "card0")
+
+    def test_it_is_worked_out_once_and_again_after_it_is_forgotten(self):
+        window = self.make_window()
+        config, interface, default = self.asking(Gpu(card="card2", vendor="nvidia"))
+
+        with config, interface, default as offered:
+            self.assertEqual(window._game_gpu_default(), "card2")
+            self.assertEqual(window._game_gpu_default(), "card2")
+            self.assertEqual(offered.call_count, 1)
+            window._offered_gpu = None
+            self.assertEqual(window._game_gpu_default(), "card2")
+            self.assertEqual(offered.call_count, 2)
+
+    def refreshed(self, method, *args):
+        window = SimpleNamespace(
+            current="220", games={}, toast=Mock(), _sandbox=object(),
+            _layers=object(), _offered_gpu="card2",
+            reload_game_data=Mock(), refill=Mock(),
+            _restore_current_game=Mock(), show_gate=Mock(return_value=False),
+        )
+        with (patch.object(launcher, "clear_detection_caches"),
+              patch.object(launcher.env, "reload")):
+            getattr(launcher.Launcher, method)(window, *args)
+        return window
+
+    def test_refresh_forgets_it_because_overrides_change_outside(self):
+        self.assertIsNone(self.refreshed("refresh_library")._offered_gpu)
+
+    def test_saved_settings_forget_it_because_the_interface_may_have_moved(self):
+        self.assertIsNone(self.refreshed("reload_env")._offered_gpu)
+
+    def test_the_profile_is_what_winsteam_exports_and_whether_a_pin_agrees(self):
+        window = self.make_window()
+        window.gpu.setCurrentIndex(window.gpu.findData("card1"))
+
+        with (patch.object(winsteam_gpu, "env_for",
+                           return_value={"DRI_PRIME": "pci-x"}) as exports,
+              patch.object(winsteam_gpu, "pin_agrees",
+                           side_effect=[True, False]) as agrees):
+            profile = window._game_gpu_profile()
+            answers = (profile.agrees("DRI_PRIME", "10de:3333"),
+                       profile.agrees("VK_ICD_FILENAMES", "/a.json"))
+
+        self.assertEqual(profile.exports, {"DRI_PRIME": "pci-x"})
+        exports.assert_called_once_with("card1")
+        self.assertEqual(answers, (True, False))
+        self.assertEqual(
+            [call.args for call in agrees.call_args_list],
+            [("card1", "DRI_PRIME", "10de:3333"),
+             ("card1", "VK_ICD_FILENAMES", "/a.json")])
+
+    def test_a_machine_that_cannot_be_read_agrees_with_nothing(self):
+        window = self.make_window()
+
+        with (patch.object(winsteam_gpu, "env_for", side_effect=OSError),
+              patch.object(winsteam_gpu, "pin_agrees", side_effect=OSError)):
+            profile = window._game_gpu_profile()
+            agreed = profile.agrees("DRI_PRIME", "10de:3333")
+
+        self.assertEqual(profile.exports, {})
+        self.assertFalse(agreed)
 
 
 class GpuListTests(LauncherWidgetTest):

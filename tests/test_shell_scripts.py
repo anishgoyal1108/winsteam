@@ -1151,7 +1151,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
             f'{self.STEP}\n'
             'echo DONE\n')
 
-    def owner(self, body):
+    def owner(self, body, stderr=None):
         """A stand-in for a launch: a script named winsteam-game.sh that
         claims the token, then runs `body`."""
         script = self.dir / "winsteam-game.sh"
@@ -1160,7 +1160,8 @@ class StopWaitsForOwnerTests(unittest.TestCase):
             f': > "{self.dir / "claimed"}"\n'
             f'{body}\n')
         process = subprocess.Popen(["sh", str(script)],
-                                   stdout=subprocess.PIPE, text=True)
+                                   stdout=subprocess.PIPE, stderr=stderr,
+                                   text=True)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         deadline = time.monotonic() + 10
@@ -1231,6 +1232,71 @@ class StopWaitsForOwnerTests(unittest.TestCase):
 
         self.assertEqual(output.strip(), "DONE")
         self.assertLess(seconds, 3)
+
+    GAME = (ROOT / "winsteam-game.sh").read_text()
+
+    def launch_waits(self):
+        """winsteam-game.sh's own wait helper and its last loop, the one a
+        launch sits in while the game runs."""
+        nap = re.search(r'^nap\(\) \{.*\}$', self.GAME, re.M)
+        hold = re.search(r'^while client_running; do .*; done$', self.GAME,
+                         re.M)
+        assert nap and hold, "the waits of winsteam-game.sh moved"
+        return nap.group(0), hold.group(0)
+
+    def test_ending_the_launchs_wait_puts_nothing_in_its_output(self):
+        """The shell reports a child that died of a signal, and the launch's
+        output is the launcher's Run Log: every stop ended it with
+        "Terminated  sleep 10"."""
+        nap, hold = self.launch_waits()
+        gone = self.dir / "client-gone"
+        process = self.owner(
+            f'{nap}\n'
+            f'client_running() {{ [ ! -e "{gone}" ]; }}\n'
+            f'{hold}\n'
+            f'echo "client exited"\nrm -f "{self.token}"',
+            stderr=subprocess.STDOUT)
+        # The stop script has just taken the client down.
+        gone.touch()
+
+        output, seconds = self.stop()
+        said, _ = process.communicate(timeout=20)
+
+        self.assertIn("finished its teardown", output)
+        self.assertLess(seconds, 10)
+        self.assertEqual(said, "client exited\n")
+
+    def test_the_stand_in_would_show_the_report_without_the_helper(self):
+        """The check above is only worth something if this shell does report
+        a plain sleep that is ended."""
+        _nap, hold = self.launch_waits()
+        gone = self.dir / "client-gone"
+        process = self.owner(
+            f'client_running() {{ [ ! -e "{gone}" ]; }}\n'
+            f'{hold.replace("nap ", "sleep ")}\n'
+            f'rm -f "{self.token}"',
+            stderr=subprocess.STDOUT)
+        gone.touch()
+
+        self.stop()
+        said, _ = process.communicate(timeout=20)
+
+        self.assertIn("Terminated", said)
+
+    def test_every_wait_of_a_launch_goes_through_the_helper(self):
+        """The stop script ends whichever sleep the launch is in: the one
+        after the client came up as much as the last loop."""
+        nap, _hold = self.launch_waits()
+        spine = self.GAME.split(nap, 1)[1]
+        bare = [line for line in spine.splitlines()
+                if not line.lstrip().startswith("#")
+                and re.search(r'(^|[;&|({]\s*|\bdo\s+|\bthen\s+)sleep\s',
+                              line.strip())]
+
+        self.assertEqual(bare, [])
+        self.assertGreaterEqual(len(re.findall(r'\bnap \d', spine)), 7)
+        # And nothing waits before the helper exists.
+        self.assertNotRegex(self.GAME.split(nap, 1)[0], r'(?m)^[^#\n]*\bnap \d')
 
     def test_a_launch_stopping_the_old_session_does_not_wait_for_itself(self):
         # FORCE_RESTART: winsteam-game.sh has already claimed the token when

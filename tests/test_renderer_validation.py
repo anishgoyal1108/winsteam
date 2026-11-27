@@ -1037,11 +1037,72 @@ class WriteConfigTests(TemporaryConfigTestCase):
             ["active-dxvk.conf", "dxwrapper-dxvk.conf", "dxwrapper.ini"],
         )
 
-    def test_an_empty_profile_still_produces_a_readable_file(self):
+    def test_an_empty_profile_has_no_file_and_reads_back_as_empty(self):
+        """Every Play saves. Two header lines per game that was ever started
+        left a directory for each of them that said nothing."""
         path = write_renderer_config("7", "dxvk", {}, self.config)
 
-        self.assertTrue(path.is_file())
+        self.assertEqual(path, self.config / "7" / "dxvk.conf")
+        self.assertFalse(path.exists())
+        self.assertEqual(list(self.config.iterdir()), [])
         self.assertEqual(read_renderer_config("7", "dxvk", self.config), {})
+
+    def test_removing_the_last_setting_removes_the_file_and_its_directory(self):
+        path = write_renderer_config(
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV"}, self.config)
+        self.assertTrue(path.is_file())
+
+        write_renderer_config("7", "dxvk", {}, self.config)
+
+        self.assertFalse(path.exists())
+        self.assertFalse(path.parent.exists())
+        self.assertEqual(read_renderer_config("7", "dxvk", self.config), {})
+
+    def test_an_emptied_profile_leaves_the_games_other_profiles_alone(self):
+        kept = write_renderer_config(
+            "7", "vkd3d", {"vkd3d.nodxr": "True"}, self.config)
+        write_renderer_config(
+            "7", "dxvk", {"dxvk.deviceFilter": "RADV"}, self.config)
+
+        write_renderer_config("7", "dxvk", {}, self.config)
+
+        self.assertEqual([path.name for path in (self.config / "7").iterdir()],
+                         [kept.name])
+        self.assertEqual(read_renderer_config("7", "vkd3d", self.config),
+                         {"vkd3d.nodxr": "True"})
+
+    def test_a_line_written_by_hand_keeps_an_otherwise_empty_file(self):
+        path = self.config / "7" / "dxvk.conf"
+        path.parent.mkdir(parents=True)
+        path.write_text("# mine\nnot an assignment\n")
+
+        write_renderer_config("7", "dxvk", {}, self.config)
+
+        self.assertIn("not an assignment", path.read_text())
+
+    def test_an_empty_dxwrapper_profile_has_neither_of_its_files(self):
+        write_renderer_config("7", "dxwrapper", {}, self.config)
+        self.assertEqual(list(self.config.iterdir()), [])
+
+        write_renderer_config("7", "dxwrapper",
+                              {"dxwrapper.d3d9.EnableVSync": "True",
+                               "dxvk.deviceFilter": "RADV"}, self.config)
+        self.assertEqual(
+            sorted(path.name for path in (self.config / "7").iterdir()),
+            ["dxwrapper-dxvk.conf", "dxwrapper.ini"])
+
+        write_renderer_config("7", "dxwrapper", {}, self.config)
+        self.assertEqual(list(self.config.iterdir()), [])
+        self.assertEqual(read_renderer_config("7", "dxwrapper", self.config),
+                         {})
+
+    def test_dxwrapper_backend_settings_alone_still_get_both_files(self):
+        # The backend file is only read beside the wrapper's own.
+        write_renderer_config("7", "dxwrapper",
+                              {"dxvk.deviceFilter": "RADV"}, self.config)
+
+        self.assertEqual(read_renderer_config("7", "dxwrapper", self.config),
+                         {"dxvk.deviceFilter": "RADV"})
 
 
 class OverrideControlTests(TemporaryConfigTestCase):
@@ -1256,6 +1317,15 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
 
         self.assertEqual(panel._profile_values("vkd3d"), {})
 
+    def test_saving_a_game_with_no_settings_writes_nothing(self):
+        """What Play does for a game nobody has configured."""
+        panel = self.panel()
+
+        path = panel.save()
+
+        self.assertEqual(path, self.config / "7" / "dxvk.conf")
+        self.assertEqual(list(self.config.iterdir()), [])
+
     def test_saving_without_a_game_or_renderer_writes_nothing(self):
         panel = RendererCompatibilityPanel()
         panel.load(RendererContext("", "dxvk", False, None, {}))
@@ -1328,9 +1398,11 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
 
         self.assertEqual(read_renderer_config("7", "vkd3d", self.config),
                          {"vkd3d.nodxr": "False"})
-        self.assertTrue(
-            renderer_config_path("7", "dxvk", self.config).is_file()
-        )
+        # The active profile was saved too, and with nothing in it that
+        # means no file.
+        self.assertEqual(
+            [path.name for path in (self.config / "7").iterdir()],
+            ["vkd3d.conf"])
 
 
 class WarningsPanelTests(TemporaryConfigTestCase):

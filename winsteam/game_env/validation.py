@@ -7,11 +7,11 @@ GPU.
 """
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 from typing import Literal, Sequence
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Mapping
 
 from pathlib import Path
 
@@ -78,6 +78,27 @@ class EnvIssue:
     def __post_init__(self) -> None:
         if self.severity not in VALID_SEVERITIES:
             raise ValueError(f"unsupported environment severity: {self.severity!r}")
+
+
+@dataclass(frozen=True)
+class GameGpu:
+    """What the GPU profile does for the game GPU that is selected.
+
+    exports  the variables WinSteam sets for that GPU
+    agrees   whether a value the sandbox sets for a GPU variable still leaves
+             the game on that GPU
+
+    The sandbox check needs both to tell an override that beats the choice
+    from one that says the same thing. Without them it reported every GPU
+    variable in the user's Flatpak overrides, so a game set to the very card
+    the overrides pin raised "Environment settings need attention" at every
+    Play (seen 2026-11-27 for five pins that all named the selected card).
+    The launcher fills this in from winsteam.gpu; nothing here asks the
+    machine.
+    """
+
+    exports: Mapping[str, str] = field(default_factory=dict)
+    agrees: Callable[[str, str], bool] = lambda _key, _value: False
 
 
 @dataclass(frozen=True)
@@ -1873,6 +1894,7 @@ def _validate_sandbox(
     effective: dict[str, EnvEntry],
     sandbox: "SandboxEnvironment | None",
     collector: _IssueCollector,
+    game_gpu: "GameGpu | None" = None,
 ) -> None:
     """What the Flatpak sandbox does to these variables on the way in.
 
@@ -1888,8 +1910,8 @@ def _validate_sandbox(
         return
     _report_sandbox_removed(effective, sandbox, collector)
     _report_sandbox_overridden(effective, sandbox, collector)
-    _report_sandbox_managed_cleared(effective, sandbox, collector)
-    _report_sandbox_managed_forced(effective, sandbox, collector)
+    _report_sandbox_managed_cleared(effective, sandbox, collector, game_gpu)
+    _report_sandbox_managed_forced(effective, sandbox, collector, game_gpu)
     _report_sandbox_forced(effective, sandbox, collector)
 
 
@@ -1935,12 +1957,16 @@ def _report_sandbox_overridden(effective, sandbox, collector):
 
 
 # The variables WinSteam sets for itself rather than through this editor never
-# appear in `effective`, so erasing MESA_VK_DEVICE_SELECT or VK_DRIVER_FILES in
-# the sandbox silently stops the chosen game GPU from reaching the game.
-def _report_sandbox_managed_cleared(effective, sandbox, collector):
+# appear in `effective`, so erasing one of them in the sandbox silently stops
+# the chosen game GPU from reaching the game. Which ones those are depends on
+# the GPU: told the game's (game_gpu), only a name WinSteam exports for it is
+# a finding. Not told, every GPU name is, as before.
+def _report_sandbox_managed_cleared(effective, sandbox, collector,
+                                    game_gpu=None):
     managed_cleared = sorted(
         key for key in sandbox.cleared
         if key not in effective and key in MANAGED_GPU_NAMES
+        and (game_gpu is None or key in game_gpu.exports)
     )
     if not managed_cleared:
         return
@@ -1959,10 +1985,16 @@ def _report_sandbox_managed_cleared(effective, sandbox, collector):
         )
 
 
-def _report_sandbox_managed_forced(effective, sandbox, collector):
+# A GPU variable the sandbox sets beats the profile only when it steers
+# somewhere else. Told the game's GPU, a pin that leaves the game on it is not
+# a finding: the overrides and the profile say the same thing.
+def _report_sandbox_managed_forced(effective, sandbox, collector,
+                                   game_gpu=None):
     managed_forced = sorted(
         key for key in sandbox.assigned
         if key not in effective and key in MANAGED_GPU_NAMES
+        and (game_gpu is None
+             or not game_gpu.agrees(key, sandbox.assigned[key]))
     )
     if not managed_forced:
         return
@@ -2018,8 +2050,14 @@ def validate_environment(
     sandbox: "SandboxEnvironment | None" = None,
     wayland: bool | None = None,
     installed_layers: Container[str] | None = None,
+    game_gpu: "GameGpu | None" = None,
 ) -> list[EnvIssue]:
     """Return precise issues for a combined global and per-game environment.
+
+    `game_gpu` is what the GPU profile does for the selected game GPU. With
+    it the sandbox check reports only the GPU overrides that beat that
+    choice; without it, every one.
+
 
     `wayland` is the Display backend the session will use. No rule depends on
     it at the moment: the one that did described a Proton default salkim has
@@ -2041,5 +2079,5 @@ def validate_environment(
     _validate_nvapi_gpu(active, collector, gpu_vendor)
     _validate_active_conflicts(active, effective, collector, game_bitness)
     _validate_missing_layers(active, collector, installed_layers)
-    _validate_sandbox(effective, sandbox, collector)
+    _validate_sandbox(effective, sandbox, collector, game_gpu)
     return collector.issues

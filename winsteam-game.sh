@@ -136,6 +136,14 @@ OWNER="$WINSTEAM_STATE/session-owner"
 printf '%s' "$$" > "$OWNER"
 i_own_session() { [ "$(cat "$OWNER" 2>/dev/null)" = "$$" ]; }
 
+# Every wait from here on goes through nap. winsteam-stop.sh ends the sleep of
+# the launch that owns the session so that it looks at the client at once, and
+# the shell reports a child that died of a signal: the Run Log showed
+# "Terminated  sleep 10" at every stop. The report goes to the shell's stderr
+# while the group runs, which is the one place it can be silenced; the sleep
+# stays a direct child named sleep, which is how the stop script finds it.
+nap() { { sleep "$1"; } 2>/dev/null; }
+
 cleanup() {
     # If the game is already gone the daemon has released this itself; the call
     # is idempotent, so an error here is expected and ignored.
@@ -168,7 +176,7 @@ if [ "$running" = "1" ] && {
         echo "Steam is running with different session settings, restarting."
         log "restarting session: was '$prev' want '$APPID'"
         "$DIR/winsteam-url-handler.sh" steam://exit >/dev/null 2>&1
-        n=0; while [ $n -lt 30 ] && client_running; do n=$((n+1)); sleep 2; done
+        n=0; while [ $n -lt 30 ] && client_running; do n=$((n+1)); nap 2; done
         # The client can disappear while its game and wineserver remain. Ask
         # the prefix-aware backend instead of checking only Steam and CEF.
         if "$DIR/winsteam-stop.sh" --status >/dev/null 2>&1; then
@@ -541,20 +549,20 @@ if [ "$running" = "0" ]; then
         # stop waiting: it refused (missing patches, unresolved CEF mode, ...)
         # and spinning the full timeout just turned that into a 4-minute hang.
         if ! kill -0 "$safe_pid" 2>/dev/null; then
-            sleep 2                     # a moment for a just-forked client
+            nap 2                     # a moment for a just-forked client
             client_running && break
             echo "Windows Steam did not start, see $LOG" >&2
             log "launcher exited before the client came up"
             exit 1
         fi
-        n=$((n + 1)); sleep 2
+        n=$((n + 1)); nap 2
     done
     if ! client_running; then
         echo "Windows Steam failed to start, see $LOG" >&2
         log "client never came up"
         exit 1
     fi
-    sleep 10        # let the client finish logging in before dispatching a URL
+    nap 10        # let the client finish logging in before dispatching a URL
 else
     echo "  reusing the running session (same game)"
 fi
@@ -578,7 +586,7 @@ if [ -n "$GAME_PRELAUNCH" ]; then
     log "prelaunch: $GAME_PRELAUNCH"
     ( cd "$DIR" && sh -c "$GAME_PRELAUNCH" >>"$LOG" 2>&1 ) &
     # Give a resident tool a moment to be up before the game starts.
-    sleep 2
+    nap 2
 fi
 
 echo "  dispatching steam://rungameid/$APPID"
@@ -653,10 +661,10 @@ if [ -n "$GAME_POSTLAUNCH" ]; then
                 break
             fi
         fi
-        sleep 2
+        nap 2
     done
 fi
 
 # Hold until the client exits so HDR/gamemode are torn down at the right time.
-while client_running; do sleep 10; done
+while client_running; do nap 10; done
 log "client exited"

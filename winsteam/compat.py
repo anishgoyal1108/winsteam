@@ -140,6 +140,25 @@ def cef_big_picture_software(uimode: str | None) -> bool:
     return not cef_payload_active()
 
 
+def cef_interface_gpu(config, uimode: str | None = None) -> str:
+    """The selector of the GPU an accelerated Steam interface is drawn on,
+    or "" when the interface of a client in this UI mode is not accelerated.
+
+    `config` is the settings as read_config returns them. The conditions are
+    the ones Launcher.ensure_gpu_alignment and winsteam-game.sh apply before
+    they tie a game to the interface GPU: the mode is "gpu", acceleration can
+    take effect in the build, the UI mode does not drop it, and neither does
+    the selected GPU.
+    """
+    if config.get("WINSTEAM_CEF_MODE", "software") != "gpu":
+        return ""
+    selector = config.get("WINSTEAM_CEF_GPU", "").strip()
+    if (not cef_gpu_usable() or cef_big_picture_software(uimode)
+            or cef_cross_gpu(selector)):
+        return ""
+    return selector
+
+
 OFF_DISPLAY = "display"
 PINNED_ELSEWHERE = "sandbox"
 # Not a reason to drop anything: the interface renders on a GPU the desktop
