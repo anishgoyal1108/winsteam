@@ -488,6 +488,104 @@ class CommandTests(LibraryCase):
         self.assertIn("in it: Proton 9.0 (Beta)", out)
         self.assertIn("exposed to the Windows client: nothing", out)
 
+    # The Windows client's staging of an app in the tools library.
+    def stage(self, kind, appid, root=None):
+        staged = (root or self.apps) / kind / appid
+        staged.mkdir(parents=True)
+        (staged / "chunk").write_text("partial")
+        return staged
+
+    def test_staging_of_a_tool_moved_earlier_is_removed(self):
+        self.run_main(["move"])
+        downloading = self.stage("downloading", "2805730")
+        temp = self.stage("temp", "2805730")
+        game = self.stage("downloading", "70")       # a game's: not touched
+        other = self.stage("temp", "4000")
+
+        code, out = self.run_main(["move"])
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse(downloading.exists())
+        self.assertFalse(temp.exists())
+        self.assertTrue(game.exists())
+        self.assertTrue(other.exists())
+        self.assertIn("removed the Windows client's staging of 2805730", out)
+        self.assertIn(str(downloading), out)
+        self.assertIn(str(temp), out)
+
+    def test_staging_of_a_tool_moved_now_is_removed_with_it(self):
+        downloading = self.stage("downloading", "2805730")
+
+        code, out = self.run_main(["move"])
+
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.moved())
+        self.assertFalse(downloading.exists())
+
+    def test_staging_in_any_library_the_client_is_given(self):
+        self.run_main(["move"])
+        other = self.base / "games" / "SteamLibrary"
+        staged = self.stage("downloading", "2805730", other / "steamapps")
+
+        self.run_main(["move"], libraries=[self.root, other])
+
+        self.assertFalse(staged.exists())
+
+    def test_no_staging_is_removed_while_a_client_runs(self):
+        self.run_main(["move"])
+        staged = self.stage("downloading", "2805730")
+        for running in ({"linux": True}, {"windows": True}):
+            with self.subTest(running=running):
+                code, _out = self.run_main(["move"], **running)
+
+                self.assertEqual(code, 3)
+                self.assertTrue(staged.exists())
+
+    def test_a_linked_staging_directory_is_not_followed(self):
+        self.run_main(["move"])
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "keep").write_text("x")
+        (self.apps / "downloading").mkdir()
+        (self.apps / "downloading" / "2805730").symlink_to(elsewhere)
+
+        self.assertEqual(self.run_main(["move"]), (0, ""))
+        self.assertTrue((elsewhere / "keep").exists())
+
+    def test_staging_that_cannot_be_removed_is_said_and_a_failure(self):
+        self.run_main(["move"])
+        staged = self.stage("downloading", "2805730")
+        staged.parent.chmod(0o500)
+        self.addCleanup(staged.parent.chmod, 0o700)
+
+        code, out = self.run_main(["move"])
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"LEFT: {staged}", out)
+
+    def test_a_manifest_with_no_app_id_in_its_name_names_no_staging(self):
+        self.run_main(["move"])
+        game = self.stage("downloading", "70")
+        for name in ("appmanifest_.acf", "appmanifest_...acf"):
+            (self.tools / "steamapps" / name).write_text("")
+
+        code, _out = self.run_main(["move"])
+
+        self.assertEqual(code, 0)
+        self.assertTrue(game.exists())
+        self.assertTrue((self.apps / "appmanifest_70.acf").exists())
+
+    def test_status_names_the_staging_and_removes_nothing(self):
+        self.run_main(["move"])
+        staged = self.stage("temp", "2805730")
+
+        code, out = self.run_main(["status"])
+
+        self.assertEqual(code, 0)
+        self.assertIn(f"the Windows client's staging of apps in it: {staged}",
+                      out)
+        self.assertTrue(staged.exists())
+
     def test_no_command_is_status(self):
         self.assertEqual(self.run_main([]), self.run_main(["status"]))
 

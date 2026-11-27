@@ -35,16 +35,24 @@ Steamworks Common Redistributables and everything else stay where they are.
 The Linux client installs a tool it downloads later into its default library
 again, which is the shared one. So the move runs before every start of the
 Windows client, when the Linux client is known to be down.
+
+What the Windows client had staged for such an app before it lost sight of
+it stays behind in the shared library: steamapps/downloading/<appid> and
+steamapps/temp/<appid> (Proton 8.0's and 10.0's, measured 2026-11-27).
+Nothing will finish or clear a download of an app the client cannot see, so
+the same run removes the staging of every app in the tools library.
 """
 import errno
 import os
 import re
 import secrets
+import shutil
 import subprocess
 from pathlib import Path
 
 from winsteam.pinned_archive import atomic_write
-from winsteam.steamfiles import read_manifest, vdf_escape, vdf_unescape
+from winsteam.steamfiles import (manifest_appid, read_manifest, vdf_escape,
+                                 vdf_unescape)
 
 DEFAULT_NAME = "SteamLinuxTools"
 # Inside the folder, so that nothing of WinSteam's offers it to the Windows
@@ -237,4 +245,45 @@ def move_tools(steam_root: Path, libraries: list[Path],
                 left.append(f"{installdir}: {e}")
             continue
         done.append(f"moved {installdir} ({manifest.name}) to {tools}")
+    return done, left
+
+
+STAGING = ("downloading", "temp")
+
+
+def stale_staging(libraries: list[Path], tools: Path) -> list[tuple[str, Path]]:
+    """(app id, directory) of the Windows client's download staging, in the
+    libraries it is given, for every app whose manifest is in the tools
+    library: moved by this run or an earlier one."""
+    tools = Path(tools)
+    moved = sorted({manifest_appid(m) for m in
+                    (tools / "steamapps").glob("appmanifest_*.acf")})
+    out = []
+    for root in libraries:
+        if _same(root, tools) or is_tools_library(root):
+            continue
+        for appid in moved:
+            # A stray file name in there ("appmanifest_.acf", or one whose
+            # id reads "..") would name downloading/ itself, or steamapps.
+            if not appid.isdigit():
+                continue
+            for kind in STAGING:
+                staged = Path(root) / "steamapps" / kind / appid
+                if staged.is_dir() and not staged.is_symlink():
+                    out.append((appid, staged))
+    return out
+
+
+def remove_staging(found: list[tuple[str, Path]]) -> tuple[list[str], list[str]]:
+    """Remove what stale_staging found. Returns (what was done, what was
+    left and why). Only while neither client runs: the caller's to check."""
+    done, left = [], []
+    for appid, staged in found:
+        try:
+            shutil.rmtree(staged)
+        except OSError as e:
+            left.append(f"{staged}: {e.strerror or e}")
+            continue
+        done.append(f"removed the Windows client's staging of {appid}, which "
+                    f"is in the tools library: {staged}")
     return done, left
