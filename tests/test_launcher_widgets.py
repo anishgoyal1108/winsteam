@@ -2573,9 +2573,13 @@ class PrefixGateTests(LauncherWidgetTest):
         stack = QStackedWidget()
         stack.addWidget(QWidget())
         stack.addWidget(QWidget())
+        keep = QPushButton()
+        keep.setVisible(True)
         return SimpleNamespace(
             stack=stack,
             gate_path=QLabel(),
+            _gate_sub=QLabel(),
+            _gate_keep=keep,
             _fit_gate_text=Mock(),
             current=None,
             toast=FakeToast(),
@@ -2600,6 +2604,7 @@ class PrefixGateTests(LauncherWidgetTest):
         with (
             patch.object(launcher, "needs_first_time_setup",
                          return_value=True),
+            patch.object(launcher, "reset_kept_client", return_value=False),
             patch.object(launcher.QTimer, "singleShot"),
             patch.object(launcher, "env",
                          SimpleNamespace(prefix_root=self.dir / "prefix-1")),
@@ -2608,6 +2613,81 @@ class PrefixGateTests(LauncherWidgetTest):
 
         self.assertEqual(window.stack.currentIndex(), 0)
         self.assertIn(str(self.dir / "prefix-1"), window.gate_path.text())
+        self.assertEqual(window._gate_sub.text(), launcher.GATE_TEXT_NEW)
+        self.assertTrue(window._gate_keep.isHidden())
+
+    def test_after_a_reset_that_kept_the_client_the_gate_says_so(self):
+        # It said "No Windows Steam client was found yet" above a prefix
+        # holding one.
+        window = self.make_window()
+        window._gate_keep.setVisible(False)
+
+        with (
+            patch.object(launcher, "needs_first_time_setup",
+                         return_value=True),
+            patch.object(launcher, "reset_kept_client", return_value=True),
+            patch.object(launcher.QTimer, "singleShot"),
+            patch.object(launcher, "env",
+                         SimpleNamespace(prefix_root=self.dir / "prefix-1")),
+        ):
+            launcher.Launcher.show_gate(window)
+
+        self.assertEqual(window._gate_sub.text(), launcher.GATE_TEXT_KEPT)
+        self.assertIn("still holds the Windows Steam client", launcher.GATE_TEXT_KEPT)
+        self.assertNotIn("No Windows Steam client was found", launcher.GATE_TEXT_KEPT)
+        self.assertFalse(window._gate_keep.isHidden())
+
+    def test_using_the_prefix_as_it_is_registers_it_and_reloads(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        root = self.dir / "prefix-9999998"
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(prefix_root=root)),
+            patch.object(launcher, "register_prefix") as register,
+        ):
+            launcher.Launcher.use_prefix_as_is(window)
+
+        register.assert_called_once_with(root)
+        self.assertIn(str(root), window.reload_env.call_args.args[0])
+
+    def test_a_backup_restored_from_the_gate_reloads(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        with patch.object(launcher, "restore_backup_interactively",
+                          return_value=False) as restore:
+            launcher.Launcher.restore_backup(window)
+        restore.assert_called_once_with(window)
+        window.reload_env.assert_not_called()
+        with patch.object(launcher, "restore_backup_interactively",
+                          return_value=True):
+            launcher.Launcher.restore_backup(window)
+        window.reload_env.assert_called_once_with()
+
+    def open_setup(self, installed, registered=True):
+        window = self.make_window()
+        window.reload_env = Mock()
+        wizard = Mock()
+        wizard._installed_ok = installed
+        with (
+            patch.object(launcher, "SetupWizard", return_value=wizard),
+            patch.object(launcher, "prefix_registered", return_value=registered),
+            patch.object(launcher, "clear_needs_setup") as cleared,
+        ):
+            launcher.Launcher.open_setup(window)
+        wizard.exec.assert_called_once_with()
+        window.reload_env.assert_called_once_with()
+        return cleared
+
+    def test_closing_the_wizard_at_once_keeps_the_gate(self):
+        # A client in the prefix alone cleared it.
+        self.open_setup(installed=False).assert_not_called()
+
+    def test_a_finished_install_ends_the_gate(self):
+        self.open_setup(installed=True).assert_called_once_with()
+
+    def test_a_finished_install_without_a_client_keeps_the_gate(self):
+        self.open_setup(installed=True, registered=False).assert_not_called()
 
     def test_cancelling_the_prefix_picker_changes_nothing(self):
         window = self.make_window()
@@ -3089,18 +3169,22 @@ class GatePageTests(LauncherWidgetTest):
 
     def test_the_welcome_page_offers_setup_and_locating_a_prefix(self):
         window = SimpleNamespace(open_setup=Mock(), locate_prefix=Mock(),
+                                 use_prefix_as_is=Mock(), restore_backup=Mock(),
                                  _fit_gate_text=Mock())
 
         with patch.object(launcher.QTimer, "singleShot"):
             page = launcher.Launcher.build_welcome(window)
 
         buttons = page.findChildren(QPushButton)
-        self.assertEqual(len(buttons), 2)
+        self.assertEqual(len(buttons), 4)
         for button in buttons:
             button.click()
         window.open_setup.assert_called_once()
         window.locate_prefix.assert_called_once()
+        window.use_prefix_as_is.assert_called_once()
+        window.restore_backup.assert_called_once()
         self.assertEqual(window.gate_path.text(), "")
+        self.assertEqual(window._gate_sub.text(), launcher.GATE_TEXT_NEW)
 
     def test_wrapped_gate_text_is_given_room_for_every_line(self):
         window = SimpleNamespace(

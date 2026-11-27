@@ -2616,5 +2616,272 @@ class PrefixNormalisationTests(ServiceTestCase):
         self.assertIsNone(warning)
 
 
+class ResetLeavesNothingOfItsOwnTests(ServiceTestCase):
+    """What "settings and data" covers beside the files it named."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.env.state.mkdir(parents=True)
+        conf = self.env.games_conf
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text("[220]\nNAME=Half-Life 2\n")
+        for name in ("games.conf.bak", "games.conf.bak-20260821-172504"):
+            (conf.parent / name).write_text("[220]\n")
+        (conf.parent / "games.conf.bak.mine").write_text("mine")
+        (conf.parent / "other.conf.bak").write_text("mine")
+        self.saved = self.config.parent / "renderers" / "220"
+        self.saved.mkdir(parents=True)
+        (self.saved / "dxvk.conf").write_text("dxgi.maxFrameRate = 60\n")
+        self.prefix = self.make_prefix()
+        self.active = self.prefix / "renderers" / "220"
+        self.active.mkdir(parents=True)
+        (self.active / "dxvk.conf").write_text("dxgi.maxFrameRate = 60\n")
+        self.state_backup = self.env.state / "desktop-backup-20260808-232307"
+        self.state_backup.mkdir()
+        (self.env.state / "launch-options.json").write_text("{}")
+
+    def reset(self, everything=False):
+        with patch.object(services.QMessageBox, "information"):
+            self.dialog._perform_reset(everything)
+
+    def test_the_copies_of_the_per_game_configuration_go(self):
+        self.reset()
+        folder = self.env.games_conf.parent
+        self.assertFalse((folder / "games.conf.bak").exists())
+        self.assertFalse((folder / "games.conf.bak-20260821-172504").exists())
+
+    def test_files_that_only_look_alike_stay(self):
+        self.reset()
+        folder = self.env.games_conf.parent
+        self.assertEqual((folder / "games.conf.bak.mine").read_text(), "mine")
+        self.assertEqual((folder / "other.conf.bak").read_text(), "mine")
+
+    def test_renderer_settings_go_from_the_config_and_the_kept_prefix(self):
+        self.reset()
+        self.assertFalse((self.config.parent / "renderers").exists())
+        self.assertFalse((self.prefix / "renderers").exists())
+        self.assertTrue((self.prefix / "pfx").is_dir())
+
+    def test_what_a_reset_keeps_is_kept(self):
+        self.reset()
+        self.assertTrue(self.state_backup.is_dir())
+        self.assertTrue((self.env.state / "launch-options.json").is_file())
+
+
+class PrefixLibraryGamesTests(ServiceTestCase):
+    """The games "Reset everything" deletes with the prefix."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.steamapps = Path(self.env.steam_dir) / "steamapps"
+        self.steamapps.mkdir(parents=True)
+
+    def manifest(self, appid, name=None, size=None):
+        lines = ['"AppState"', "{", f'\t"appid"\t\t"{appid}"']
+        if name is not None:
+            lines.append(f'\t"name"\t\t"{name}"')
+        if size is not None:
+            lines.append(f'\t"SizeOnDisk"\t\t"{size}"')
+        lines.append("}")
+        (self.steamapps / f"appmanifest_{appid}.acf").write_text("\n".join(lines))
+
+    def test_each_manifest_in_the_prefix_library_is_a_game_with_its_size(self):
+        self.manifest(391540, "Undertale", 156_000_000)
+        self.manifest(105600, "Terraria", 563_400_000)
+        self.assertEqual(services.prefix_library_games(),
+                         [("Terraria", 563_400_000), ("Undertale", 156_000_000)])
+
+    def test_a_manifest_without_a_name_is_named_by_its_app_id(self):
+        self.manifest(4000)
+        self.assertEqual(services.prefix_library_games(), [("app 4000", 0)])
+
+    def test_no_library_is_no_games(self):
+        shutil.rmtree(self.steamapps)
+        self.assertEqual(services.prefix_library_games(), [])
+
+    def test_the_games_are_named_and_counted_in_one_line(self):
+        self.assertEqual(services.games_text([("Undertale", 156_000_000)]),
+                         "Undertale (156 MB)")
+        self.assertEqual(
+            services.games_text([("Terraria", 563_400_000),
+                                 ("Undertale", 156_000_000)]),
+            "Terraria (563 MB) and Undertale (156 MB)")
+        many = [(f"Game {i}", 2_500_000_000) for i in range(7)]
+        self.assertEqual(
+            services.games_text(many),
+            "Game 0 (2.5 GB), Game 1 (2.5 GB), Game 2 (2.5 GB), "
+            "Game 3 (2.5 GB), Game 4 (2.5 GB) and 2 more")
+
+
+class ResetTextTests(ResetConfirmationTests):
+    """What the reset's questions say about the games."""
+
+    def manifest(self, appid, name, size):
+        steamapps = (self.prefix / "pfx" / "drive_c" / "Program Files (x86)"
+                     / "Steam" / "steamapps")
+        steamapps.mkdir(parents=True, exist_ok=True)
+        (steamapps / f"appmanifest_{appid}.acf").write_text(
+            f'"AppState"\n{{\n\t"name"\t\t"{name}"\n'
+            f'\t"SizeOnDisk"\t\t"{size}"\n}}\n')
+
+    def texts(self, label):
+        infos, questions = [], []
+        real = services.QMessageBox.setInformativeText
+
+        def informative(box, text):
+            infos.append(text)
+            real(box, text)
+
+        def question(*args, **_kwargs):
+            questions.append(args[2])
+            return QMessageBox.StandardButton.Cancel
+
+        with (
+            patch.object(services.QMessageBox, "setInformativeText", informative),
+            patch.object(services.QMessageBox, "exec", lambda box: 0),
+            patch.object(services.QMessageBox, "clickedButton",
+                         lambda box: [b for b in box.buttons()
+                                      if label in b.text()][0]),
+            patch.object(services.QMessageBox, "question", question),
+        ):
+            self.dialog.reset_winsteam()
+        return infos, questions
+
+    def test_with_games_in_the_prefix_the_first_question_counts_them(self):
+        self.manifest(391540, "Undertale", 156_000_000)
+        infos, _ = self.texts("Cancel")
+        self.assertEqual(len(infos), 1)
+        self.assertNotIn("Either choice keeps your installed games", infos[0])
+        self.assertIn("\"Settings & data\" keeps your wine prefix and every "
+                      "installed game", infos[0])
+        self.assertIn("with the 1 game(s) installed inside it", infos[0])
+
+    def test_without_games_in_the_prefix_either_choice_keeps_them(self):
+        infos, _ = self.texts("Cancel")
+        self.assertEqual(infos, ["Either choice keeps your installed games "
+                                 "and, unless you pick the second, your wine "
+                                 "prefix."])
+
+    def test_everything_names_the_games_it_deletes(self):
+        self.manifest(391540, "Undertale", 156_000_000)
+        self.manifest(105600, "Terraria", 563_400_000)
+        _, questions = self.texts("everything")
+        self.assertIn("including 2 game(s) installed there, which will need "
+                      "downloading again: Terraria (563 MB) and Undertale "
+                      "(156 MB).", questions[0])
+        self.assertIn(services.RESET_KEEPS, questions[0])
+        self.assertIn("Regenerate desktop shortcuts", questions[0])
+
+    def test_everything_without_games_in_the_prefix_names_none(self):
+        _, questions = self.texts("everything")
+        self.assertIn("anything on its C: drive. Games on a mounted drive",
+                      questions[0])
+        self.assertNotIn("Regenerate desktop shortcuts", questions[0])
+
+    def test_settings_and_data_says_what_it_keeps(self):
+        _, questions = self.texts("settings")
+        self.assertIn(services.RESET_KEEPS, questions[0])
+
+
+class ResetKeptClientTests(ServiceTestCase):
+    """The gate's second text is for a marker over a working client."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.state.mkdir(parents=True)
+
+    def test_a_marker_over_a_client_is_a_reset_that_kept_it(self):
+        self.make_prefix()
+        mark_needs_setup()
+        self.assertTrue(services.reset_kept_client())
+
+    def test_a_marker_without_a_client_is_not(self):
+        mark_needs_setup()
+        self.assertFalse(services.reset_kept_client())
+
+    def test_a_client_without_a_marker_is_not(self):
+        self.make_prefix()
+        self.assertFalse(services.reset_kept_client())
+
+
+class RestoredPrefixNoteTests(ServiceTestCase):
+    """A backup naming a prefix that holds no client here."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+
+    def test_a_prefix_with_a_client_needs_no_note(self):
+        root = self.make_prefix("prefix-1")
+        self.assertEqual(
+            services.restored_prefix_note(f"WINSTEAM_PREFIX_ROOT={root}\n"), "")
+
+    def test_a_prefix_that_is_not_here_is_named(self):
+        gone = self.tmp / "other-machine" / "prefix-9999998"
+        note = services.restored_prefix_note(
+            f"WINSTEAM_THEME=dark\nWINSTEAM_PREFIX_ROOT=\"{gone}\"\n")
+        self.assertIn(f"names the wine prefix {gone}, which holds no Windows "
+                      "Steam client on this machine", note)
+        self.assertIn("first-time setup", note)
+
+    def test_a_prefix_without_a_client_is_named_too(self):
+        root = self.make_prefix("prefix-2", client=None)
+        self.assertIn(str(root), services.restored_prefix_note(
+            f"WINSTEAM_PREFIX_ROOT={root}\n"))
+
+    def test_the_last_line_for_the_key_is_the_one_read(self):
+        root = self.make_prefix("prefix-3")
+        gone = self.tmp / "gone"
+        self.assertEqual(services.restored_prefix_note(
+            f"WINSTEAM_PREFIX_ROOT={gone}\nWINSTEAM_PREFIX_ROOT={root}\n"), "")
+
+    def test_a_backup_without_the_key_needs_no_note(self):
+        self.assertEqual(services.restored_prefix_note("WINSTEAM_THEME=dark\n"), "")
+
+    def test_the_restore_question_carries_the_note(self):
+        dialog = SettingsActions()
+        self.addCleanup(dialog.deleteLater)
+        gone = self.tmp / "gone" / "prefix-9999998"
+        source = self.tmp / "in.bak"
+        backup_mod.write_backup(source, f"WINSTEAM_PREFIX_ROOT={gone}\n", "")
+        self.boxes["question"].return_value = QMessageBox.StandardButton.No
+        with patch.object(services.QFileDialog, "getOpenFileName",
+                          return_value=(str(source), "")):
+            dialog.restore_winsteam()
+        text = self.boxes["question"].call_args.args[2]
+        self.assertIn("Your wine prefix and installed games are not touched.", text)
+        self.assertIn(f"names the wine prefix {gone}", text)
+
+    def test_settings_close_after_a_restore_and_only_then(self):
+        dialog = SettingsActions()
+        self.addCleanup(dialog.deleteLater)
+        results = []
+        dialog.finished.connect(results.append)
+        with patch.object(services, "restore_backup_interactively",
+                          return_value=False):
+            dialog.restore_winsteam()
+        self.assertEqual(results, [])
+        with patch.object(services, "restore_backup_interactively",
+                          return_value=True):
+            dialog.restore_winsteam()
+        self.assertEqual(results, [QDialog.DialogCode.Accepted.value])
+
+    def test_the_restore_reports_whether_it_restored(self):
+        source = self.tmp / "in.bak"
+        backup_mod.write_backup(source, "WINSTEAM_THEME=light\n", "")
+        with patch.object(services.QFileDialog, "getOpenFileName",
+                          return_value=(str(source), "")):
+            self.boxes["question"].return_value = QMessageBox.StandardButton.No
+            self.assertFalse(services.restore_backup_interactively(None))
+            self.boxes["question"].return_value = QMessageBox.StandardButton.Yes
+            self.assertTrue(services.restore_backup_interactively(None))
+        self.assertIn("WINSTEAM_THEME=light", self.config.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

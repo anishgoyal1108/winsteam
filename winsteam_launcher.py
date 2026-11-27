@@ -87,7 +87,8 @@ from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
     clear_needs_setup, needs_first_time_setup, normalize_prefix_root,
-    prefix_registered, read_config, register_prefix, write_config,
+    prefix_registered, read_config, register_prefix, reset_kept_client,
+    restore_backup_interactively, write_config,
 )
 from winsteam.ui.wizard import SetupWizard
 from winsteam.renderer.ui import (
@@ -222,6 +223,16 @@ def renderer_overrides_detection(detected: str, selected: str) -> bool:
         return False
     return not {detected, selected} <= {"d7vk", "dxwrapper"}
 
+
+# The setup gate's text, by state.
+GATE_TEXT_NEW = ("No Windows Steam client was found yet. Setup builds the wine "
+                 "prefix and installs the client. You choose which steps to "
+                 "run.")
+GATE_TEXT_KEPT = ("WinSteam was reset, but the wine prefix below still holds "
+                  "the Windows Steam client. Run setup to set WinSteam up on "
+                  "it again (steps already done are skipped), or use the "
+                  "prefix as it is. Settings you backed up can be restored "
+                  "from here.")
 
 class Launcher(QMainWindow):
     # Carries the (rows, backend) the compositor query produced on a worker
@@ -1045,9 +1056,7 @@ class Launcher(QMainWindow):
         set_tone(head, "strong")
         head.setMinimumHeight(head.fontMetrics().height() + 8)
         v.addWidget(head)
-        sub = QLabel("No Windows Steam client was found yet. Setup builds the "
-                     "wine prefix and installs the client. You choose which "
-                     "steps to run.")
+        sub = QLabel(GATE_TEXT_NEW)
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # A fixed width, not a maximum. Centred inside a layout, a wrapped
@@ -1065,6 +1074,22 @@ class Launcher(QMainWindow):
         go.clicked.connect(self.open_setup)
         v.addWidget(go, alignment=Qt.AlignmentFlag.AlignCenter)
         v.addSpacing(10)
+        # After a reset that kept the prefix: the way back that closing the
+        # wizard at once used to be, by accident. Shown by show_gate.
+        keep = QPushButton("Use this prefix as it is")
+        keep.setObjectName("copy")
+        keep.clicked.connect(self.use_prefix_as_is)
+        self._gate_keep = keep
+        v.addWidget(keep, alignment=Qt.AlignmentFlag.AlignCenter)
+        v.addSpacing(10)
+        # Settings cannot be reached from here, and a backup could only be
+        # restored after Locate or after setup.
+        restore = QPushButton("Restore a backup...")
+        restore.setFlat(True)
+        set_tone(restore, "accent")
+        restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        restore.clicked.connect(self.restore_backup)
+        v.addWidget(restore, alignment=Qt.AlignmentFlag.AlignCenter)
         loc = QPushButton("Already set up? Locate an existing wine prefix...")
         loc.setFlat(True)
         set_tone(loc, "accent")
@@ -1100,6 +1125,9 @@ class Launcher(QMainWindow):
         ready = not needs_first_time_setup()
         self.stack.setCurrentIndex(1 if ready else 0)
         if not ready:
+            kept = reset_kept_client()
+            self._gate_sub.setText(GATE_TEXT_KEPT if kept else GATE_TEXT_NEW)
+            self._gate_keep.setVisible(kept)
             self.gate_path.setText(f"Looking in: {env.prefix_root}")
             # The path just changed, so its wrapped height may have too.
             QTimer.singleShot(0, self._fit_gate_text)
@@ -1122,6 +1150,15 @@ class Launcher(QMainWindow):
             return
         register_prefix(root)
         self.reload_env(f"Registered prefix: {root}")
+
+    def use_prefix_as_is(self):
+        """Leave the gate for the client a reset left in the prefix."""
+        register_prefix(env.prefix_root)
+        self.reload_env(f"Using the prefix at {env.prefix_root}")
+
+    def restore_backup(self):
+        if restore_backup_interactively(self):
+            self.reload_env()
 
     def reload_env(self, note=""):
         keep = self.current
@@ -1155,10 +1192,13 @@ class Launcher(QMainWindow):
             self.open_setup()
 
     def open_setup(self):
-        SetupWizard(self).exec()
-        # Completing setup leaves a working client, which is the signal that
-        # the gate should stop being forced after a reset.
-        if prefix_registered():
+        wizard = SetupWizard(self)
+        wizard.exec()
+        # A setup whose install finished, with a working client after it, is
+        # what ends the gate after a reset. A client alone is not: it is
+        # there after a reset that kept the prefix, so closing the wizard at
+        # once cleared the gate; "Use this prefix as it is" says so.
+        if getattr(wizard, "_installed_ok", False) and prefix_registered():
             clear_needs_setup()
         self.reload_env()
 

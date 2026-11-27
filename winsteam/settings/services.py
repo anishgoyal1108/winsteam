@@ -247,6 +247,15 @@ def needs_first_time_setup() -> bool:
     return _setup_marker().exists() or not prefix_registered()
 
 
+def reset_kept_client() -> bool:
+    """Whether the gate is up after a reset that left the client in place.
+
+    The gate then said "No Windows Steam client was found yet" above a prefix
+    that held one.
+    """
+    return _setup_marker().exists() and prefix_registered()
+
+
 def session_running() -> bool:
     """Whether anything is running in the configured wine prefix.
 
@@ -299,12 +308,140 @@ def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
         env.home / "winsteam-games.conf",   # legacy location
         env.state / "session-appid",
         env.state / "session-owner",
+        # Per-game data too, once left behind: each game's
+        # renderer settings (winsteam.renderer.config.config_root, spelled
+        # out so it follows the config_path this module is given), and the
+        # copies of them a running game reads, which live in the prefix
+        # root (active_config_root) but are WinSteam's, not the client's.
+        config_path().parent / "renderers",
+        Path(env.prefix_root) / "renderers",
     ]
+    # Copies of the per-game configuration beside it: GamesConf.save keeps
+    # one as games.conf.bak, and older ones carry a suffix after it.
+    games = Path(env.games_conf)
+    try:
+        paths += sorted(p for p in games.parent.iterdir()
+                        if p.name == games.name + ".bak"
+                        or p.name.startswith(games.name + ".bak-"))
+    except OSError:
+        pass
     if include_prefix:
         # The prefix holds the Windows Steam install and anything on C:, which
         # is why removing it is a separate, louder choice.
         paths.append(env.prefix_root)
     return paths
+
+
+def prefix_library_games() -> list[tuple[str, int]]:
+    """The games installed in the prefix's own library, as (name, bytes).
+
+    A first install lands there, on C:, under WinSteam's state directory, and
+    "Reset everything" deletes it with the prefix. The reset said "Either
+    choice keeps your installed games".
+    """
+    steamapps = Path(env.steam_dir) / "steamapps"
+    games = []
+    try:
+        manifests = sorted(steamapps.glob("appmanifest_*.acf"))
+    except OSError:
+        return games
+    for manifest in manifests:
+        try:
+            text = manifest.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        name = re.search(r'"name"\s+"([^"]*)"', text)
+        size = re.search(r'"SizeOnDisk"\s+"(\d+)"', text)
+        label = (name.group(1).strip() if name else "") \
+            or "app " + manifest.stem.removeprefix("appmanifest_")
+        games.append((label, int(size.group(1)) if size else 0))
+    return games
+
+
+def _size_text(size: int) -> str:
+    if size >= 10**9:
+        return f"{size / 10**9:.1f} GB"
+    return f"{max(size, 0) / 10**6:.0f} MB"
+
+
+def games_text(games: list[tuple[str, int]], shown: int = 5) -> str:
+    """"Undertale (156 MB), Terraria (563 MB) and 3 more", for the reset."""
+    named = [f"{name} ({_size_text(size)})" for name, size in games[:shown]]
+    more = len(games) - len(named)
+    if more:
+        return ", ".join(named) + f" and {more} more"
+    if len(named) > 1:
+        return ", ".join(named[:-1]) + " and " + named[-1]
+    return "".join(named)
+
+
+# Said by both reset scopes: what a reset does not take away.
+RESET_KEEPS = ("Menu entries WinSteam added, their icons and the backups of "
+               "your Steam menu entries stay.")
+
+
+def restored_prefix_note(settings: str) -> str:
+    """What to say when a backup names a prefix that holds no client here.
+
+    A backup carries WINSTEAM_PREFIX_ROOT as written; restored on another
+    machine, or after the prefix went, the config names a prefix that does
+    not exist and the launcher then shows first-time setup.
+    """
+    root = ""
+    for line in settings.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "WINSTEAM_PREFIX_ROOT":
+            root = value.strip().strip("\"'")
+    if not root:
+        return ""
+    steam = Path(root).expanduser() / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+    if any((steam / n).is_file() for n in ("steam.exe", "Steam.exe")):
+        return ""
+    return (f"The backup names the wine prefix {root}, which holds no "
+            "Windows Steam client on this machine. After the restore, "
+            "WinSteam opens on first-time setup, where you can locate a "
+            "prefix or build one.")
+
+
+def restore_backup_interactively(parent) -> bool:
+    """Ask for a .bak, confirm, and write its settings and per-game config.
+
+    Used by Settings and by the setup gate, which could not reach Settings
+    once. True when the backup was restored.
+    """
+    from winsteam.settings import backup as backup_mod
+
+    path, _ = QFileDialog.getOpenFileName(
+        parent, "Restore WinSteam from backup", str(Path.home()),
+        "WinSteam backup (*.bak);;All files (*)")
+    if not path:
+        return False
+    try:
+        parsed = backup_mod.read_backup(Path(path))
+    except backup_mod.BackupError as error:
+        QMessageBox.warning(parent, "Not a WinSteam backup", str(error))
+        return False
+    note = restored_prefix_note(parsed.settings)
+    if QMessageBox.question(
+            parent, "Restore this backup?",
+            f"This will replace your current settings and per-game "
+            f"configuration with {parsed.summary()} from:\n{path}\n\n"
+            "Your wine prefix and installed games are not touched."
+            + (f"\n\n{note}" if note else ""),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+    ) != QMessageBox.StandardButton.Yes:
+        return False
+    try:
+        restore_from_backup(parsed)
+    except OSError as error:
+        QMessageBox.warning(parent, "Restore failed",
+                            f"Could not write the restored files:\n{error}")
+        return False
+    QMessageBox.information(
+        parent, "Backup restored",
+        f"Restored {parsed.summary()}. WinSteam will reload with them.")
+    return True
 
 
 def backup_payload() -> tuple[str, str]:
@@ -681,37 +818,8 @@ class SettingsActions(QDialog):
 
     def restore_winsteam(self) -> None:
         """Load settings and per-game config from a .bak the user picks."""
-        from winsteam.settings import backup as backup_mod
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Restore WinSteam from backup", str(Path.home()),
-            "WinSteam backup (*.bak);;All files (*)")
-        if not path:
-            return
-        try:
-            parsed = backup_mod.read_backup(Path(path))
-        except backup_mod.BackupError as error:
-            QMessageBox.warning(self, "Not a WinSteam backup", str(error))
-            return
-        if QMessageBox.question(
-                self, "Restore this backup?",
-                f"This will replace your current settings and per-game "
-                f"configuration with {parsed.summary()} from:\n{path}\n\n"
-                "Your wine prefix and installed games are not touched.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            restore_from_backup(parsed)
-        except OSError as error:
-            QMessageBox.warning(self, "Restore failed",
-                                f"Could not write the restored files:\n{error}")
-            return
-        QMessageBox.information(
-            self, "Backup restored",
-            f"Restored {parsed.summary()}. WinSteam will reload with them.")
-        self.accept()
+        if restore_backup_interactively(self):
+            self.accept()
 
     def run_first_time_setup(self) -> None:
         """Close settings and ask the launcher to open the setup wizard."""
@@ -736,12 +844,20 @@ class SettingsActions(QDialog):
                 "prefix it is running in. Quit Steam, or use Force Kill "
                 "Steam in the launcher, then reset.")
             return
+        in_prefix = prefix_library_games()
         box = QMessageBox(self)
         box.setWindowTitle("Reset WinSteam")
         box.setText("What would you like to reset?")
-        box.setInformativeText(
-            "Either choice keeps your installed games and, unless you pick "
-            "the second, your wine prefix.")
+        if in_prefix:
+            box.setInformativeText(
+                "\"Settings & data\" keeps your wine prefix and every "
+                "installed game. \"Everything\" also deletes the wine "
+                f"prefix, with the {len(in_prefix)} game(s) installed "
+                "inside it.")
+        else:
+            box.setInformativeText(
+                "Either choice keeps your installed games and, unless you "
+                "pick the second, your wine prefix.")
         b_data = box.addButton(
             "Reset settings && data", QMessageBox.ButtonRole.AcceptRole)
         b_all = box.addButton(
@@ -756,14 +872,20 @@ class SettingsActions(QDialog):
                 "This deletes WinSteam's cache, settings and per-game "
                 "configuration. Your wine prefix and installed games are "
                 "kept, and you can point WinSteam back at the prefix during "
-                "first-time setup.")
+                "first-time setup. " + RESET_KEEPS)
         elif clicked is b_all:
             everything = True
+            inside = (f", including {len(in_prefix)} game(s) installed there, "
+                      f"which will need downloading again: "
+                      f"{games_text(in_prefix)}" if in_prefix else "")
             warning = (
                 "This also deletes the wine prefix, which holds the Windows "
-                "Steam install and anything on its C: drive. Games installed "
-                "inside the prefix will need reinstalling; games on a mounted "
-                "drive stay put and are remounted during setup.")
+                f"Steam install and anything on its C: drive{inside}. Games "
+                "on a mounted drive stay put and are remounted during setup. "
+                + RESET_KEEPS
+                + (" The entries of games that were only inside the prefix "
+                   "go when you press \"Regenerate desktop shortcuts\" in "
+                   "Settings after setup." if in_prefix else ""))
         else:
             return
 
