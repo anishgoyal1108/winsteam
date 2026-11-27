@@ -329,12 +329,13 @@ class SettingsDialog(SettingsActionsBase):
             return
         write_config(updates)
         self._original_theme = theme_preferences(updates)
-        self.apply_proton_choice()
+        kept = self.apply_proton_choice()
         QMessageBox.information(
             self,
             "Settings Saved",
             "Settings were written to\n"
             + str(config_path())
-            + "\n\nThey apply to the next Steam session.",
+            + "\n\nThey apply to the next Steam session."
+            + (f" {kept}" if kept else ""),
         )
         self.accept()

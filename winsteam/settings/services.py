@@ -380,6 +380,21 @@ RESET_KEEPS = ("Menu entries WinSteam added, their icons and the backups of "
                "your Steam menu entries stay.")
 
 
+def mappings_kept_text() -> str:
+    """What the reset says about the Proton mappings WinSteam wrote into the
+    Linux client, when it wrote any: they are in the Linux client's
+    config, which a reset does not touch, and their record in the state
+    folder stays with them, so Settings can still take them back."""
+    from winsteam import linux_mapping
+
+    rows = linux_mapping.read_record(env.state / linux_mapping.RECORD_NAME)
+    if not rows:
+        return ""
+    return (f"The Proton mappings WinSteam wrote into Linux Steam for "
+            f"{len(rows)} game(s) stay too; after setup, \"Remove WinSteam's "
+            "Proton mappings\" in Settings takes them back.")
+
+
 def restored_prefix_note(settings: str) -> str:
     """What to say when a backup names a prefix that holds no client here.
 
@@ -718,20 +733,25 @@ class SettingsActions(QDialog):
                 f"{newest}{unread}",
             )
             return
+        # Put the one worth installing in front of the user rather than
+        # making them find it, and say that it is there: the text asked to
+        # replace the Proton version after this had selected it.
+        idx = self.proton_combo.findData(newest)
+        if idx >= 0:
+            self.proton_combo.setCurrentIndex(idx)
+            how = (f"{newest} is now selected as the Proton version above; "
+                   "Save installs it.")
+        else:
+            how = ("Choose it as the Proton version above, then press Save "
+                   "to install it.")
         QMessageBox.information(
             self,
             "A newer whitelisted build is available",
             f"Installed:\n{installed or 'nothing'}\n\n"
             f"Newest whitelisted:\n{newest}\n\n"
             "Every build in the dropdown has been verified against the "
-            "bundled patches. Replace the Proton version above, then press "
-            f"Save to install it.{unread}",
+            f"bundled patches. {how}{unread}",
         )
-        # Put the one worth installing in front of the user rather than
-        # making them find it.
-        idx = self.proton_combo.findData(newest)
-        if idx >= 0:
-            self.proton_combo.setCurrentIndex(idx)
 
     def check_winsteam(self):
         """Ask winsteam-selfupdate.sh, and offer an install only where it can
@@ -900,13 +920,17 @@ class SettingsActions(QDialog):
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         clicked = box.clickedButton()
+        keeps = RESET_KEEPS
+        mappings = mappings_kept_text()
+        if mappings:
+            keeps += " " + mappings
         if clicked is b_data:
             everything = False
             warning = (
                 "This deletes WinSteam's cache, settings and per-game "
                 "configuration. Your wine prefix and installed games are "
                 "kept, and you can point WinSteam back at the prefix during "
-                "first-time setup. " + RESET_KEEPS)
+                "first-time setup. " + keeps)
         elif clicked is b_all:
             everything = True
             inside = (f", including {len(in_prefix)} game(s) installed there, "
@@ -916,7 +940,7 @@ class SettingsActions(QDialog):
                 "This also deletes the wine prefix, which holds the Windows "
                 f"Steam install and anything on its C: drive{inside}. Games "
                 "on a mounted drive stay put and are remounted during setup. "
-                + RESET_KEEPS
+                + keeps
                 + (" The entries of games that were only inside the prefix "
                    "go when you press \"Regenerate desktop shortcuts\" in "
                    "Settings after setup." if in_prefix else ""))
@@ -1237,10 +1261,19 @@ class SettingsActions(QDialog):
 
         Done after the config is written so the rest of the settings are saved
         even if the download fails.
+
+        Returns what to add to "Settings Saved" when the selected build was
+        not installed (declined, or the install failed), else "". The saved
+        message said only that the settings apply to the next session, which
+        read as the new build too.
         """
         want = self.proton_combo.currentData() or ""
         if not want or want == self._proton_start:
-            return
+            return ""
+        old = self._proton_start
+        kept = (f"{want} was not installed"
+                + (f", so {old} stays the Proton build in use." if old
+                   else "."))
         if (
             QMessageBox.question(
                 self,
@@ -1254,7 +1287,7 @@ class SettingsActions(QDialog):
             )
             != QMessageBox.StandardButton.Yes
         ):
-            return
+            return kept
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             r = subprocess.run(
@@ -1266,7 +1299,7 @@ class SettingsActions(QDialog):
         except (OSError, subprocess.SubprocessError) as e:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Install failed", str(e))
-            return
+            return kept
         QApplication.restoreOverrideCursor()
         if r.returncode == 0:
             QMessageBox.information(
@@ -1274,12 +1307,13 @@ class SettingsActions(QDialog):
                 proton_installed_text(want, self._proton_start,
                                       env.compat_dir))
             env.reload()
-        else:
-            QMessageBox.warning(
-                self,
-                "Install failed",
-                (r.stderr or r.stdout or "unknown error").strip()[-1000:],
-            )
+            return ""
+        QMessageBox.warning(
+            self,
+            "Install failed",
+            (r.stderr or r.stdout or "unknown error").strip()[-1000:],
+        )
+        return kept
 
     def local_tags(self):
         """Release tags that are unpacked in compatibilitytools.d.

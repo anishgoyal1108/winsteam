@@ -1353,6 +1353,83 @@ class ResetConfirmationTests(ServiceTestCase):
         self.assertFalse(self.prefix.exists())
 
 
+class ResetMappingsTests(ServiceTestCase):
+    """The Proton mappings WinSteam wrote into the Linux client stay
+    through a reset, and so does their record; the reset says so."""
+
+    SENTENCE = ("The Proton mappings WinSteam wrote into Linux Steam for 2 "
+                "game(s) stay too; after setup, \"Remove WinSteam's Proton "
+                "mappings\" in Settings takes them back.")
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.make_env()
+        self.env.home.mkdir(parents=True)
+        self.env.state.mkdir(parents=True)
+        self.dialog = SettingsActions()
+        self.addCleanup(self.dialog.deleteLater)
+        self.make_prefix()
+        write_config({"WINSTEAM_PREFIX_ROOT": str(self.env.prefix_root)})
+        self.record = self.env.state / "linux-mappings"
+
+    def texts(self, label):
+        said = []
+
+        def clicked(box):
+            return next(b for b in box.buttons() if label in b.text())
+
+        def question(_parent, title, text, *_a, **_k):
+            # No backup, then no to the confirmation: nothing is reset.
+            said.append((title, text))
+            return QMessageBox.StandardButton.No
+
+        with (
+            patch.object(services, "session_running", return_value=False),
+            patch.object(services.QMessageBox, "exec", lambda box: 0),
+            patch.object(services.QMessageBox, "clickedButton", clicked),
+            patch.object(services.QMessageBox, "question", question),
+            patch.object(self.dialog, "_perform_reset") as performed,
+        ):
+            self.dialog.reset_winsteam()
+        performed.assert_not_called()
+        return said
+
+    def test_both_scopes_say_the_mappings_stay_and_how_to_take_them_back(self):
+        self.record.write_text("105600\tproton_experimental\n"
+                               "6310\tproton_experimental\n"
+                               "not a row\n")
+        for label in ("settings", "everything"):
+            with self.subTest(label=label):
+                said = self.texts(label)
+
+                self.assertEqual([t for t, _ in said],
+                                 ["Back up first?", "Reset WinSteam"])
+                for _title, text in said:
+                    self.assertIn(services.RESET_KEEPS + " " + self.SENTENCE,
+                                  text)
+
+    def test_without_a_record_nothing_is_said_of_mappings(self):
+        for content in (None, "", "garbage\n"):
+            with self.subTest(content=content):
+                if content is None:
+                    self.record.unlink(missing_ok=True)
+                else:
+                    self.record.write_text(content)
+
+                for _title, text in self.texts("settings"):
+                    self.assertIn(services.RESET_KEEPS, text)
+                    self.assertNotIn("Proton mappings", text)
+
+    def test_the_record_survives_both_resets(self):
+        for everything in (False, True):
+            with self.subTest(everything=everything):
+                self.record.write_text("105600\tproton_experimental\n")
+                with patch.object(services.QMessageBox, "information"):
+                    self.dialog._perform_reset(everything)
+                self.assertEqual(self.record.read_text(),
+                                 "105600\tproton_experimental\n")
+
+
 class DataPathTests(ServiceTestCase):
     def setUp(self):
         super().setUp()
@@ -1816,6 +1893,28 @@ class WinelandSelectTests(ServiceTestCase):
         self.assertIn("v3", info.call_args.args[2])
         self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
 
+    def test_the_answer_says_the_newest_is_selected_and_save_installs_it(self):
+        # It asked to replace the Proton version after selecting it.
+        info, _warning = self.select(self.WHITELIST, "v1")
+
+        text = info.call_args.args[2]
+        self.assertIn("bundled patches. v3 is now selected as the Proton "
+                      "version above; Save installs it.", text)
+        self.assertNotIn("Replace", text)
+        self.assertNotIn("Choose it", text)
+
+    def test_a_build_the_list_lacks_is_to_be_chosen_by_hand(self):
+        self.dialog.proton_combo.clear()
+        self.dialog.proton_combo.addItem("v1", "v1")
+
+        info, _warning = self.select(self.WHITELIST, "v1")
+
+        text = info.call_args.args[2]
+        self.assertIn("bundled patches. Choose it as the Proton version "
+                      "above, then press Save to install it.", text)
+        self.assertNotIn("is now selected", text)
+        self.assertEqual(self.dialog.proton_combo.currentData(), "v1")
+
     def test_no_build_installed_still_offers_the_newest_release(self):
         info, _ = self.select(self.WHITELIST, None)
 
@@ -2142,6 +2241,49 @@ class ProtonInstallTests(ServiceTestCase):
         ):
             self.dialog.apply_proton_choice()
         return calls, info, warning
+
+    def outcome(self, result, answer=QMessageBox.StandardButton.Yes):
+        """What apply_proton_choice returns for "Settings Saved"."""
+        def fake_run(argv, **kwargs):
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with (
+            patch.object(services.subprocess, "run", fake_run),
+            patch.object(services.QMessageBox, "question", return_value=answer),
+            patch.object(services.QMessageBox, "information"),
+            patch.object(services.QMessageBox, "warning"),
+        ):
+            return self.dialog.apply_proton_choice()
+
+    def test_what_stays_is_said_when_the_build_was_not_installed(self):
+        # "Settings Saved" said only that they apply to the next
+        # session, which read as the new build too.
+        kept = "v2 was not installed, so v1 stays the Proton build in use."
+        for result, answer in (
+                (completed(stderr="boom\n", returncode=1),
+                 QMessageBox.StandardButton.Yes),
+                (OSError("no sh"), QMessageBox.StandardButton.Yes),
+                (completed(), QMessageBox.StandardButton.No)):
+            with self.subTest(result=result, answer=answer):
+                self.dialog.proton_combo.setCurrentIndex(1)
+                self.assertEqual(self.outcome(result, answer), kept)
+
+    def test_with_no_build_in_use_only_the_new_one_is_named(self):
+        self.dialog._proton_start = ""
+        self.dialog.proton_combo.setCurrentIndex(1)
+
+        self.assertEqual(self.outcome(completed(returncode=1)),
+                         "v2 was not installed.")
+
+    def test_nothing_is_said_after_an_install_or_without_a_change(self):
+        self.dialog.proton_combo.setCurrentIndex(1)
+        self.assertEqual(self.outcome(completed()), "")
+        self.dialog.proton_combo.setCurrentIndex(0)
+        self.assertEqual(self.outcome(completed(returncode=1)), "")
+        self.dialog.proton_combo.clear()
+        self.assertEqual(self.outcome(completed(returncode=1)), "")
 
     def test_keeping_the_build_already_in_use_downloads_nothing(self):
         self.dialog.proton_combo.setCurrentIndex(0)

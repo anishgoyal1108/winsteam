@@ -364,6 +364,24 @@ class SaveRoundTripTests(SettingsDialogTestCase):
         self.assertIn(str(self.config_path), self.informed.call_args.args[-1])
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted.value)
 
+    def test_a_build_that_was_not_installed_is_said_in_the_saved_message(self):
+        # What apply_proton_choice says stayed ends the message.
+        dialog = self.build()
+        with mock.patch.object(dialog, "apply_proton_choice",
+                               return_value="v2 was not installed, so v1 "
+                               "stays the Proton build in use."):
+            dialog.save()
+        self.assertTrue(self.informed.call_args.args[-1].endswith(
+            "\n\nThey apply to the next Steam session. v2 was not "
+            "installed, so v1 stays the Proton build in use."))
+
+    def test_the_saved_message_ends_where_nothing_stayed_behind(self):
+        dialog = self.build()
+        with mock.patch.object(dialog, "apply_proton_choice", return_value=""):
+            dialog.save()
+        self.assertTrue(self.informed.call_args.args[-1].endswith(
+            "\n\nThey apply to the next Steam session."))
+
     def test_an_empty_config_is_completed_rather_than_left_half_written(self):
         dialog = self.build()
         dialog.save()
