@@ -27,6 +27,10 @@
 #   FORCE_RESTART=1   if a Steam session is already up with the wrong env,
 #                     shut it down and restart with this game's env
 #   NO_LAUNCH=1       set up the session but do not fire rungameid
+#   FORCE_INSTALL_STATE=1
+#                     start a game whose install is not ready (unfinished,
+#                     a newer build pending, another platform's files);
+#                     without it such a start ends here with rc 5
 
 set -u
 
@@ -99,6 +103,31 @@ fi
 
 log "=== $GAME_NAME ($APPID) env='$GAME_ENV' hdr='$GAME_HDR' gamemode=$GAME_GAMEMODE"
 echo "launching: $GAME_NAME ($APPID)"
+
+# --- can the game start here at all? -----------------------------------------
+# The launcher refuses Play for a game that is installed and cannot start yet:
+# the install is unfinished, Steam wants a newer build, or the files are
+# another platform's (a library shared with the Linux client) or gone. A
+# desktop entry and the command line come here without the launcher, and
+# used to start the session and hand the game to a client that could not run
+# it. Asked before anything is switched or started, and said as the launcher
+# says it: on stderr, in the log, and as a notification when nobody is at a
+# terminal (a desktop entry). A start that only opens the session for the
+# game (NO_LAUNCH=1) is let through: that is how its update gets done.
+if [ "${FORCE_INSTALL_STATE:-0}" != 1 ] && [ "${NO_LAUNCH:-0}" != 1 ]; then
+    _why=$(python3 "$DIR/winsteam_games.py" refusal "$APPID" 2>>"$LOG")
+    if [ $? = 5 ] && [ -n "$_why" ]; then
+        printf '%s cannot start yet.\n\n%s\n\nTo start it all the same: FORCE_INSTALL_STATE=1 %s %s\n' \
+            "$GAME_NAME" "$_why" "$0" "$APPID" >&2
+        log "refused: the install cannot start yet: $(printf '%s' "$_why" | head -1)"
+        if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+            timeout 10 notify-send -a WinSteam -i dialog-warning \
+                "$GAME_NAME cannot start yet" "$_why" >/dev/null 2>&1
+        fi
+        exit 5
+    fi
+    unset _why
+fi
 
 # kscreen-doctor EXITS 0 FOR AN UNKNOWN OUTPUT. It prints "Output with name or
 # uuid X not found" and still returns success, so the old `rc=$?` log recorded

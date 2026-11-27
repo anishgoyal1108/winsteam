@@ -49,6 +49,7 @@ from winsteam.games import (
     REASON_NEW_BUILD,
     REASON_NO_FILES,
     REASON_UNFINISHED,
+    update_refusal,
     SORT_LABELS,
     GamesConf,
     all_games,
@@ -188,32 +189,26 @@ def hdr_output_problems(names, outputs, unused=()) -> list[str]:
 # Why a game cannot be started yet, by games.update_reason(): the banner under
 # the title, and the dialog Play raises. One sentence each for what is wrong;
 # the remedy is the same client in all four, and what it will do differs.
+# The dialog is games.update_refusal's, which winsteam-game.sh says too.
 UPDATE_TEXTS = {
     REASON_LINUX_FILES: (
         "This game still has its Linux files, so it cannot start here yet. "
         "Open Windows Steam and let it update the game, then press Refresh.",
-        "This game still has its Linux files, so Windows Steam cannot "
-        "start it yet.\n\nOpen Windows Steam, let it update the game, "
-        "then press Refresh here."),
+        update_refusal(REASON_LINUX_FILES)),
     REASON_NEW_BUILD: (
         "Steam has a newer build of this game than the one installed, and "
         "Windows Steam has not installed it yet. Open Windows Steam and let "
         "it update the game, then press Refresh.",
-        "Steam has a newer build of this game than the one installed, and "
-        "Windows Steam has not installed it yet.\n\nOpen Windows Steam, let "
-        "it update the game, then press Refresh here."),
+        update_refusal(REASON_NEW_BUILD)),
     REASON_UNFINISHED: (
         "Steam has not finished installing this game. Open Windows Steam "
         "and let the download finish, then press Refresh.",
-        "Steam has not finished installing this game.\n\nOpen Windows "
-        "Steam, let the download finish, then press Refresh here."),
+        update_refusal(REASON_UNFINISHED)),
     REASON_NO_FILES: (
         "This game's files are not in the library any more: another Steam "
         "client removed them. Open Windows Steam and let it download the "
         "game again, then press Refresh.",
-        "This game's files are not in the library any more: another Steam "
-        "client removed them.\n\nOpen Windows Steam, let it download the "
-        "game again, then press Refresh here."),
+        update_refusal(REASON_NO_FILES)),
 }
 
 

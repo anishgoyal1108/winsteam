@@ -82,6 +82,7 @@ package() {
         winsteam-url-handler.sh
         winsteam_compat.py
         winsteam_detect.py
+        winsteam_games.py
         winsteam_gpu.py
         winsteam_hdr.py
         winsteam_hid.py

@@ -353,6 +353,82 @@ REASON_UNFINISHED = "unfinished"     # the install never completed
 REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
 
 
+# Why an installed game cannot start yet, by reason: what is wrong, and what
+# to let Windows Steam do about it. The launcher's dialog and a refused start
+# from anywhere else (winsteam-game.sh: a desktop entry, the command line) say
+# the same; only the last step differs.
+UPDATE_CAUSES = {
+    REASON_LINUX_FILES: (
+        "This game still has its Linux files, so Windows Steam cannot "
+        "start it yet.",
+        "Open Windows Steam, let it update the game"),
+    REASON_NEW_BUILD: (
+        "Steam has a newer build of this game than the one installed, and "
+        "Windows Steam has not installed it yet.",
+        "Open Windows Steam, let it update the game"),
+    REASON_UNFINISHED: (
+        "Steam has not finished installing this game.",
+        "Open Windows Steam, let the download finish"),
+    REASON_NO_FILES: (
+        "This game's files are not in the library any more: another Steam "
+        "client removed them.",
+        "Open Windows Steam, let it download the game again"),
+}
+
+
+def update_refusal(reason: str, then: str = "then press Refresh here") -> str:
+    """What to say for a game that is installed and cannot start yet. An
+    unknown reason is said the way the Linux files are."""
+    problem, remedy = UPDATE_CAUSES.get(reason, UPDATE_CAUSES[REASON_LINUX_FILES])
+    return f"{problem}\n\n{remedy}, {then}."
+
+
+def installdir_of(appid: str) -> str:
+    """The install directory an appid's manifest names, in the first library
+    that has one, or "" where no library has it."""
+    for library in env.libraries:
+        fields = read_manifest(library / f"appmanifest_{appid}.acf")
+        if fields is not None and fields["installdir"]:
+            return fields["installdir"]
+    return ""
+
+
+def start_refusal(appid: str) -> str:
+    """Why a start of this game outside the launcher must not go on, or "".
+
+    The launcher refuses Play for a game that is installed and cannot start
+    yet (unfinished, a newer build pending, another platform's files, files
+    removed). Nothing else asked: a desktop entry or `winsteam-game.sh APPID`
+    started the session and handed the game to a client that could not run
+    it. A game no library has, or one with no files at all, is not refused
+    here: Windows Steam offers to install it.
+    """
+    installdir = installdir_of(appid)
+    if not installdir:
+        return ""
+    metadata = steam_game_metadata()
+    if install_state(installdir, metadata) != "needs-update":
+        return ""
+    return update_refusal(update_reason(installdir, metadata),
+                          "then start the game again")
+
+
+REFUSED = 5     # the exit code winsteam-game.sh refuses a start with
+
+
+def main(argv: list[str]) -> int:
+    """winsteam_games.py refusal APPID: the text and exit code 5 when the
+    game cannot start yet; nothing and 0 otherwise."""
+    if len(argv) != 3 or argv[1] != "refusal" or not argv[2].isdigit():
+        print("usage: winsteam_games.py refusal APPID")
+        return 2
+    text = start_refusal(argv[2])
+    if not text:
+        return 0
+    print(text)
+    return REFUSED
+
+
 def install_state(installdir: str, metadata: MetadataMap | None = None) -> str:
     """'ready' | 'needs-update' | 'missing'.
 
