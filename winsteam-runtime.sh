@@ -161,11 +161,28 @@ download() {
     _base="$WINSTEAM_RUNTIME_URL/$WINSTEAM_RUNTIME_CHANNEL"
     _cache="$WINSTEAM_CACHE/runtime"
     mkdir -p "$_cache" || die "cannot create $_cache"
-    curl -fsSL --retry 3 -o "$_cache/SHA256SUMS" "$_base/SHA256SUMS" \
-        || die "could not fetch $_base/SHA256SUMS"
+    # Fetched beside the list kept from the last time, which it replaces only
+    # once it has arrived. When it cannot be fetched (no network), the kept
+    # list still verifies an archive already in the cache: `ensure` used to
+    # fail then, with a verified archive sitting right there.
+    _offline=0
+    if curl -fsSL --retry 3 -o "$_cache/SHA256SUMS.part" "$_base/SHA256SUMS"; then
+        mv -f "$_cache/SHA256SUMS.part" "$_cache/SHA256SUMS" \
+            || die "cannot keep $_cache/SHA256SUMS"
+    else
+        rm -f "$_cache/SHA256SUMS.part"
+        [ -f "$_cache/SHA256SUMS" ] || die "could not fetch $_base/SHA256SUMS"
+        _offline=1
+    fi
     # "<sha256> *<name>": the name is matched exactly, the star is optional.
     _want=$(awk -v n="$ARCHIVE" '{ f=$2; sub(/^\*/, "", f); if (f == n) { print $1; exit } }' \
             "$_cache/SHA256SUMS")
+    if [ "$_offline" = 1 ]; then
+        _got=$(sha256sum "$_cache/$ARCHIVE" 2>/dev/null | awk '{print $1}')
+        [ -n "$_want" ] && [ "$_got" = "$_want" ] \
+            || die "could not fetch $_base/SHA256SUMS, and the cache holds no archive the checksums fetched before verify"
+        say "could not reach $_base; using the archive already in the cache, verified against the checksums fetched before"
+    fi
     [ -n "$_want" ] || die "$_base/SHA256SUMS does not list $ARCHIVE"
     # An archive already in the cache with the right checksum is the download.
     _got=$(sha256sum "$_cache/$ARCHIVE" 2>/dev/null | awk '{print $1}')

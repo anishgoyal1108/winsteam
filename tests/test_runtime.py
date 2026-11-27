@@ -14,6 +14,7 @@ as gutted instead of being trusted because the directory is still there.
 import hashlib
 import os
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -407,6 +408,74 @@ class InterruptedInstallTests(RuntimeTestCase):
         self.assertNotIn("  downloading ", second.stdout)
         self.assertIn("already in the cache", second.stdout)
         self.assertIn("checksum OK", second.stdout)
+
+
+class OfflineEnsureTests(RuntimeTestCase):
+    """With no private copy, no usable library copy and no network,
+    `ensure` installs an archive already in the cache when the checksums
+    fetched before verify it. The published directory is removed and the
+    address points at a port nothing listens on, so the cache is the only
+    place the runtime can come from."""
+
+    _published = EnsureTests._published
+
+    def setUp(self):
+        super().setUp()
+        first = self.runtime("update",
+                             WINSTEAM_RUNTIME_URL=self._published("4.0.7"))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        shutil.rmtree(self.private)
+        shutil.rmtree(self.home / "repo")
+        shutil.rmtree(self.home / "build")
+        self.sums = self.home / "cache" / "runtime" / "SHA256SUMS"
+        self.kept = self.sums.read_text()
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        self.nowhere = f"http://127.0.0.1:{port}"
+
+    def test_a_verified_archive_in_the_cache_is_installed(self):
+        result = self.runtime("ensure", WINSTEAM_RUNTIME_URL=self.nowhere)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not reach", result.stdout)
+        self.assertIn("checksum OK", result.stdout)
+        self.assertNotIn("  downloading ", result.stdout)
+        self.assertTrue((self.private / "_v2-entry-point").is_file())
+        self.assertIn("4.0.7", (self.private / "VERSIONS.txt").read_text())
+        self.assertEqual(self.sums.read_text(), self.kept)
+        self.assertFalse(self.sums.with_name("SHA256SUMS.part").exists())
+
+    def test_an_archive_the_kept_checksums_do_not_verify_is_refused(self):
+        archive = self.home / "cache" / "runtime" / "SteamLinuxRuntime_4.tar.xz"
+        archive.write_bytes(archive.read_bytes()[:-1] + b"x")
+
+        result = self.runtime("ensure", WINSTEAM_RUNTIME_URL=self.nowhere)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("holds no archive the checksums fetched before verify",
+                      result.stderr)
+        self.assertFalse(self.private.exists())
+
+    def test_with_no_checksums_kept_it_fails_as_before(self):
+        self.sums.unlink()
+
+        result = self.runtime("ensure", WINSTEAM_RUNTIME_URL=self.nowhere)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not fetch", result.stderr)
+        self.assertNotIn("holds no archive", result.stderr)
+        self.assertFalse(self.private.exists())
+
+    def test_a_list_that_arrives_replaces_the_kept_one(self):
+        url = self._published("4.0.9")
+
+        result = self.runtime("ensure", WINSTEAM_RUNTIME_URL=url)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.sums.read_text(), self.kept)
+        self.assertFalse(self.sums.with_name("SHA256SUMS.part").exists())
+        self.assertIn("4.0.9", (self.private / "VERSIONS.txt").read_text())
 
 
 class StatusTests(RuntimeTestCase):

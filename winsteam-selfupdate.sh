@@ -57,9 +57,13 @@ have() { command -v "$1" >/dev/null 2>&1; }
 TMP=
 cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; return 0; }
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# A signal ends the script through its EXIT trap, so the temporary files go.
+exit_on_signals() {
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+exit_on_signals
 
 installed_version() {
     [ -r "$VERSION_FILE" ] && head -1 "$VERSION_FILE" | tr -d ' \n' || printf '0.0.0'
@@ -114,6 +118,20 @@ cmd_check() {
     fi
     echo "WinSteam $_cur is up to date."
     return 0
+}
+
+# The top-level files of the installed release, one per line; see cmd_install.
+RELEASE_FILES=.winsteam-release-files
+
+# The replacement went wrong: put the copy kept before it back and stop.
+# cp, as the hand-written command does; the tree it writes into is the one
+# the failure left. The kept copy stays where it was.
+put_back() {
+    exit_on_signals
+    if cp -a "$_bk"/. "$WINSTEAM_HOME"/; then
+        die "$1; the files as they were are back in place (a copy stays in $_bk)"
+    fi
+    die "$1, and putting the files back failed too: $WINSTEAM_HOME may be incomplete. $_undo"
 }
 
 cmd_install() {
@@ -173,6 +191,23 @@ cmd_install() {
     }
     _undo="The files as they were are in $_bk; put them back with:
   cp -a \"$_bk\"/. \"$WINSTEAM_HOME\"/"
+    # From here on the installed tree is being changed. A replacement that
+    # fails, or is interrupted (TERM, INT, HUP), puts the kept copy back by
+    # itself instead of leaving a tree that is half one release and half the
+    # other. Only a kill that cannot be caught still needs the command above.
+    trap 'put_back "the update was interrupted"' HUP INT TERM
+
+    # Top-level files the release before this one installed, as it noted
+    # them. One the new release does not have is removed, and said: a
+    # dropped script could otherwise still be run, and a dropped module
+    # could shadow a package of the same name. A file it did not note is
+    # not ours to remove (a copy installed before the list existed has
+    # none, so nothing is removed the first time).
+    _list="$WINSTEAM_HOME/$RELEASE_FILES"
+    : > "$TMP/files"
+    for _e in "$_src"/* "$_src"/.[!.]*; do
+        [ -f "$_e" ] && printf '%s\n' "${_e##*/}"
+    done | LC_ALL=C sort > "$TMP/files"
 
     # A directory the release ships replaces the installed one; it is not
     # merged into it. A file a release dropped would otherwise stay, and two
@@ -190,12 +225,23 @@ cmd_install() {
                   [ -e "$_src/$_f" ] || printf '  %s\n' "$_f"
               done >> "$TMP/gone"
         rm -rf "${WINSTEAM_HOME:?}/$_n" \
-            || die "could not replace $WINSTEAM_HOME/$_n. $_undo"
+            || put_back "could not replace $WINSTEAM_HOME/$_n"
     done
+    if [ -f "$_list" ]; then
+        LC_ALL=C sort "$_list" | LC_ALL=C comm -23 - "$TMP/files" |
+            while IFS= read -r _f; do
+                case "$_f" in ""|*/*|.|..) continue ;; esac
+                [ -f "$WINSTEAM_HOME/$_f" ] || continue
+                rm -f "${WINSTEAM_HOME:?}/$_f" && printf '  %s\n' "$_f"
+            done >> "$TMP/gone"
+    fi
     # tar, not cp: it writes each file under a new inode, and this script is
     # one of the files being replaced while the shell is still reading it.
     (cd "$_src" && tar cf - .) | (cd "$WINSTEAM_HOME" && tar xf -) \
-        || die "could not install the new files, and $WINSTEAM_HOME may be incomplete. $_undo"
+        || put_back "could not install the new files"
+    cp "$TMP/files" "$_list" 2>/dev/null \
+        || echo "note: could not write $_list; the next update cannot tell which files this release installed" >&2
+    exit_on_signals
     echo "updated to $_new"
     if [ -s "$TMP/gone" ]; then
         echo "no longer installed, because $_new does not have them:"

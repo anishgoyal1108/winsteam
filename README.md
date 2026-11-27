@@ -197,7 +197,10 @@ Updating WinSteam itself: **Settings → Check for WinSteam updates** says when
 a newer release is published. A package is then updated with `pacman -U`, and
 a git checkout with `git pull`; WinSteam replaces its own files only when
 they are neither (a release unpacked by hand), and keeps the previous ones
-under `~/.local/state/winsteam/winsteam-previous-<date>`.
+under `~/.local/state/winsteam/winsteam-previous-<date>`. A replacement that
+fails or is interrupted puts them back by itself, and a top-level file the
+previous release installed and the new one no longer has is removed and
+named.
 
 Proton builds: WinSteam offers only the builds that have been measured
 against its patches. The list ships with it, and a newer one is read from

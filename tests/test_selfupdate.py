@@ -382,6 +382,118 @@ class SelfUpdateTests(FeedTestCase):
         self.assertIn("could not unpack the release", result.stderr)
         self.assertFalse((self.base / "cache" / "selfupdate").exists())
 
+    # A replacement that fails or is interrupted.
+    REAL_TAR = shutil.which("tar")
+
+    def test_a_failed_replacement_puts_the_kept_copy_back(self):
+        # patches/ is replaced by the release's, so it is gone by the time
+        # the new files are written, and writing them fails.
+        self.publish("v1.2.0", files=(("patches/10-new.sh", "#!/bin/sh\n"),))
+        path = self.shim("tar", "#!/bin/sh\n"
+                         '[ "$1" = xf ] && { cat >/dev/null; exit 1; }\n'
+                         f'exec {self.REAL_TAR} "$@"\n')
+
+        result = self.selfupdate("install", PATH=path)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not install the new files", result.stderr)
+        self.assertIn("back in place", result.stderr)
+        self.assertEqual((self.home / "VERSION").read_text(), "1.0.0\n")
+        self.assertTrue((self.home / "patches" / "compat-index.json").is_file())
+        self.assertFalse((self.home / "patches" / "10-new.sh").exists())
+        self.assertFalse((self.home / ".winsteam-release-files").exists())
+        self.assertEqual(len(self.kept_copies()), 1)
+
+    def test_an_interrupted_replacement_puts_the_kept_copy_back(self):
+        # The new files are written whole, and the updater is sent TERM
+        # while it writes them: only the trap can put the old ones back.
+        self.publish("v1.2.0")
+        path = self.shim("tar", "#!/bin/sh\n"
+                         'if [ "$1" = xf ]; then\n'
+                         '  p=$PPID; top=\n'
+                         '  while [ -n "$p" ] && [ "$p" -gt 1 ]; do\n'
+                         "    tr '\\0' ' ' < /proc/$p/cmdline | grep -qx 'sh [^ ]*/winsteam-selfupdate.sh install ' && top=$p\n"
+                         "    p=$(ps -o ppid= -p \"$p\" | tr -d ' ')\n"
+                         '  done\n'
+                         '  [ -n "$top" ] && kill -TERM "$top"\n'
+                         'fi\n'
+                         f'exec {self.REAL_TAR} "$@"\n')
+
+        result = self.selfupdate("install", PATH=path)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the update was interrupted", result.stderr)
+        self.assertIn("back in place", result.stderr)
+        self.assertEqual((self.home / "VERSION").read_text(), "1.0.0\n")
+        self.assertEqual((self.home / "winsteam_launcher.py").read_text(),
+                         "# installed copy\n")
+
+    def test_an_install_notes_the_releases_top_level_files(self):
+        self.publish("v1.2.0", files=(("patches/x.sh", ""),))
+
+        self.assertEqual(self.selfupdate("install").returncode, 0)
+
+        self.assertEqual(
+            (self.home / ".winsteam-release-files").read_text(),
+            "VERSION\nnew-in-this-release.sh\nwinsteam_launcher.py\n")
+
+    def test_a_top_level_file_the_next_release_dropped_is_removed(self):
+        self.publish("v1.2.0", files=(("old-tool.sh", "#!/bin/sh\n"),))
+        self.assertEqual(self.selfupdate("install").returncode, 0)
+        (self.home / "my-notes.txt").write_text("mine\n")
+        self.publish("v1.3.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.home / "old-tool.sh").exists())
+        self.assertIn("no longer installed", result.stdout)
+        self.assertIn("  old-tool.sh\n", result.stdout)
+        self.assertEqual((self.home / "my-notes.txt").read_text(), "mine\n")
+        self.assertTrue((self.home / "winsteam-env.sh").is_file())
+        self.assertNotIn("old-tool.sh",
+                         (self.home / ".winsteam-release-files").read_text())
+        newest = max(self.kept_copies())
+        self.assertTrue((newest / "old-tool.sh").is_file())
+
+    def test_with_no_list_nothing_beside_the_release_is_removed(self):
+        (self.home / "old-tool.sh").write_text("#!/bin/sh\n")
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.home / "old-tool.sh").is_file())
+        self.assertNotIn("old-tool.sh", result.stdout)
+
+    def test_a_listed_name_outside_the_install_is_never_removed(self):
+        victim = self.base / "victim"
+        victim.write_text("not ours\n")
+        (self.home / "patches" / "inner").write_text("")
+        (self.home / ".winsteam-release-files").write_text(
+            "../victim\npatches/inner\n..\n")
+        self.publish("v1.2.0")
+
+        result = self.selfupdate("install")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(victim.read_text(), "not ours\n")
+        self.assertNotIn("victim", result.stdout)
+
+    # The name every installed updater recognises a release by.
+    def test_the_release_marker_is_pinned(self):
+        """Every copy already installed, 0.2.0's included, recognises a
+        release by winsteam_launcher.py at the top of the archive. Renaming
+        that file strands every copy that updates in place, as the 0.1.0
+        rename did: only rename it with a second marker the updater accepts
+        for at least one release before."""
+        self.assertTrue((ROOT / "winsteam_launcher.py").is_file())
+        script = (ROOT / "winsteam-selfupdate.sh").read_text()
+        self.assertIn('[ -f "$_d/winsteam_launcher.py" ]', script)
+        self.assertIn('[ -f "$_src/winsteam_launcher.py" ]', script)
+        package = (ROOT / "PKGBUILD").read_text()
+        self.assertIn("winsteam_launcher.py", package)
+
     def test_the_default_hosts_are_githubs(self):
         result = self.selfupdate("releases", WINSTEAM_GITHUB="",
                                  WINSTEAM_GITHUB_API="")
