@@ -31,9 +31,9 @@ WHAT WINSTEAM WROTE
 option WinSteam put there from one the user typed into Steam, so emptying
 ARGS= for a game could take nothing back: the old option stayed for good.
 `reconcile` goes through the notes and, for every game whose ARGS= is empty
-now, empties the launch option if Steam still holds the text that was
+now, takes the LaunchOptions line out if Steam still holds the text that was
 written, and leaves it if the user has changed it in Steam since. Either way
-the note is dropped.
+the note is dropped, and one sentence says what was done.
 
 Plain `set` notes nothing. The migration writes the Linux client's launch
 options with it, and those are the user's: no ARGS= stands behind them, so a
@@ -190,11 +190,17 @@ def set_launch_options(appid, value):
                 if app[1] + 1 < app[2] else "\t" * 6
             lines.insert(app[1] + 1,
                          f'{ind}"LaunchOptions"\t\t"{esc}"{eol}')
-    # Best-effort backup, made once. Refreshing it on every write means that
-    # after two edits the backup is itself an edited file, which is no use to
-    # anyone trying to get back to what the client wrote. A .bak left behind
-    # by a run under a different user is not a reason to refuse the edit --
-    # copy2 would fail on it, and the actual config is what matters.
+    _backup_once(path)
+    _write_lines(path, lines)
+    print(f"set LaunchOptions for {appid}: {value or '(cleared)'}")
+
+
+def _backup_once(path):
+    """Best-effort backup, made once. Refreshing it on every write means that
+    after two edits the backup is itself an edited file, which is no use to
+    anyone trying to get back to what the client wrote. A .bak left behind
+    by a run under a different user is not a reason to refuse the edit --
+    copy2 would fail on it, and the actual config is what matters."""
     backup = path.with_name(path.name + ".bak")
     if not backup.exists():
         try:
@@ -202,8 +208,34 @@ def set_launch_options(appid, value):
         except OSError as e:
             print(f"note: could not write backup ({e.strerror}); continuing",
                   file=sys.stderr)
+
+
+def remove_launch_options(appid):
+    """Take an app's LaunchOptions line out, so that its block reads as one
+    that never had the line. True if a line was removed.
+
+    For reconcile, taking back what WinSteam wrote: an emptied line left
+    `"LaunchOptions" ""` in a block that had none before (Terraria's, seen
+    2026-11-27). Says nothing itself; reconcile says what it did.
+    """
+    if steam_client_running():
+        raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
+                              "this edit would be lost. Stop the client first.")
+    path = config_path()
+    lines = _read_lines(path)
+    _, o, c = apps_block(lines)
+    app = find_block(lines, o, appid)
+    if app is None or app[0] > c:
+        return False
+    for i in range(app[1], app[2]):
+        if re.match(r'^\s*"LaunchOptions"\s+".*"\s*$', lines[i]):
+            del lines[i]
+            break
+    else:
+        return False
+    _backup_once(path)
     _write_lines(path, lines)
-    print(f"set LaunchOptions for {appid}: {value or '(cleared)'}")
+    return True
 
 
 # --- what WinSteam wrote -----------------------------------------------------
@@ -285,7 +317,7 @@ def reconcile() -> list[str]:
     for appid in stale:
         wrote = record.pop(appid)
         if launch_options(appid) == wrote:
-            set_launch_options(appid, "")
+            remove_launch_options(appid)
             said.append(f"{appid}: its arguments were emptied, so the launch "
                         f"option WinSteam wrote was removed ({wrote})")
         else:

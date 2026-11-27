@@ -799,6 +799,59 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertIn("(-console)", out)
         self.assertEqual(self.notes(), {})
 
+    def test_taking_back_leaves_the_file_as_it_was_before_the_write(self):
+        """The block had no LaunchOptions line (440's in the fixture);
+        taking the option back left `"LaunchOptions" ""` in it, and printed
+        "set LaunchOptions for 440: (cleared)" before the sentence."""
+        path = self.write_config()
+        before = path.read_bytes()
+        self.games(_440="-console")
+        self.run_main("args", "440", "-console")
+        self.assertNotEqual(path.read_bytes(), before)
+        self.games(_440="")
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(out, "440: its arguments were emptied, so the "
+                         "launch option WinSteam wrote was removed "
+                         "(-console)\n")
+
+    def test_taking_back_an_option_written_over_another_removes_the_line(self):
+        # 620 had "-novid" before; what WinSteam wrote replaced it, and
+        # nothing remembers the old text: the line goes, the block stays.
+        path = self.write_config()
+        self.games(_620="-console")
+        self.run_main("args", "620", "-console")
+        self.games(_620="")
+
+        self.run_main("reconcile")
+
+        text = path.read_text()
+        self.assertEqual(launchopts.launch_options("620"), "")
+        self.assertIn('\t\t\t\t\t"620"\n\t\t\t\t\t{\n\t\t\t\t\t\t"cloud"\t\t"1"\n'
+                      "\t\t\t\t\t}\n", text)
+        self.assertEqual(text.count("LaunchOptions"), 1)   # 1091500's own
+
+    def test_removing_from_a_block_with_no_line_writes_nothing(self):
+        path = self.write_config()
+        before = path.stat().st_mtime_ns, path.read_bytes()
+
+        for appid in ("440", "999"):            # no line; no block at all
+            with self.subTest(appid=appid):
+                self.assertFalse(launchopts.remove_launch_options(appid))
+        self.assertTrue(launchopts.remove_launch_options("620"))
+
+        self.assertNotEqual(path.read_bytes(), before[1])
+        backup = path.with_name("localconfig.vdf.bak")
+        self.assertEqual(backup.read_bytes(), before[1])
+        backup.unlink()
+        written = path.stat().st_mtime_ns, path.read_bytes()
+        self.assertFalse(launchopts.remove_launch_options("620"))
+        self.assertEqual((path.stat().st_mtime_ns, path.read_bytes()), written)
+        self.assertFalse(backup.exists())
+
     def test_a_game_whose_block_is_gone_is_taken_back_too(self):
         self.write_config()
         self.games(_440="-console")
