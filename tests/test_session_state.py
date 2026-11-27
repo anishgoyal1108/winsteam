@@ -287,3 +287,58 @@ class GameScriptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WrapperPidFileTests(LaunchTests):
+    """The wrapper says which prefix it serves, in a file beside the
+    prefix, so that winsteam-stop.sh stops it and not the wrappers of other
+    prefixes. The stand-in Proton prints what the file holds while the
+    client "runs", and can put another wrapper's pid in it."""
+
+    def setUp(self):
+        super().setUp()
+        environment = self.environment()
+        root = environment.get("WINSTEAM_PREFIX_ROOT") or str(
+            self.base / "state" / f"prefix-{environment['WINSTEAM_APPID']}")
+        self.pidfile = Path(root.rstrip("/") + ".wrapper-pid")
+
+    def proton(self, body):
+        tool = self.steam / "compatibilitytools.d" / "a-build" / "proton"
+        tool.write_text(
+            "#!/bin/sh\n# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub\n"
+            f"{body}\n")
+
+    def start(self):
+        process = subprocess.Popen(
+            ["sh", str(ROOT / "run-winsteam-safe.sh")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=self.environment(
+                WINSTEAM_TOOL="a-build", SAFE_FORCE="1",
+                WINSTEAM_PATCH_DIR=str(self.base / "modules"),
+                WINSTEAM_CEF_MODE="software", WINSTEAM_HIDRAW_AUTO="0"))
+        out, err = process.communicate(timeout=60)
+        self.assertIn("exited", out, err)
+        return process.pid, out
+
+    def test_the_file_names_the_wrapper_while_the_client_runs(self):
+        seen = self.base / "seen"
+        self.proton(f'cat "$WINSTEAM_WRAPPER_PID_FILE" > "{seen}"\n'
+                    f'echo "$WINSTEAM_WRAPPER_PID_FILE" >> "{seen}"')
+
+        pid, _out = self.start()
+
+        self.assertEqual(seen.read_text(), f"{pid}\n{self.pidfile}\n")
+
+    def test_it_is_taken_away_when_the_wrapper_ends(self):
+        self.proton('echo "STARTED $*"')
+
+        self.start()
+
+        self.assertFalse(self.pidfile.exists())
+
+    def test_a_file_another_wrapper_has_written_since_is_left(self):
+        self.proton('echo 999999 > "$WINSTEAM_WRAPPER_PID_FILE"')
+
+        self.start()
+
+        self.assertEqual(self.pidfile.read_text(), "999999\n")

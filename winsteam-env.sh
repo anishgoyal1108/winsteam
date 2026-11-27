@@ -257,6 +257,12 @@ export WINSTEAM_APPID WINSTEAM_PREFIX_ROOT
 WINSTEAM_PREFIX="$WINSTEAM_PREFIX_ROOT/pfx"
 WINSTEAM_STEAM_DIR="$WINSTEAM_PREFIX/drive_c/Program Files (x86)/Steam"
 export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
+# The pid of the run-winsteam-safe.sh that serves this prefix, beside the
+# prefix rather than in it (the prefix may not exist yet when the wrapper
+# starts). winsteam-stop.sh stops the wrapper this names, and not the wrappers
+# of other prefixes, which it used to stop as well.
+WINSTEAM_WRAPPER_PID_FILE="${WINSTEAM_PREFIX_ROOT%/}.wrapper-pid"
+export WINSTEAM_WRAPPER_PID_FILE
 
 # Whether a Windows Steam client is running in OUR wine prefix. Every caller
 # that used a bare `pgrep steam.exe` also matched a Steam in a different prefix

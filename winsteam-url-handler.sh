@@ -78,6 +78,11 @@ if client_running; then
     log "client already running, forwarding"
     deliver
     log "forward rc=$?"
+elif [ "${WINSTEAM_URL_NO_COLD_START:-0}" = 1 ]; then
+    # For a caller that only means to reach a running client, such as
+    # winsteam-stop.sh asking it to exit: starting one would be the opposite.
+    log "client not running, and asked not to start it: $URL"
+    exit 3
 else
     log "client not running, cold start"
     cold_start || exit 1

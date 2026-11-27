@@ -108,9 +108,37 @@ client_pids() {
     done | sort -u
 }
 
+# Every process below a pid, children first found first.
+descendants() {
+    _queue=$1
+    while [ -n "$_queue" ]; do
+        set -- $_queue; _head=$1; shift; _queue="$*"
+        for _child in $(pgrep -P "$_head" 2>/dev/null); do
+            printf '%s\n' "$_child"
+            _queue="$_queue $_child"
+        done
+    done
+}
+
+# A wrapper serves this prefix when the file beside the prefix names it
+# (run-winsteam-safe.sh writes it), or, for a wrapper started before that
+# file existed, when something it started carries the prefix. The wrappers
+# of other prefixes are left alone: every one on the machine used to be
+# stopped, a sandbox's together with the user's own.
 wrapper_pids() {
+    _own=$(cat "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null)
     for _p in $(pids_matching "run-winsteam-safe\.sh"); do
-        runs_script "$_p" && printf '%s\n' "$_p"
+        runs_script "$_p" || continue
+        if [ "$_p" = "$_own" ]; then
+            printf '%s\n' "$_p"
+            continue
+        fi
+        for _d in $(descendants "$_p"); do
+            if process_uses_prefix "$_d"; then
+                printf '%s\n' "$_p"
+                break
+            fi
+        done
     done
 }
 
@@ -144,6 +172,26 @@ session_pids() {
     } | sort -u
 }
 
+# This user's Windows Steam and wine server processes whose environment
+# cannot be read, so whose prefix cannot be told: they run in another
+# sandbox or namespace, or have made themselves unreadable. Without this a
+# stop that could see nothing said "Windows Steam is stopped" while a client
+# of this prefix ran on where it could not look.
+unreadable_pids() {
+    for _n in steam.exe steamwebhelper.exe wineserver; do
+        for _p in $(pgrep -u "$CURRENT_UID" -x "$(printf '%.15s' "$_n")" 2>/dev/null); do
+            case "$ANCESTORS" in *" $_p "*) continue ;; esac
+            cat "/proc/$_p/environ" >/dev/null 2>&1 && continue
+            # A zombie's environment cannot be read either, and it holds
+            # nothing: it has exited and is only waiting to be reaped.
+            case "$(ps -o stat= -p "$_p" 2>/dev/null | tr -d ' ')" in
+                ""|Z*) continue ;;
+            esac
+            printf '%s\n' "$_p"
+        done
+    done | sort -u
+}
+
 status() {
     _w=$(wrapper_pids | tr '\n' ' ')
     _c=$(client_pids | tr '\n' ' ')
@@ -151,6 +199,8 @@ status() {
     printf 'wrapper: %s\n' "${_w:-none}"
     printf 'client : %s\n' "${_c:-none}"
     printf 'prefix : %s\n' "${_p:-none}"
+    _u=$(unreadable_pids | tr '\n' ' ')
+    [ -n "$_u" ] && printf 'unknown: %s(environment not readable; prefix cannot be told)\n' "$_u"
     [ -z "$_w$_c$_p" ] && return 1
     return 0
 }
@@ -172,15 +222,30 @@ wait_gone wrapper_pids 5 || {
 
 # 2. Ask Steam to exit properly, so it flushes localconfig and libraryfolders.
 #    Skipped with --force, where the caller has decided it is already wedged.
+#    Asked the way the client is asked to do anything, steam://exit through
+#    a steam.exe in the prefix (never starting a client that is not up): a
+#    SIGTERM ends a Wine process without letting it run its own shutdown, so
+#    the step did not do what it is here for. TERM is only for a client that
+#    has not gone after that.
+EXIT_WAIT=${WINSTEAM_STOP_EXIT_WAIT:-20}
 if [ "$MODE" != "--force" ] && [ -n "$(client_pids)" ]; then
     echo "asking Steam to exit..."
-    for p in $(client_pids); do kill -TERM "$p" 2>/dev/null; done
+    WINSTEAM_URL_NO_COLD_START=1 "$WINSTEAM_HOME/winsteam-url-handler.sh" \
+        steam://exit >/dev/null 2>&1
+    log "asked through steam://exit rc=$?"
     n=0
-    while [ $n -lt 25 ]; do
+    while [ $n -lt "$EXIT_WAIT" ]; do
         [ -z "$(client_pids)" ] && break
         n=$((n + 1)); sleep 1
     done
-    log "after TERM: $(client_pids | tr '\n' ' ')"
+    if [ -n "$(client_pids)" ]; then
+        log "still up after ${EXIT_WAIT}s: $(client_pids | tr '\n' ' ')"
+        for p in $(client_pids); do signal TERM "$p" client; done
+        wait_gone client_pids 5
+    else
+        log "the client exited after ${n}s"
+    fi
+    log "after asking: $(client_pids | tr '\n' ' ')"
 fi
 
 # 3. Tear down the prefix. This is what actually catches the CEF children and
@@ -237,6 +302,18 @@ if [ -n "$_w$_c$_p" ]; then
     log "FAILED to stop everything: wrapper=[$_w] client=[$_c] prefix=[$_p] foreign=[$_foreign]"
     exit 1
 fi
+_u=$(unreadable_pids | tr '\n' ' ')
+if [ -n "$_u" ]; then
+    echo "WARNING: could not tell whether Windows Steam is stopped: the environment"
+    echo "  of pid(s) $_u(Windows Steam or its wine server, run by this user) cannot"
+    echo "  be read, so whether they belong to this prefix cannot be told. They run"
+    echo "  in another sandbox or namespace; stop them from there."
+    log "UNKNOWN: unreadable environment of pid(s) $_u"
+    exit 1
+fi
+# Whose environment the session carried: nobody's now. A launch into a
+# client that is not up anymore was told the name of a game long stopped.
+rm -f "$WINSTEAM_STATE/session-appid"
 # 6. Let the launch that owns the session finish its own teardown.
 #    winsteam-game.sh switches things for the game -- HDR on the monitor, the
 #    Flatpak GPU profile -- and puts them back when it sees the client gone.

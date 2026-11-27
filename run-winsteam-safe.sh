@@ -18,6 +18,9 @@ TOOL="$WINSTEAM_TOOL_DIR"
 S="$WINSTEAM_STEAM_ROOT"
 mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/winsteam-safe.log"
+# Which wrapper serves this prefix (winsteam-env.sh), for winsteam-stop.sh.
+mkdir -p "$(dirname -- "$WINSTEAM_WRAPPER_PID_FILE")" 2>/dev/null
+printf '%s\n' "$$" > "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null
 
 # An unpatched Proton build can replace steam.exe with SteamService.exe. Setup
 # and updates apply every required module, and this check prevents a manually
@@ -305,4 +308,6 @@ winsteam_run_shell '
 ' "$S" "$PREFIX" "$TOOL" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
      "$WINSTEAM_WAYLAND" "$HIDRAW_LIST" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
 
+[ "$(cat "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null)" = "$$" ] &&
+    rm -f "$WINSTEAM_WRAPPER_PID_FILE"
 echo "exited"
