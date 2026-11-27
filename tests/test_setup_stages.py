@@ -1031,5 +1031,34 @@ class HandlerEntryHideTests(SetupStagesTestCase):
                          self.text("steam.desktop").splitlines())
 
 
+class AdoptedInstallCompatDirTests(SetupStagesTestCase):
+    """--migrate-from naming a whole installation moves the derived
+    compat folder with it and keeps one the user set."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self.base / "other-steam"
+        (self.other / "steamapps").mkdir(parents=True)
+        # Detection answers "a whole installation" for whatever it is asked.
+        (self.home / "winsteam_detect.py").write_text(
+            'print(\'{"full_install": true}\')\n')
+
+    def compat_line(self, result):
+        lines = [l for l in result.stdout.splitlines() if "compat tools  :" in l]
+        self.assertEqual(len(lines), 1, result.stdout)
+        return lines[0].split(":", 1)[1].strip()
+
+    def test_the_derived_folder_follows_the_adopted_installation(self):
+        result = self.setup("preflight", f"--migrate-from={self.other}")
+        self.assertEqual(self.compat_line(result),
+                         str(self.other / "compatibilitytools.d"))
+
+    def test_a_folder_the_user_set_is_kept(self):
+        mine = self.base / "my-tools"
+        result = self.setup("preflight", f"--migrate-from={self.other}",
+                            WINSTEAM_COMPAT_DIR=str(mine))
+        self.assertEqual(self.compat_line(result), str(mine))
+
+
 if __name__ == "__main__":
     unittest.main()

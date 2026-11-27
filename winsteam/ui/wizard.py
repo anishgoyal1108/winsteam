@@ -509,8 +509,30 @@ class SetupWizard(QDialog):
         v.addStretch(1)
         return w
 
+    def adopted_steam_root(self):
+        """The Steam folder setup will run things from, when it is not the one
+        WinSteam finds by itself; None otherwise.
+
+        Setup adopts a chosen (or detected) folder that is a whole Steam
+        installation, not a bare library folder. It did so for that run
+        only: nothing wrote it down, the permissions page did not check it,
+        and a Steam outside the places WinSteam looks (a snap) was set up
+        into and then not found.
+        """
+        if not self.migrate_from or not getattr(self, "migrate_full", False):
+            return None
+        chosen = Path(self.migrate_from)
+        found = env.steam_root
+        try:
+            if found is not None and chosen.resolve() == Path(found).resolve():
+                return None
+        except OSError:
+            pass
+        return chosen
+
     def detect_steam_install(self):
         self.migrate_from = ""
+        self.migrate_full = False
         try:
             found = detect_module.detect()
         except OSError:
@@ -524,6 +546,7 @@ class SetupWizard(QDialog):
         path = str(d.get("path") or "")
         if path:
             self.migrate_from = path
+            self.migrate_full = d.get("full_install") is True
             kind = str(d.get("kind") or "").strip()
             games = d.get("games")
             self.src_label.setText(
@@ -559,6 +582,7 @@ class SetupWizard(QDialog):
             return
         info = res.get("info") or {}
         self.migrate_from = info.get("path", d)
+        self.migrate_full = info.get("full_install") is True
         self.src_label.setText(
             f"Using:<br><b>{escape(str(self.migrate_from))}</b><br>"
             f"{escape(str(res.get('message', '')))}")
@@ -746,7 +770,8 @@ class SetupWizard(QDialog):
         # location for the rest of the process, and cancelling the wizard left
         # the reconfiguration behind for the Settings window.
         proposed = env.proposed(prefix_root=self.prefix_choice(),
-                                extra_libraries=self.extra_libraries())
+                                extra_libraries=self.extra_libraries(),
+                                steam_root=self.adopted_steam_root())
         # No blanket try/except around the check itself. An earlier version
         # wrapped this and set missing=[] on any exception, so when the module
         # API changed underneath it the AttributeError was swallowed and the
@@ -917,6 +942,9 @@ class SetupWizard(QDialog):
             updates["WINSTEAM_PREFIX_ROOT"] = str(self.prefix_choice())
         extra = self.extra_libraries()
         updates["WINSTEAM_LIBRARIES"] = ":".join(extra)
+        adopted = self.adopted_steam_root()
+        if adopted is not None:
+            updates["WINSTEAM_STEAM_ROOT"] = str(adopted)
         if updates:
             write_config(updates)
 

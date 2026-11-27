@@ -2135,5 +2135,78 @@ class FinishWithoutSignInTests(WizardCase):
         self.assertEqual(wiz.index, wizard.SetupWizard.PAGE_LOGIN)
 
 
+class AdoptedSteamRootTests(WizardCase):
+    """A whole Steam installation setup will adopt is written down and
+    is what the permissions page checks."""
+
+    flatpak = True
+
+    def install(self, name="other-steam"):
+        root = self.root / name
+        (root / "steamapps").mkdir(parents=True)
+        (root / "compatibilitytools.d").mkdir()
+        return root
+
+    def config_text(self):
+        path = self.root / "config"
+        return path.read_text() if path.exists() else ""
+
+    def test_a_chosen_installation_is_written_down(self):
+        chosen = self.install()
+        self.wiz.migrate_from = str(chosen)
+        self.wiz.migrate_full = True
+        self.wiz.persist_choices()
+        self.assertIn(f"WINSTEAM_STEAM_ROOT={chosen}", self.config_text().splitlines())
+
+    def test_the_installation_winsteam_finds_itself_is_not(self):
+        self.wiz.migrate_from = str(self.steam_root)
+        self.wiz.migrate_full = True
+        self.wiz.persist_choices()
+        self.assertNotIn("WINSTEAM_STEAM_ROOT", self.config_text())
+
+    def test_a_library_folder_is_not_an_installation(self):
+        library = self.root / "Games"
+        (library / "steamapps").mkdir(parents=True)
+        self.wiz.migrate_from = str(library)
+        self.wiz.migrate_full = False
+        self.wiz.persist_choices()
+        self.assertNotIn("WINSTEAM_STEAM_ROOT", self.config_text())
+
+    def test_the_permissions_page_checks_the_adopted_installation(self):
+        chosen = self.install()
+        self.wiz.migrate_from = str(chosen)
+        self.wiz.migrate_full = True
+        seen = {}
+
+        def record(proposed, *_a, **_k):
+            seen["root"] = proposed.steam_root
+            seen["compat"] = proposed.compat_dir
+            return []
+
+        with patch.object(wizard.perms, "check", side_effect=record), \
+                patch.object(wizard.perms, "missing_capabilities", return_value=[]):
+            self.wiz.refresh_perms()
+        self.assertEqual(seen["root"], chosen)
+        self.assertEqual(seen["compat"], chosen / "compatibilitytools.d")
+        self.assertEqual(wizard.env.steam_root, self.steam_root)
+
+    def test_detection_and_the_picker_say_whether_it_is_an_installation(self):
+        chosen = self.install()
+        found = [{"path": str(chosen), "kind": "snap", "full_install": True}]
+        with patch.object(wizard.detect_module, "detect", return_value=found):
+            self.wiz.detect_steam_install()
+        self.assertTrue(self.wiz.migrate_full)
+        self.assertEqual(self.wiz.adopted_steam_root(), chosen)
+        library = self.root / "Games"
+        (library / "steamapps").mkdir(parents=True)
+        with patch.object(wizard.QFileDialog, "getExistingDirectory",
+                          return_value=str(library)), \
+                patch.object(wizard.detect_module, "check", return_value=(
+                    True, "a library", {"path": str(library), "full_install": False})):
+            self.wiz._pick_source()
+        self.assertFalse(self.wiz.migrate_full)
+        self.assertIsNone(self.wiz.adopted_steam_root())
+
+
 if __name__ == "__main__":
     unittest.main()

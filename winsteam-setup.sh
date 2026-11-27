@@ -130,8 +130,14 @@ if [ -n "$MIGRATE_FROM" ]; then
     ADOPT_LIB="$MIGRATE_FROM"
     if python3 "$WINSTEAM_HOME/winsteam_detect.py" --check "$MIGRATE_FROM" --json \
          2>/dev/null | grep -q '"full_install": true'; then
+        _old_root=${WINSTEAM_STEAM_ROOT:-}
         export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
-        WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
+        # Only the folder derived from the old root follows the new one: a
+        # WINSTEAM_COMPAT_DIR of the user's was replaced too.
+        if [ "$WINSTEAM_COMPAT_DIR" = "$_old_root/compatibilitytools.d" ]; then
+            WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
+        fi
+        unset _old_root
         WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
         export WINSTEAM_COMPAT_DIR WINSTEAM_TOOL_DIR
     fi

@@ -186,10 +186,13 @@ class Env:
         # Kept: the live properties below have to consult the same file the
         # frozen values came from, or the two halves disagree.
         self.cfg = cfg = load_config()
+        # Set by proposed() only: a choice not saved yet outranks both.
+        overrides = self.__dict__.get("_overrides") or {}
 
         def get(name, default=None):
             # environment beats config beats default, matching winsteam-env.sh
-            return os.environ.get(name) or cfg.get(name) or default
+            return (overrides.get(name) or os.environ.get(name)
+                    or cfg.get(name) or default)
 
         home = Path.home()
         # Where the tooling lives: this file's own directory unless told
@@ -310,7 +313,8 @@ class Env:
         self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
 
     def proposed(self, prefix_root: str | Path | None = None,
-                 extra_libraries: list[str | Path] | None = None) -> "Env":
+                 extra_libraries: list[str | Path] | None = None,
+                 steam_root: str | Path | None = None) -> "Env":
         """A copy of this environment with somewhere else chosen.
 
         For asking questions about a configuration that has not been saved
@@ -318,10 +322,19 @@ class Env:
         prefix, steam_dir and libraries pointing at the old location, and the
         change outlives whatever made it: a cancelled dialog would leave the
         rest of the process reconfigured.
+
+        Another steam_root is resolved afresh, since the compatibility tools,
+        the runtime and the backend follow from it; a WINSTEAM_COMPAT_DIR of
+        the user's stays as it is, as in winsteam-setup.sh.
         """
         if not self.__dict__.get("_resolved"):
             self._resolve()
-        other = copy.copy(self)
+        if steam_root is not None and Path(steam_root) != self.steam_root:
+            other = Env()
+            other.__dict__["_overrides"] = {"WINSTEAM_STEAM_ROOT": str(steam_root)}
+            other._resolve()
+        else:
+            other = copy.copy(self)
         if prefix_root is not None:
             other.prefix_root = Path(prefix_root)
         if extra_libraries is not None:

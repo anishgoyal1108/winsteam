@@ -1074,6 +1074,58 @@ class EnvironmentIssueGroupingTests(unittest.TestCase):
         self.assertEqual(group_environment_issues([]), [])
 
 
+class ProposedSteamRootTests(unittest.TestCase):
+    """A Steam root not saved yet, resolved as if it were."""
+
+    def proposed(self, home, root, **variables):
+        environment = {"HOME": str(home)}
+        environment.update(variables)
+        with patch.dict(os.environ, environment, clear=True):
+            live = winsteam.env.Env()
+            live._resolve()
+            return live, live.proposed(steam_root=root)
+
+    def test_the_compat_folder_follows_a_chosen_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            make_steam_root(home, NATIVE_ROOT, games=2)
+            snap = make_steam_root(home, "snap/steam/common/.local/share/Steam")
+            make_compat_tool(snap / "compatibilitytools.d", "build-1", patched=True)
+            live, other = self.proposed(home, snap)
+            self.assertEqual(other.steam_root, snap)
+            self.assertEqual(other.compat_dir, snap / "compatibilitytools.d")
+            self.assertEqual(other.tool, "build-1")
+            self.assertEqual(live.steam_root, home / NATIVE_ROOT)
+            self.assertEqual(live.compat_dir, home / NATIVE_ROOT / "compatibilitytools.d")
+
+    def test_a_compat_folder_the_user_set_stays(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            make_steam_root(home, NATIVE_ROOT, games=2)
+            snap = make_steam_root(home, "snap/steam/common/.local/share/Steam")
+            mine = home / "my-tools"
+            _live, other = self.proposed(home, snap, WINSTEAM_COMPAT_DIR=str(mine))
+            self.assertEqual(other.compat_dir, mine)
+
+    def test_the_chosen_root_outranks_one_named_in_the_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            named = make_steam_root(home, NATIVE_ROOT)
+            chosen = make_steam_root(home, FLATPAK_ROOT)
+            live, other = self.proposed(home, chosen, WINSTEAM_STEAM_ROOT=str(named))
+            self.assertEqual(other.steam_root, chosen)
+            self.assertTrue(other.flatpak)
+            self.assertFalse(live.flatpak)
+
+    def test_the_same_root_is_the_copy_it_was(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = make_steam_root(home, NATIVE_ROOT)
+            live, other = self.proposed(home, root)
+            self.assertEqual(other.steam_root, live.steam_root)
+            self.assertNotIn("_overrides", other.__dict__)
+
+
 if __name__ == "__main__":
     unittest.main()
 
