@@ -1013,7 +1013,10 @@ class Launcher(QMainWindow):
             if g:
                 idx = self.gpu.findData(g.card)
         if idx < 0:
-            idx = self.gpu.findData(self._game_gpu_default())
+            offered = self._game_gpu_default()
+            idx = self.gpu.findData(offered)
+            Launcher._note_offered_row(
+                self, offered, getattr(self, "_offered_why", ""))
         self.gpu.setCurrentIndex(max(0, idx))
 
     def _game_gpu_default(self):
@@ -1035,7 +1038,9 @@ class Launcher(QMainWindow):
                 device = None
             cached = device.card if device else self._default_gpu
             self._offered_gpu = cached
-            Launcher._note_offered_row(self, cached, why)
+            # What chose it, for the row's note; said where the list
+            # is set, not here, which also serves checks with no list.
+            self._offered_why = why
         return cached
 
     def _note_offered_row(self, card, why):

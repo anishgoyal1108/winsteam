@@ -2331,18 +2331,45 @@ class OfferedGpuTests(LauncherWidgetTest):
         config, interface, default = self.asking(
             Gpu(card="card2", vendor="nvidia"), why="interface")
         with config, interface, default:
-            window._game_gpu_default()
+            window._select_stored_gpu("")
         window._offered_gpu = None
         config, interface, default = self.asking(
             Gpu(card="card1", vendor="nvidia"), why="overrides")
         with config, interface, default:
-            self.assertEqual(window._game_gpu_default(), "card1")
+            window._select_stored_gpu("")
+
+        self.assertEqual(window.gpu.currentData(), "card1")
 
         self.assertEqual(
             self.rows(window),
             ["card0", "card1   named by Steam's Flatpak overrides", "card2"])
         self.assertEqual([window.gpu.itemData(i) for i in range(3)],
                          ["card0", "card1", "card2"])
+
+    def test_working_out_the_offer_touches_no_row(self):
+        # It also serves checks with no list (the simulated machines).
+        window = self.make_window()
+        config, interface, default = self.asking(
+            Gpu(card="card2", vendor="nvidia"), why="interface")
+
+        with config, interface, default:
+            self.assertEqual(window._game_gpu_default(), "card2")
+
+        self.assertEqual(self.rows(window), ["card0", "card1", "card2"])
+        self.assertEqual(window._offered_why, "interface")
+
+    def test_the_cached_offer_keeps_its_reason_for_the_next_game(self):
+        window = self.make_window()
+        config, interface, default = self.asking(
+            Gpu(card="card2", vendor="nvidia"), why="overrides")
+        with config, interface, default as offered:
+            window._select_stored_gpu("")
+            window.gpu.setItemText(2, "card2")
+            window._select_stored_gpu("")
+
+        self.assertEqual(offered.call_count, 1)
+        self.assertEqual(self.rows(window)[2],
+                         "card2   named by Steam's Flatpak overrides")
 
     def test_a_saved_gpu_adds_no_note(self):
         window = self.make_window()
