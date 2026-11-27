@@ -45,6 +45,11 @@ tag is patched and recorded as it is (`WINSTEAM_FORCE=1` unpacks it anew).
 Every tree `update` installs holds `.winsteam-variant`, the variant it was
 built as, and `check` offers a reinstall where this machine needs another.
 
+`--check` asks every module and names each one that fails; applying stops at
+the first. `WINSTEAM_PATCH_DIR` names another directory of modules for
+`reapply-wineland-patches.sh` alone: it is how the tests put stand-in modules
+in place. Module 30 and `winsteam-cef.sh` still read `$WINSTEAM_HOME/patches`.
+
 `--tool-only` verifies the Proton build and nothing outside it. Module 40's
 `check` also compares the prefix's `syswow64/d3d9.dll` with the build's DXVK,
 and right after an upgrade the prefix still holds the previous build's files:

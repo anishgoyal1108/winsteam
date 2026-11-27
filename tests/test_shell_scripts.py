@@ -810,6 +810,88 @@ class CheckScopeTests(unittest.TestCase):
             gate, r'reapply-wineland-patches\.sh" --check --tool-only')
 
 
+class CheckEveryModuleTests(unittest.TestCase):
+    """--check asks every module and fails at the end, so a tree that
+    misses several patches is reported as missing each of them. Applying
+    still stops at the first module that fails. Each stand-in module notes
+    in the tool directory that it ran, and how."""
+
+    MODULE = ('#!/bin/sh\n'
+              'touch "$2/ran-{name}-$1"\n'
+              '{body}\n')
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.patches = self.home / "patches"
+        self.patches.mkdir()
+        self.tool = self.home / "tool"
+        self.tool.mkdir()
+        (self.tool / "proton").write_text(PATCHED_PROTON)
+
+    def module(self, name, ok):
+        body = "exit 0" if ok else 'echo "    {} is missing" >&2; exit 1'.format(name)
+        (self.patches / f"{name}.sh").write_text(
+            self.MODULE.format(name=name, body=body))
+
+    def run_patches(self, *flags):
+        return subprocess.run(
+            ["sh", str(ROOT / "reapply-wineland-patches.sh"), *flags,
+             str(self.tool)],
+            capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home,
+                                   WINSTEAM_PATCH_DIR=str(self.patches)))
+
+    def ran(self):
+        return sorted(p.name for p in self.tool.glob("ran-*"))
+
+    def test_a_check_asks_every_module_and_names_each_failure(self):
+        self.module("10-first", ok=False)
+        self.module("20-second", ok=True)
+        self.module("30-third", ok=False)
+
+        result = self.run_patches("--check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), ["ran-10-first-check",
+                                      "ran-20-second-check",
+                                      "ran-30-third-check"])
+        self.assertIn("check FAILED for: 10-first 30-third", result.stderr)
+        self.assertIn("10-first is missing", result.stderr)
+        self.assertIn("30-third is missing", result.stderr)
+        self.assertNotIn("check OK", result.stdout)
+
+    def test_one_failure_at_the_end_still_fails(self):
+        self.module("10-first", ok=True)
+        self.module("20-second", ok=False)
+
+        result = self.run_patches("--check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("check FAILED for: 20-second", result.stderr)
+
+    def test_a_clean_check_says_so(self):
+        self.module("10-first", ok=True)
+        self.module("20-second", ok=True)
+
+        result = self.run_patches("--check")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("all compatibility patches: check OK", result.stdout)
+        self.assertNotIn("FAILED", result.stderr)
+
+    def test_applying_stops_at_the_first_failure(self):
+        self.module("10-first", ok=False)
+        self.module("20-second", ok=True)
+
+        result = self.run_patches()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.ran(), ["ran-10-first-apply"])
+        self.assertNotIn("apply OK", result.stdout)
+
+
 class ClientRunningTests(unittest.TestCase):
     """client_running only counts a steam.exe in WinSteam's own wine prefix, so
     a Steam running in a different prefix (a plain ~/.wine install) is ignored."""

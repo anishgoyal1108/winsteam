@@ -28,6 +28,11 @@ while :; do
 done
 
 TARGET=${1:-$WINSTEAM_TOOL_DIR}
+# WINSTEAM_PATCH_DIR is a seam for tests, which put stand-in modules there.
+# It changes which modules this script runs and nothing else: module 30 still
+# takes its verdict from $WINSTEAM_HOME/patches/compat-fingerprint, and
+# winsteam-cef.sh asks $WINSTEAM_HOME/patches/30-... whether the payload is
+# usable. A real install never sets it.
 PATCH_DIR=${WINSTEAM_PATCH_DIR:-$WINSTEAM_HOME/patches}
 
 [ -f "$TARGET/proton" ] || {
@@ -45,10 +50,22 @@ set -- "$PATCH_DIR"/[0-9][0-9]-*.sh
     exit 1
 }
 
+# Applying stops at the first module that fails: the ones after it may build
+# on its work. A check asks every module, so that a tree missing several
+# patches is reported as missing all of them, not as "module 10 missing".
+failed=""
 for module in "$@"; do
     name=${module##*/}
     printf '  [%s] %s\n' "$MODE" "${name%.sh}"
-    sh "$module" "$MODE" "$TARGET"
+    if [ "$MODE" = check ]; then
+        sh "$module" "$MODE" "$TARGET" || failed="$failed ${name%.sh}"
+    else
+        sh "$module" "$MODE" "$TARGET"
+    fi
 done
 
+if [ -n "$failed" ]; then
+    echo "  compatibility patches: check FAILED for:$failed" >&2
+    exit 1
+fi
 echo "  all compatibility patches: $MODE OK"
