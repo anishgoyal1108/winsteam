@@ -409,12 +409,7 @@ cmd_update() {
     # Record which tool to use, so every script resolves to the build that was
     # actually installed rather than guessing at whatever is lying around.
     _cfg="${WINSTEAM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config}"
-    mkdir -p "$(dirname "$_cfg")" 2>/dev/null
-    if [ -f "$_cfg" ] && grep -q "^WINSTEAM_TOOL=" "$_cfg" 2>/dev/null; then
-        sed -i "s|^WINSTEAM_TOOL=.*|WINSTEAM_TOOL=$_tag|" "$_cfg"
-    else
-        printf 'WINSTEAM_TOOL=%s\n' "$_tag" >> "$_cfg"
-    fi
+    winsteam_record_tool "$_tag"
     echo "  recorded WINSTEAM_TOOL=$_tag in $_cfg"
 
     # Proton starts through the Steam Linux Runtime, and WinSteam keeps its

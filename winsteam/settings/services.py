@@ -247,6 +247,16 @@ def needs_first_time_setup() -> bool:
     return _setup_marker().exists() or not prefix_registered()
 
 
+def session_running() -> bool:
+    """Whether anything is running in the configured wine prefix.
+
+    Imported at call time: winsteam.games reads the libraries and has no
+    business being loaded for a module that only edits the settings file.
+    """
+    from winsteam.games import winsteam_session_running
+    return winsteam_session_running()
+
+
 def _safe_to_remove(path: Path) -> bool:
     """Whether a reset may delete this path.
 
@@ -342,6 +352,21 @@ def _default_backup_name() -> str:
     return "winsteam-backup-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".bak"
 
 
+def _restored_file(payload: str) -> bytes:
+    """A backup payload as the bytes of the file it came from.
+
+    A backup carries each payload without its outer line breaks (the fence
+    above it counts lines), so the last line arrives unterminated. Written
+    back that way, the settings file lost its last setting on the shell side:
+    winsteam-env.sh reads it a line at a time, and `read` reports a line with
+    no line break after it as the end of the file. Seen on 2026-11-27, where
+    the last line was WINSTEAM_TOOL: the launcher showed the restored build
+    and the session scripts fell back to whichever build was newest on disk.
+    """
+    text = payload.rstrip("\n")
+    return (text + "\n" if text else "").encode("utf-8", "surrogateescape")
+
+
 def restore_from_backup(backup) -> None:
     """Write a parsed backup's settings and per-game config back to disk.
 
@@ -355,10 +380,9 @@ def restore_from_backup(backup) -> None:
     settings_path = config_path()
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(settings_path,
-                 _sanitize_settings(backup.settings).encode("utf-8",
-                                                            "surrogateescape"))
+                 _restored_file(_sanitize_settings(backup.settings)))
     games_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(games_path, backup.games.encode("utf-8", "surrogateescape"))
+    atomic_write(games_path, _restored_file(backup.games))
     clear_needs_setup()
 
 
@@ -646,6 +670,20 @@ class SettingsActions(QDialog):
     def reset_winsteam(self):
         """Pick a scope, offer a backup, confirm once, then wipe and hand the
         user back to first-time setup."""
+        # Before any question: a reset under a running session deletes the
+        # settings it was started with, and the wider one deletes the wine
+        # prefix out from under the client (its processes go on running from
+        # files that are gone, and setup then finds "Steam is running" in a
+        # prefix that does not exist). Until 2026-11-27 nothing here looked.
+        if session_running():
+            QMessageBox.warning(
+                self, "Windows Steam is running",
+                "Close Windows Steam before resetting.\n\n"
+                "A reset deletes the settings the running session was "
+                "started with, and \"Reset everything\" deletes the wine "
+                "prefix it is running in. Quit Steam, or use Force Kill "
+                "Steam in the launcher, then reset.")
+            return
         box = QMessageBox(self)
         box.setWindowTitle("Reset WinSteam")
         box.setText("What would you like to reset?")

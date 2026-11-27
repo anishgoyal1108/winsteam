@@ -102,6 +102,41 @@ class ToolStageTests(unittest.TestCase):
         self.assertEqual(self.configured(),
                          "WINSTEAM_TOOL=the-older-whitelisted-build")
 
+    def test_a_build_found_installed_is_written_down_when_no_build_is_named(self):
+        # After a reset the config is gone and the build is still on disk.
+        self.install("found-on-disk")
+        self.config.unlink()
+
+        result = self.setup()
+
+        self.assertEqual(self.calls(), [], result.stdout)
+        self.assertIn("already installed", result.stdout)
+        self.assertIn("recorded WINSTEAM_TOOL=found-on-disk", result.stdout)
+        self.assertEqual(self.configured(), "WINSTEAM_TOOL=found-on-disk")
+
+    def test_the_line_is_added_below_what_the_config_already_holds(self):
+        # The wizard writes the prefix and the libraries before setup runs,
+        # and a file written by hand may not end its last line.
+        self.install("found-on-disk")
+        self.config.write_text("# mine\nWINSTEAM_LIBRARIES=")
+
+        result = self.setup("--tool-tag=found-on-disk")
+
+        self.assertEqual(self.calls(), [], result.stdout)
+        self.assertEqual(
+            self.config.read_text(),
+            "# mine\nWINSTEAM_LIBRARIES=\nWINSTEAM_TOOL=found-on-disk\n")
+
+    def test_a_config_that_names_the_build_is_left_as_it_is(self):
+        self.install("in-use")
+        self.config.write_text("WINSTEAM_TOOL=in-use\nWINSTEAM_WAYLAND=1\n")
+
+        result = self.setup()
+
+        self.assertNotIn("recorded WINSTEAM_TOOL", result.stdout)
+        self.assertEqual(self.config.read_text(),
+                         "WINSTEAM_TOOL=in-use\nWINSTEAM_WAYLAND=1\n")
+
     def test_with_nothing_installed_the_updater_is_left_to_choose(self):
         result = self.setup()
 

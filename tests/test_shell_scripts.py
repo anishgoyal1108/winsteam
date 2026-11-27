@@ -928,6 +928,76 @@ class ConfigEvalSafetyTests(unittest.TestCase):
             self.assertEqual(result.stdout, "my-proton")
 
 
+    def test_a_last_line_without_a_line_break_is_still_read(self):
+        # `read` fills the variables and then reports the end of the file,
+        # so the loop used to stop one setting early.
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            config = home / "config"
+            config.write_text("WINSTEAM_LIBRARIES=\nWINSTEAM_TOOL=my-proton")
+            environment = dict(os.environ)
+            environment.pop("WINSTEAM_TOOL", None)
+            environment.update({
+                "HOME": str(home),
+                "WINSTEAM_HOME": str(ROOT),
+                "WINSTEAM_CONFIG": str(config),
+                "WINSTEAM_STATE": str(home / "state"),
+                "WINSTEAM_STEAM_ROOT": str(home / "steam"),
+            })
+            result = subprocess.run(
+                ["sh", "-c",
+                 f". {ROOT / 'winsteam-env.sh'} && printf '%s' \"$WINSTEAM_TOOL\""],
+                capture_output=True, text=True, env=environment, timeout=30)
+            self.assertEqual(result.stdout, "my-proton")
+
+
+class RecordToolTests(unittest.TestCase):
+    """winsteam_record_tool: the one writer of the WINSTEAM_TOOL line that the
+    updater and setup share."""
+
+    def record(self, before, tag="new-build"):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            config = home / "cfg" / "config"
+            if before is not None:
+                config.parent.mkdir()
+                config.write_text(before)
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.startswith("WINSTEAM_")}
+            environment.update({
+                "HOME": str(home),
+                "WINSTEAM_HOME": str(ROOT),
+                "WINSTEAM_CONFIG": str(config),
+                "WINSTEAM_STATE": str(home / "state"),
+                "WINSTEAM_STEAM_ROOT": str(home / "steam"),
+            })
+            result = subprocess.run(
+                ["sh", "-c",
+                 f". {ROOT / 'winsteam-env.sh'} && winsteam_record_tool {tag}"],
+                capture_output=True, text=True, env=environment, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return config.read_text()
+
+    def test_a_missing_config_is_made_with_the_line(self):
+        self.assertEqual(self.record(None), "WINSTEAM_TOOL=new-build\n")
+
+    def test_an_existing_line_is_replaced_in_place(self):
+        self.assertEqual(
+            self.record("# c\nWINSTEAM_TOOL=old\nWINSTEAM_WAYLAND=1\n"),
+            "# c\nWINSTEAM_TOOL=new-build\nWINSTEAM_WAYLAND=1\n")
+
+    def test_the_line_is_added_after_the_others(self):
+        self.assertEqual(
+            self.record("WINSTEAM_WAYLAND=1\n"),
+            "WINSTEAM_WAYLAND=1\nWINSTEAM_TOOL=new-build\n")
+
+    def test_an_unended_last_line_is_ended_first(self):
+        # Glued to it, neither setting would be read.
+        self.assertEqual(
+            self.record("WINSTEAM_WAYLAND=1"),
+            "WINSTEAM_WAYLAND=1\nWINSTEAM_TOOL=new-build\n")
+
+
 def _extract_function(name):
     """The single-line body of a `name() { ... }` helper from winsteam-game.sh.
 

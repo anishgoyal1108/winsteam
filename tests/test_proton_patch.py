@@ -234,6 +234,24 @@ class OlderPatchTests(ModuleTestCase):
 
         self.assertEqual(self.proton.read_text(), upgraded)
 
+    def test_a_script_the_patch_does_not_fit_is_left_exactly_as_it_was(self):
+        # An older release's script: the launch check tries this at every
+        # start before it refuses, so it must leave nothing behind.
+        original = self.tool / "proton.orig"
+        self.assertIn("DISABLE_VK_LAYER_VALVE_steam_overlay_1",
+                      original.read_text())
+        original.write_text(original.read_text().replace(
+            "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "SOME_OTHER_SWITCH"))
+        before = sorted(path.name for path in self.tool.iterdir())
+
+        result = self.run_module("apply")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("older patched script is back in place", result.stderr)
+        self.assertEqual(self.proton.read_text(), self.older)
+        self.assertEqual(sorted(path.name for path in self.tool.iterdir()),
+                         before)
+
     def test_without_the_original_it_refuses_instead_of_guessing(self):
         (self.tool / "proton.orig").unlink()
 

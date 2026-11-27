@@ -1252,6 +1252,42 @@ class ResetConfirmationTests(ServiceTestCase):
             self.dialog.reset_winsteam()
         return remaining
 
+    def test_a_running_session_stops_the_reset_before_any_question(self):
+        asked = []
+        with (
+            patch.object(services, "session_running", return_value=True),
+            patch.object(services.QMessageBox, "warning") as warned,
+            patch.object(services.QMessageBox, "exec",
+                         lambda box: asked.append("scope")),
+            patch.object(services.QMessageBox, "question",
+                         lambda *a, **k: asked.append("question")),
+            patch.object(self.dialog, "_perform_reset") as performed,
+        ):
+            self.dialog.reset_winsteam()
+
+        self.assertEqual(asked, [])
+        self.assertFalse(performed.called)
+        self.assertEqual(warned.call_args.args[1], "Windows Steam is running")
+        self.assertIn("Force Kill Steam", warned.call_args.args[2])
+        self.assertTrue(self.config.exists())
+        self.assertTrue(self.prefix.is_dir())
+
+    def test_with_nothing_running_the_reset_asks_its_questions(self):
+        with (
+            patch.object(services, "session_running", return_value=False),
+            patch.object(services.QMessageBox, "warning") as warned,
+        ):
+            self.choose("Cancel", [])
+        self.assertFalse(warned.called)
+
+    def test_the_session_check_is_the_prefix_wide_one(self):
+        # Not steam.exe alone: a game or a helper left in the prefix is as
+        # much in the way of deleting it as the client is.
+        with patch("winsteam.games.winsteam_session_running",
+                   return_value=True) as wide:
+            self.assertTrue(services.session_running())
+        self.assertTrue(wide.called)
+
     def test_dismissing_the_first_box_destroys_nothing(self):
         self.choose(None, [])
 
@@ -1415,8 +1451,29 @@ class BackupPayloadTests(ServiceTestCase):
         parsed = backup_mod.Backup(settings="WINSTEAM_THEME=light\n",
                                    games="[400]\nNAME=Portal\n")
         restore_from_backup(parsed)
-        self.assertIn("WINSTEAM_THEME=light", self.config.read_text())
-        self.assertIn("NAME=Portal", self.env.games_conf.read_text())
+        # Exactly one line break at the end, whatever the payload came with.
+        self.assertEqual(self.config.read_text(), "WINSTEAM_THEME=light\n")
+        self.assertEqual(self.env.games_conf.read_text(),
+                         "[400]\nNAME=Portal\n")
+
+    def test_a_restored_file_ends_its_last_line(self):
+        # The shell half reads the settings a line at a time and never sees a
+        # last line that has no line break after it.
+        target = self.tmp / "round.bak"
+        backup_mod.write_backup(target, *backup_payload())
+        before = (self.config.read_bytes(), self.env.games_conf.read_bytes())
+        restore_from_backup(backup_mod.read_backup(target))
+        self.assertEqual(
+            (self.config.read_bytes(), self.env.games_conf.read_bytes()),
+            before)
+        self.assertTrue(self.config.read_bytes().endswith(b"=dark\n"))
+        self.assertTrue(
+            self.env.games_conf.read_bytes().endswith(b"Half-Life 2\n"))
+
+    def test_an_empty_payload_restores_an_empty_file(self):
+        restore_from_backup(backup_mod.Backup(settings="", games=""))
+        self.assertEqual(self.config.read_bytes(), b"")
+        self.assertEqual(self.env.games_conf.read_bytes(), b"")
 
     def test_restoring_clears_a_pending_setup_marker(self):
         self.env.state.mkdir(parents=True, exist_ok=True)

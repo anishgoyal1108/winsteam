@@ -228,6 +228,17 @@ run_setup() {
     if [ -f "$WINSTEAM_TOOL_DIR/proton" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ] \
        && { [ -z "$TOOL_TAG" ] || [ "$_have" = "$TOOL_TAG" ]; }; then
         say "already installed: $(cat "$WINSTEAM_TOOL_DIR/version" 2>/dev/null)"
+        # Nothing was installed, so the updater wrote nothing down either.
+        # After a reset the config names no build, and every start would then
+        # take whichever patched build is newest on disk: the build this run
+        # verified today, another one the day a second build is unpacked
+        # (seen 2026-11-27: setup over a reset left a config without the
+        # line the first setup had written). Write down the build found,
+        # unless the config already names one.
+        if ! grep -q '^WINSTEAM_TOOL=' "$WINSTEAM_CONFIG" 2>/dev/null; then
+            winsteam_record_tool "$WINSTEAM_TOOL" \
+                && say "recorded WINSTEAM_TOOL=$WINSTEAM_TOOL (the config named no build)"
+        fi
     else
         # A chosen tag that differs from what is installed is a deliberate
         # switch, so it overrides the "already installed" shortcut above.

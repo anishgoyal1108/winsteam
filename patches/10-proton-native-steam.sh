@@ -64,7 +64,10 @@ else
     [ -f "$PROTON.orig" ] || cp -p "$PROTON" "$PROTON.orig"
 fi
 
-if patch -p0 -F3 "$PROTON" < "$PAYLOAD" \
+# -r -: no reject file. A build the patch does not fit is asked again at every
+# launch (run-winsteam-safe.sh tries to re-apply before it refuses), and each
+# try left a proton.rej in the build's directory.
+if patch -p0 -F3 -r - "$PROTON" < "$PAYLOAD" \
    && python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PROTON" \
    && is_applied; then
     rm -f "$PROTON.winsteam-previous"

@@ -26,7 +26,11 @@ WINSTEAM_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam"
 WINSTEAM_CONFIG="${WINSTEAM_CONFIG:-$WINSTEAM_CONFIG_DIR/config}"
 if [ -r "$WINSTEAM_CONFIG" ]; then
     # Only KEY=VALUE lines; ignore comments and anything exotic.
-    while IFS='=' read -r _k _v; do
+    # "|| [ -n "$_k" ]": a last line with no line break after it is still a
+    # line. `read` returns non-zero for it, having filled the variables, and
+    # without this the loop ended one setting early (a file written by hand,
+    # or by a restore before 2026-11-27).
+    while IFS='=' read -r _k _v || [ -n "$_k" ]; do
         case "$_k" in
             ''|\#*) continue ;;
             WINSTEAM_*)
@@ -39,6 +43,23 @@ if [ -r "$WINSTEAM_CONFIG" ]; then
         esac
     done < "$WINSTEAM_CONFIG"
 fi
+
+# Write the build to use into the config file, the line every script and the
+# launcher resolve WINSTEAM_TOOL from: an existing line is replaced, otherwise
+# one is added. A file whose last line has no line break gets one first, or
+# the key would be glued to that line and neither would be read.
+winsteam_record_tool() {
+    _rt_cfg="${WINSTEAM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config}"
+    mkdir -p "$(dirname "$_rt_cfg")" 2>/dev/null
+    if [ -f "$_rt_cfg" ] && grep -q "^WINSTEAM_TOOL=" "$_rt_cfg" 2>/dev/null; then
+        sed -i "s|^WINSTEAM_TOOL=.*|WINSTEAM_TOOL=$1|" "$_rt_cfg"
+    else
+        if [ -s "$_rt_cfg" ] && [ -n "$(tail -c 1 "$_rt_cfg")" ]; then
+            printf '\n' >> "$_rt_cfg" || return 1
+        fi
+        printf 'WINSTEAM_TOOL=%s\n' "$1" >> "$_rt_cfg"
+    fi
+}
 
 # --- state, logs, cache ------------------------------------------------------
 : "${WINSTEAM_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/winsteam}"
