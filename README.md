@@ -211,7 +211,8 @@ offers an older one as well, that one runs without the cross-GPU patch, which
 is built for one release: its Steam interface is accelerated only on a GPU a
 monitor is on, and rendered on the CPU otherwise. Moving a prefix to an older
 build than it has run is not supported, and Settings says so before it does
-it.
+it. A build that is still unpacked, or whose archive is still in the cache
+and matches the published checksum, is not downloaded again.
 
 Upgrading from 0.1.0: see [the 0.2.0 release notes](https://github.com/anishgoyal1108/winsteam/releases/tag/v0.2.0).
 

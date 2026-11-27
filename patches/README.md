@@ -37,7 +37,13 @@ before is still the one in use. The downloaded archive stays in the cache.
 The same holds for the steps before it: an archive that fails its checksum
 or does not unpack changes neither the installed build nor the archive
 already in the cache, and with nothing reachable `update` says that instead
-of "no asset in release".
+of "no asset in release". A checksum that cannot be fetched stops the
+install; only one that is not published lets it go on unverified. The
+published checksum is fetched first, and an archive in the cache that
+matches it is used instead of a download. A build already unpacked under its
+tag is patched and recorded as it is (`WINSTEAM_FORCE=1` unpacks it anew).
+Every tree `update` installs holds `.winsteam-variant`, the variant it was
+built as, and `check` offers a reinstall where this machine needs another.
 
 `--tool-only` verifies the Proton build and nothing outside it. Module 40's
 `check` also compares the prefix's `syswow64/d3d9.dll` with the build's DXVK,

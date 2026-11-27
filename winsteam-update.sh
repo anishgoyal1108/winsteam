@@ -66,6 +66,20 @@ installed_tag() {
     awk '{print $2}' "$WINSTEAM_TOOL_DIR/version" 2>/dev/null
 }
 
+# Which variant a tree was installed as. The release's own files do not say,
+# and a tag compares equal whatever the variant, so a v3 tree copied to a CPU
+# without AVX2 was "up to date" and crashed at launch. `update` writes this
+# file into every tree it installs; a tree with none says nothing.
+VARIANT_FILE=.winsteam-variant
+tree_variant() { cat "$1/$VARIANT_FILE" 2>/dev/null; }
+
+# Whether a tree was recorded as a variant other than the one this machine
+# picks. A tree with no record is not one.
+variant_differs() {
+    _vd=$(tree_variant "$1")
+    [ -n "$_vd" ] && [ "$_vd" != "$(pick_variant)" ]
+}
+
 # GitHub API without gh, so this works on a machine that has never seen gh.
 api_get() {
     curl -fsSL -H "Accept: application/vnd.github+json" \
@@ -240,10 +254,28 @@ cmd_list() {
 cmd_check() {
     index_daily
     _cur=$(installed_tag); _new=$(whitelist_tags | head -1)
-    [ -n "$_new" ] || die "the whitelist is empty; no build has been measured"
+    if [ -z "$_new" ]; then
+        [ -n "$_cur" ] || die "the whitelist is empty; no build has been measured"
+        # A published index can take the only build off the list. That is
+        # not an error of this install: the build stays, and there is simply
+        # nothing to move to.
+        echo "  installed: $_cur"
+        echo "  newest whitelisted: <none>"
+        echo "  -> nothing to install: the whitelist names no build for these patches."
+        echo "     WinSteam keeps using $_cur."
+        if [ "$(whitelist_status "$_cur")" = incompatible ]; then
+            echo "     It is measured incompatible: $(whitelist_reason "$_cur")"
+        fi
+        return 1
+    fi
     echo "  installed: ${_cur:-<none>}"
     echo "  newest whitelisted: $_new"
     echo "  variant:   $(pick_variant)"
+    if [ "$_cur" = "$_new" ] && variant_differs "$WINSTEAM_TOOL_DIR"; then
+        echo "  -> the installed tree is the $(tree_variant "$WINSTEAM_TOOL_DIR") build, and this machine needs $(pick_variant)"
+        echo "     \`winsteam-update.sh update\` installs the $(pick_variant) build of $_new"
+        return 0
+    fi
     if [ "$_cur" = "$_new" ]; then echo "  -> up to date"; return 1; fi
     if installed_is_newer_than "$_new"; then
         echo "  -> nothing newer: the installed build is newer than every whitelisted one"
@@ -264,7 +296,8 @@ cmd_update() {
     [ -n "$_tag" ] || die "no tag, and the whitelist is empty"
     _var=$(pick_variant)
     _cur=$(installed_tag)
-    if [ "$_cur" = "$_tag" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ]; then
+    if [ "$_cur" = "$_tag" ] && [ "${WINSTEAM_FORCE:-0}" != "1" ] \
+       && ! variant_differs "$WINSTEAM_TOOL_DIR"; then
         echo "already on $_tag (WINSTEAM_FORCE=1 to reinstall)"; return 0
     fi
     # "The newest whitelisted build" is not an update when the installed one
@@ -311,6 +344,28 @@ cmd_update() {
         die "refusing to install a build outside the whitelist"
     fi
 
+    # The build may be on disk already: installed before and then replaced
+    # by another one in Settings, which lists it as "(installed)". That used
+    # to be downloaded again, 360 MB, to unpack the same tree over itself.
+    # The copy on disk is used when its version file names the tag and it
+    # was not recorded as another variant; the patch step then decides as
+    # it does for a download. A reinstall (WINSTEAM_FORCE=1) unpacks anew.
+    _dest="$WINSTEAM_COMPAT_DIR/$_tag"
+    if [ "${WINSTEAM_FORCE:-0}" != "1" ] && [ -f "$_dest/proton" ] \
+       && [ "$(awk '{print $2}' "$_dest/version" 2>/dev/null)" = "$_tag" ] \
+       && ! variant_differs "$_dest"; then
+        echo "  $_tag is already unpacked in $_dest; not downloading it again"
+        echo "  applying patches"
+        if [ -x "$REAPPLY" ] && "$REAPPLY" "$_dest"; then
+            WINSTEAM_TOOL="$_tag"; export WINSTEAM_TOOL
+            WINSTEAM_TOOL_DIR="$_dest"; export WINSTEAM_TOOL_DIR
+            finish_install "$_tag"
+            echo "  done."
+            return 0
+        fi
+        echo "  the patches do not go into the copy on disk; downloading $_tag again"
+    fi
+
     _url=$(asset_url "$_tag" "$_var")
     _rc=$?
     if [ -z "$_url" ]; then
@@ -329,27 +384,46 @@ cmd_update() {
     _stage="$WINSTEAM_CACHE/stage.$$"
     trap 'rm -rf "$_stage" "$_part" "$_part.sha512sum"' EXIT
     trap 'exit 1' HUP INT TERM
-    echo "  downloading $(basename "$_url")"
-    curl -fL --retry 3 -o "$_part" "$_url" || die "download failed"
-
-    # Verify when a checksum is published (the out-of-band assets have none).
+    # The published checksum first (the out-of-band assets have none). It is
+    # what tells an archive already in the cache from one to download: the
+    # runtime's downloader reused its archive, this one fetched 360 MB again
+    # at every reinstall. Not being able to ask is not the same answer as
+    # there being none: a network blip used to read "no published checksum,
+    # not verified" and the install went on unverified.
     _sum=$(printf '%s' "$_url" | sed 's/\.tar\.xz$/.sha512sum/')
-    _verified=0
+    _verified=0; _want=""
     if curl -fsSL -o "$_part.sha512sum" "$_sum" 2>/dev/null; then
         if have sha512sum; then
             _want=$(awk '{print $1}' "$_part.sha512sum")
+        else
+            echo "  WARNING: sha512sum is not installed; the archive is not verified" >&2
+        fi
+    else
+        _crc=$?
+        curl_said_no "$_crc" || die "could not fetch the published checksum for $(basename "$_url") (is the network up?); nothing was changed"
+        echo "  WARNING: no published checksum for this asset; not verified" >&2
+    fi
+
+    _archive=$_part
+    if [ -n "$_want" ] && [ -f "$_tb" ] \
+       && [ "$(sha512sum "$_tb" | awk '{print $1}')" = "$_want" ]; then
+        echo "  $(basename "$_tb") is already in the cache and matches the published checksum; not downloading it again"
+        _archive=$_tb
+        _verified=1
+    else
+        echo "  downloading $(basename "$_url")"
+        curl -fL --retry 3 -o "$_part" "$_url" || die "download failed"
+        if [ -n "$_want" ]; then
             _got=$(sha512sum "$_part" | awk '{print $1}')
             [ "$_want" = "$_got" ] || die "sha512 mismatch for $(basename "$_tb"); nothing was changed"
             echo "  checksum OK"
             _verified=1
         fi
-    else
-        echo "  WARNING: no published checksum for this asset; not verified" >&2
     fi
 
     # The extension is not the format. The beta10rc asset is bzip2 despite
     # being named .tar.xz, so dispatch on the magic bytes instead.
-    case "$(dd if="$_part" bs=6 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
+    case "$(dd if="$_archive" bs=6 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
         fd377a585a00*) _d=J ;;   # xz
         425a68*)       _d=j ;;   # bzip2
         1f8b*)         _d=z ;;   # gzip
@@ -358,10 +432,13 @@ cmd_update() {
 
     rm -rf "$_stage"; mkdir -p "$_stage"
     echo "  extracting"
-    tar -x${_d}f "$_part" -C "$_stage" || die "extract failed; nothing was changed"
+    tar -x${_d}f "$_archive" -C "$_stage" || die "extract failed; nothing was changed"
     _top=$(find "$_stage" -mindepth 1 -maxdepth 1 -type d | head -1)
     [ -f "$_top/proton" ] || die "extracted tree has no proton script; nothing was changed"
-    mv -f "$_part" "$_tb" || die "cannot keep the archive in $WINSTEAM_CACHE"
+    printf '%s\n' "$_var" > "$_top/$VARIANT_FILE"
+    if [ "$_archive" = "$_part" ]; then
+        mv -f "$_part" "$_tb" || die "cannot keep the archive in $WINSTEAM_CACHE"
+    fi
     # A checksum beside the archive is the one it was verified against.
     if [ "$_verified" = 1 ]; then
         mv -f "$_part.sha512sum" "$_tb.sha512sum"
@@ -375,7 +452,6 @@ cmd_update() {
     # meant a second build overwrote the first, and the config still pointed at
     # a directory whose contents were now something else entirely. With the tag
     # as the name several builds coexist and the directory says what it holds.
-    _dest="$WINSTEAM_COMPAT_DIR/$_tag"
     _had_previous=0
     if [ -e "$_dest" ]; then
         rm -rf "$_dest.previous"
@@ -406,24 +482,28 @@ cmd_update() {
     fi
     "$REAPPLY" "$_dest" || back_out "$_tag" "$_dest" "$_had_previous" "$_cur"
 
-    # Record which tool to use, so every script resolves to the build that was
-    # actually installed rather than guessing at whatever is lying around.
-    _cfg="${WINSTEAM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config}"
-    winsteam_record_tool "$_tag"
-    echo "  recorded WINSTEAM_TOOL=$_tag in $_cfg"
-
-    # Proton starts through the Steam Linux Runtime, and WinSteam keeps its
-    # own copy of it (winsteam-runtime.sh). An update is when there is a
-    # progress display to download behind, so make sure of it here rather
-    # than leave it to the first launch.
-    if [ -x "$WINSTEAM_HOME/winsteam-runtime.sh" ]; then
-        "$WINSTEAM_HOME/winsteam-runtime.sh" ensure \
-            || echo "  WARNING: the Steam Linux Runtime is not installed; run winsteam-runtime.sh ensure" >&2
-    fi
+    finish_install "$_tag"
     if [ "$_had_previous" = 1 ]; then
         echo "  done. the copy of $_tag this replaced is kept at $_dest.previous"
     else
         echo "  done."
+    fi
+}
+
+# What every install ends with, the tree unpacked and patched. Records which
+# tool to use, so every script resolves to the build that was actually
+# installed rather than guessing at whatever is lying around. Proton starts
+# through the Steam Linux Runtime, and WinSteam keeps its own copy of it
+# (winsteam-runtime.sh); an update is when there is a progress display to
+# download behind, so make sure of it here rather than leave it to the first
+# launch.
+finish_install() {
+    _cfg="${WINSTEAM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/winsteam/config}"
+    winsteam_record_tool "$1"
+    echo "  recorded WINSTEAM_TOOL=$1 in $_cfg"
+    if [ -x "$WINSTEAM_HOME/winsteam-runtime.sh" ]; then
+        "$WINSTEAM_HOME/winsteam-runtime.sh" ensure \
+            || echo "  WARNING: the Steam Linux Runtime is not installed; run winsteam-runtime.sh ensure" >&2
     fi
 }
 

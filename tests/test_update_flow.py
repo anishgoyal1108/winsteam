@@ -597,6 +597,258 @@ class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
                       self.updater("check").stdout)
 
 
+class CacheReuseTests(UpdateFlowTestCase):
+    """An archive in the cache that matches the published checksum is
+    the download. The feed's archive is replaced by bytes that fail the
+    checksum, so a download cannot be what installs it."""
+
+    def setUp(self):
+        super().setUp()
+        self.good = self.publish("tag-a", label="good")
+        self.assertEqual(self.update("tag-a").returncode, 0)
+        feed = (self.feed / "web" / REPO / "releases" / "download" / "tag-a"
+                / self.asset("tag-a"))
+        feed.write_bytes(b"not the archive")
+        self.cached = self.cache / self.asset("tag-a")
+        self.inode = self.cached.stat().st_ino
+
+    def test_a_verified_archive_in_the_cache_is_not_downloaded_again(self):
+        result = self.update("tag-a", WINSTEAM_FORCE="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already in the cache", result.stdout)
+        self.assertNotIn("  downloading proton-", result.stdout)
+        self.assertIn("good", (self.compat / "tag-a" / "proton").read_text())
+        self.assertTrue(self.stamped("tag-a"))
+        self.assertTrue((self.compat / "tag-a.previous").is_dir())
+        self.assertEqual(self.cached.stat().st_ino, self.inode)
+        self.assertEqual(self.cached.read_bytes(), self.good)
+        # Verified, so the checksum it was verified against stays beside it.
+        self.assertEqual(
+            (self.cache / (self.asset("tag-a") + ".sha512sum")).read_text(),
+            f"{hashlib.sha512(self.good).hexdigest()}  {self.asset('tag-a')}\n")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_archive_that_does_not_match_is_downloaded(self):
+        # The checksum published now is for other bytes: the cached
+        # archive is not this release any more.
+        self.publish("tag-a", label="second")
+
+        result = self.update("tag-a", WINSTEAM_FORCE="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("  downloading proton-", result.stdout)
+        self.assertNotIn("already in the cache", result.stdout)
+        self.assertIn("second", (self.compat / "tag-a" / "proton").read_text())
+
+    def test_without_a_published_checksum_the_cache_is_not_trusted(self):
+        listed = (self.feed / "web" / REPO / "releases" / "download"
+                  / "tag-a" / f"proton-tag-a-{VARIANT}.sha512sum")
+        listed.unlink()
+
+        result = self.update("tag-a", WINSTEAM_FORCE="1")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("  downloading proton-", result.stdout)
+        self.assertIn("extract failed", result.stderr)
+
+
+class ChecksumUnreachableTests(UpdateFlowTestCase):
+    """A checksum that could not be fetched is not one that was never
+    published. A curl in front of the real one fails every .sha512sum
+    address the way a dropped connection does (exit 7), and serves the
+    rest, so only the updater's reading of that failure decides."""
+
+    def setUp(self):
+        super().setUp()
+        real = shutil.which("curl")
+        shim = self.base / "shim"
+        shim.mkdir()
+        (shim / "curl").write_text(
+            "#!/bin/sh\n"
+            "for a in \"$@\"; do case \"$a\" in *.sha512sum) exit 7 ;; esac; done\n"
+            f"exec {real} \"$@\"\n")
+        (shim / "curl").chmod(0o755)
+        self.path = f"{shim}:{os.environ.get('PATH', '')}"
+        self.publish("tag-a")
+
+    def test_the_install_is_refused_and_nothing_changes(self):
+        result = self.update("tag-a", PATH=self.path)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not fetch the published checksum", result.stderr)
+        self.assertNotIn("not verified", result.stderr)
+        self.assertNotIn("  downloading proton-", result.stdout)
+        self.assertEqual(self.configured(), "")
+        self.assertFalse((self.compat / "tag-a").exists())
+        self.assertFalse((self.cache / self.asset("tag-a")).exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_none_published_still_installs_unverified(self):
+        listed = (self.feed / "web" / REPO / "releases" / "download"
+                  / "tag-a" / f"proton-tag-a-{VARIANT}.sha512sum")
+        listed.unlink()
+
+        result = self.update("tag-a")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no published checksum", result.stderr)
+        self.assertEqual(self.configured(), "tag-a")
+
+
+class TreeOnDiskTests(UpdateFlowTestCase):
+    """A build already unpacked (installed before, then replaced by
+    another in Settings, which lists it "(installed)") is not downloaded
+    again. The feed is made unreachable for the second install, so only
+    the copy on disk can be what is installed."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish("tag-a", label="on disk")
+        self.publish("tag-b")
+        self.assertEqual(self.update("tag-a").returncode, 0)
+        self.assertEqual(self.update("tag-b").returncode, 0)
+        self.assertEqual(self.configured(), "tag-b")
+        address = f"http://127.0.0.1:{unused_port()}"
+        self.nowhere = {"WINSTEAM_GITHUB_API": address,
+                        "WINSTEAM_GITHUB": address}
+
+    def test_the_copy_on_disk_is_patched_and_recorded(self):
+        before = (self.compat / "tag-a").stat().st_ino
+
+        result = self.update("tag-a", **self.nowhere)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already unpacked", result.stdout)
+        self.assertNotIn("  downloading proton-", result.stdout)
+        self.assertEqual(self.configured(), "tag-a")
+        self.assertEqual((self.compat / "tag-a").stat().st_ino, before)
+        self.assertIn("on disk", (self.compat / "tag-a" / "proton").read_text())
+        self.assertTrue(self.stamped("tag-a"))
+        self.assertFalse((self.compat / "tag-a.previous").exists())
+
+    def test_a_tree_of_another_tag_under_the_name_is_not_used(self):
+        (self.compat / "tag-a" / "version").write_text("1 tag-z\n")
+
+        result = self.update("tag-a", **self.nowhere)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not reach", result.stderr)
+        self.assertEqual(self.configured(), "tag-b")
+
+    def test_a_tree_recorded_as_another_variant_is_not_used(self):
+        (self.compat / "tag-a" / ".winsteam-variant").write_text("x86_64_v3\n")
+
+        result = self.update("tag-a", **self.nowhere)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("already unpacked", result.stdout)
+        self.assertEqual(self.configured(), "tag-b")
+
+    def test_a_reinstall_unpacks_anew(self):
+        result = self.update("tag-a", WINSTEAM_FORCE="1", **self.nowhere)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("already unpacked", result.stdout)
+        self.assertEqual(self.configured(), "tag-b")
+
+    def test_a_copy_the_patches_refuse_is_downloaded_again(self):
+        (self.compat / "tag-a" / "REFUSE").write_text("")
+
+        result = self.update("tag-a")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("downloading tag-a again", result.stdout)
+        self.assertEqual(self.configured(), "tag-a")
+        self.assertFalse((self.compat / "tag-a" / "REFUSE").exists())
+        self.assertTrue((self.compat / "tag-a.previous" / "REFUSE").exists())
+        self.assertTrue(self.stamped("tag-a"))
+
+
+class VariantRecordTests(UpdateFlowTestCase):
+    """The installed tree says which variant it is, and `check` and
+    `update` compare it with what this machine picks."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish("tag-a")
+        # Later than any build the shipped index records, so it is the
+        # newest whitelisted one and `check` is about it.
+        self.known["tag-a"]["epoch"] = 4_000_000_001
+        self.whitelist()
+        self.assertEqual(self.update("tag-a").returncode, 0)
+        self.record = self.compat / "tag-a" / ".winsteam-variant"
+
+    def test_an_install_records_its_variant_in_the_tree(self):
+        self.assertEqual(self.record.read_text(), f"{VARIANT}\n")
+
+    def test_check_offers_the_variant_this_machine_needs(self):
+        result = self.updater("check", WINSTEAM_VARIANT="x86_64_v3")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(f"is the {VARIANT} build", result.stdout)
+        self.assertIn("needs x86_64_v3", result.stdout)
+        self.assertNotIn("up to date", result.stdout)
+
+    def test_check_with_the_same_variant_is_up_to_date(self):
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("up to date", result.stdout)
+
+    def test_a_tree_with_no_record_is_up_to_date(self):
+        self.record.unlink()
+
+        result = self.updater("check", WINSTEAM_VARIANT="x86_64_v3")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("up to date", result.stdout)
+
+    def test_update_fetches_the_other_variant(self):
+        result = self.updater("update", "tag-a", WINSTEAM_VARIANT="x86_64_v3")
+
+        self.assertNotIn("already on tag-a", result.stdout)
+        self.assertNotIn("already unpacked", result.stdout)
+        self.assertIn("no asset proton-tag-a-x86_64_v3.tar.xz", result.stderr)
+        self.assertEqual(self.record.read_text(), f"{VARIANT}\n")
+
+
+class EmptyWhitelistTests(UpdateFlowTestCase):
+    """A published index can take the installed build, the only one,
+    off the list. That is not an error of the install."""
+
+    def empty(self, reason="withdrawn upstream"):
+        shipped = json.loads(
+            (ROOT / "patches" / "compat-index.json").read_text())["builds"]
+        builds = {tag: {"status": "incompatible", "epoch": 1,
+                        "fingerprint": "0" * 64, "reason": reason}
+                  for tag in list(shipped) + list(self.known)}
+        (self.cache / "compat-index.json").write_text(json.dumps(
+            {"schema": 1, "patchset": PATCHSET, "builds": builds}))
+
+    def test_the_installed_build_is_kept_and_said_to_be(self):
+        self.publish("tag-a")
+        self.assertEqual(self.update("tag-a").returncode, 0)
+        self.empty()
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("ERROR", result.stderr)
+        self.assertIn("newest whitelisted: <none>", result.stdout)
+        self.assertIn("keeps using tag-a", result.stdout)
+        self.assertIn("measured incompatible: withdrawn upstream", result.stdout)
+
+    def test_with_nothing_installed_it_is_still_an_error(self):
+        self.whitelist("tag-a")
+        self.empty()
+
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the whitelist is empty", result.stderr)
+
+
 class IndexEpochTests(unittest.TestCase):
     def epoch(self, entry):
         with tempfile.TemporaryDirectory() as tmp:
