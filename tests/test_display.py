@@ -13,6 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam.display as display
+import winsteam.gpu as gpu
 
 
 
@@ -98,7 +99,7 @@ class SysfsFixture:
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name)
         case.addCleanup(self.dir.cleanup)
-        patcher = patch.object(display, "DRM", self.root)
+        patcher = patch.object(gpu, "DRM", self.root)
         patcher.start()
         case.addCleanup(patcher.stop)
 
@@ -276,7 +277,7 @@ class DrmOutputsTests(unittest.TestCase):
         self.sysfs = SysfsFixture(self)
 
     def test_missing_drm_directory_yields_no_outputs(self):
-        with patch.object(display, "DRM", self.sysfs.root / "absent"):
+        with patch.object(gpu, "DRM", self.sysfs.root / "absent"):
             self.assertEqual(display.drm_outputs(), [])
 
     def test_empty_drm_directory_yields_no_outputs(self):
@@ -1100,7 +1101,7 @@ class NvidiaDriverTests(unittest.TestCase):
             self.assertEqual(display.drm_root(), self.root)
             self.assertEqual(display.drm_outputs(), [])
         with patch.dict(os.environ, {"WINSTEAM_SYS_DRM": ""}):
-            self.assertEqual(display.drm_root(), display.DRM)
+            self.assertEqual(display.drm_root(), gpu.DRM)
 
     def test_no_nvidia_driver_loaded(self):
         self.use()
@@ -1215,14 +1216,23 @@ class NvidiaHdrReleaseTextTests(unittest.TestCase):
 
 
 class ModuleContractTests(unittest.TestCase):
-    def test_nothing_touches_the_real_machine_at_import_time(self):
-        # DRM is a module level constant so that it can be redirected; the
-        # value itself is the kernel's connector directory.
-        self.assertEqual(display.DRM, Path("/sys/class/drm"))
+    def test_connectors_are_read_from_the_tree_the_cards_are_read_from(self):
+        # One seam for the DRM tree: a tree given to winsteam.gpu, which lists
+        # the cards, is the tree the connectors are read from too.
+        with tempfile.TemporaryDirectory() as tmp:
+            connector = Path(tmp) / "card7-DP-9"
+            connector.mkdir()
+            (connector / "status").write_text("connected\n")
+            with patch.object(gpu, "DRM", Path(tmp)), \
+                    patch.dict(os.environ, {"WINSTEAM_SYS_DRM": ""}):
+                names = [o["name"] for o in display.drm_outputs()]
+
+        self.assertEqual(names, ["DP-9"])
+        self.assertIs(display.drm_root, gpu.drm_root)
 
     def test_the_command_line_summary_is_printable_without_a_desktop(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(display, "DRM", Path(tmp)), session():
+            with patch.object(gpu, "DRM", Path(tmp)), session():
                 buffer = io.StringIO()
                 with contextlib.redirect_stdout(buffer):
                     print(display.describe())

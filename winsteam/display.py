@@ -46,16 +46,11 @@ from pathlib import Path
 
 from winsteam.game_env.options import NVIDIA_HDR_NATIVE
 from winsteam.game_env.validation import layer_installed
+# The DRM tree, and its WINSTEAM_SYS_DRM override, have one owner: the cards
+# and the connectors are read from the same tree.
+from winsteam.gpu import drm_root
 
-DRM = Path("/sys/class/drm")
 TIMEOUT = 8          # every compositor call is bounded; none of them may hang
-
-
-def drm_root() -> Path:
-    """Where the connectors are listed; WINSTEAM_SYS_DRM overrides it, the
-    same seam winsteam/gpu.py reads its cards through."""
-    override = os.environ.get("WINSTEAM_SYS_DRM")
-    return Path(override) if override else DRM
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +468,7 @@ def describe() -> str:
 # written once, beside the option texts that name it
 # (winsteam.game_env.options), and imported at the top of this file.
 
-# Redirectable for the same reason DRM is: so this can be read anywhere.
+# Redirectable for the same reason the DRM tree is: so this can be read anywhere.
 NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
 
 

@@ -1995,6 +1995,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         from unittest.mock import patch
 
         import winsteam.display as display
+        import winsteam.gpu as gpu
         import winsteam_hdr
 
         def edid():
@@ -2023,7 +2024,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
                 (connector / "status").write_text("connected\n")
                 (connector / "edid").write_bytes(edid())
             said = io.StringIO()
-            with patch.object(display, "DRM", Path(directory)), \
+            with patch.object(gpu, "DRM", Path(directory)), \
                     patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "KDE"},
                                clear=True), \
                     patch("shutil.which", side_effect=lambda name, *a, **k:

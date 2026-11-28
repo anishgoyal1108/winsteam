@@ -13,6 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam.display as display
+import winsteam.gpu as gpu
 
 
 import winsteam_hdr as hdr
@@ -57,7 +58,7 @@ class HdrCliTestCase(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.drm = Path(self.dir.name)
-        patcher = patch.object(display, "DRM", self.drm)
+        patcher = patch.object(gpu, "DRM", self.drm)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.calls = []
