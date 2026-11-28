@@ -848,10 +848,6 @@ class Launcher(QMainWindow):
             self.hdr.addItem(it)
         self.hdr_backend = backend
 
-    def fill_outputs(self):
-        """Query the compositor and populate the HDR list, synchronously."""
-        self._apply_outputs(self._query_outputs())
-
     def _start_output_load(self):
         """Fill the HDR list without blocking the window on the compositor.
 

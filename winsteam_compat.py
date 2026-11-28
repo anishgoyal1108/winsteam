@@ -331,17 +331,6 @@ def payload_gaps(tool_dir: str | Path, payload_dir: str | Path) -> list[str]:
     return gaps
 
 
-def expected_fingerprint(patches_dir: str | Path) -> str:
-    """The recorded value, from patches/compat-fingerprint.
-
-    One hash per line, '#' comments ignored, so a tested-good sibling can be
-    added without rebuilding anything -- and so the file says out loud which
-    build each entry came from.
-    """
-    values = expected_fingerprints(patches_dir)
-    return values[0] if values else ""
-
-
 def expected_fingerprints(patches_dir: str | Path) -> list[str]:
     return list(dict.fromkeys(
         fingerprint for fingerprint, _ in fitted_builds(patches_dir)))
