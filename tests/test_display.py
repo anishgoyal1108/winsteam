@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -11,7 +12,33 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import winsteam.ui.display as display
+import winsteam.display as display
+
+
+
+class PlacementTests(unittest.TestCase):
+    """Display control imports no Qt and lives outside the Qt package, so
+    the HDR and GPU command lines that winsteam-game.sh and winsteam-cef.sh
+    run do not load PyQt6."""
+
+    def test_the_module_is_winsteam_display(self):
+        import importlib.util
+
+        self.assertIsNotNone(importlib.util.find_spec("winsteam.display"))
+        self.assertIsNone(importlib.util.find_spec("winsteam.ui.display"))
+
+    def test_the_hdr_and_gpu_command_lines_load_no_qt(self):
+        root = Path(__file__).resolve().parents[1]
+        for module in ("winsteam_hdr", "winsteam_gpu"):
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c",
+                     f"import sys, {module}\n"
+                     "print(sorted(m for m in sys.modules"
+                     " if m.startswith(('PyQt6', 'winsteam.ui'))))"],
+                    cwd=root, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "[]")
 
 
 # ---------------------------------------------------------------------------

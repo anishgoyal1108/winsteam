@@ -161,10 +161,16 @@ def compositor_gpus() -> list[Gpu]:
     for the HDR list and the launch alike; of those, the ones whose
     connector has something connected count here.
     """
+    # Imported here, not at the top: the other verbs of the GPU command line
+    # do not need display's imports. A failed import is an error to see.
+    from winsteam import display
+
     try:
-        from winsteam.ui import display
         live = display.desktop_outputs(display.outputs()) or set()
-    except Exception:       # no compositor to ask is an answer, not an error
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        # No compositor to ask, or an answer of the wrong shape ("outputs":
+        # null), is an answer: no compositor. display already turns a
+        # failed command or bad JSON into no answer.
         return []
     cards = set()
     try:

@@ -84,7 +84,7 @@ from winsteam.game_env.validation import (
     serialize_environment_entries,
     validate_environment,
 )
-import winsteam.ui.display as display
+import winsteam.display as display
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (

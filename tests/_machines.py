@@ -13,7 +13,7 @@ GPU command line, which reads the tree. What is simulated is the machine.
 The seams, all of them environment variables or files:
 
     WINSTEAM_SYS_DRM              cards and connectors (winsteam/gpu.py,
-                                  winsteam/ui/display.py)
+                                  winsteam/display.py)
     WINSTEAM_VULKAN_ICD_DIRS      where Vulkan driver manifests are
     WINSTEAM_NVIDIA_VERSION_FILE  the NVIDIA kernel module's version file
     WINSTEAM_CPUINFO              the CPU flags (winsteam-update.sh)

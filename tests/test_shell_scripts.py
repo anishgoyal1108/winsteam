@@ -1772,7 +1772,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         import json as json_module
         from unittest.mock import patch
 
-        import winsteam.ui.display as display
+        import winsteam.display as display
         import winsteam_hdr
 
         def edid():

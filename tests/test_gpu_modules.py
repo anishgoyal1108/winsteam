@@ -286,7 +286,7 @@ class DrivesDisplayTests(unittest.TestCase):
         self.drm.connector("card3-HDMI-A-3", "connected")
 
     def compositor(self, *live, source="kde"):
-        from winsteam.ui import display
+        from winsteam import display
 
         records = [display.Output(name=name, connected=True, source=source)
                    for name in live]
@@ -298,12 +298,47 @@ class DrivesDisplayTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def no_compositor(self):
-        from winsteam.ui import display
+        from winsteam import display
 
         patcher = patch.object(display, "outputs",
                                side_effect=OSError("nothing to ask"))
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_a_display_module_that_cannot_be_imported_is_not_no_compositor(self):
+        # A broken install is an error to see, not a desktop without a
+        # compositor: the cross-GPU rule would drop nothing on that answer.
+        import sys
+        import winsteam
+
+        self.compositor("DP-1")
+        # As in a process that has not imported it yet: neither the module
+        # nor the package's attribute for it is there to be found.
+        loaded = winsteam.display
+        self.addCleanup(setattr, winsteam, "display", loaded)
+        del winsteam.display
+        with patch.dict(sys.modules, {"winsteam.display": None}):
+            with self.assertRaises(ImportError):
+                gpu.compositor_gpus()
+
+    def test_an_error_in_the_display_code_is_not_no_compositor(self):
+        from winsteam import display
+
+        with patch.object(display, "outputs",
+                          side_effect=RuntimeError("a bug, not an answer")):
+            with self.assertRaises(RuntimeError):
+                gpu.compositor_gpus()
+
+    def test_an_answer_with_no_output_list_means_no_compositor(self):
+        # kscreen-doctor -j printing "outputs": null: the real reader then
+        # iterates None. That is a desktop that did not answer, as before.
+        from winsteam import display
+
+        with (patch.object(display, "backend", return_value="kde"),
+              patch.object(display, "_json", return_value={"outputs": None})):
+            with self.assertRaises(TypeError):
+                display.outputs()
+            self.assertEqual(gpu.compositor_gpus(), [])
 
     def test_the_card_behind_the_compositors_outputs_drives_the_display(self):
         self.compositor("DP-1", "DP-2")
@@ -316,7 +351,7 @@ class DrivesDisplayTests(unittest.TestCase):
         """One rule, stated once. compositor_gpus() asks
         display.desktop_outputs() with the outputs it read, and follows its
         answer, here narrower than the compositor's own list."""
-        from winsteam.ui import display
+        from winsteam import display
 
         self.compositor("DP-1", "HDMI-A-2")
         rows = display.outputs()
@@ -333,7 +368,7 @@ class DrivesDisplayTests(unittest.TestCase):
         self.assertEqual(gpu.compositor_gpus(), [])
 
     def test_no_desktop_output_at_all_names_no_card(self):
-        from winsteam.ui import display
+        from winsteam import display
 
         self.compositor("DP-1")
         with patch.object(display, "desktop_outputs", return_value=None):
