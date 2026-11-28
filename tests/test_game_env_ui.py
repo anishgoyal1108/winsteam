@@ -775,13 +775,14 @@ class SalkimBuildOptionRowTests(unittest.TestCase):
         self.assertNotIn("PROTON_TRACE_EXEC", offered)
         self.assertNotIn("PROTON_DLSS_UPGRADE", offered)
 
-    def test_the_hdr_switch_says_hdr_is_automatic_and_names_both_overrides(self):
+    def test_the_hdr_switch_says_the_launch_sets_it_and_names_the_opposite(self):
         panel = self._panel("dxvk", "nvidia")
         tooltip = panel._boxes["DXVK_HDR=1"][0].toolTip()
 
-        self.assertIn("automatic", tooltip)
-        self.assertIn("launcher's HDR setting", tooltip)
+        self.assertIn("The launch sets this by itself", tooltip)
+        self.assertIn("a monitor ticked under HDR is in HDR", tooltip)
         self.assertIn("DXVK_NO_HDR=1", tooltip)
+        self.assertNotIn("needs no variable", tooltip)
 
     def test_the_proton_config_file_is_mentioned_where_variables_are_edited(self):
         """salkim's own store is said out loud, and so is that it is not read."""

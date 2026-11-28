@@ -1076,12 +1076,11 @@ class SalkimBuildCatalogTests(unittest.TestCase):
             [(UNKNOWN, "Unknown variable")],
         )
 
-    def test_hdr_advice_follows_the_desktop_and_keeps_both_overrides(self):
+    def test_hdr_advice_points_at_the_hdr_setting_and_keeps_both_overrides(self):
         message = RETIRED["PROTON_ENABLE_HDR"]
 
-        self.assertIn("desktop HDR state", message)
-        self.assertIn("launcher's HDR setting", message)
-        self.assertIn("DXVK_HDR=1", message)
+        self.assertIn("Tick the monitor under HDR in the launcher", message)
+        self.assertIn("sets DXVK_HDR=1 for the game", message)
         self.assertIn("DXVK_NO_HDR=1", message)
         self.assertNotIn("Use DXVK_HDR for", message)
         self.assertIn("DXVK_HDR", SHARED_DXGI)

@@ -296,7 +296,7 @@ _LOW_LATENCY_LAYER = (
 # Names that used to do something and no longer have a reader. Each message
 # says what replaced the name, and may only mention names the catalog knows.
 RETIRED = {
-    "PROTON_ENABLE_HDR": "Nothing in the installed build reads this name. HDR is automatic now: under the native Wayland backend it follows the desktop HDR state of the monitor the game is on, so switch HDR on for that monitor with the launcher's HDR setting. DXVK_HDR=1 forces HDR on and DXVK_NO_HDR=1 forces it off for one game.",
+    "PROTON_ENABLE_HDR": "Nothing in the installed build reads this name. Tick the monitor under HDR in the launcher instead: the launch switches it to HDR and sets DXVK_HDR=1 for the game. DXVK_NO_HDR=1 keeps one game in SDR.",
     "PROTON_VKREFLEX": "This option was retired. Use DXVK_NVAPI_VKREFLEX where the game supports Reflex.",
     "PROTON_MEDIA_USE_GST": "This option was retired. Use PROTON_MEDIA_FORCE_GST for media problems.",
     "WINEPULSE_FAST_POLLING": "This Wine audio option was removed and has no reader in the installed build.",

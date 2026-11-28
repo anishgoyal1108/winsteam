@@ -187,7 +187,7 @@ ENV_OPTIONS = (
         detail="Replaces the Vulkan-based DXVK with the OpenGL-based WineD3D for Direct3D 9, 10 and 11.",
     ),
     _option("DXVK_HDR=1", "Force HDR on regardless of the desktop's HDR state", MODERN_DIRECTX, category="Display and scaling",
-            detail="HDR is automatic on this build and normally needs no variable: under the native Wayland backend DXVK and VKD3D follow the desktop HDR state of the monitor the game is on, so switch HDR on for that monitor with the launcher's HDR setting. DXVK_HDR=1 is the override that reports HDR as supported and enabled even when the desktop says otherwise, and DXVK_NO_HDR=1 is the opposite override that keeps one game in SDR on an HDR monitor. "
+            detail="The launch sets this by itself when a monitor ticked under HDR is in HDR, so a game that asks whether HDR is on is told yes. Tick it only to report HDR as supported and enabled when the desktop says otherwise. DXVK_NO_HDR=1 is the opposite override: it keeps one game in SDR on an HDR monitor, and the launch then leaves DXVK_HDR alone. "
                    f"ENABLE_HDR_WSI=1 is only needed alongside HDR on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}; newer drivers present HDR themselves. The Sarek DXVK build has no HDR support at all."),
     _option("DXVK_SHADER_CACHE=0", "Disable the DXVK shader cache", DXVK_RENDERERS - {"d7vk"}, category="Performance and latency",
             detail="DXVK keeps its shader cache on by default, so the only thing this variable can do is turn it off. Worth trying when a driver update leaves a stale cache behind. The Sarek DXVK build does not read this name at all; its equivalent is DXVK_STATE_CACHE."),

@@ -1327,14 +1327,14 @@ class SalkimSwitchRuleTests(unittest.TestCase):
 class HdrOverrideTests(unittest.TestCase):
     """HDR is automatic; the two DXVK names are what is left to set by hand."""
 
-    def test_the_retired_proton_switch_explains_automatic_hdr(self):
+    def test_the_retired_proton_switch_points_at_the_hdr_setting(self):
         issues = _check([("PROTON_ENABLE_HDR", "1")], "dxvk")
 
         self.assertEqual(
             _marks(issues), {("Unsupported option", "PROTON_ENABLE_HDR")}
         )
-        self.assertIn("desktop HDR state", issues[0].reason)
-        self.assertIn("launcher's HDR setting", issues[0].reason)
+        self.assertIn("Tick the monitor under HDR in the launcher", issues[0].reason)
+        self.assertIn("sets DXVK_HDR=1 for the game", issues[0].reason)
 
     def test_either_override_alone_is_accepted_for_dxgi_renderers(self):
         for key in ("DXVK_HDR", "DXVK_NO_HDR"):

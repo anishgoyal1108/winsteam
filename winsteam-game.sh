@@ -615,6 +615,16 @@ if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
     esac
 fi
 
+# A game that asks whether HDR is on is told so once an output of this launch is in HDR.
+if [ -n "$(hdr_accepted "${HDR_SAID:-}")" ] && [ -z "${DXVK_HDR+set}${DXVK_NO_HDR+set}" ]; then
+    case " $GAME_ENV ${WINSTEAM_GLOBAL_ENV:-} " in
+        *" DXVK_HDR="*|*" DXVK_NO_HDR="*) ;;
+        *)  GAME_ENV="$GAME_ENV DXVK_HDR=1"
+            echo "  hdr: DXVK_HDR=1 for this session, so the game is told HDR is on"
+            log "hdr: DXVK_HDR=1 added (an output of this launch is in HDR)" ;;
+    esac
+fi
+
 # --- start the client with this game's environment, if needed ---
 # --- client UI mode -----------------------------------------------------------
 # Which UI the Steam client starts in:

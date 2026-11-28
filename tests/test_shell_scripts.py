@@ -2195,7 +2195,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         out = self._run("DP-2,HDMI-A-1", said="\n".join(
             [self.ON.format("DP-2"), self.ON.format("HDMI-A-1")]))
 
-        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2\n", out)
+        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2 DXVK_HDR=1\n", out)
         self.assertIn("hdr: DP-2 is the primary monitor for this session", out)
 
     def test_an_output_the_switch_passed_over_is_not_made_primary(self):
@@ -2206,7 +2206,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
             "not use it, skipping",
             self.ON.format("DP-2")]))
 
-        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2\n", out)
+        self.assertIn("ENV= WAYLANDDRV_PRIMARY_MONITOR=DP-2 DXVK_HDR=1\n", out)
         self.assertNotIn("HDMI-A-3 is the primary", out)
 
     def test_with_no_output_switched_the_choice_is_left_to_the_desktop(self):
@@ -2327,6 +2327,49 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
 
         self.assertEqual(result.stdout, "DP-2\n", said.getvalue())
 
+
+
+class HdrToldToTheGameTests(unittest.TestCase):
+    """A game that asks whether HDR is on is told so once an output of the launch is in HDR."""
+
+    SOURCE = HdrPrimaryMonitorTests.SOURCE
+    ON = HdrPrimaryMonitorTests.ON
+    block = HdrPrimaryMonitorTests.block
+    _run = HdrPrimaryMonitorTests._run
+    SAYS = "hdr: DXVK_HDR=1 for this session"
+    ALREADY = "HDR already on DP-2, left as it is"
+
+    def test_an_output_in_hdr_adds_the_variable(self):
+        for said in (self.ON.format("DP-2"), self.ALREADY):
+            with self.subTest(said=said):
+                out = self._run("DP-2", said=said)
+                self.assertIn(" DXVK_HDR=1\n", out)
+                self.assertIn(self.SAYS, out)
+
+    def test_no_output_in_hdr_adds_nothing(self):
+        for hdr, said in (("", ""), ("HDMI-A-3", "WARNING: output 'HDMI-A-3' is not present, skipping"),
+                          ("DP-2", "could not enable HDR on DP-2: no reply")):
+            with self.subTest(hdr=hdr, said=said):
+                out = self._run(hdr, said=said)
+                self.assertNotIn("DXVK_HDR", out)
+
+    def test_a_choice_already_made_is_left_alone(self):
+        for kwargs in ({"game_env": "A=1 DXVK_HDR=0"}, {"game_env": "DXVK_NO_HDR=1"},
+                       {"WINSTEAM_GLOBAL_ENV": "DXVK_NO_HDR=1"}, {"WINSTEAM_GLOBAL_ENV": "DXVK_HDR=1 B=2"},
+                       {"DXVK_HDR": "0"}, {"DXVK_NO_HDR": "1"}, {"DXVK_HDR": ""}):
+            with self.subTest(**kwargs):
+                out = self._run("DP-2", said=self.ON.format("DP-2"), **kwargs)
+                self.assertNotIn(self.SAYS, out)
+                self.assertEqual(out.count("DXVK_HDR=1"), "DXVK_HDR=1" in kwargs.get("game_env", ""))
+
+    def test_a_name_that_only_ends_like_it_does_not_count(self):
+        out = self._run("DP-2", said=self.ON.format("DP-2"), game_env="MY_DXVK_HDR=0")
+        self.assertIn("ENV=MY_DXVK_HDR=0 WAYLANDDRV_PRIMARY_MONITOR=DP-2 DXVK_HDR=1\n", out)
+
+    def test_it_is_added_when_the_primary_monitor_was_chosen_elsewhere(self):
+        out = self._run("DP-2", said=self.ON.format("DP-2"), WAYLANDDRV_PRIMARY_MONITOR="DP-1")
+        self.assertIn("ENV= DXVK_HDR=1\n", out)
+        self.assertIn(self.SAYS, out)
 
 class WrapperSessionStepsTests(unittest.TestCase):
     """Two things run-winsteam-safe.sh settles before every start of the
