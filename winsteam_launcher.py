@@ -101,7 +101,7 @@ from winsteam.renderer.ui import (
     RendererCompatibilityPanel,
     RendererWarningsPanel,
 )
-from winsteam.renderer.options import RENDERER_LABELS
+from winsteam.renderer.options import RENDERER_LABELS, environment_enabled
 from winsteam.game_env.ui import (
     EnvironmentContext,
     EnvironmentWarningsPanel,
@@ -1335,10 +1335,8 @@ class Launcher(QMainWindow):
             self._refresh_environment_panel()
 
     def _sarek_enabled(self):
-        value = self._effective_env_pairs().get("PROTON_DXVK_SAREK", "")
-        return value.strip().lower() not in {
-            "", "0", "false", "no", "off", "disable", "disabled"
-        }
+        return environment_enabled(
+            self._effective_env_pairs().get("PROTON_DXVK_SAREK"))
 
     def _load_renderer_compatibility(self, reset=False):
         installdir = self.games.get(self.current, ("", ""))[1]

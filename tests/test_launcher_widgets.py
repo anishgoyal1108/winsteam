@@ -983,7 +983,7 @@ class RendererHintTests(LauncherWidgetTest):
 class EnvironmentTests(LauncherWidgetTest):
     def test_an_unset_or_disabled_sarek_switch_reads_as_off(self):
         for value in ("", "0", "false", "no", "off", "disable", "disabled",
-                      " OFF "):
+                      " OFF ", "none", " None "):
             with self.subTest(value=value):
                 window = SimpleNamespace(
                     _effective_env_pairs=lambda v=value: {"PROTON_DXVK_SAREK": v}
@@ -3510,6 +3510,24 @@ class CompatibilityPanelTests(LauncherWidgetTest):
         self.assertEqual(context.game_root, self.dir)
         self.assertTrue(window.compatibility.load.call_args.kwargs["reset"])
         window._update_environment_warnings.assert_called_once_with([])
+
+    def test_sarek_set_to_none_reaches_the_panel_as_off(self):
+        # The launch reads none as off and prepares plain DXVK, so the
+        # editor must not offer the Sarek-only options either.
+        window = self.make_window(
+            [EnvEntry("PROTON_DXVK_SAREK", "none", "game", 0)]
+        )
+
+        with (
+            patch.object(launcher, "read_config",
+                         return_value={"WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "1"}),
+            patch.object(launcher, "game_install_root",
+                         return_value=self.dir),
+        ):
+            launcher.Launcher._load_renderer_compatibility(window, reset=True)
+
+        context = window.compatibility.load.call_args.args[0]
+        self.assertFalse(context.sarek)
 
     def test_an_environment_edit_re_examines_the_renderer_choice(self):
         window = self.make_window([EnvEntry("DXVK_HDR", "1", "game", 0)])

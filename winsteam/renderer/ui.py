@@ -29,6 +29,7 @@ from winsteam.renderer.config import (
     validate_renderer_environment,
     write_renderer_config,
 )
+from winsteam.renderer.dxwrapper import FALSE_VALUES, TRUE_VALUES
 from winsteam.renderer.options import (
     RENDERER_LABELS,
     RendererOption,
@@ -85,9 +86,9 @@ class OverrideControl(QWidget):
             return editor
         candidate = value
         if option.kind == "bool":
-            if value.lower() in {"1", "true", "yes", "on"}:
+            if value.lower() in TRUE_VALUES:
                 candidate = "True"
-            elif value.lower() in {"0", "false", "no", "off"}:
+            elif value.lower() in FALSE_VALUES:
                 candidate = "False"
         index = next(
             (
