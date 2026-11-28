@@ -308,6 +308,36 @@ EOF
     fi
 fi
 
+# Steam's Flatpak overrides can remove a variable set for the game; a launch from a menu entry or a link says so here.
+flatpak_env_warnings() {
+    _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
+          flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
+    _gone=""
+    for _kv in $1; do
+        case "$_kv" in *=*) _k=${_kv%%=*} ;; *) continue ;; esac
+        case ", $_gone," in *", $_k,"*) continue ;; esac
+        if printf '%s\n' "$_ov" | awk -v k="$_k" '
+               !set && index($0, k "=") == 1 { set = 1; gone = ($0 == k "=") }
+               index($0, "unset-environment=") == 1 {
+                   n = split(substr($0, 19), names, ";")
+                   for (i = 1; i <= n; i++) if (names[i] == k) unset = 1
+               }
+               END { exit !(set ? gone : unset) }'; then
+            _gone="${_gone:+$_gone, }$_k"
+        fi
+    done
+    if [ -n "$_gone" ]; then
+        echo "  WARNING: Steam's Flatpak overrides remove $_gone on the way in: the game starts without what is set here." >&2
+        echo "           Delete the name from the [Environment] and unset-environment lines of the override file (flatpak override --user --show $WINSTEAM_FLATPAK_APP prints it), or use Flatseal." >&2
+        log "env: WARNING flatpak overrides remove $_gone"
+    fi
+    unset _ov _kv _k _gone
+}
+
+if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
+    flatpak_env_warnings "$GAME_ENV ${WINSTEAM_GLOBAL_ENV:-}"
+fi
+
 # --- per-game gamemode ---
 # This uses gamemoderun's actual mechanism, which is simply
 # LD_PRELOAD=libgamemodeauto.so.0 -- the preloaded library registers its own

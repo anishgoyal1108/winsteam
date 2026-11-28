@@ -1771,6 +1771,165 @@ class FlatpakPinWarningTests(unittest.TestCase):
         self.assertFalse([line for line in asked if "VK_DRIVER_FILES" in line])
 
 
+class FlatpakRemovedVariableTests(unittest.TestCase):
+    """The launch script names the variables Steam's Flatpak overrides remove."""
+
+    USER = (
+        "[Context]\n"
+        "sockets=wayland;\n"
+        "unset-environment=MANGOHUD_CONFIG;VK_DRIVER_FILES;\n\n"
+        "[Environment]\n"
+        "MANGOHUD_CONFIG=\n"
+        "TZ=\n"
+        "PROTON_LOG=1\n"
+        "VK_DRIVER_FILES=\n")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        (self.dir / "bin").mkdir()
+        flatpak = self.dir / "bin" / "flatpak"
+        # The user's overrides for --user, the system-wide ones without it.
+        flatpak.write_text(
+            "#!/bin/sh\n"
+            'case " $* " in\n'
+            '    *" --user "*) cat "$USER_FILE" ;;\n'
+            '    *) cat "$SYSTEM_FILE" ;;\n'
+            "esac\n")
+        flatpak.chmod(0o755)
+
+    def warnings(self, names, user=USER, system=""):
+        (self.dir / "user").write_text(user)
+        (self.dir / "system").write_text(system)
+        script = (
+            'WINSTEAM_FLATPAK_APP=com.valvesoftware.Steam\n'
+            'log() { echo "LOG $*"; }\n'
+            f'{_extract_function("flatpak_env_warnings")}\n'
+            f'flatpak_env_warnings "{names}"\n')
+        environment = dict(os.environ)
+        environment.update({
+            "PATH": f"{self.dir / 'bin'}:{environment['PATH']}",
+            "USER_FILE": str(self.dir / "user"),
+            "SYSTEM_FILE": str(self.dir / "system"),
+        })
+        return subprocess.run(["sh", "-c", script], capture_output=True,
+                              text=True, timeout=30, env=environment)
+
+    def test_a_variable_the_overrides_unset_is_named_once(self):
+        result = self.warnings("MANGOHUD=1 MANGOHUD_CONFIG=fps,frametime")
+
+        self.assertEqual(result.stderr.splitlines(), [
+            "  WARNING: Steam's Flatpak overrides remove MANGOHUD_CONFIG on "
+            "the way in: the game starts without what is set here.",
+            "           Delete the name from the [Environment] and "
+            "unset-environment lines of the override file (flatpak override "
+            "--user --show com.valvesoftware.Steam prints it), or use "
+            "Flatseal."])
+        self.assertEqual(result.stdout.splitlines(),
+                         ["LOG env: WARNING flatpak overrides remove "
+                          "MANGOHUD_CONFIG"])
+
+    def test_an_empty_assignment_alone_removes_it_too(self):
+        # TZ is in no unset-environment line: its empty value is the removal.
+        result = self.warnings("TZ=UTC")
+
+        self.assertIn("overrides remove TZ on the way in", result.stderr)
+
+    def test_an_unset_line_alone_removes_it_too(self):
+        result = self.warnings(
+            "SDL_VIDEODRIVER=x11",
+            user="[Context]\nunset-environment=TZ;SDL_VIDEODRIVER;\n")
+
+        self.assertIn("overrides remove SDL_VIDEODRIVER on the way in",
+                      result.stderr)
+
+    def test_every_removed_name_goes_into_one_warning_in_the_order_set(self):
+        result = self.warnings("TZ=UTC DXVK_HUD=fps MANGOHUD_CONFIG=fps TZ=EST")
+
+        self.assertEqual(result.stderr.count("WARNING"), 1)
+        self.assertIn("overrides remove TZ, MANGOHUD_CONFIG on the way in",
+                      result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["LOG env: WARNING flatpak overrides remove TZ, "
+                          "MANGOHUD_CONFIG"])
+
+    def test_a_variable_the_overrides_leave_alone_says_nothing(self):
+        result = self.warnings("DXVK_HUD=fps MANGOHUD=1")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+    def test_a_variable_the_overrides_give_a_value_is_not_a_removal(self):
+        result = self.warnings("PROTON_LOG=0")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+    def test_a_name_inside_a_removed_name_is_another_variable(self):
+        result = self.warnings(
+            "CONFIG=1 MANGOHUD_CONFIGFILE=/tmp/m.conf HUD_CONFIG=1 FILES=1")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+    def test_a_word_that_sets_nothing_is_not_looked_up(self):
+        result = self.warnings("TZ MANGOHUD_CONFIG")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+    def test_the_system_wide_overrides_count_when_the_users_say_nothing(self):
+        result = self.warnings(
+            "TZ=UTC", user="[Context]\nsockets=wayland;\n",
+            system="[Context]\nunset-environment=TZ;\n")
+
+        self.assertIn("overrides remove TZ on the way in", result.stderr)
+
+    def test_the_users_value_beats_a_system_wide_removal(self):
+        result = self.warnings(
+            "TZ=UTC", user="[Environment]\nTZ=Europe/Paris\n",
+            system="[Environment]\nTZ=\n")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+    def test_no_overrides_at_all_say_nothing(self):
+        result = self.warnings("TZ=UTC MANGOHUD_CONFIG=fps", user="")
+
+        self.assertEqual((result.stderr, result.stdout), ("", ""))
+
+
+class FlatpakRemovedVariableCallTests(unittest.TestCase):
+    """The launch script asks for a Flatpak Steam only, before it adds variables of its own."""
+
+    SOURCE = (ROOT / "winsteam-game.sh").read_text()
+    BLOCK = re.search(
+        r'^if [^\n]*\n    flatpak_env_warnings .*?^fi$', SOURCE, re.M | re.S)
+
+    def asked(self, **environment):
+        script = ('flatpak_env_warnings() { echo "ASKED $#: $1"; }\n'
+                  + self.BLOCK.group(0))
+        env = {"PATH": os.environ["PATH"], "GAME_ENV": "MANGOHUD_CONFIG=fps"}
+        env.update(environment)
+        return subprocess.run(["sh", "-c", script], capture_output=True,
+                              text=True, timeout=30, env=env).stdout
+
+    def test_a_flatpak_steam_is_asked_about_the_games_and_the_global_names(self):
+        self.assertIsNotNone(self.BLOCK)
+        out = self.asked(WINSTEAM_FLATPAK="1", WINSTEAM_GLOBAL_ENV="TZ=UTC")
+
+        self.assertEqual(out, "ASKED 1: MANGOHUD_CONFIG=fps TZ=UTC\n")
+
+    def test_a_native_steam_is_not_asked(self):
+        self.assertEqual(self.asked(WINSTEAM_FLATPAK="0"), "")
+        self.assertEqual(self.asked(), "")
+
+    def test_it_asks_before_the_script_adds_variables_of_its_own(self):
+        at = self.SOURCE.index(self.BLOCK.group(0))
+
+        self.assertGreater(at, self.SOURCE.index('GAME_ENV=$(conf_field ENV'))
+        for own in ('GAME_ENV="$GAME_ENV $(gamemode_preload',
+                    'GAME_ENV="$GAME_ENV $GPU_ENV"'):
+            with self.subTest(added=own):
+                self.assertLess(at, self.SOURCE.index(own))
+
+
 class StopWaitsForOwnerTests(unittest.TestCase):
     """winsteam-stop.sh reported "stopped" up to ten seconds before the launch
     that owned the session had put HDR and the GPU profile back. It now ends
