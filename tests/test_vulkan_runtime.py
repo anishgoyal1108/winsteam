@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import winsteam.vulkan_runtime as runtime
+from winsteam.env import env
 import winsteam.pinned_archive as archive_transport
 
 
@@ -117,6 +118,8 @@ class LoaderPathTests(unittest.TestCase):
     def test_the_cache_environment_variable_selects_the_base(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
+                env.reload()
+                self.addCleanup(env.reload)
                 self.assertEqual(
                     runtime.runtime_root(),
                     Path(directory) / "vulkan-runtime" / runtime.VERSION,
@@ -126,6 +129,9 @@ class LoaderPathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"HOME": directory}, clear=False):
                 os.environ.pop("WINSTEAM_CACHE", None)
+                os.environ.pop("XDG_CACHE_HOME", None)
+                env.reload()
+                self.addCleanup(env.reload)
                 self.assertEqual(
                     runtime.runtime_root(),
                     Path(directory) / ".cache" / "winsteam"
@@ -261,6 +267,9 @@ class EnsureLoaderTests(unittest.TestCase):
 
 class CommandLineTests(unittest.TestCase):
     def _run(self, argv):
+        # A command line is a fresh process: it resolves env.cache anew.
+        env.reload()
+        self.addCleanup(env.reload)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = runtime.main(argv)

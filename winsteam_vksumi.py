@@ -32,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from winsteam.env import env
 from winsteam.pinned_archive import PinnedSource, atomic_write, fetch_pinned
 
 
@@ -98,11 +99,7 @@ def installed_flatpak(version: str = "", run=None) -> bool:
 
 
 def cache_root(root: str | Path | None = None) -> Path:
-    if root is not None:
-        return Path(root)
-    return Path(
-        os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    ) / "winsteam"
+    return Path(root) if root is not None else env.cache
 
 
 def download_bundle(version: str, root: str | Path | None = None) -> Path:

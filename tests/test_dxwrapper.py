@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import winsteam.renderer.dxwrapper as dxwrapper
+from winsteam.env import env
 from winsteam.renderer.dxwrapper import (
     MARKER_NAME,
     VERSION,
@@ -59,6 +60,8 @@ class RuntimeRootTests(unittest.TestCase):
     def test_cache_environment_variable_selects_the_base(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_CACHE": directory}):
+                env.reload()
+                self.addCleanup(env.reload)
                 self.assertEqual(
                     dxwrapper.runtime_root(),
                     Path(directory) / "dxwrapper" / dxwrapper.VERSION,
@@ -69,6 +72,9 @@ class RuntimeRootTests(unittest.TestCase):
             environment = {"HOME": directory}
             with patch.dict(os.environ, environment, clear=False):
                 os.environ.pop("WINSTEAM_CACHE", None)
+                os.environ.pop("XDG_CACHE_HOME", None)
+                env.reload()
+                self.addCleanup(env.reload)
                 self.assertEqual(
                     dxwrapper.runtime_root(),
                     Path(directory) / ".cache" / "winsteam"
@@ -699,6 +705,9 @@ class CleanupTests(unittest.TestCase):
 
 class CommandLineTests(unittest.TestCase):
     def _run(self, argv):
+        # A command line is a fresh process: it resolves env.cache anew.
+        env.reload()
+        self.addCleanup(env.reload)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = dxwrapper.main(argv)

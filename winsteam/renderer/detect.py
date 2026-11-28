@@ -4,7 +4,6 @@ Shared by the winsteam_renderer.py CLI and imported directly by the launcher,
 which previously reached this logic through a subprocess.
 """
 import json
-import os
 import re
 import urllib.parse
 import urllib.request
@@ -119,8 +118,7 @@ PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
 
 
 def _cache_file(appid: str) -> Path:
-    d = Path(os.environ.get("WINSTEAM_CACHE") or
-             (Path.home() / ".cache" / "winsteam")) / "renderer"
+    d = env.cache / "renderer"
     d.mkdir(parents=True, exist_ok=True)
     return d / f"{appid}.json"
 

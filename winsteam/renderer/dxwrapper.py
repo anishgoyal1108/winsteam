@@ -5,10 +5,10 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import sys
 
+from winsteam.env import env
 from winsteam.severity import CONFLICT, UNKNOWN, Severity
 from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
 
@@ -59,13 +59,7 @@ class DxvkSelection:
 
 
 def runtime_root(root: str | Path | None = None) -> Path:
-    if root is not None:
-        base = Path(root)
-    else:
-        base = Path(
-            os.environ.get("WINSTEAM_CACHE")
-            or Path.home() / ".cache" / "winsteam"
-        )
+    base = Path(root) if root is not None else env.cache
     return base / "dxwrapper" / VERSION
 
 

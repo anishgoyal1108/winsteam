@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam.renderer.config
+from winsteam.env import env
 
 
 import winsteam_renderer as renderer
@@ -88,6 +89,10 @@ class RendererTestCase(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
+        # env.cache is resolved once; the cache named above has to be the
+        # one it resolves to, and the next test must not inherit it.
+        env.reload()
+        self.addCleanup(env.reload)
 
         offline = patch.object(
             detection.urllib.request, "urlopen", side_effect=OSError("offline")

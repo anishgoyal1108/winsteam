@@ -1,9 +1,9 @@
 """Provide verified Windows Khronos loaders for Steam's Vulkan overlay."""
 
-import os
 from pathlib import Path
 import sys
 
+from winsteam.env import env
 from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
 
 
@@ -31,10 +31,7 @@ def copy_loader(source: Path, destination: Path) -> None:
 
 
 def runtime_root(root: str | Path | None = None) -> Path:
-    base = Path(root) if root is not None else Path(
-        os.environ.get("WINSTEAM_CACHE")
-        or Path.home() / ".cache" / "winsteam"
-    )
+    base = Path(root) if root is not None else env.cache
     return base / "vulkan-runtime" / VERSION
 
 
