@@ -547,26 +547,13 @@ def restore_from_backup(backup) -> None:
     clear_needs_setup()
 
 
-def wineland_releases(timeout=25):
+def wineland_releases() -> list[str]:
     """Whitelisted build tags, newest first.
 
-    The updater's `list` reads the local whitelist rather than GitHub, so
-    this is an offline call now; the subprocess plumbing stays because the
-    script owns the merge order of the index files."""
-    try:
-        r = subprocess.run(
-            ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        if r.returncode != 0:
-            # The updater prints its diagnostics on stdout, and those are not
-            # release tags: offering them as builds is worse than offering none.
-            return []
-        return [l.strip() for l in r.stdout.splitlines() if l.strip()]
-    except (OSError, subprocess.SubprocessError):
-        return []
+    Read in this process from the index files winsteam-update.sh list
+    --plain merges (compat.index_files): the fetched copy when fetching is
+    on, then the one that shipped. Nothing is run and nothing waits."""
+    return compat_mod.whitelisted(compat_mod.load_index())
 
 
 # ---------------------------------------------------------------------------
@@ -696,7 +683,7 @@ class SettingsActions(QDialog):
             unread = ("\n\nThe published list of measured builds was not "
                       f"read just now: {said}. This is from the list on "
                       "this machine.")
-        tags = compat_mod.whitelist(compat_mod.load_index())
+        tags = wineland_releases()
         if not tags:
             QMessageBox.warning(
                 self,

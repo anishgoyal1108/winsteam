@@ -1037,7 +1037,7 @@ class PythonHalfTests(unittest.TestCase):
         self.use(self.published.as_uri())
 
         self.assertTrue(reader.refresh())
-        self.assertEqual(reader.whitelist(reader.load_index()),
+        self.assertEqual(reader.whitelisted(reader.load_index()),
                          ["fetched-new", "shipped-good"])
         self.assertEqual(reader.refresh_outcome()[0], compat.FRESH)
         self.assertEqual(reader.refresh_outcome(force=True)[0],
@@ -1067,7 +1067,7 @@ class PythonHalfTests(unittest.TestCase):
         self.assertEqual(outcome, compat.FOREIGN)
         self.assertIn(outcome, reader.INDEX_NOT_READ)
         self.assertIn("other patches", said)
-        self.assertEqual(reader.whitelist(reader.load_index()),
+        self.assertEqual(reader.whitelisted(reader.load_index()),
                          ["shipped-good"])
 
     def test_off_fetches_nothing_and_reads_only_the_shipped_copy(self):
@@ -1083,7 +1083,7 @@ class PythonHalfTests(unittest.TestCase):
         self.assertNotIn(compat.OFF, reader.INDEX_NOT_READ)
         self.assertEqual(reader.index_files(),
                          [self.home / "patches" / "compat-index.json"])
-        self.assertEqual(reader.whitelist(reader.load_index()),
+        self.assertEqual(reader.whitelisted(reader.load_index()),
                          ["shipped-good"])
 
     def test_with_an_address_the_fetched_copy_is_read_first(self):

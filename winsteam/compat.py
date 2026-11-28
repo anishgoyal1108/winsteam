@@ -67,21 +67,6 @@ def load_index() -> dict[str, dict[str, str]]:
     return merge_indexes(index_files())
 
 
-def status(index: dict[str, dict[str, str]], tag: str) -> str:
-    return status_of(index, tag)
-
-
-def whitelist(index: dict[str, dict[str, str]]) -> list[str]:
-    """The builds the dropdowns may offer, newest first.
-
-    Everything listed has been measured against the bundled payload, which is
-    why no entry needs a "(compatible)" suffix any more: a release that is
-    not on the whitelist is simply not shown. See the whitelist-wineland
-    skill for how a new release earns an entry.
-    """
-    return whitelisted(index)
-
-
 CEF_PAYLOAD = ("win32u.so", "winewayland.so")
 
 
@@ -233,5 +218,7 @@ def refresh_outcome(force: bool = False,
 
 
 def refresh(force: bool = False, timeout: int = 10) -> bool:
-    """Whether the fetched copy is now as new as the address has."""
+    """Whether the fetched copy is now as new as the address has: the bool
+    form of refresh_outcome, kept for the checks that only ask that. The
+    other names here are winsteam_compat's own."""
     return refresh_outcome(force, timeout)[0] in INDEX_OK

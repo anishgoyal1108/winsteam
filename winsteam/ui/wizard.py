@@ -43,7 +43,8 @@ from PyQt6.QtWidgets import (
 from winsteam.env import assign_drive_letters, env, windows_path_for
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
-from winsteam.settings.services import config_not_saved, write_config
+from winsteam.settings.services import (config_not_saved, wineland_releases,
+                                        write_config)
 from winsteam.ui import CommandRow
 import winsteam.detect as detect_module
 import winsteam.login as login_module
@@ -355,13 +356,7 @@ class SetupWizard(QDialog):
         # Read from the copies of the whitelist that are on this machine, so
         # the page is drawn without waiting for anything. Whether a newer
         # one was published is asked beside it (ask_for_newer_whitelist).
-        try:
-            r = subprocess.run(
-                ["sh", str(env.home / "winsteam-update.sh"), "list", "--plain"],
-                capture_output=True, text=True, timeout=30)
-            tags = [x.strip() for x in r.stdout.splitlines() if x.strip()]
-        except (OSError, subprocess.SubprocessError):
-            tags = []
+        tags = wineland_releases()
         if not tags:
             # Nothing to choose from, so offer the one thing that still works:
             # an empty tag tells the installer to take the newest whitelisted

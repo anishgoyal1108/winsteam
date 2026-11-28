@@ -1041,9 +1041,9 @@ class ShippedDataTests(unittest.TestCase):
         # whitelisted -- and it is not the build the CEF payload was made
         # for, so that capability is recorded as absent. What is under test
         # is that both verdicts survive the trip, separately.
-        self.assertEqual(index_reader.status(entries, "a-measured-tag"),
+        self.assertEqual(index_reader.status_of(entries, "a-measured-tag"),
                          index_reader.SUPPORTED)
-        self.assertIn("a-measured-tag", index_reader.whitelist(entries))
+        self.assertIn("a-measured-tag", index_reader.whitelisted(entries))
         self.assertIs(index_reader.cef_gpu_of(entries, "a-measured-tag"),
                       False)
 
@@ -1082,7 +1082,7 @@ class ShippedDataTests(unittest.TestCase):
             document = json.loads(index.read_text())
             entries = index_reader.merge_indexes([index])
 
-        self.assertEqual(index_reader.whitelist(entries), [])
+        self.assertEqual(index_reader.whitelisted(entries), [])
         self.assertIn("D7VK", document["builds"]["other-d7vk"]["reason"])
         self.assertIn("does not apply",
                       document["builds"]["unpatchable"]["reason"])
@@ -1127,7 +1127,7 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status(index, reader.whitelist(index)[0]),
+        self.assertEqual(reader.status_of(index, reader.whitelisted(index)[0]),
                          reader.SUPPORTED)
 
     def test_a_fetched_index_wins_but_does_not_erase_what_shipped(self):
@@ -1147,9 +1147,9 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status(index, "shared"), reader.SUPPORTED)
-        self.assertEqual(reader.status(index, "old-build"), reader.INCOMPATIBLE)
-        self.assertEqual(reader.status(index, "new-build"), reader.SUPPORTED)
+        self.assertEqual(reader.status_of(index, "shared"), reader.SUPPORTED)
+        self.assertEqual(reader.status_of(index, "old-build"), reader.INCOMPATIBLE)
+        self.assertEqual(reader.status_of(index, "new-build"), reader.SUPPORTED)
 
     def test_an_index_from_another_schema_is_ignored_rather_than_misread(self):
         from winsteam import compat as reader
@@ -1171,8 +1171,8 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status(index, "anything"), reader.UNKNOWN)
-        self.assertEqual(reader.whitelist(index), [])
+        self.assertEqual(reader.status_of(index, "anything"), reader.UNKNOWN)
+        self.assertEqual(reader.whitelisted(index), [])
 
     def test_the_whitelist_holds_only_supported_builds_newest_first(self):
         # The whitelist is what the dropdowns offer, so it must exclude
@@ -1186,7 +1186,7 @@ class IndexReaderTests(unittest.TestCase):
                  "middle": {"status": "supported", "epoch": 200},
                  "unlabelled": {}}
 
-        self.assertEqual(reader.whitelist(index),
+        self.assertEqual(reader.whitelisted(index),
                          ["newest", "middle", "older"])
 
     def test_an_entry_without_an_epoch_sorts_last_rather_than_crashing(self):
@@ -1198,8 +1198,8 @@ class IndexReaderTests(unittest.TestCase):
                  "undated": {"status": "supported"},
                  "corrupt": {"status": "supported", "epoch": "not-a-number"}}
 
-        self.assertEqual(reader.whitelist(index)[0], "dated")
-        self.assertEqual(sorted(reader.whitelist(index)),
+        self.assertEqual(reader.whitelisted(index)[0], "dated")
+        self.assertEqual(sorted(reader.whitelisted(index)),
                          ["corrupt", "dated", "undated"])
 
     def _tool_with_libraries(self, payload_installed):
@@ -1347,7 +1347,7 @@ class IndexReaderTests(unittest.TestCase):
                                              "fingerprint": "e" * 64}})
         self._use(home, cache, address=good.as_uri())
         self.assertTrue(reader.refresh())
-        self.assertEqual(reader.status(reader.load_index(), "fetched"),
+        self.assertEqual(reader.status_of(reader.load_index(), "fetched"),
                          reader.SUPPORTED)
 
         # The same address now sends something else. Asked again because it
@@ -1356,7 +1356,7 @@ class IndexReaderTests(unittest.TestCase):
         self.assertFalse(reader.refresh(force=True))
 
         # The working index survived the bad fetch.
-        self.assertEqual(reader.status(reader.load_index(), "fetched"),
+        self.assertEqual(reader.status_of(reader.load_index(), "fetched"),
                          reader.SUPPORTED)
 
 

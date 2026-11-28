@@ -3,7 +3,6 @@
 Operational actions live in :mod:`winsteam.settings.services`. This module
 assembles small section components and owns the current save workflow.
 """
-from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 import winsteam.compat as compat_mod
@@ -12,7 +11,8 @@ from winsteam.env import config_path, env
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
-    config_not_saved, hid_devices, read_config, write_config,
+    config_not_saved, hid_devices, read_config, wineland_releases,
+    write_config,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
@@ -78,7 +78,7 @@ class SettingsDialog(SettingsActionsBase):
         self.library_section.removeRequested.connect(self.remove_library)
         self.content_layout.addWidget(self.library_section)
         self.load_libraries()
-        self._start_proton_build_load()
+        self._load_proton_builds()
 
         current = cfg.get("WINSTEAM_GLOBAL_ENV", "").split()
         self.environment_section = EnvironmentSection(
@@ -178,45 +178,9 @@ class SettingsDialog(SettingsActionsBase):
         self.buttons.rejected.connect(self.reject)
         self.check_prefix()
 
-    def _start_proton_build_load(self):
-        """Read releases without blocking Qt's event loop."""
-        script = env.home / "winsteam-update.sh"
-        if not script.is_file():
-            self._populate_proton_builds([])
-            return
-        self._proton_process = QProcess(self)
-        self._proton_process.setProgram("sh")
-        self._proton_process.setArguments([str(script), "list", "--plain"])
-        self._proton_timeout = QTimer(self)
-        self._proton_timeout.setSingleShot(True)
-        self._proton_timeout.setInterval(30000)
-        # An unreachable network must not leave the build list empty forever.
-        self._proton_timeout.timeout.connect(self._proton_build_load_timed_out)
-        self._proton_timeout.start()
-        self._proton_process.finished.connect(self._proton_build_load_finished)
-        self._proton_process.errorOccurred.connect(
-            lambda _error: self._populate_proton_builds([])
-            if self.proton_combo.count() == 0 else None
-        )
-        self._proton_process.start()
-
-    def _proton_build_load_timed_out(self):
-        process = getattr(self, "_proton_process", None)
-        if process is not None:
-            process.kill()
-        if self.proton_combo.count() == 0:
-            self._populate_proton_builds([])
-
-    def _proton_build_load_finished(self, _code, _status):
-        timer = getattr(self, "_proton_timeout", None)
-        if timer is not None:
-            timer.stop()
-        output = bytes(self._proton_process.readAllStandardOutput()).decode(
-            "utf-8", "replace"
-        )
-        self._populate_proton_builds(
-            [line.strip() for line in output.splitlines() if line.strip()]
-        )
+    def _load_proton_builds(self):
+        """The whitelisted releases, read from the index files on disk."""
+        self._populate_proton_builds(wineland_releases())
 
     def _populate_proton_builds(self, releases):
         in_use = env.installed_tag()

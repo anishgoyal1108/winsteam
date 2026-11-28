@@ -37,7 +37,6 @@ from winsteam.settings.services import (
     read_config,
     register_prefix,
     restore_from_backup,
-    wineland_releases,
     winsteam_data_paths,
     write_config,
 )
@@ -522,21 +521,6 @@ class NormalizePrefixRootTests(ServiceTestCase):
 # helper processes
 # ---------------------------------------------------------------------------
 class HelperProcessTests(ServiceTestCase):
-    def run_with(self, result):
-        """Patch the process boundary, returning the recorded invocations."""
-        calls = []
-
-        def fake_run(argv, **kwargs):
-            calls.append((argv, kwargs))
-            if isinstance(result, Exception):
-                raise result
-            return result
-
-        patcher = patch.object(services.subprocess, "run", fake_run)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return calls
-
     # ---- hid_devices ----
     def test_hid_devices_returns_what_the_scanner_found(self):
         self.make_env()
@@ -550,42 +534,6 @@ class HelperProcessTests(ServiceTestCase):
         self.make_env()
         with patch("winsteam.hid.devices", side_effect=OSError):
             self.assertEqual(hid_devices(), [])
-
-    # ---- wineland_releases ----
-    def test_release_tags_are_returned_in_the_order_the_updater_printed_them(self):
-        self.make_env()
-        self.run_with(completed(stdout="v3\nv2\nv1\n"))
-
-        self.assertEqual(wineland_releases(), ["v3", "v2", "v1"])
-
-    def test_release_tags_are_trimmed_and_blank_lines_dropped(self):
-        self.make_env()
-        self.run_with(completed(stdout="  v3  \n\n\tv2\t\n   \n"))
-
-        self.assertEqual(wineland_releases(), ["v3", "v2"])
-
-    def test_no_releases_when_the_updater_prints_nothing(self):
-        self.make_env()
-        self.run_with(completed(stdout=""))
-
-        self.assertEqual(wineland_releases(), [])
-
-    def test_no_releases_when_github_cannot_be_reached(self):
-        self.make_env()
-        self.run_with(subprocess.TimeoutExpired("sh", 25))
-
-        self.assertEqual(wineland_releases(), [])
-
-    def test_the_release_lookup_runs_the_updater_script_with_a_timeout(self):
-        fake = self.make_env()
-        calls = self.run_with(completed(stdout=""))
-
-        wineland_releases(timeout=3)
-
-        argv, kwargs = calls[0]
-        self.assertEqual(argv[:2], ["sh", str(fake.home / "winsteam-update.sh")])
-        self.assertIn("list", argv)
-        self.assertEqual(kwargs["timeout"], 3)
 
 
 # ---------------------------------------------------------------------------
@@ -2493,9 +2441,8 @@ class ReviewCriticalChangesTests(ServiceTestCase):
 
         with (
             patch.object(winsteam.review, "ChangeReview", FakeReview),
-            patch.object(
-                services.subprocess, "run", return_value=completed(stdout=releases)
-            ),
+            patch.object(services, "wineland_releases",
+                         return_value=releases.split()),
             patch.object(services.QMessageBox, "warning") as warning,
         ):
             result = self.dialog.review_critical_changes(updates)
@@ -2778,25 +2725,42 @@ class ConfigRoundTripTests(ServiceTestCase):
 
 
 class ReleaseListingTests(ServiceTestCase):
-    def test_a_failed_listing_yields_no_tags(self):
-        self.make_env()
-        with patch.object(
-            services.subprocess, "run",
-            return_value=SimpleNamespace(
-                returncode=1, stdout="error: rate limit exceeded", stderr=""
-            ),
-        ):
-            self.assertEqual(services.wineland_releases(), [])
+    """The whitelist is read in this process from the index files on disk,
+    as winsteam-update.sh list --plain reads them; nothing is run."""
 
-    def test_a_successful_listing_yields_its_tags(self):
-        self.make_env()
-        with patch.object(
+    def setUp(self):
+        super().setUp()
+        import winsteam.compat as compat_mod
+        self.home = self.tmp / "tree"
+        (self.home / "patches").mkdir(parents=True)
+        self.enterContext(patch.object(compat_mod, "env", SimpleNamespace(
+            home=self.home, cache=self.tmp / "cache", compat_index_url="off")))
+        self.enterContext(patch.object(
             services.subprocess, "run",
-            return_value=SimpleNamespace(
-                returncode=0, stdout="v3\nv2\nv1\n", stderr=""
-            ),
-        ):
-            self.assertEqual(services.wineland_releases(), ["v3", "v2", "v1"])
+            side_effect=AssertionError("a process was started")))
+
+    def write_index(self, builds):
+        import json
+        (self.home / "patches" / "compat-index.json").write_text(json.dumps({
+            "schema": 1, "patchset": "0" * 16, "builds": {
+                tag: {"status": status, "epoch": epoch, "reason": "",
+                      "fingerprint": "0" * 64, "cef_gpu": False}
+                for tag, (status, epoch) in builds.items()}}))
+
+    def test_the_whitelisted_builds_are_listed_newest_first(self):
+        self.write_index({"b-old": ("supported", 1),
+                          "b-new": ("supported", 3),
+                          "b-unfit": ("incompatible", 2)})
+
+        self.assertEqual(services.wineland_releases(), ["b-new", "b-old"])
+
+    def test_no_readable_index_offers_no_builds(self):
+        self.assertEqual(services.wineland_releases(), [])
+
+    def test_an_index_that_is_not_json_offers_no_builds(self):
+        (self.home / "patches" / "compat-index.json").write_text("<html>")
+
+        self.assertEqual(services.wineland_releases(), [])
 
 
 class PrefixNormalisationTests(ServiceTestCase):

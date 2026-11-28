@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from unittest import mock
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QMessageBox, QPushButton,
 )
@@ -49,45 +49,6 @@ HID_DEVICES = [
         "kinds": ["gamepad"],
     },
 ]
-
-
-class StubProcess:
-    """Stands in for the QProcess that reads the updater's release list."""
-
-    def __init__(self, output):
-        self._output = output.encode()
-
-    def readAllStandardOutput(self):
-        return self._output
-
-
-class StubQProcess(QObject):
-    """Stands in for QProcess so no updater is ever actually launched."""
-
-    finished = pyqtSignal(int, int)
-    errorOccurred = pyqtSignal(int)
-
-    instances = []
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.program = None
-        self.arguments = []
-        self.starts = 0
-        self.output = b""
-        StubQProcess.instances.append(self)
-
-    def setProgram(self, program):
-        self.program = program
-
-    def setArguments(self, arguments):
-        self.arguments = list(arguments)
-
-    def start(self):
-        self.starts += 1
-
-    def readAllStandardOutput(self):
-        return self.output
 
 
 class StubReview:
@@ -208,7 +169,10 @@ class SettingsDialogTestCase(unittest.TestCase):
             QFileDialog, "getExistingDirectory", return_value=""))
 
         del StubReview.instances[:]
-        del StubQProcess.instances[:]
+        # The whitelist the Proton build list is drawn from.
+        self.releases = []
+        self.enter(mock.patch.object(
+            dialog_module, "wineland_releases", lambda: list(self.releases)))
 
     def enter(self, patcher):
         value = patcher.start()
@@ -1065,21 +1029,17 @@ class ProtonBuildTests(SettingsDialogTestCase):
         self.assertIn("(installed)", labels[1])
         self.assertNotIn("(installed)", labels[2])
 
-    def test_the_updater_output_becomes_the_offered_builds(self):
+    def test_the_whitelist_becomes_the_offered_builds(self):
+        self.releases = ["proton-cachyos-10.1", "proton-cachyos-10.0"]
         dialog = self.build()
-        dialog._proton_process = StubProcess(
-            "proton-cachyos-10.1\n\n  proton-cachyos-10.0  \n")
-        dialog._proton_build_load_finished(0, 0)
         self.assertEqual(
             [dialog.proton_combo.itemData(i)
              for i in range(dialog.proton_combo.count())],
             ["proton-cachyos-10.1", "proton-cachyos-10.0"],
         )
 
-    def test_no_updater_output_leaves_nothing_selected(self):
+    def test_an_empty_whitelist_leaves_nothing_selected(self):
         dialog = self.build()
-        dialog._proton_process = StubProcess("")
-        dialog._proton_build_load_finished(1, 0)
         self.assertEqual(dialog.proton_combo.count(), 0)
         self.assertEqual(dialog._proton_start, "")
 
@@ -1100,60 +1060,34 @@ class ProtonBuildTests(SettingsDialogTestCase):
 
 
 class ProtonBuildLoadingTests(SettingsDialogTestCase):
-    """The release list is read off the updater without blocking the dialog."""
+    """The release list is the whitelist on disk, read while the dialog is
+    built: nothing is started and nothing is waited for."""
 
     def setUp(self):
         super().setUp()
-        self.script = self.tools / "winsteam-update.sh"
-        self.script.write_text("#!/bin/sh\n")
         self.install_build("proton-cachyos-10.0")
-        self.enter(mock.patch.object(dialog_module, "QProcess", StubQProcess))
 
-    def test_the_updater_is_asked_for_a_plain_release_list(self):
+    def test_the_list_is_there_when_the_dialog_opens(self):
+        self.releases = ["proton-cachyos-10.1", "proton-cachyos-10.0"]
         dialog = self.build()
-        self.assertEqual(len(StubQProcess.instances), 1)
-        process = StubQProcess.instances[0]
-        self.assertEqual(process.program, "sh")
-        self.assertEqual(
-            process.arguments, [str(self.script), "list", "--plain"])
-        self.assertEqual(process.starts, 1)
-
-    def test_the_dialog_is_usable_while_the_list_is_still_being_read(self):
-        dialog = self.build()
-        self.assertEqual(dialog.proton_combo.count(), 0)
-        self.assertEqual(dialog.proton_note.text(), "Reading installed build…")
-
-    def test_the_finished_list_replaces_the_placeholder(self):
-        dialog = self.build()
-        process = StubQProcess.instances[0]
-        process.output = b"proton-cachyos-10.1\nproton-cachyos-10.0\n"
-        process.finished.emit(0, 0)
         self.assertEqual(
             [dialog.proton_combo.itemData(i)
              for i in range(dialog.proton_combo.count())],
             ["proton-cachyos-10.0", "proton-cachyos-10.1"],
         )
+        self.assertIn("Switching build", dialog.proton_note.text())
 
-    def test_an_updater_that_cannot_run_still_offers_the_installed_build(self):
+    def test_no_whitelist_still_offers_the_installed_build(self):
         dialog = self.build()
-        StubQProcess.instances[0].errorOccurred.emit(0)
         self.assertEqual(
             [dialog.proton_combo.itemData(i)
              for i in range(dialog.proton_combo.count())],
             ["proton-cachyos-10.0"],
         )
 
-    def test_a_late_failure_does_not_discard_a_list_already_read(self):
-        dialog = self.build()
-        process = StubQProcess.instances[0]
-        process.output = b"proton-cachyos-10.1\n"
-        process.finished.emit(0, 0)
-        process.errorOccurred.emit(0)
-        self.assertEqual(
-            [dialog.proton_combo.itemData(i)
-             for i in range(dialog.proton_combo.count())],
-            ["proton-cachyos-10.0", "proton-cachyos-10.1"],
-        )
+    def test_no_process_is_started_for_it(self):
+        self.assertFalse(hasattr(dialog_module, "QProcess"))
+        self.assertFalse(hasattr(dialog_module, "QTimer"))
 
 
 class MaintenanceWiringTests(SettingsDialogTestCase):

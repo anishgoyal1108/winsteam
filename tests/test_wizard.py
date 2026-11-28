@@ -458,8 +458,17 @@ class PrefixPageTests(WizardCase):
 
 class ProtonPageTests(WizardCase):
     def releases(self, tags):
-        return patch.object(wizard.subprocess, "run",
-                            return_value=completed("\n".join(tags) + "\n"))
+        return patch.object(wizard, "wineland_releases", return_value=list(tags))
+
+    def test_the_list_is_the_whitelist_read_in_this_process(self):
+        with self.releases(["9.0-3", "9.0-2"]), \
+                patch.object(wizard.subprocess, "run",
+                             side_effect=AssertionError("a process was started")):
+            self.wiz.load_releases()
+        self.assertEqual(
+            [self.wiz.tool_combo.itemData(i)
+             for i in range(self.wiz.tool_combo.count())],
+            ["9.0-3", "9.0-2"])
 
     def test_the_newest_release_is_offered_first_and_named_as_such(self):
         with self.releases(["9.0-3", "9.0-2", "9.0-1"]):
@@ -475,17 +484,13 @@ class ProtonPageTests(WizardCase):
         self.assertIn("already installed", self.wiz.tool_combo.itemText(1))
         self.assertNotIn("already installed", self.wiz.tool_combo.itemText(0))
 
-    def test_a_release_list_that_cannot_be_fetched_falls_back_to_the_newest(self):
-        with patch.object(wizard.subprocess, "run", side_effect=OSError("no net")):
+    def test_a_release_list_that_cannot_be_read_falls_back_to_the_newest(self):
+        with self.releases([]):
             self.wiz.load_releases()
         self.assertEqual(self.wiz.tool_combo.count(), 1)
         self.assertEqual(self.wiz.tool_combo.currentData(), "")
         self.assertIn("newest", self.wiz.tool_note.text())
 
-    def test_an_empty_release_list_is_treated_as_no_answer(self):
-        with self.releases([""]):
-            self.wiz.load_releases()
-        self.assertEqual(self.wiz.tool_combo.currentData(), "")
 
     def test_reloading_the_releases_does_not_double_the_list(self):
         with self.releases(["9.0-3", "9.0-2"]):
@@ -521,13 +526,6 @@ class ProtonPageTests(WizardCase):
 
         self.assertIn("1 whitelisted build.", self.wiz.tool_note.text())
 
-    def test_blank_lines_in_the_release_output_are_dropped(self):
-        with self.releases(["9.0-3", "  ", "9.0-2", ""]):
-            self.wiz.load_releases()
-        self.assertEqual(
-            [self.wiz.tool_combo.itemData(i)
-             for i in range(self.wiz.tool_combo.count())],
-            ["9.0-3", "9.0-2"])
 
 
 class NewerWhitelistTests(WizardCase):
@@ -541,21 +539,19 @@ class NewerWhitelistTests(WizardCase):
         (self.tools / "winsteam-update.sh").write_text("#!/bin/sh\n")
 
     def releases(self, tags):
-        return patch.object(wizard.subprocess, "run",
-                            return_value=completed("\n".join(tags) + "\n"))
+        return patch.object(wizard, "wineland_releases", return_value=list(tags))
 
     def tags(self):
         return [self.wiz.tool_combo.itemData(i)
                 for i in range(self.wiz.tool_combo.count())]
 
-    def test_drawing_the_list_runs_only_the_offline_listing(self):
-        with self.releases(["9.0-3"]) as run:
+    def test_drawing_the_list_starts_nothing(self):
+        with self.releases(["9.0-3"]) as listed, \
+                patch.object(wizard.subprocess, "run") as run:
             self.wiz.load_releases()
 
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0][1:],
-                         [str(self.tools / "winsteam-update.sh"), "list",
-                          "--plain"])
+        self.assertEqual(listed.call_count, 1)
+        self.assertFalse(run.called)
         self.assertFalse(self.process.return_value.start.called)
         self.assertFalse(hasattr(wizard, "compat_mod"))
 

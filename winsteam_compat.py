@@ -741,7 +741,8 @@ def whitelisted(index: dict[str, dict[str, str]]) -> list[str]:
     This is the list the dropdowns offer: under the whitelist model a release
     is not shown at all until it has been measured supported, so nothing in
     the UI needs a per-entry verdict any more. Ordered by the recorded build
-    epoch because the tags themselves do not sort chronologically.
+    epoch because the tags themselves do not sort chronologically. See the
+    whitelist-wineland skill for how a new release earns an entry.
     """
     tags = [tag for tag in index if status_of(index, tag) == "supported"]
 
