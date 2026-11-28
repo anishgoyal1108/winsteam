@@ -41,14 +41,15 @@ jobs:
           done
           for f in *.sh patches/*.sh; do sh -n "$f"; done
 
+      # The modules mypy.ini lists are checked, so their annotations cannot
+      # drift. The bodies of a module's unannotated functions are checked
+      # once they type-check, by check_untyped_defs in its section there.
+      - name: Type-check the modules mypy.ini lists
+        run: mypy
+
       # Much of the suite reports through unittest subTest. A runner that does
       # not fail on a failing subtest would pass this whole job while ignoring
       # thousands of assertions, so prove it fails before trusting it.
-      # Only the already-typed modules are checked, per mypy.ini, so the
-      # typed half cannot drift while the rest is migrated.
-      - name: Type-check the typed modules
-        run: mypy
-
       - name: Check the runner reports subtest failures
         run: |
           mkdir -p /tmp/probe

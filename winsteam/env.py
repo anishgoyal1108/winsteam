@@ -257,7 +257,7 @@ class Env:
     prefix: Path
     steam_dir: Path
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._reset()
 
     def _reset(self) -> None:
@@ -274,7 +274,7 @@ class Env:
         self._resolve()
         return object.__getattribute__(self, name)
 
-    def _resolve(self):
+    def _resolve(self) -> None:
         self.__dict__["_resolved"] = True
         # Kept: the live properties below have to consult the same file the
         # frozen values came from, or the two halves disagree.
@@ -361,10 +361,12 @@ class Env:
         # sight (winsteam/tools_library.py), as winsteam-env.sh has it:
         # "auto" is beside the Steam folder, "off" is nowhere.
         asked = get("WINSTEAM_TOOLS_LIBRARY", "auto")
-        if asked == "off" or (asked == "auto" and not self.steam_root):
+        if asked == "auto":
+            self.tools_library_dir = (
+                self.steam_root.parent / "SteamLinuxTools"
+                if self.steam_root else None)
+        elif asked == "off":
             self.tools_library_dir = None
-        elif asked == "auto":
-            self.tools_library_dir = self.steam_root.parent / "SteamLinuxTools"
         else:
             self.tools_library_dir = Path(asked)
         self.library_runtime_dir = (
