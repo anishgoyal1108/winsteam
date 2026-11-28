@@ -110,6 +110,43 @@ class Guarded(unittest.TestCase):
         self.assertEqual(self.sent[0][:4], ["spectacle", "-b", "-n", "-a"])
 
 
+class OutsideWindowsStayUnnamed(unittest.TestCase):
+    """What the guard says when it refuses names no window outside the
+    session. Their captions are whatever the person at this desktop has
+    open, and the guard's words go into run logs and result files."""
+
+    def setUp(self):
+        self.logged = []
+        for name, fake in (
+                ("run_quiet", lambda cmd, timeout=120: (0, "")),
+                ("kwin_active_window", lambda: TERMINAL),
+                ("kwin_cursor_pos", lambda: (400, 300)),
+                ("session_pid", lambda pid: pid == GAME["pid"]),
+                ("log", self.logged.append)):
+            p = patch.object(harness, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_refusal_names_the_process_not_the_caption(self):
+        ok, what, _win = harness.input_focus()
+        self.assertFalse(ok)
+        self.assertNotIn(TERMINAL["caption"], what)
+        self.assertIn(f"pid {TERMINAL['pid']}", what)
+
+    def test_a_withheld_key_logs_no_caption(self):
+        self.assertFalse(harness.ydotool("key", "42:1", "15:1"))
+        self.assertTrue(self.logged)
+        self.assertEqual(
+            [m for m in self.logged if TERMINAL["caption"] in m], [])
+
+    def test_a_skipped_capture_logs_no_caption(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(harness.screenshot(Path(d) / "shot.png"))
+        self.assertTrue(self.logged)
+        self.assertEqual(
+            [m for m in self.logged if TERMINAL["caption"] in m], [])
+
+
 class SessionMembership(unittest.TestCase):
     """A process belongs to the session when its WINEPREFIX is the session's."""
 

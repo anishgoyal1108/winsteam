@@ -1865,10 +1865,11 @@ def input_focus() -> tuple[bool, str, dict]:
         return False, "the focused window could not be read", {}
     if not win:
         return False, "no window has focus", {}
-    caption = str(win.get("caption", ""))
     if not session_pid(win.get("pid") or 0):
-        return False, f"focus is on '{caption}', not a WinSteam window", win
-    return True, caption, win
+        # Named by process only: its caption is somebody's own window.
+        return (False, "focus is on a window outside the session "
+                f"(pid {win.get('pid')})", win)
+    return True, str(win.get("caption", "")), win
 
 
 def ydotool(*args: str) -> bool:
