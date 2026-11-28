@@ -283,27 +283,26 @@ class LibraryListTests(LauncherWidgetTest):
         with (
             patch.object(launcher, "art_icon", return_value=None),
             patch.object(
-                launcher, "install_state",
-                side_effect=lambda installdir, metadata: states.get(
-                    installdir, "ready"),
+                launcher, "install_verdict",
+                side_effect=lambda installdir, metadata: (states.get(
+                    installdir, "ready"), ""),
             ),
-            patch.object(launcher, "update_reason", return_value=""),
         ):
             launcher.Launcher.refill(window)
         return [window.list.item(i) for i in range(window.list.count())]
 
     def test_each_game_is_judged_with_what_the_app_cache_says(self):
-        # install_state() can only tell a Linux build that ships an .exe
+        # install_verdict() can only tell a Linux build that ships an .exe
         # from a Windows one with the depot platforms in the metadata.
         window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
         window.game_metadata = {"220": {"name": "Half-Life 2", "type": "game",
                                         "release_date": 0,
                                         "depots": {"221": ("linux",)}}}
-        asked = Mock(return_value="ready")
+        asked = Mock(return_value=("ready", ""))
 
         with (
             patch.object(launcher, "art_icon", return_value=None),
-            patch.object(launcher, "install_state", asked),
+            patch.object(launcher, "install_verdict", asked),
         ):
             launcher.Launcher.refill(window)
 
@@ -315,11 +314,11 @@ class LibraryListTests(LauncherWidgetTest):
             "220": ("Half-Life 2", "Half-Life 2"),
             "440": ("Team Fortress 2", "Team Fortress 2"),
         })
-        counter = Mock(side_effect=lambda installdir, metadata: "ready")
+        counter = Mock(side_effect=lambda installdir, metadata: ("ready", ""))
 
         with (
             patch.object(launcher, "art_icon", return_value=None),
-            patch.object(launcher, "install_state", counter),
+            patch.object(launcher, "install_verdict", counter),
         ):
             for text in ("", "h", "ha", "hal"):
                 window.filter.setText(text)
@@ -333,7 +332,7 @@ class LibraryListTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "art_icon", counter),
-            patch.object(launcher, "install_state", return_value="ready"),
+            patch.object(launcher, "install_verdict", return_value=("ready", "")),
         ):
             for _ in range(4):
                 launcher.Launcher.refill(window)
@@ -343,11 +342,11 @@ class LibraryListTests(LauncherWidgetTest):
     def test_a_refresh_forgets_what_it_remembered(self):
         window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
         window.reload_game_data = lambda: None
-        counter = Mock(side_effect=lambda installdir, metadata: "ready")
+        counter = Mock(side_effect=lambda installdir, metadata: ("ready", ""))
 
         with (
             patch.object(launcher, "art_icon", return_value=None),
-            patch.object(launcher, "install_state", counter),
+            patch.object(launcher, "install_verdict", counter),
         ):
             launcher.Launcher.refill(window)
             window._install_states = {}
@@ -471,7 +470,7 @@ class LibraryListTests(LauncherWidgetTest):
         with (
             patch.object(launcher, "art_icon",
                          return_value=QIcon(QPixmap(88, 41))),
-            patch.object(launcher, "install_state", return_value="ready"),
+            patch.object(launcher, "install_verdict", return_value=("ready", "")),
         ):
             launcher.Launcher.refill(window)
 
@@ -723,14 +722,11 @@ class WarningBannerTests(LauncherWidgetTest):
 
     def check(self, window, installdir, hdr, state="ready", reason=""):
         with (
-            patch.object(launcher, "install_state",
-                         return_value=state) as state_asked,
-            patch.object(launcher, "update_reason",
-                         return_value=reason) as asked,
+            patch.object(launcher, "install_verdict",
+                         return_value=(state, reason)) as asked,
         ):
             launcher.Launcher.check_warnings(window, "220", installdir, hdr)
-        self.state_asked = state_asked
-        self.reason_asked = asked
+        self.verdict_asked = asked
 
     def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
         window = self.make_window(outputs=[output_row("DP-1")])
@@ -751,8 +747,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertFalse(window.launch_btn.isEnabled())
         self.assertIn("updating", window.launch_btn.toolTip())
         self.assertEqual(window.warn_box.property("tone"), "warning-banner")
-        self.state_asked.assert_called_once_with("Undertale", self.metadata)
-        self.reason_asked.assert_called_once_with("Undertale", self.metadata)
+        self.verdict_asked.assert_called_once_with("Undertale", self.metadata)
 
     def test_the_banner_says_why_the_game_cannot_start_yet(self):
         for reason, words in (
@@ -771,12 +766,11 @@ class WarningBannerTests(LauncherWidgetTest):
                 self.assertEqual(window._update_reason, reason)
                 self.assertFalse(window.launch_btn.isEnabled())
 
-    def test_a_ready_game_is_not_asked_for_a_reason(self):
+    def test_a_ready_game_carries_no_reason(self):
         window = self.make_window()
 
         self.check(window, "Half-Life 2", [], reason="new-build")
 
-        self.reason_asked.assert_not_called()
         self.assertEqual(window._update_reason, "")
         self.assertEqual(window.warn.text(), "")
 
@@ -3870,8 +3864,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
             game_metadata={},
         ), "_warning_messages", "_style_warning_box", "_show_warnings")
         with (
-            patch.object(launcher, "install_state", return_value=state),
-            patch.object(launcher, "update_reason", return_value=""),
+            patch.object(launcher, "install_verdict", return_value=(state, "")),
             patch.object(launcher, "set_tone"),
             patch.object(launcher, "set_themed_pixmap"),
         ):

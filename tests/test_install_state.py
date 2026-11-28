@@ -58,7 +58,7 @@ class InstallStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             library = self.make_install(directory, 6)
             with _patched_libraries([library]):
-                state = launcher.install_state("Example Game")
+                state = games_module.install_state("Example Game")
 
         self.assertEqual(state, "needs-update")
 
@@ -66,9 +66,28 @@ class InstallStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             library = self.make_install(directory, 4, "game.exe")
             with _patched_libraries([library]):
-                state = launcher.install_state("Example Game")
+                state = games_module.install_state("Example Game")
 
         self.assertEqual(state, "ready")
+
+    def test_the_banner_walks_the_install_tree_once(self):
+        # State and reason come from one walk: a tree with no .exe and no
+        # manifest was walked once for the state and again for the reason.
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / "steamapps"
+            (library / "common" / "Example Game").mkdir(parents=True)
+            window = SimpleNamespace(game_metadata={},
+                                     _show_warnings=lambda _outputs: None)
+            walk = games_module._tree_has_windows_exe
+            with _patched_libraries([library]), \
+                    patch.object(games_module, "_tree_has_windows_exe",
+                                 wraps=walk) as walked:
+                launcher.Launcher.check_warnings(
+                    window, "123", "Example Game", "")
+
+        self.assertEqual(walked.call_count, 1)
+        self.assertTrue(window._needs_update)
+        self.assertEqual(window._update_reason, games_module.REASON_LINUX_FILES)
 
     def test_pending_linux_build_row_is_orange_with_warning_icon(self):
         window = SimpleNamespace(
@@ -88,9 +107,8 @@ class InstallStateTests(unittest.TestCase):
         window._game_list_item = MethodType(
             launcher.Launcher._game_list_item, window)
         with (
-            patch.object(launcher, "install_state", return_value="needs-update"),
-            patch.object(launcher, "update_reason",
-                         return_value=games_module.REASON_LINUX_FILES),
+            patch.object(launcher, "install_verdict", return_value=(
+                "needs-update", games_module.REASON_LINUX_FILES)),
             patch.object(launcher, "art_icon", return_value=None),
         ):
             launcher.Launcher.refill(window)
@@ -100,6 +118,33 @@ class InstallStateTests(unittest.TestCase):
         self.assertFalse(item.icon().isNull())
         self.assertIn("Linux files", item.toolTip())
 
+    def test_a_listed_row_says_the_reason_its_walk_found(self):
+        # The row is built from the verdict refill holds, not a second walk.
+        window = SimpleNamespace(
+            games={"123": ("Example Game", "Example Game")},
+            filter=QLineEdit(),
+            installed_only=QCheckBox(),
+            list=QListWidget(),
+            count_lbl=QLabel(),
+            current=None,
+            _sort_mode="alphabetical",
+            _sort_descending=False,
+            game_metadata={},
+            last_played={},
+            _install_states={},
+            _art_icons={},
+        )
+        window._game_list_item = MethodType(
+            launcher.Launcher._game_list_item, window)
+        with (
+            patch.object(launcher, "install_verdict", return_value=(
+                "needs-update", games_module.REASON_NEW_BUILD)),
+            patch.object(launcher, "art_icon", return_value=None),
+        ):
+            launcher.Launcher.refill(window)
+
+        self.assertIn("newer build", window.list.item(0).toolTip())
+
     def test_the_row_of_a_game_with_a_newer_build_says_so(self):
         metadata = {"123": {"name": "Example Game", "type": "game",
                             "release_date": 0}}
@@ -108,21 +153,11 @@ class InstallStateTests(unittest.TestCase):
             game_metadata=metadata,
             _art_icons={},
         )
-        seen = []
-        with (
-            patch.object(launcher, "update_reason",
-                         side_effect=lambda d, m: seen.append((d, m))
-                         or games_module.REASON_NEW_BUILD),
-            patch.object(launcher, "art_icon", return_value=None),
-        ):
+        with patch.object(launcher, "art_icon", return_value=None):
             item = launcher.Launcher._game_list_item(
-                window, "123", "Example Game", "needs-update")
+                window, "123", "Example Game", "needs-update",
+                games_module.REASON_NEW_BUILD)
 
-        # The reason is asked with the launcher's metadata: without it the
-        # row could not say what the app cache knows about the depots.
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0][0], "Example Game")
-        self.assertIs(seen[0][1], metadata)
         self.assertIn("appid 123\n", item.toolTip())
         self.assertIn("newer build", item.toolTip())
         self.assertNotIn("Linux files", item.toolTip())
@@ -246,8 +281,7 @@ class SharedLibraryMarkTests(unittest.TestCase):
 
     def verdict(self, installdir="Game", libraries=None):
         with _patched_libraries(libraries or [self.library]):
-            return (games_module.install_state(installdir),
-                    games_module.update_reason(installdir))
+            return games_module.install_verdict(installdir)
 
     def test_another_clients_mark_on_intact_windows_files_is_ready(self):
         # As the Linux client left Half-Life on 2026-11-27: flag 6, the
@@ -402,8 +436,7 @@ class InstalledPlatformTests(unittest.TestCase):
 
     def verdict(self, metadata, installdir="Game", libraries=None):
         with _patched_libraries(libraries or [self.library]):
-            return (games_module.install_state(installdir, metadata),
-                    games_module.update_reason(installdir, metadata))
+            return games_module.install_verdict(installdir, metadata)
 
     LINUX_FILES = ("needs-update", games_module.REASON_LINUX_FILES)
 

@@ -62,12 +62,11 @@ from winsteam.games import (
     detect_game_bitness,
     detect_renderer,
     game_install_root,
-    install_state,
+    install_verdict,
     session_appid,
     sorted_game_items,
     steam_game_metadata,
     steam_last_played,
-    update_reason,
 )
 from winsteam.tools_library import linux_steam_running
 from winsteam.ui.icons import (
@@ -198,7 +197,7 @@ def hdr_output_problems(names, outputs) -> list[str]:
     return problems
 
 
-# Why a game cannot be started yet, by games.update_reason(): the banner under
+# Why a game cannot be started yet, by games.install_verdict(): the banner under
 # the title, and the dialog Play raises. One sentence each for what is wrong;
 # the remedy is the same client in all four, and what it will do differs.
 # The dialog is games.update_refusal's, which winsteam-game.sh says too.
@@ -292,7 +291,7 @@ class Launcher(QMainWindow):
         self._gate_sub: QLabel = None  # type: ignore[assignment]
         self.gate_path: QLabel = None  # type: ignore[assignment]
         # Per-refresh caches. For the three below, None means not computed yet.
-        self._install_states: dict[str, InstallState] = {}
+        self._install_states: dict[str, tuple[InstallState, str]] = {}
         self._art_icons: dict[tuple[str, bool, bool], QIcon | None] = {}
         self._layers: frozenset[str] | None = None
         self._sandbox: winsteam.flatpak.SandboxEnvironment | None = None
@@ -907,23 +906,24 @@ class Launcher(QMainWindow):
             self.last_played,
         )
         selected_appid = self.current
-        for appid, (name, _d) in ordered_games:
+        for appid, (name, installdir) in ordered_games:
             if want and want not in name.lower() and want not in appid:
                 continue
-            # Remembered per game until the next refresh. install_state walks
-            # the install tree looking for a Windows executable, and this
-            # runs for every game on every keystroke in the filter box.
+            # Remembered per game until the next refresh. install_verdict
+            # walks the install tree looking for a Windows executable, and
+            # this runs for every game on every keystroke in the filter box.
             states = self._install_states
-            state = states.get(appid)
-            if state is None:
-                state = states[appid] = install_state(
-                    _d, self.game_metadata)
+            verdict = states.get(appid)
+            if verdict is None:
+                verdict = states[appid] = install_verdict(
+                    installdir, self.game_metadata)
+            state, reason = verdict
             # Only hides games that are not installed at all. A game that is
             # installed but still needs its update is exactly the one the user
             # has to act on, so hiding it would bury the problem.
             if self.installed_only.isChecked() and state == MISSING:
                 continue
-            it = self._game_list_item(appid, name, state)
+            it = self._game_list_item(appid, name, state, reason)
             self.list.addItem(it)
             if appid == selected_appid:
                 self.list.setCurrentItem(it)
@@ -931,8 +931,9 @@ class Launcher(QMainWindow):
         self.list.blockSignals(False)
         self.count_lbl.setText(f"{shown} of {len(self.games)} games")
 
-    def _game_list_item(self, appid, name, state):
-        """One library row, coloured for its install state."""
+    def _game_list_item(self, appid, name, state, reason):
+        """One library row, coloured for its install state; `reason` is the
+        REASON_* install_verdict gave with a 'needs-update' state."""
         needs = state == NEEDS_UPDATE
         gone = state == MISSING
         # Three states, three looks. Needs-update stands out in orange because
@@ -951,10 +952,7 @@ class Launcher(QMainWindow):
             it.setIcon(svg_icon("warning", 18, role="warning"))
         if needs:
             it.setForeground(QBrush(QColor(color("warning"))))
-            installdir = self.games.get(appid, ("", ""))[1]
-            it.setToolTip(f"appid {appid}\n"
-                          + update_texts(update_reason(
-                              installdir, self.game_metadata))[0])
+            it.setToolTip(f"appid {appid}\n" + update_texts(reason)[0])
         elif gone:
             it.setForeground(QBrush(QColor(color("disabled"))))
             it.setToolTip(f"appid {appid}\nNot installed. Install it in "
@@ -1409,10 +1407,9 @@ class Launcher(QMainWindow):
         # One walk of the install tree, three questions asked of the answer.
         # With the client's own record of each depot's platform, where it
         # has one: the tree of a Linux build can hold an .exe.
-        state = install_state(installdir, self.game_metadata)
+        state, reason = install_verdict(installdir, self.game_metadata)
         self._needs_update = state == NEEDS_UPDATE
-        self._update_reason = (update_reason(installdir, self.game_metadata)
-                               if self._needs_update else "")
+        self._update_reason = reason if self._needs_update else ""
         self._not_installed = state == MISSING
         self._show_warnings(hdr_outputs)
 

@@ -229,7 +229,7 @@ def steam_game_metadata() -> MetadataMap:
     return merged
 
 
-def owned_games(metadata: MetadataMap | None = None) -> dict[str, str]:
+def owned_games(metadata: MetadataMap) -> dict[str, str]:
     """{appid: name} for the whole signed-in library, installed or not.
 
     Read from the Steam client's own appcache/appinfo.vdf, which it maintains
@@ -237,21 +237,19 @@ def owned_games(metadata: MetadataMap | None = None) -> dict[str, str]:
     involved. Returns {} when the cache cannot be read, in which case the
     caller still has the installed games from the manifests.
     """
-    metadata = steam_game_metadata() if metadata is None else metadata
     return {
         appid: values["name"] for appid, values in metadata.items()
         if values.get("name") and values.get("type", "game") == "game"
     }
 
 
-def all_games(metadata: MetadataMap | None = None) -> GameMap:
+def all_games(metadata: MetadataMap) -> GameMap:
     """Installed games merged with the rest of the library.
 
     Installed entries win: their manifest carries the install directory, which
     is what every state check needs. Owned-but-not-installed entries come in
     with an empty directory and resolve to the 'missing' state.
     """
-    metadata = steam_game_metadata() if metadata is None else metadata
     games = installed_games(metadata)
     for appid, name in owned_games(metadata).items():
         if appid not in games:
@@ -403,11 +401,10 @@ def start_refusal(appid: str) -> str:
     installdir = installdir_of(appid)
     if not installdir:
         return ""
-    metadata = steam_game_metadata()
-    if install_state(installdir, metadata) != NEEDS_UPDATE:
+    state, reason = install_verdict(installdir, steam_game_metadata())
+    if state != NEEDS_UPDATE:
         return ""
-    return update_refusal(update_reason(installdir, metadata),
-                          "then start the game again")
+    return update_refusal(reason, "then start the game again")
 
 
 REFUSED = 5     # the exit code winsteam-game.sh refuses a start with
@@ -469,16 +466,14 @@ def install_state(installdir: str,
     installed depots are another platform's is 'needs-update' even when its
     tree holds an .exe; without it, the tree alone decides that.
     """
-    return _install_verdict(installdir, metadata)[0]
+    return install_verdict(installdir, metadata)[0]
 
 
-def update_reason(installdir: str, metadata: MetadataMap | None = None) -> str:
-    """Which REASON_* is behind 'needs-update', or "" for any other state."""
-    return _install_verdict(installdir, metadata)[1]
-
-
-def _install_verdict(installdir: str, metadata: MetadataMap | None = None,
-                     ) -> tuple[InstallState, str]:
+def install_verdict(installdir: str, metadata: MetadataMap | None = None,
+                    ) -> tuple[InstallState, str]:
+    """(install_state, reason) from one walk of the install tree: the
+    reason is the REASON_* behind 'needs-update', or "" for any other state.
+    """
     if not installdir:
         return MISSING, ""
     found_install = False
