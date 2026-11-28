@@ -19,7 +19,7 @@ jobs:
       - name: Install the runtime and test dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            git python python-pyqt6 python-pefile \
+            git python python-pyqt6 qt6-svg python-pefile \
             python-pytest python-pytest-cov mypy
 
       - uses: actions/checkout@v5

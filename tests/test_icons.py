@@ -5,7 +5,9 @@ Icons are authored once with a ``currentColor`` stroke and logos with
 These tests cover that substitution, the caching around it, and the repaint
 pass that runs when the palette changes underneath live widgets.
 """
+import ast
 import os
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -125,6 +127,38 @@ class IconTestCase(unittest.TestCase):
         path = Path(directory.name) / name
         path.write_text(body)
         return path
+
+
+class QtSvgDependencyTests(unittest.TestCase):
+    """Arch's python-pyqt6 lists the Qt SVG module only as optional, so a
+    package built from the declared depends could lack it, and every icon
+    the windows draw comes from it."""
+
+    def test_the_package_and_the_ci_image_both_install_qt6_svg(self):
+        package = (REPO_ROOT / "PKGBUILD").read_text()
+        depends = re.search(r"^depends=\((.*?)\)", package, re.S | re.M)
+        self.assertIsNotNone(depends)
+        # Without the comments, as bash reads the array.
+        listed = re.sub(r"#.*", "", depends.group(1))
+        self.assertIn("qt6-svg", re.findall(r"'([^']+)'", listed))
+        workflow = (REPO_ROOT / ".github" / "workflows" / "tests.yml").read_text()
+        # The command and its continuation lines.
+        pacman = re.search(r"pacman -Syu(?:[^\n\\]|\\\n)*", workflow)
+        self.assertIsNotNone(pacman)
+        self.assertIn("python-pyqt6", pacman.group(0).split())
+        self.assertIn("qt6-svg", pacman.group(0).split())
+
+    def test_the_svg_renderer_is_imported_once_at_the_top(self):
+        """A missing module then fails when the module is imported, rather
+        than as a blank icon or a window that cannot be built."""
+        tree = ast.parse((REPO_ROOT / "winsteam" / "ui" / "icons.py").read_text())
+        top = [node for node in tree.body
+               if isinstance(node, ast.ImportFrom) and node.module == "PyQt6.QtSvg"]
+        nested = [node for node in ast.walk(tree)
+                  if isinstance(node, ast.ImportFrom)
+                  and node.module == "PyQt6.QtSvg" and node not in top]
+        self.assertEqual(len(top), 1)
+        self.assertEqual(nested, [])
 
 
 class IconDirectoryTests(IconTestCase):

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication, QAbstractButton, QHBoxLayout, QLabel, QWidget
 
 from winsteam.env import env
@@ -85,7 +86,6 @@ def svg_icon(name: str, size: int = 16, colour: str | None = None, *, role: str 
         # appear without a restart.
         return QIcon()
     try:
-        from PyQt6.QtSvg import QSvgRenderer
         data = path.read_text().replace("currentColor", colour)
         r = QSvgRenderer(QByteArray(data.encode()))
         if not r.isValid():
@@ -135,7 +135,6 @@ def themed_svg_text(path: str | Path) -> str:
 def themed_svg_pixmap(path: str | Path, *, height: int | None = None, width: int | None = None) -> QPixmap | None:
     """Rasterize a tokenized SVG using the active palette."""
     try:
-        from PyQt6.QtSvg import QSvgRenderer
         renderer = QSvgRenderer(QByteArray(themed_svg_text(path).encode()))
         if not renderer.isValid():
             return None
