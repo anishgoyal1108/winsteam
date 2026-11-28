@@ -53,6 +53,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from winsteam.atomicfile import atomic_write
 from winsteam.env import env, steam_client_running
 from winsteam import login
 from winsteam.games import GamesConf
@@ -80,7 +81,7 @@ def _read_lines(path):
 
 
 def _write_lines(path, lines):
-    path.write_bytes("\n".join(lines).encode("utf-8", "surrogateescape"))
+    atomic_write(path, "\n".join(lines).encode("utf-8", "surrogateescape"))
 
 
 def _active_account_id():
@@ -274,10 +275,8 @@ def _load_record() -> dict[str, str]:
 
 
 def _save_record(record: dict[str, str]) -> None:
-    path = _record_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n",
-                    encoding="utf-8")
+    atomic_write(_record_path(), (json.dumps(record, indent=1, sort_keys=True)
+                                  + "\n").encode("utf-8"))
 
 
 def note_written(appid: str, value: str) -> None:

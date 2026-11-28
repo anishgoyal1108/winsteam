@@ -1063,5 +1063,66 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertIn("reconcile", out)
 
 
+class WholeFileWriteTests(LaunchOptsCase):
+    """localconfig.vdf holds the client's state for every game, and the notes
+    are what reconcile trusts: a write cut short (a full disk, the process
+    killed) must leave either file as it was, never half of it."""
+
+    def no_space(self):
+        import winsteam.atomicfile
+        return patch.object(winsteam.atomicfile.os, "fsync",
+                            side_effect=OSError(28, "No space left on device"))
+
+    def test_set_puts_a_new_file_in_place_of_the_old_one(self):
+        path = self.write_config()
+        before = path.stat().st_ino
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_launch_options("620", "-changed")
+
+        self.assertNotEqual(path.stat().st_ino, before)
+        self.assertEqual(launchopts.launch_options("620"), "-changed")
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()),
+                         ["localconfig.vdf", "localconfig.vdf.bak"])
+
+    def test_a_set_cut_short_leaves_the_config_as_it_was(self):
+        path = self.write_config()
+        before = path.read_bytes()
+
+        with patch("sys.stdout", io.StringIO()), self.no_space(), \
+                self.assertRaises(OSError):
+            launchopts.set_launch_options("620", "-changed")
+
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()),
+                         ["localconfig.vdf", "localconfig.vdf.bak"])
+
+    def test_a_removal_cut_short_leaves_the_config_as_it_was(self):
+        path = self.write_config()
+        before = path.read_bytes()
+
+        with self.no_space(), self.assertRaises(OSError):
+            launchopts.remove_launch_options("620")
+
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
+
+    def test_a_note_cut_short_leaves_the_notes_as_they_were(self):
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text('{"620": "-novid"}\n')
+        before = self.record.stat().st_ino
+
+        with self.no_space(), self.assertRaises(OSError):
+            launchopts.note_written("440", "-w 1920")
+
+        self.assertEqual(self.record.read_text(), '{"620": "-novid"}\n')
+        self.assertEqual([p.name for p in self.record.parent.iterdir()],
+                         ["launch-options.json"])
+        launchopts.note_written("440", "-w 1920")
+        self.assertNotEqual(self.record.stat().st_ino, before)
+        self.assertEqual(launchopts._load_record(),
+                         {"620": "-novid", "440": "-w 1920"})
+
+
 if __name__ == "__main__":
     unittest.main()
