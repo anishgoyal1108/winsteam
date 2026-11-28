@@ -743,8 +743,9 @@ class ChangeReviewTests(unittest.TestCase):
 
         self.assertFalse(dialog._verified)
         self.assertFalse(dialog.ok.isEnabled())
-        self.assertIn("Could not check the sandbox", dialog.status.text())
-        self.assertIn("no flatpak here", dialog.status.text())
+        self.assertEqual(dialog.status.text(),
+                         "These settings are not verified.\n"
+                         "OSError: no flatpak here")
 
     def test_granting_the_missing_access_and_rechecking_opens_the_gate(self):
         failed = FakeRequirement(False, "Prefix", "/new/prefix", "write")

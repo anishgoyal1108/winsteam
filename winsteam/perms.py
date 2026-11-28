@@ -37,6 +37,7 @@ import shlex
 import subprocess
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 from winsteam.env import Env
 
@@ -589,11 +590,9 @@ def missing_capabilities(*, app: str | None = None,
             if verdict == "N"]
 
 
-def report(env: Env, app: str | None = None,
-           ) -> tuple[str, list["Requirement"], list["Requirement"]]:
-    """The text of the check, then the requirements denied and the ones the
-    sandbox gave no answer for."""
-    reqs = check(env, app)
+def report(reqs: list["Requirement"]) -> str:
+    """The text of a check: each requirement check() returned, its state,
+    its target, and why it matters when it was denied."""
     lines = []
     for r in reqs:
         state = {True: "ok", False: "DENIED", None: "unknown"}[r.ok]
@@ -601,8 +600,49 @@ def report(env: Env, app: str | None = None,
         lines.append(f"           {r.target}")
         if r.ok is False:
             lines.append(f"           {r.why}")
-    return ("\n".join(lines), [r for r in reqs if r.ok is False],
-            [r for r in reqs if r.ok is None])
+    return "\n".join(lines)
+
+
+class SandboxVerdict(NamedTuple):
+    """What the sandbox check found for one configuration.
+
+    reqs is what check() returned ([] when it raised), failed the ones the
+    sandbox denied, caps the missing capabilities as (label, fix), and
+    notes what could not be asked. The verdict is clean only when failed,
+    caps and notes are all empty.
+    """
+    reqs: list[Requirement]
+    failed: list[Requirement]
+    caps: list[tuple[str, str]]
+    notes: list[str]
+
+
+def sandbox_verdict(env: Env) -> SandboxVerdict:
+    """check() and the capability probe for ENV, the way every caller asks.
+
+    A check that cannot run must never look like a check that passed: an
+    error from check() is a note that names it, and the probe is then not
+    asked. A capability probe that could not be run, for any reason,
+    arrives as ProbeUnavailable and is a note like the others; any other
+    exception is a bug and is raised. The requirements the sandbox did not
+    answer are the first note.
+    """
+    try:
+        reqs = check(env)
+    except Exception as e:
+        return SandboxVerdict([], [], [], [f"{type(e).__name__}: {e}"])
+    notes = []
+    unknown = [r for r in reqs if r.ok is None]
+    if unknown:
+        notes.append(f"{len(unknown)} check(s) could not be run: "
+                     + (unknown[0].detail or "no answer from the sandbox"))
+    try:
+        caps = missing_capabilities(env=env)
+    except ProbeUnavailable as e:
+        caps = []
+        notes.append(f"Capabilities could not be checked: {e}")
+    return SandboxVerdict(reqs, [r for r in reqs if r.ok is False], caps,
+                          notes)
 
 
 def main(argv: list[str]) -> int:
@@ -612,25 +652,19 @@ def main(argv: list[str]) -> int:
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")
         return 0
-    text, failed, unknown = report(env)
-    print(text)
-    try:
-        caps = missing_capabilities(env=env)
-    except ProbeUnavailable as e:
-        print(f"\nCapabilities could not be checked: {e}")
-        return 1
-    if not failed and not caps and not unknown:
+    verdict = sandbox_verdict(env)
+    print(report(verdict.reqs))
+    if not verdict.failed and not verdict.caps and not verdict.notes:
         print("\nEverything WinSteam needs is reachable.")
         return 0
-    if failed:
+    if verdict.failed:
         print("\nRun:")
-        for c in override_commands(failed, env=env):
+        for c in override_commands(verdict.failed, env=env):
             print("  " + c)
-    for label, fix in caps:
+    for label, fix in verdict.caps:
         print(f"\n{label} is unavailable:\n  {fix}")
-    if unknown:
-        print(f"\n{len(unknown)} check(s) could not be run: "
-              + (unknown[0].detail or "no answer from the sandbox"))
+    for note in verdict.notes:
+        print(f"\n{note}")
     return 1
 
 

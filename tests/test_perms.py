@@ -1079,70 +1079,145 @@ class CapabilityProbeFailureTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    def test_an_empty_configuration_reports_nothing(self):
-        text, failed, _unknown = perms.report(make_env())
+    """report() writes out the requirements a check returned; it asks
+    nothing of its own."""
 
-        self.assertEqual(text, "")
-        self.assertEqual(failed, [])
+    def test_an_empty_configuration_reports_nothing(self):
+        reqs = perms.check(make_env())
+
+        self.assertEqual(perms.report(reqs), "")
+        self.assertEqual(reqs, [])
 
     def test_a_passing_requirement_is_shown_as_ok_without_the_reason(self):
         with tempfile.TemporaryDirectory() as d:
             root = make_steam_root(d)
-            text, failed, _unknown = perms.report(make_env(steam_root=root))
+            reqs = perms.check(make_env(steam_root=root))
+            text = perms.report(reqs)
 
         self.assertIn("ok", text)
         self.assertIn("Steam installation", text)
         self.assertIn(str(root), text)
         self.assertNotIn("holds the Steam Linux Runtime", text)
-        self.assertEqual(failed, [])
+        self.assertEqual([r.ok for r in reqs], [True])
 
     def test_a_denied_requirement_is_shown_with_the_reason_it_matters(self):
         with tempfile.TemporaryDirectory() as d:
             tool = make_tool_dir(d)
             (tool / "proton").chmod(0o644)
-            text, failed, _unknown = perms.report(make_env(tool_dir=tool))
+            reqs = perms.check(make_env(tool_dir=tool))
+            text = perms.report(reqs)
 
         self.assertIn("DENIED", text)
         self.assertIn("the sandbox executes this script", text)
-        self.assertEqual(len(failed), 1)
-        self.assertEqual(failed[0].target, tool / "proton")
+        self.assertEqual([r.ok for r in reqs], [False])
+        self.assertEqual(reqs[0].target, tool / "proton")
 
     def test_a_question_that_could_not_be_asked_is_shown_as_unknown(self):
         with tempfile.TemporaryDirectory() as d:
             prefix = Path(d) / "prefix"
             stub = SandboxStub(raises=FileNotFoundError(2, "flatpak"))
             with patch.object(perms.subprocess, "run", stub):
-                text, failed, _unknown = perms.report(
-                    flatpak_fake(prefix_root=prefix))
+                reqs = perms.check(flatpak_fake(prefix_root=prefix))
+                text = perms.report(reqs)
 
         self.assertIn("unknown", text)
         self.assertNotIn("DENIED", text)
-        self.assertEqual(failed, [])
+        self.assertEqual([r.ok for r in reqs], [None])
 
     def test_requirements_are_reported_in_the_order_they_were_derived(self):
         with tempfile.TemporaryDirectory() as d:
             root = make_steam_root(d)
             prefix = Path(d) / "prefix"
             env = make_env(steam_root=root, prefix_root=prefix)
-            text, _failed, _unknown = perms.report(env)
+            text = perms.report(perms.check(env))
             labels = [r.label for r in perms.requirements(env)]
 
         positions = [text.index(label) for label in labels]
         self.assertEqual(positions, sorted(positions))
 
-    def test_an_unanswered_requirement_is_returned_apart_from_the_denied(self):
+    def test_an_unanswered_requirement_is_reported_apart_from_the_denied(self):
         with tempfile.TemporaryDirectory() as d:
             lib = Path(d) / "Games"
             (lib / "steamapps").mkdir(parents=True)
             (lib / "steamapps" / "appmanifest_1.acf").write_text("body")
             stub = SandboxStub(replies={1: "N"})
             with patch.object(perms.subprocess, "run", stub):
-                _text, failed, unknown = perms.report(
-                    flatpak_fake(library_roots=[lib]))
+                reqs = perms.check(flatpak_fake(library_roots=[lib]))
+                text = perms.report(reqs)
 
-        self.assertEqual([r.ok for r in failed], [False])
-        self.assertEqual([r.ok for r in unknown], [None])
+        self.assertEqual([r.ok for r in reqs], [None, False])
+        self.assertEqual([line.split()[0] for line in text.splitlines()
+                          if line.split()[0] in ("ok", "DENIED", "unknown")],
+                         ["unknown", "DENIED"])
         self.assertEqual(len(stub.calls), 1)
+
+
+class SandboxVerdictTests(unittest.TestCase):
+    """sandbox_verdict: the check and the capability probe, as the setup
+    wizard, the review of a settings change and perms.main ask them."""
+
+    def verdict(self, reqs=(), caps=(), check_error=None, probe_error=None):
+        check = Mock(return_value=list(reqs), side_effect=check_error)
+        probe = Mock(return_value=list(caps), side_effect=probe_error)
+        with patch.object(perms, "check", check), \
+                patch.object(perms, "missing_capabilities", probe):
+            verdict = perms.sandbox_verdict(flatpak_fake())
+        return verdict, probe
+
+    def requirement(self, ok, detail=""):
+        r = perms.Requirement("Wine prefix", "/prefix", "write")
+        r.ok, r.detail = ok, detail
+        return r
+
+    def test_it_holds_the_four_answers_and_nothing_else(self):
+        self.assertEqual(perms.SandboxVerdict._fields,
+                         ("reqs", "failed", "caps", "notes"))
+
+    def test_a_check_that_raised_is_a_note_that_names_the_error(self):
+        verdict, probe = self.verdict(check_error=OSError("no flatpak here"))
+
+        self.assertEqual(verdict, perms.SandboxVerdict(
+            [], [], [], ["OSError: no flatpak here"]))
+        probe.assert_not_called()
+
+    def test_a_probe_the_sandbox_could_not_answer_is_a_note(self):
+        ok = self.requirement(True)
+        verdict, _probe = self.verdict(
+            reqs=[ok], probe_error=perms.ProbeUnavailable("no answer"))
+
+        self.assertEqual(verdict, perms.SandboxVerdict(
+            [ok], [], [], ["Capabilities could not be checked: no answer"]))
+
+    def test_an_unanswered_requirement_is_the_first_note(self):
+        unknown = self.requirement(None, "the sandbox never replied")
+        denied = self.requirement(False)
+        verdict, _probe = self.verdict(
+            reqs=[unknown, denied],
+            probe_error=perms.ProbeUnavailable("no answer"))
+
+        self.assertEqual(verdict.reqs, [unknown, denied])
+        self.assertEqual(verdict.failed, [denied])
+        self.assertEqual(verdict.notes, [
+            "1 check(s) could not be run: the sandbox never replied",
+            "Capabilities could not be checked: no answer"])
+
+    def test_an_unanswered_requirement_without_a_detail_says_so(self):
+        verdict, _probe = self.verdict(reqs=[self.requirement(None)])
+
+        self.assertEqual(verdict.notes, [
+            "1 check(s) could not be run: no answer from the sandbox"])
+
+    def test_a_missing_capability_is_returned_with_its_fix(self):
+        caps = [("GPU access", "flatpak override --user --device=dri x")]
+        verdict, _probe = self.verdict(reqs=[self.requirement(True)], caps=caps)
+
+        self.assertEqual((verdict.failed, verdict.caps, verdict.notes),
+                         ([], caps, []))
+
+    def test_any_other_error_of_the_probe_is_not_dressed_up_as_a_note(self):
+        with self.assertRaises(KeyError):
+            self.verdict(reqs=[self.requirement(True)],
+                         probe_error=KeyError("renamed"))
 
 
 class TwoSandboxQuestions:
@@ -1225,6 +1300,12 @@ class MainTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("flatpak override --user --filesystem=", out)
         self.assertIn("1 check(s) could not be run", out)
+        # Each requirement is listed first, with what the sandbox said.
+        states = [line.split()[0] for line in out.splitlines()
+                  if line.strip() and line.split()[0] in ("ok", "DENIED",
+                                                          "unknown")]
+        self.assertEqual(states, ["unknown", "DENIED"])
+        self.assertIn(str(lib / "steamapps"), out)
 
     def test_everything_answered_and_present_is_reachable(self):
         with tempfile.TemporaryDirectory() as d:

@@ -257,29 +257,11 @@ class ChangeReview(QDialog):
         set_tone(self.status, "muted")
         QGuiApplication.processEvents()
         self._verified = False
-        try:
-            reqs = perms.check(self.env_after)
-        except Exception as e:
-            self.status.setText(f"Could not check the sandbox: {e}")
-            self._sync()
-            return
         # The folders check() found stay listed when only the capability
         # probe could not be asked.
-        try:
-            caps = perms.missing_capabilities(env=self.env_after)
-            caps_unknown = ""
-        except perms.ProbeUnavailable as e:
-            caps, caps_unknown = [], f"Capabilities could not be checked: {e}"
-        failed = [r for r in reqs if r.ok is False]
-        unknown = [r for r in reqs if r.ok is None]
+        verdict = perms.sandbox_verdict(self.env_after)
+        failed, caps, unanswered = verdict.failed, verdict.caps, verdict.notes
         self._failed = failed
-        unanswered = []
-        if unknown:
-            unanswered.append(
-                f"{len(unknown)} check(s) could not be run: "
-                + (unknown[0].detail or "no answer from the sandbox"))
-        if caps_unknown:
-            unanswered.append(caps_unknown)
 
         if not failed and not caps and unanswered:
             # Nothing came back denied, but nothing came back confirmed

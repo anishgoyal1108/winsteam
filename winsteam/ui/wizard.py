@@ -807,31 +807,17 @@ class SetupWizard(QDialog):
                                 extra_libraries=self.extra_libraries(),
                                 steam_root=self.adopted_steam_root())
         # A check that cannot run must never look like a check that passed:
-        # whatever stops it blocks the step and is named. Only a capability
-        # probe the sandbox could not answer is "no answer"; any other
-        # exception from it is a bug and is not dressed up as one.
+        # whatever stopped it, the check or the capability probe, is a note,
+        # and a note blocks the step. The notes are said whether or not
+        # something else also failed: held back until the failures are
+        # cleared, they would make the user grant the named folders, press
+        # Re-check, and only then find out there were questions nobody had
+        # answered.
         self._perm_ok = False
         self._refresh_nav()
-        missing, caps, reqs, notes = [], [], [], []
-        try:
-            reqs = perms.check(proposed)
-        except Exception as e:
-            notes.append(f"{type(e).__name__}: {e}")
-        else:
-            missing = [r for r in reqs if r.ok is False]
-            try:
-                caps = perms.missing_capabilities(env=proposed)
-            except perms.ProbeUnavailable as e:
-                notes.append(f"Capabilities could not be checked: {e}")
-            # Reported whether or not something else also failed. Held back
-            # until the failures are cleared, it would make the user grant
-            # the named folders, press Re-check, and only then find out there
-            # were questions nobody had answered.
-            unknown = [r for r in reqs if r.ok is None]
-            if unknown:
-                notes.insert(0, f"{len(unknown)} check(s) could not be run: "
-                             + (unknown[0].detail or "no answer from the sandbox"))
-        err = "\n".join(notes)
+        verdict = perms.sandbox_verdict(proposed)
+        missing, caps, reqs = verdict.failed, verdict.caps, verdict.reqs
+        err = "\n".join(verdict.notes)
         self._perm_missing = missing
         outcome = ("missing" if missing else "capabilities" if caps
                    else "unknown" if err else "ok")
