@@ -423,11 +423,6 @@ flatpak_pin_warnings() {
 # environment. An unspecified game follows the interface GPU. A conflicting
 # explicit choice must be acknowledged, then the interface GPU is used for both
 # for this launch. The graphical launcher also saves that aligned choice.
-# The same legacy-spelling mapping winsteam-cef.sh resolves.
-case "$WINSTEAM_CEF_MODE" in
-    unmanaged) WINSTEAM_CEF_MODE=gpu ;;
-    auto) WINSTEAM_CEF_MODE=software ;;
-esac
 # Which arguments the client starts with for this game's UI mode (the story
 # is under "client UI mode" below). Decided this early: the block after this
 # asks winsteam-cef.sh, which reads them.

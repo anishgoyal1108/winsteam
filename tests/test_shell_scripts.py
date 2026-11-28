@@ -454,6 +454,17 @@ class CefResolutionTests(unittest.TestCase):
         self.assertEqual(report["flag"].strip(), "-cef-disable-gpu")
         self.assertIn("configured", report["decision"])
 
+    def test_the_retired_spellings_resolve_as_the_modes_they_mean(self):
+        # winsteam-env.sh decodes them; the script sources it when run.
+        software = self._resolve(WINSTEAM_CEF_MODE="auto")
+        gpu = self._resolve(WINSTEAM_CEF_MODE="unmanaged",
+                            WINSTEAM_CEF_GPU="0000:01:00.0")
+
+        self.assertEqual(software["mode"].strip(), "software")
+        self.assertIn("configured", software["decision"])
+        self.assertEqual(gpu["mode"].strip(), "gpu")
+        self.assertIn("payload is not installed in a-build", gpu["decision"])
+
     def test_gpu_without_the_payload_falls_back_to_software_with_a_reason(self):
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
                                WINSTEAM_CEF_GPU="0000:01:00.0")
@@ -1108,6 +1119,126 @@ class ConfigEvalSafetyTests(unittest.TestCase):
                  f". {ROOT / 'winsteam-env.sh'} && printf '%s' \"$WINSTEAM_TOOL\""],
                 capture_output=True, text=True, env=environment, timeout=30)
             self.assertEqual(result.stdout, "my-proton")
+
+
+class ConfigReaderParityTests(unittest.TestCase):
+    """winsteam-env.sh and env.load_config read one config file the same
+    way: keys and values stripped, a later line beats an earlier one, the
+    environment beats every line of the file, and the retired
+    WINSTEAM_CEF_MODE spellings mean what read_config makes of them. The
+    shell reader used to take the first of two lines, keep the spaces
+    around a value, skip an indented key, and drop the "=" a value ended
+    with."""
+
+    CONFIG = ("﻿WINSTEAM_HIDRAW=28de:1142\n"
+              "# WINSTEAM_TOOL=commented-out\n"
+              "WINSTEAM_TOOL=first-build\n"
+              "   WINSTEAM_WAYLAND=0\n"
+              "WINSTEAM_GLOBAL_ENV=MANGOHUD=1   \n"
+              "WINSTEAM_HIDRAW_AUTO = 0\n"
+              "WINSTEAM_TOOL=second-build\n"
+              "  # WINSTEAM_CEF_GPU=commented-out=\n"
+              "WINSTEAM_CEF_GPU=0000:01:00.0=\n"
+              "WINSTEAM_LIBRARIES\n"
+              "WINSTEAM_CEF_MODE=auto\n"
+              "WINSTEAM_APPID=1234567\n"
+              # Only a BOM before the first line is dropped; this key
+              # keeps it and matches nothing.
+              "\ufeffWINSTEAM_WAYLAND=1\n"
+              "WINSTEAM_APPID=2345678")
+    KEYS = ("WINSTEAM_HIDRAW", "WINSTEAM_TOOL", "WINSTEAM_WAYLAND",
+            "WINSTEAM_GLOBAL_ENV", "WINSTEAM_HIDRAW_AUTO",
+            "WINSTEAM_CEF_GPU", "WINSTEAM_CEF_MODE", "WINSTEAM_APPID")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.config = self.home / "config"
+
+    def shell(self, text, **extra):
+        self.config.write_text(text)
+        script = (f". {ROOT / 'winsteam-env.sh'}\n"
+                  + "".join(f'printf "%s=[%s]\\n" {key} "${key}"\n'
+                            for key in self.KEYS))
+        result = subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=30,
+            env=_shell_environment(self.home, **extra))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(re.findall(r"^(\w+)=\[(.*)\]$", result.stdout, re.M))
+
+    def python(self, text):
+        from unittest.mock import patch
+        import winsteam.env
+        import winsteam.settings.services as services
+
+        self.config.write_text(text)
+        with patch.dict(os.environ, {"WINSTEAM_CONFIG": str(self.config)}):
+            raw = winsteam.env.load_config()
+            values = services.read_config()
+        return raw, values
+
+    def test_one_config_reads_the_same_in_both_readers(self):
+        raw, values = self.python(self.CONFIG)
+        shell = self.shell(self.CONFIG)
+
+        self.assertEqual({key: shell[key] for key in self.KEYS},
+                         {key: values[key] for key in self.KEYS})
+        self.assertEqual(shell, {
+            "WINSTEAM_HIDRAW": "28de:1142", "WINSTEAM_TOOL": "second-build",
+            "WINSTEAM_WAYLAND": "0", "WINSTEAM_GLOBAL_ENV": "MANGOHUD=1",
+            "WINSTEAM_HIDRAW_AUTO": "0", "WINSTEAM_CEF_GPU": "0000:01:00.0=",
+            "WINSTEAM_CEF_MODE": "software", "WINSTEAM_APPID": "2345678"})
+        # The Python reader leaves the spelling to read_config.
+        self.assertEqual(raw["WINSTEAM_CEF_MODE"], "auto")
+        self.assertNotIn("WINSTEAM_LIBRARIES", raw)
+
+    def test_a_line_without_an_equals_sign_sets_nothing(self):
+        # load_config skips it. Now that a later line wins, one read as
+        # an empty assignment would undo the line above it.
+        text = "WINSTEAM_TOOL=real-build\nWINSTEAM_TOOL\n"
+        _raw, values = self.python(text)
+
+        self.assertEqual(values["WINSTEAM_TOOL"], "real-build")
+        self.assertEqual(self.shell(text)["WINSTEAM_TOOL"], "real-build")
+
+    def test_the_environment_beats_every_line_of_the_file(self):
+        from unittest.mock import patch
+        from winsteam.env import Env
+
+        shell = self.shell(self.CONFIG, WINSTEAM_APPID="7777777",
+                           WINSTEAM_TOOL="from-env")
+        self.config.write_text(self.CONFIG)
+        with patch.dict(os.environ, {"WINSTEAM_CONFIG": str(self.config),
+                                     "WINSTEAM_STEAM_ROOT":
+                                         str(self.home / "steam"),
+                                     "WINSTEAM_APPID": "7777777"}):
+            appid = Env().appid
+
+        self.assertEqual((shell["WINSTEAM_APPID"], appid),
+                         ("7777777", "7777777"))
+        self.assertEqual(shell["WINSTEAM_TOOL"], "from-env")
+        # An empty variable is not set: the file's last line counts.
+        self.assertEqual(self.shell(self.CONFIG, WINSTEAM_APPID="")
+                         ["WINSTEAM_APPID"], "2345678")
+
+    def test_the_retired_cef_spellings_are_decoded_once_for_every_script(self):
+        for written, meant in (("auto", "software"), ("unmanaged", "gpu"),
+                               ("gpu", "gpu"), ("software", "software")):
+            with self.subTest(written=written):
+                text = f"WINSTEAM_CEF_MODE={written}\n"
+                _raw, values = self.python(text)
+                self.assertEqual(values["WINSTEAM_CEF_MODE"], meant)
+                self.assertEqual(self.shell(text)["WINSTEAM_CEF_MODE"], meant)
+                # Given by the environment, as the launcher passes it on.
+                self.assertEqual(self.shell("", WINSTEAM_CEF_MODE=written)
+                                 ["WINSTEAM_CEF_MODE"], meant)
+
+    def test_only_winsteam_env_sh_knows_the_retired_spellings(self):
+        knowing = sorted(path.name for path in ROOT.glob("*.sh")
+                         if "unmanaged)" in path.read_text())
+
+        self.assertEqual(knowing, ["winsteam-env.sh"])
 
 
 class RecordToolTests(unittest.TestCase):

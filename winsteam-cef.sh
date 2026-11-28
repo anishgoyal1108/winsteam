@@ -15,9 +15,8 @@
 # MODES (WINSTEAM_CEF_MODE, set from the settings panel or the config file):
 #   software   pass -cef-disable-gpu (default).
 #   gpu        enable GPU CEF on WINSTEAM_CEF_GPU.
-#   auto       legacy spelling, treated as software.
-#   unmanaged  legacy spelling, treated as GPU acceleration until the settings
-#              dialog migrates it on the next save.
+# winsteam-env.sh, sourced before this file, decodes the retired spellings
+# ("auto", "unmanaged") into these two.
 #
 # GPU ACCELERATION NEEDS A BUILD THAT CAN PRESENT ACROSS GPUS
 # Wine before September 2026 cannot present CEF's GPU surfaces from a card
@@ -174,10 +173,6 @@ winsteam_cef_resolve() {
     WINSTEAM_CEF_DXVK_CONFIG=""
 
     _cef_mode=${WINSTEAM_CEF_MODE:-software}
-    case "$_cef_mode" in
-        auto) _cef_mode=software ;;
-        unmanaged) _cef_mode=gpu ;;
-    esac
 
     case "$_cef_mode" in
         software)

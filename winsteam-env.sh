@@ -25,12 +25,28 @@ export WINSTEAM_HOME
 WINSTEAM_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam"
 WINSTEAM_CONFIG="${WINSTEAM_CONFIG:-$WINSTEAM_CONFIG_DIR/config}"
 if [ -r "$WINSTEAM_CONFIG" ]; then
-    # Only KEY=VALUE lines; ignore comments and anything exotic.
-    # "|| [ -n "$_k" ]": a last line with no line break after it is still a
-    # line. `read` returns non-zero for it, having filled the variables, and
+    # Read as env.load_config reads it: KEY=VALUE lines, split at the first
+    # "=", the key and the value stripped of spaces, a BOM before the first
+    # line dropped, comments and lines without "=" skipped, and a later
+    # line beating an earlier one. A variable the environment already set
+    # beats every line of the file; _file_keys holds the keys the file set,
+    # so a later line can replace those and only those.
+    # "|| [ -n "$_line" ]": a last line with no line break after it is still
+    # a line. `read` returns non-zero for it, having filled the variable, and
     # without this the loop ended one setting early (a file written by hand,
-    # or by a restore before 2026-11-27).
-    while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+    # or by a restore before 2026-11-27). The whole line is read and split
+    # here because `read` with IFS="=" drops a "=" the value ends with.
+    _bom=$(printf '\357\273\277')
+    _file_keys=" "
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        [ -n "$_bom" ] && { _line=${_line#"$_bom"}; _bom=; }
+        case "$_line" in *=*) ;; *) continue ;; esac
+        _k=${_line%%=*}
+        _v=${_line#*=}
+        _k=${_k#"${_k%%[![:space:]]*}"}
+        _k=${_k%"${_k##*[![:space:]]}"}
+        _v=${_v#"${_v%%[![:space:]]*}"}
+        _v=${_v%"${_v##*[![:space:]]}"}
         case "$_k" in
             ''|\#*) continue ;;
             WINSTEAM_*)
@@ -39,9 +55,17 @@ if [ -r "$WINSTEAM_CONFIG" ]; then
                 # carrying WINSTEAM_x:-}"$(cmd)") could run a command. Reject
                 # those keys rather than trust the file.
                 case "$_k" in *[!A-Za-z0-9_]*) continue ;; esac
-                [ -z "$(eval "printf '%s' \"\${$_k:-}\"")" ] && export "$_k=$_v" ;;
+                case "$_file_keys" in
+                    *" $_k "*) export "$_k=$_v" ;;
+                    *)
+                        if [ -z "$(eval "printf '%s' \"\${$_k:-}\"")" ]; then
+                            export "$_k=$_v"
+                            _file_keys="$_file_keys$_k "
+                        fi ;;
+                esac ;;
         esac
     done < "$WINSTEAM_CONFIG"
+    unset _bom _file_keys _line _k _v
 fi
 
 # Write the build to use into the config file, the line every script and the
@@ -376,6 +400,15 @@ winsteam_own_appcache() {
 : "${WINSTEAM_WAYLAND:=1}"
 : "${WINSTEAM_GLOBAL_ENV:=}"
 : "${WINSTEAM_CEF_MODE:=software}"
+# The retired spellings, decoded once here for every script that sources
+# this file (read_config does the same for the Python half):
+#   auto       the old default, treated as software.
+#   unmanaged  the old opt-in, treated as GPU acceleration until the
+#              settings dialog migrates it on the next save.
+case "$WINSTEAM_CEF_MODE" in
+    auto) WINSTEAM_CEF_MODE=software ;;
+    unmanaged) WINSTEAM_CEF_MODE=gpu ;;
+esac
 : "${WINSTEAM_CEF_GPU:=}"
 export WINSTEAM_HIDRAW WINSTEAM_HIDRAW_AUTO WINSTEAM_WAYLAND WINSTEAM_GLOBAL_ENV
 export WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU
