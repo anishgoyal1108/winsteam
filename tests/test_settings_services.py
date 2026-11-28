@@ -21,13 +21,13 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+import winsteam.env
 import winsteam.perms as winsteam_perms
 import winsteam.review
 import winsteam.settings.services as services
 from winsteam.settings import backup as backup_mod
 from winsteam.settings.services import (
     SettingsActions,
-    _PendingEnv,
     backup_payload,
     hid_devices,
     mark_needs_setup,
@@ -591,84 +591,81 @@ class HelperProcessTests(ServiceTestCase):
 # ---------------------------------------------------------------------------
 # the pending environment handed to the permission checker
 # ---------------------------------------------------------------------------
-class PendingEnvTests(ServiceTestCase):
-    def test_the_named_prefix_is_used_rather_than_the_saved_one(self):
-        fake = self.make_env()
-        wanted = self.tmp / "other-9999999"
+def real_env(case, steam_root, prefix_root, libraries=(), tag="v2", home=None):
+    """A real winsteam.env.Env for CASE, resolved from the environment the way
+    the Settings window's is, with a Proton build stamped TAG under
+    STEAM_ROOT, patched in as services.env."""
+    if steam_root is not None:
+        build = Path(steam_root) / "compatibilitytools.d" / "proton-test"
+        build.mkdir(parents=True, exist_ok=True)
+        (build / "proton").write_text("#!/bin/sh\n")
+        (build / "version").write_text(f"1700000000 {tag}\n")
+    os.environ.update(
+        WINSTEAM_STEAM_ROOT=str(steam_root or ""),
+        WINSTEAM_PREFIX_ROOT=str(prefix_root),
+        WINSTEAM_LIBRARIES=":".join(str(x) for x in libraries),
+        WINSTEAM_FLATPAK="0",
+    )
+    os.environ.pop("WINSTEAM_COMPAT_DIR", None)
+    os.environ.pop("WINSTEAM_TOOL", None)
+    if home is not None:
+        os.environ["HOME"] = str(home)
+    resolved = winsteam.env.Env()
+    resolved.prefix_root  # resolved now, while the variables are set
+    patcher = patch.object(services, "env", resolved)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+    return resolved
 
-        pending = _PendingEnv(str(wanted), [])
 
-        self.assertEqual(pending.prefix_root, wanted)
-        self.assertNotEqual(pending.prefix_root, fake.prefix_root)
+class PendingLibraryRootsTests(ServiceTestCase):
+    """The libraries the change review vets are the pending Env's own
+    library_roots, the same list the wizard checks."""
 
-    def test_an_empty_prefix_falls_back_to_the_saved_one(self):
-        fake = self.make_env()
-
-        self.assertEqual(_PendingEnv("", []).prefix_root, fake.prefix_root)
-        self.assertEqual(_PendingEnv(None, []).prefix_root, fake.prefix_root)
-
-    def test_library_strings_are_presented_as_paths(self):
-        self.make_env()
-
-        pending = _PendingEnv("", ["/disk2/Games", "/disk3/More"])
-
-        self.assertEqual(
-            pending.extra_libraries, [Path("/disk2/Games"), Path("/disk3/More")]
-        )
+    def pending(self, libraries, steam_root="detected"):
+        root = (self.make_library(self.tmp / "disk1" / "Steam")
+                if steam_root == "detected" else steam_root)
+        resolved = real_env(self, root, self.make_prefix(),
+                            home=self.tmp / "home")
+        return resolved, resolved.proposed(prefix_root=None,
+                                           extra_libraries=libraries)
 
     def test_the_detected_install_leads_the_library_list(self):
-        fake = self.make_env()
+        resolved, pending = self.pending(["/disk2/Games"])
 
-        pending = _PendingEnv("", ["/disk2/Games"])
-
-        self.assertEqual(
-            pending.library_roots, [Path(fake.steam_root), Path("/disk2/Games")]
-        )
+        self.assertEqual(pending.library_roots,
+                         [resolved.steam_root, Path("/disk2/Games")])
 
     def test_a_library_repeating_the_detected_install_is_not_listed_twice(self):
-        fake = self.make_env()
+        root = self.make_library(self.tmp / "disk1" / "Steam")
+        _resolved, pending = self.pending([str(root), "/disk2/Games"],
+                                          steam_root=root)
 
-        pending = _PendingEnv("", [str(fake.steam_root), "/disk2/Games"])
-
-        self.assertEqual(
-            pending.library_roots, [Path(fake.steam_root), Path("/disk2/Games")]
-        )
+        self.assertEqual(pending.library_roots, [root, Path("/disk2/Games")])
 
     def test_a_repeated_extra_library_is_not_listed_twice(self):
-        self.make_env()
-
-        pending = _PendingEnv("", ["/disk2/Games", "/disk2/Games"])
+        _resolved, pending = self.pending(["/disk2/Games", "/disk2/Games"])
 
         self.assertEqual(pending.library_roots.count(Path("/disk2/Games")), 1)
 
     def test_no_detected_install_means_only_the_extras_are_listed(self):
-        self.make_env(steam_root=None)
+        _resolved, pending = self.pending(["/disk2/Games"], steam_root=None)
 
-        pending = _PendingEnv("", ["/disk2/Games"])
-
+        self.assertIsNone(pending.steam_root)
         self.assertEqual(pending.library_roots, [Path("/disk2/Games")])
-
-    def test_building_it_does_not_disturb_the_shared_environment(self):
-        fake = self.make_env()
-        before = (fake.prefix_root, list(fake.extra_libraries))
-
-        _PendingEnv(str(self.tmp / "other-9999999"), ["/disk2/Games"])
-
-        self.assertEqual((fake.prefix_root, list(fake.extra_libraries)), before)
 
     def test_it_satisfies_everything_the_permission_checker_reads(self):
         # The checker takes an env-like object; a missing attribute would only
         # surface as a crash in the middle of the review dialog.
-        fake = self.make_env()
-        self.make_library(fake.steam_root, games=("Example",))
         library = self.make_library(self.tmp / "disk2" / "Games")
-
-        pending = _PendingEnv(str(self.tmp / "other-9999999"), [str(library)])
+        _resolved, pending = self.pending([str(library)])
         requirements = winsteam_perms.requirements(pending)
 
-        self.assertTrue(requirements)
         self.assertTrue(
             any("Wine prefix" in r.label for r in requirements), requirements
+        )
+        self.assertTrue(
+            any(str(library) in str(r.target) for r in requirements), requirements
         )
 
 
@@ -2461,11 +2458,7 @@ class ReviewCriticalChangesTests(ServiceTestCase):
         self.disk2 = self.tmp / "disk2"
         self.steam_root = self.make_library(self.disk1 / "Steam")
         self.prefix = self.make_prefix()
-        self.env = self.make_env(
-            steam_root=self.steam_root,
-            prefix_root=self.prefix,
-            installed_tag=lambda: "v2",
-        )
+        self.env = real_env(self, self.steam_root, self.prefix, tag="v2")
         self.dialog = SettingsActions()
         self.addCleanup(self.dialog.deleteLater)
         self.dialog.proton_combo = QComboBox(self.dialog)
@@ -2557,6 +2550,40 @@ class ReviewCriticalChangesTests(ServiceTestCase):
         )
         # ...and the real environment is untouched until the save goes through.
         self.assertEqual(self.env.prefix_root, self.prefix)
+
+    def test_the_review_is_handed_a_resolved_environment(self):
+        library = self.make_library(self.disk2 / "Games")
+
+        _result, recorded = self.review(
+            {"WINSTEAM_PREFIX_ROOT": str(self.prefix),
+             "WINSTEAM_LIBRARIES": str(library)})
+
+        after = recorded["after"]
+        self.assertIsInstance(after, winsteam.env.Env)
+        self.assertEqual(after.prefix, self.prefix / "pfx")
+        self.assertIsNot(after, self.env)
+
+    def test_the_linux_only_tools_library_is_not_vetted_as_a_library(self):
+        # Env.library_roots leaves it out, as the wizard's check does; the
+        # review is handed the same list.
+        library = self.make_library(self.disk2 / "Games")
+        tools = self.make_library(self.disk2 / "SteamLinuxTools")
+        (tools / ".winsteam-linux-tools").write_text("")
+
+        _result, recorded = self.review(
+            {"WINSTEAM_PREFIX_ROOT": str(self.prefix),
+             "WINSTEAM_LIBRARIES": f"{library}:{tools}"})
+
+        self.assertEqual(recorded["after"].library_roots,
+                         [self.steam_root, library])
+
+    def test_an_empty_prefix_setting_keeps_the_saved_prefix(self):
+        library = self.make_library(self.disk2 / "Games")
+
+        _result, recorded = self.review(
+            {"WINSTEAM_PREFIX_ROOT": "", "WINSTEAM_LIBRARIES": str(library)})
+
+        self.assertEqual(recorded["after"].prefix_root, self.prefix)
 
     def test_a_proton_change_is_reviewed_against_the_release_order(self):
         self.dialog.proton_combo.setCurrentIndex(2)

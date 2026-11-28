@@ -570,34 +570,6 @@ def wineland_releases(timeout=25):
 
 
 # ---------------------------------------------------------------------------
-class _PendingEnv:
-    """The settings as they would be after saving.
-
-    The permission checker reads attributes off an env-like object, so this
-    presents the pending values without mutating the real one: a review that
-    ends in Cancel must leave nothing behind.
-    """
-
-    def __init__(self, prefix_root, extra_libraries):
-        self.steam_root = env.steam_root
-        self.compat_dir = env.compat_dir
-        self.tool_dir = env.tool_dir
-        self.prefix_root = Path(prefix_root) if prefix_root else env.prefix_root
-        self.extra_libraries = [Path(x) for x in extra_libraries]
-        self.flatpak = env.flatpak
-        self.flatpak_app = env.flatpak_app
-
-    @property
-    def library_roots(self):
-        out = []
-        if self.steam_root:
-            out.append(Path(self.steam_root))
-        for p in self.extra_libraries:
-            if p not in out:
-                out.append(p)
-        return out
-
-
 def proton_installed_text(new: str, old: str, compat_dir) -> str:
     """What a finished install did. It said "The previous build was kept for
     rollback", and there is no rollback: the build it replaces stays in its
@@ -1188,8 +1160,11 @@ class SettingsActions(QDialog):
             )
         )
 
-    def _critical_changes(self, updates, vet_prefix, vet_library, proton_change_note):
-        """Gather the (label, old, new) rows and their notes for a save."""
+    def _critical_changes(self, updates):
+        """Gather the (label, old, new) rows and their notes for a save, and
+        the environment as it would be after it."""
+        from winsteam.review import proton_change_note, vet_library, vet_prefix
+
         old_prefix = str(env.prefix_root or "")
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
         old_libs = [str(p) for p in (env.extra_libraries or [])]
@@ -1236,7 +1211,8 @@ class SettingsActions(QDialog):
                         "the Windows client until it is added back.",
                     )
                 )
-        return changes, notes, _PendingEnv(new_prefix, new_libs)
+        return changes, notes, env.proposed(prefix_root=new_prefix or None,
+                                            extra_libraries=new_libs)
 
     def review_critical_changes(self, updates):
         """Show the review dialog when something risky changed.
@@ -1245,16 +1221,9 @@ class SettingsActions(QDialog):
         describes the settings as they WOULD be, because verifying the ones
         already on disk would answer a question nobody asked.
         """
-        from winsteam.review import (
-            ChangeReview,
-            proton_change_note,
-            vet_library,
-            vet_prefix,
-        )
+        from winsteam.review import ChangeReview
 
-        changes, notes, after = self._critical_changes(
-            updates, vet_prefix, vet_library, proton_change_note
-        )
+        changes, notes, after = self._critical_changes(updates)
         if not changes:
             return True
 
