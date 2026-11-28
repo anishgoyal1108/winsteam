@@ -92,7 +92,7 @@ from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
     clear_needs_setup, config_not_saved, needs_first_time_setup,
     normalize_prefix_root,
-    prefix_registered, register_prefix, reset_kept_client,
+    windows_client_installed, register_prefix, reset_kept_client,
     restore_backup_interactively,
 )
 from winsteam.ui.wizard import SetupWizard
@@ -329,7 +329,7 @@ class Launcher(QMainWindow):
         self._start_output_load()
         self.refill()
         self._update_tag = ""
-        self.update_status()
+        self.show_wineland_update_notice()
         if self.conf.unreadable:
             self.toast.show_message(
                 f"Could not read {self.conf.path}: {self.conf.unreadable}. "
@@ -1247,7 +1247,8 @@ class Launcher(QMainWindow):
         # what ends the gate after a reset. A client alone is not: it is
         # there after a reset that kept the prefix, so closing the wizard at
         # once cleared the gate; "Use this prefix as it is" says so.
-        if getattr(wizard, "_installed_ok", False) and prefix_registered():
+        if (getattr(wizard, "_installed_ok", False)
+                and windows_client_installed()):
             clear_needs_setup()
         self.reload_env()
 
@@ -1259,7 +1260,7 @@ class Launcher(QMainWindow):
     def _update_checked(self, _ok, _code, _ran_for, text):
         m = re.search(r"newer release available:\s*(\S+)", text)
         self._update_tag = m.group(1) if m else ""
-        self.update_status()
+        self.show_wineland_update_notice()
 
     # ---- renderer ----------------------------------------------------------
     def _mark_override(self):
@@ -1646,7 +1647,7 @@ class Launcher(QMainWindow):
         return True
 
     # ---- status ------------------------------------------------------------
-    def update_status(self):
+    def show_wineland_update_notice(self):
         """The status bar carries results of things the user just did, and one
         actionable notice.
 
@@ -1828,7 +1829,7 @@ class Launcher(QMainWindow):
                 envs["ENABLE_HDR_WSI"] = "1"
         return True
 
-    def hdr_advice(self):
+    def confirm_hdr_launch(self):
         """Advise on the HDR combinations that cannot give an HDR picture.
 
         HDR is automatic on the builds WinSteam installs: under the native
@@ -1992,7 +1993,7 @@ class Launcher(QMainWindow):
             return
         if not self.ensure_gpu_alignment():
             return
-        if not self.hdr_advice():
+        if not self.confirm_hdr_launch():
             return
         issues = self.validate_environment_rows()
         if issues and not confirm_environment_issues(self, issues):

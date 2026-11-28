@@ -67,7 +67,7 @@ def hid_devices():
 # install can point at it instead of building a new one.
 
 
-def prefix_registered() -> bool:
+def windows_client_installed() -> bool:
     """True when a Windows Steam client actually exists at the resolved prefix.
 
     Deliberately checks for steam.exe rather than just a config key: a key
@@ -162,9 +162,9 @@ def _setup_marker() -> Path:
 
     A reset deletes the config that told WinSteam where its prefix and
     libraries are, but it deliberately keeps the wine prefix, so steam.exe is
-    still on disk and prefix_registered() alone would send the user straight
-    back to a launcher that has forgotten everything. This marker forces the
-    setup gate until setup runs or a prefix is located again.
+    still on disk and windows_client_installed() alone would send the user
+    straight back to a launcher that has forgotten everything. This marker
+    forces the setup gate until setup runs or a prefix is located again.
     """
     return env.state / "needs-first-time-setup"
 
@@ -187,7 +187,7 @@ def clear_needs_setup() -> None:
 
 def needs_first_time_setup() -> bool:
     """Whether the launcher should show the setup gate rather than the games."""
-    return _setup_marker().exists() or not prefix_registered()
+    return _setup_marker().exists() or not windows_client_installed()
 
 
 def reset_kept_client() -> bool:
@@ -196,7 +196,7 @@ def reset_kept_client() -> bool:
     The gate then said "No Windows Steam client was found yet" above a prefix
     that held one.
     """
-    return _setup_marker().exists() and prefix_registered()
+    return _setup_marker().exists() and windows_client_installed()
 
 
 def session_running() -> bool:

@@ -1455,7 +1455,7 @@ class PrepareRendererConfigTests(RendererTestCase):
         self.assertFalse((self.config / "1" / "active-dxvk.conf").exists())
 
     def test_an_activation_failure_is_reported_rather_than_raised(self):
-        with patch.object(winsteam.renderer.config, "activation_environment",
+        with patch.object(winsteam.renderer.config, "write_active_renderer_config",
                           side_effect=OSError("read-only config")), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(renderer.prepare_renderer_config("1", "dxvk"), {})

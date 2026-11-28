@@ -33,7 +33,7 @@ from winsteam.settings.services import (
     mark_needs_setup,
     needs_first_time_setup,
     normalize_prefix_root,
-    prefix_registered,
+    windows_client_installed,
     register_prefix,
     restore_from_backup,
     winsteam_data_paths,
@@ -408,12 +408,12 @@ class PrefixRegisteredTests(ServiceTestCase):
             steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
         )
 
-        self.assertFalse(prefix_registered())
+        self.assertFalse(windows_client_installed())
 
     def test_a_missing_prefix_is_not_a_working_install(self):
         self.make_env(steam_dir=self.tmp / "nowhere" / "Steam")
 
-        self.assertFalse(prefix_registered())
+        self.assertFalse(windows_client_installed())
 
     def test_a_lowercase_client_counts_as_installed(self):
         root = self.make_prefix(client="steam.exe")
@@ -421,7 +421,7 @@ class PrefixRegisteredTests(ServiceTestCase):
             steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
         )
 
-        self.assertTrue(prefix_registered())
+        self.assertTrue(windows_client_installed())
 
     def test_the_setup_exe_spelling_of_the_client_counts_too(self):
         # SteamSetup.exe writes "Steam.exe"; Linux will not match that against
@@ -432,7 +432,7 @@ class PrefixRegisteredTests(ServiceTestCase):
             steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
         )
 
-        self.assertTrue(prefix_registered())
+        self.assertTrue(windows_client_installed())
 
     def test_a_directory_named_like_the_client_is_not_a_client(self):
         root = self.make_prefix(client=None)
@@ -440,7 +440,7 @@ class PrefixRegisteredTests(ServiceTestCase):
         (steam / "steam.exe").mkdir()
         self.make_env(steam_dir=steam)
 
-        self.assertFalse(prefix_registered())
+        self.assertFalse(windows_client_installed())
 
 
 class NormalizePrefixRootTests(ServiceTestCase):

@@ -243,7 +243,7 @@ class MarkerContentIdTests(LibraryTestCase):
         return (host / "libraryfolder.vdf").read_text()
 
     def test_a_new_folder_gets_a_marker_with_a_numeric_contentid(self):
-        cid, created = library.marker_contentid(self.host_library)
+        cid, created = library.ensure_marker_contentid(self.host_library)
 
         self.assertTrue(created)
         self.assertTrue(cid.isdigit(), cid)
@@ -251,16 +251,16 @@ class MarkerContentIdTests(LibraryTestCase):
                                     "contentid"), cid)
 
     def test_the_derived_contentid_is_stable_for_a_folder(self):
-        first, _ = library.marker_contentid(self.host_library)
+        first, _ = library.ensure_marker_contentid(self.host_library)
         (self.host_library / "libraryfolder.vdf").unlink()
-        second, _ = library.marker_contentid(self.host_library)
+        second, _ = library.ensure_marker_contentid(self.host_library)
         self.assertEqual(first, second)
 
     def test_different_folders_get_different_contentids(self):
         other = self.disk / "OtherLibrary"
         other.mkdir()
-        self.assertNotEqual(library.marker_contentid(self.host_library)[0],
-                            library.marker_contentid(other)[0])
+        self.assertNotEqual(library.ensure_marker_contentid(self.host_library)[0],
+                            library.ensure_marker_contentid(other)[0])
 
     def test_a_marker_that_is_already_there_is_authoritative(self):
         existing = ('"libraryfolder"\n{\n'
@@ -269,7 +269,7 @@ class MarkerContentIdTests(LibraryTestCase):
                     '\t"extra"\t\t"kept"\n}\n')
         (self.host_library / "libraryfolder.vdf").write_text(existing)
 
-        cid, created = library.marker_contentid(self.host_library, label="New")
+        cid, created = library.ensure_marker_contentid(self.host_library, label="New")
 
         self.assertEqual(cid, "4056920491881948")
         self.assertFalse(created)
@@ -279,7 +279,7 @@ class MarkerContentIdTests(LibraryTestCase):
     def test_a_space_separated_marker_is_read_too(self):
         (self.host_library / "libraryfolder.vdf").write_text(
             '"libraryfolder" { "contentid" "1234567890" }')
-        self.assertEqual(library.marker_contentid(self.host_library),
+        self.assertEqual(library.ensure_marker_contentid(self.host_library),
                          ("1234567890", False))
 
     def test_the_contentid_the_owning_client_recorded_is_reused(self):
@@ -290,7 +290,7 @@ class MarkerContentIdTests(LibraryTestCase):
             f'\t\t"path"\t\t"{self.host_library}"\n'
             '\t\t"contentid"\t\t"8080808080"\n\t}\n}\n')
 
-        cid, _ = library.marker_contentid(self.host_library)
+        cid, _ = library.ensure_marker_contentid(self.host_library)
 
         self.assertEqual(cid, "8080808080")
         self.assertEqual(self.field(self.marker_text(self.host_library),
@@ -305,7 +305,7 @@ class MarkerContentIdTests(LibraryTestCase):
             f'\t\t"path"\t\t"{self.host_library}"\n'
             '\t\t"contentid"\t\t"2222"\n\t}\n}\n')
 
-        self.assertEqual(library.marker_contentid(self.host_library)[0], "2222")
+        self.assertEqual(library.ensure_marker_contentid(self.host_library)[0], "2222")
 
     def test_a_recorded_entry_for_another_folder_is_not_borrowed(self):
         (self.host_library / "config").mkdir()
@@ -314,13 +314,13 @@ class MarkerContentIdTests(LibraryTestCase):
             '\t\t"path"\t\t"/some/other/library"\n'
             '\t\t"contentid"\t\t"9999"\n\t}\n}\n')
 
-        self.assertNotEqual(library.marker_contentid(self.host_library)[0],
+        self.assertNotEqual(library.ensure_marker_contentid(self.host_library)[0],
                             "9999")
 
     def test_the_marker_is_not_given_a_label_by_default(self):
         # The marker is shared with the client that owns the folder, and a
         # label there renames the library in that client.
-        library.marker_contentid(self.host_library)
+        library.ensure_marker_contentid(self.host_library)
         self.assertEqual(self.field(self.marker_text(self.host_library),
                                     "label"), "")
 
@@ -328,7 +328,7 @@ class MarkerContentIdTests(LibraryTestCase):
         (self.host_library / "libraryfolder.vdf").write_text(
             '"libraryfolder"\n{\n\t"label"\t\t"Someone Else"\n}\n')
 
-        cid, created = library.marker_contentid(self.host_library)
+        cid, created = library.ensure_marker_contentid(self.host_library)
 
         self.assertIsNone(cid)
         self.assertFalse(created)
@@ -338,7 +338,7 @@ class MarkerContentIdTests(LibraryTestCase):
         marker.write_text("whatever")
         with patch.object(library.Path, "read_text",
                           side_effect=OSError(13, "denied")):
-            cid, created = library.marker_contentid(self.host_library)
+            cid, created = library.ensure_marker_contentid(self.host_library)
 
         self.assertIsNone(cid)
         self.assertFalse(created)
@@ -346,7 +346,7 @@ class MarkerContentIdTests(LibraryTestCase):
     def test_a_marker_that_cannot_be_written_reports_no_id(self):
         with patch.object(library, "atomic_write",
                           side_effect=OSError(28, "no space")):
-            cid, created = library.marker_contentid(self.host_library)
+            cid, created = library.ensure_marker_contentid(self.host_library)
 
         self.assertIsNone(cid)
         self.assertFalse(created)

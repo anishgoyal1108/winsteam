@@ -114,7 +114,7 @@ def _recorded_contentid(host_dir: Path):
     return None
 
 
-def marker_contentid(host_dir: Path, label=""):
+def ensure_marker_contentid(host_dir: Path, label=""):
     """The folder's contentid, and whether a marker had to be created.
 
     Order matters: an existing marker is authoritative and is never rewritten,
@@ -281,7 +281,7 @@ def add(path):
         print(f"cannot resolve {path} to a directory inside the prefix "
               f"(is the drive mapped?)", file=sys.stderr)
         return 1
-    cid, created = marker_contentid(host)
+    cid, created = ensure_marker_contentid(host)
     if cid is None:
         print("refusing to register a folder whose marker could not be "
               "established", file=sys.stderr)
@@ -302,7 +302,7 @@ def add(path):
         self_win = "C:\\Program Files (x86)\\Steam"
         self_host = win_to_host(self_win)
         if self_host is not None and self_host.is_dir():
-            scid, _ = marker_contentid(self_host, label="")
+            scid, _ = ensure_marker_contentid(self_host, label="")
             if scid is not None:
                 try:
                     stotal = shutil.disk_usage(self_host).total

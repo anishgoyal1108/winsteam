@@ -868,7 +868,7 @@ class ConfigRoots:
     active: str | Path | None = None
 
 
-def activation_environment(
+def write_active_renderer_config(
     appid: str | int,
     renderer: str,
     roots: ConfigRoots = ConfigRoots(),

@@ -1540,7 +1540,7 @@ class LaunchGuardTests(LauncherWidgetTest):
             _needs_update=False,
             _renderer_resolved=lambda: True,
             ensure_gpu_alignment=Mock(return_value=True),
-            hdr_advice=Mock(return_value=True),
+            confirm_hdr_launch=Mock(return_value=True),
             validate_environment_rows=Mock(return_value=[]),
             compatibility=SimpleNamespace(issues=lambda: []),
             save=Mock(return_value=True),
@@ -1561,7 +1561,7 @@ class LaunchGuardTests(LauncherWidgetTest):
         self.launch(window)
 
         window.ensure_gpu_alignment.assert_called_once_with()
-        window.hdr_advice.assert_called_once_with()
+        window.confirm_hdr_launch.assert_called_once_with()
         window.save.assert_called_once_with()
         window._launch.assert_called_once_with()
 
@@ -1612,11 +1612,11 @@ class LaunchGuardTests(LauncherWidgetTest):
 
         self.launch(window)
 
-        window.hdr_advice.assert_not_called()
+        window.confirm_hdr_launch.assert_not_called()
         window._launch.assert_not_called()
 
     def test_declining_the_hdr_advice_stops_the_launch(self):
-        window = self.make_window(hdr_advice=Mock(return_value=False))
+        window = self.make_window(confirm_hdr_launch=Mock(return_value=False))
 
         self.launch(window)
 
@@ -2807,7 +2807,7 @@ class PrefixGateTests(LauncherWidgetTest):
         wizard._installed_ok = installed
         with (
             patch.object(launcher, "SetupWizard", return_value=wizard),
-            patch.object(launcher, "prefix_registered", return_value=registered),
+            patch.object(launcher, "windows_client_installed", return_value=registered),
             patch.object(launcher, "clear_needs_setup") as cleared,
         ):
             launcher.Launcher.open_setup(window)
@@ -2992,16 +2992,16 @@ class LibraryRefreshTests(LauncherWidgetTest):
 
 class UpdateNoticeTests(LauncherWidgetTest):
     def test_a_newer_release_is_announced_once_it_is_known(self):
-        window = SimpleNamespace(update_status=Mock())
+        window = SimpleNamespace(show_wineland_update_notice=Mock())
 
         launcher.Launcher._update_checked(
             window, True, 0, 1.0, "newer release available: v9.1\n")
 
         self.assertEqual(window._update_tag, "v9.1")
-        window.update_status.assert_called_once_with()
+        window.show_wineland_update_notice.assert_called_once_with()
 
     def test_being_up_to_date_leaves_no_tag_behind(self):
-        window = SimpleNamespace(update_status=Mock())
+        window = SimpleNamespace(show_wineland_update_notice=Mock())
 
         launcher.Launcher._update_checked(window, True, 0, 1.0, "up to date\n")
 
@@ -3009,11 +3009,11 @@ class UpdateNoticeTests(LauncherWidgetTest):
 
     def test_only_a_known_tag_is_worth_a_notification(self):
         window = SimpleNamespace(_update_tag="", toast=FakeToast())
-        launcher.Launcher.update_status(window)
+        launcher.Launcher.show_wineland_update_notice(window)
         self.assertEqual(window.toast.messages, [])
 
         window._update_tag = "v9.1"
-        launcher.Launcher.update_status(window)
+        launcher.Launcher.show_wineland_update_notice(window)
         self.assertIn("v9.1", window.toast.messages[0][0])
         self.assertEqual(window.toast.messages[0][2], "warn")
 
@@ -3022,7 +3022,7 @@ class UpdateNoticeTests(LauncherWidgetTest):
         # Settings' button is the way, and the notice names it.
         window = SimpleNamespace(_update_tag="v9.1", toast=FakeToast())
 
-        launcher.Launcher.update_status(window)
+        launcher.Launcher.show_wineland_update_notice(window)
 
         text = window.toast.messages[0][0]
         self.assertIn("Settings", text)
@@ -3065,7 +3065,7 @@ class HdrAdviceTests(LauncherWidgetTest):
                          return_value=answer) as question,
             patch.object(launcher.QMessageBox, "information") as information,
         ):
-            result = launcher.Launcher.hdr_advice(window)
+            result = launcher.Launcher.confirm_hdr_launch(window)
         return result, question, information
 
     def advise_warned(self, window, needs_layer=True, layer_installed=False):
@@ -3080,7 +3080,7 @@ class HdrAdviceTests(LauncherWidgetTest):
             patch.object(launcher.QMessageBox, "warning") as warning,
             patch.object(launcher.QMessageBox, "information"),
         ):
-            result = launcher.Launcher.hdr_advice(window)
+            result = launcher.Launcher.confirm_hdr_launch(window)
         return result, question, warning
 
     def ask_about_outputs(self, window, answer):
@@ -3091,7 +3091,7 @@ class HdrAdviceTests(LauncherWidgetTest):
                          return_value=answer) as confirm,
             patch.object(launcher.QMessageBox, "information"),
         ):
-            result = launcher.Launcher.hdr_advice(window)
+            result = launcher.Launcher.confirm_hdr_launch(window)
         return result, confirm
 
     def test_a_ticked_output_the_desktop_does_not_use_is_asked_about(self):
@@ -3365,7 +3365,7 @@ class GatePageTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "SetupWizard", return_value=wizard),
-            patch.object(launcher, "prefix_registered", return_value=False),
+            patch.object(launcher, "windows_client_installed", return_value=False),
         ):
             launcher.Launcher.open_setup(window)
 
@@ -3377,7 +3377,7 @@ class GatePageTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "SetupWizard", return_value=Mock()),
-            patch.object(launcher, "prefix_registered", return_value=True),
+            patch.object(launcher, "windows_client_installed", return_value=True),
             patch.object(launcher, "clear_needs_setup") as cleared,
         ):
             launcher.Launcher.open_setup(window)
@@ -3389,7 +3389,7 @@ class GatePageTests(LauncherWidgetTest):
 
         with (
             patch.object(launcher, "SetupWizard", return_value=Mock()),
-            patch.object(launcher, "prefix_registered", return_value=False),
+            patch.object(launcher, "windows_client_installed", return_value=False),
             patch.object(launcher, "clear_needs_setup") as cleared,
         ):
             launcher.Launcher.open_setup(window)

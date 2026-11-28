@@ -495,14 +495,15 @@ def prepare_renderer_config(appid, engine, apply=True):
     if engine not in set(ENGINES):
         return {}
     try:
-        from winsteam.renderer.config import ConfigRoots, activation_environment
+        from winsteam.renderer.config import (ConfigRoots,
+                                              write_active_renderer_config)
 
         root = install_dir(appid)
         if not apply:
             # Verification must not write an active file. The saved source
             # file can still be inspected separately by the launcher.
             return {}
-        environment = activation_environment(
+        environment = write_active_renderer_config(
             appid,
             engine,
             ConfigRoots(game=root),

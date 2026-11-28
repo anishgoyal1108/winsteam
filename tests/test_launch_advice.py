@@ -432,7 +432,7 @@ class LaunchAdviceTests(unittest.TestCase):
         window._not_installed = window._needs_update = False
         window._renderer_resolved = lambda: True
         # The first Play stops at a later question (HDR advice declined).
-        window.hdr_advice = Mock(side_effect=[not first_answer_cancelled_later,
+        window.confirm_hdr_launch = Mock(side_effect=[not first_answer_cancelled_later,
                                               True])
         window.validate_environment_rows = Mock(return_value=[])
         window.compatibility = SimpleNamespace(issues=lambda: [])

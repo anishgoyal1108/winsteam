@@ -12,7 +12,7 @@ import winsteam.renderer.config
 from winsteam.renderer.config import (
     ConfigIssue,
     ConfigRoots,
-    activation_environment,
+    write_active_renderer_config,
     dxwrapper_backend_path,
     parse_config,
     parse_config_issues,
@@ -796,7 +796,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment("7", "dxvk", ConfigRoots(source=self.config))
+        environment = write_active_renderer_config("7", "dxvk", ConfigRoots(source=self.config))
 
         active = Path(environment["DXVK_CONFIG_FILE"])
         self.assertEqual(
@@ -810,7 +810,7 @@ class ActivationTests(TemporaryConfigTestCase):
         (game / "dxvk.conf").write_text("dxvk.enableAsync = True\n")
         write_renderer_config("7", "d3d9", {"dxvk.deviceFilter": "RADV"}, self.config)
 
-        environment = activation_environment(
+        environment = write_active_renderer_config(
             "7", "d3d9", ConfigRoots(game=game, source=self.config)
         )
 
@@ -828,7 +828,7 @@ class ActivationTests(TemporaryConfigTestCase):
             "7", "vkd3d", {"vkd3d.nodxr": "True"}, self.config
         )
 
-        environment = activation_environment(
+        environment = write_active_renderer_config(
             "7", "vkd3d", ConfigRoots(game=game, source=self.config)
         )
 
@@ -842,7 +842,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment("7", "vkd3d", ConfigRoots(source=self.config))
+        environment = write_active_renderer_config("7", "vkd3d", ConfigRoots(source=self.config))
 
         self.assertEqual(environment["VKD3D_CONFIG"], "nodxr")
 
@@ -857,7 +857,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment("7", "opengl", ConfigRoots(source=self.config))
+        environment = write_active_renderer_config("7", "opengl", ConfigRoots(source=self.config))
 
         self.assertEqual(
             sorted(environment["WINE_D3D_CONFIG"].split(",")),
@@ -875,7 +875,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment(
+        environment = write_active_renderer_config(
             "7", "vulkan", ConfigRoots(source=self.config),
             selected_environment={"ENABLE_VKBASALT": "1"},
         )
@@ -896,7 +896,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment(
+        environment = write_active_renderer_config(
             "8", "dxvk", ConfigRoots(source=self.config),
             selected_environment={"PROTON_USE_OPTISCALER": "1"},
         )
@@ -914,7 +914,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        environment = activation_environment("7", "dxvk", ConfigRoots(source=self.config))
+        environment = write_active_renderer_config("7", "dxvk", ConfigRoots(source=self.config))
 
         self.assertEqual(
             parse_config(Path(environment["DXVK_CONFIG_FILE"]).read_text()),
@@ -929,9 +929,9 @@ class ActivationTests(TemporaryConfigTestCase):
             self.config,
         )
 
-        without = activation_environment("7", "dxvk", ConfigRoots(source=self.config))
+        without = write_active_renderer_config("7", "dxvk", ConfigRoots(source=self.config))
         stock = Path(without["DXVK_CONFIG_FILE"]).read_text()
-        with_fork = activation_environment(
+        with_fork = write_active_renderer_config(
             "7", "dxvk", ConfigRoots(source=self.config),
             selected_environment={"PROTON_DXVK_LOWLATENCY": "1"},
         )
@@ -950,13 +950,13 @@ class ActivationTests(TemporaryConfigTestCase):
         write_renderer_config("7", "dxvk", values, self.config)
 
         standard = Path(
-            activation_environment(
+            write_active_renderer_config(
                 "7", "dxvk", ConfigRoots(source=self.config)
             )["DXVK_CONFIG_FILE"]
         ).read_text()
         write_renderer_config("8", "dxvk", values, self.config)
         sarek = Path(
-            activation_environment(
+            write_active_renderer_config(
                 "8", "dxvk", ConfigRoots(source=self.config), sarek=True
             )["DXVK_CONFIG_FILE"]
         ).read_text()
@@ -969,7 +969,7 @@ class ActivationTests(TemporaryConfigTestCase):
             self.assertIn("dxgi.syncInterval", text)
 
     def test_an_empty_profile_activates_nothing(self):
-        self.assertEqual(activation_environment("7", "dxvk", ConfigRoots(source=self.config)),
+        self.assertEqual(write_active_renderer_config("7", "dxvk", ConfigRoots(source=self.config)),
                          {})
 
 
@@ -1028,7 +1028,7 @@ class WriteConfigTests(TemporaryConfigTestCase):
         write_renderer_config("7", "dxwrapper",
                               {"dxwrapper.d3d9.EnableVSync": "True",
                                "dxvk.deviceFilter": "RADV"}, self.config)
-        activation_environment("7", "dxwrapper", ConfigRoots(source=self.config))
+        write_active_renderer_config("7", "dxwrapper", ConfigRoots(source=self.config))
 
         names = sorted(path.name for path in (self.config / "7").iterdir())
 
