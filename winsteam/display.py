@@ -222,6 +222,8 @@ def _kde_state():
         wcg = o.get("wcgEnabled")
         if wcg is None:
             wcg = o.get("wideColorGamut")
+        if wcg is None:
+            wcg = o.get("wcg")
         state[name] = {
             "hdr_enabled": bool(hdr) if hdr is not None else None,
             "wcg_enabled": bool(wcg) if wcg is not None else None,

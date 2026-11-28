@@ -628,6 +628,18 @@ class CompositorStateTests(unittest.TestCase):
         self.assertEqual(display._kde_state()["DP-1"],
                          {"hdr_enabled": True, "wcg_enabled": False})
 
+    def test_kde_state_reads_the_wcg_key_beside_hdr(self):
+        payload = json.dumps({"outputs": [
+            {"name": "DP-1", "enabled": True, "hdr": True, "wcg": True},
+            {"name": "DP-2", "enabled": True, "hdr": True, "wcg": False},
+        ]})
+        Runner(always(completed(payload))).install(self)
+        state = display._kde_state()
+        self.assertEqual(state["DP-1"],
+                         {"hdr_enabled": True, "wcg_enabled": True})
+        self.assertEqual(state["DP-2"],
+                         {"hdr_enabled": True, "wcg_enabled": False})
+
     def test_kde_output_that_reports_no_hdr_field_leaves_state_unknown(self):
         payload = json.dumps({"outputs": [{"name": "DP-1", "enabled": True}]})
         Runner(always(completed(payload))).install(self)
