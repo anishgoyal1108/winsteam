@@ -949,6 +949,26 @@ RENDERER_OPTIONS += tuple(
 OPTION_BY_KEY = {option.key: option for option in RENDERER_OPTIONS}
 
 
+def option_available(
+    option: RendererOption,
+    renderer: str,
+    sarek: bool,
+    environment: Mapping[str, str] | None,
+) -> bool:
+    """Whether the editor offers this option and activation writes it.
+
+    The option has to belong to the renderer, the DXVK build has to read it
+    (Sarek lacks some options and has some of its own), and the environment
+    has to switch on what it needs and nothing that blocks it.
+    """
+    return (
+        renderer in option.renderers
+        and (not sarek or option_supported_by_sarek(option))
+        and (sarek or not option.sarek_only)
+        and option_supported_by_environment(option, environment, sarek)
+    )
+
+
 def options_for_renderer(
     renderer: Renderer,
     sarek: bool = False,
@@ -956,10 +976,7 @@ def options_for_renderer(
 ) -> tuple[RendererOption, ...]:
     return tuple(
         option for option in RENDERER_OPTIONS
-        if renderer in option.renderers
-        and (not sarek or option_supported_by_sarek(option))
-        and (sarek or not option.sarek_only)
-        and option_supported_by_environment(option, environment, sarek)
+        if option_available(option, renderer, sarek, environment)
     )
 
 

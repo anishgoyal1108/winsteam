@@ -21,6 +21,7 @@ from winsteam.renderer.options import (
     RENDERER_OPTIONS,
     RendererOption,
     environment_enabled,
+    option_available,
     option_supported_by_sarek,
     option_supported_by_environment,
 )
@@ -788,25 +789,18 @@ def supported_renderer_values(
 ) -> dict[str, str]:
     """Only the settings this renderer, DXVK build and environment can read.
 
-    One definition of "supported", used by the editor to decide what it is
-    willing to keep and by activation to decide what it is willing to write.
-    When those two disagree, a setting the user cannot see is still reaching
-    the game, which is the failure this exists to prevent.
+    option_available is the one definition of "supported": the editor offers
+    what it allows (through options_for_renderer) and activation writes only
+    what it allows. When those two disagree, a setting the user cannot see
+    is still reaching the game, which is the failure this exists to prevent.
     """
     supported = {}
     for key, value in values.items():
         option = OPTION_BY_KEY.get(key)
-        if option is None or renderer not in option.renderers:
-            continue
-        if sarek and not option_supported_by_sarek(option):
-            continue
-        if not sarek and option.sarek_only:
-            continue
-        if not option_supported_by_environment(
-            option, selected_environment, sarek
+        if option is not None and option_available(
+            option, renderer, sarek, selected_environment
         ):
-            continue
-        supported[key] = value
+            supported[key] = value
     return supported
 
 

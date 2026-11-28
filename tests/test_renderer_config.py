@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from typing import get_args
 from unittest.mock import patch
 
 import winsteam.renderer.detect as detection
@@ -32,6 +33,8 @@ from winsteam.renderer.options import (
     SOURCE_TEXT_KEYS,
     SOURCE_TRISTATE_KEYS,
     VKD3D_SOURCE_FLAGS,
+    Renderer,
+    option_available,
     options_for_renderer,
 )
 from winsteam.renderer.ui import RendererCompatibilityPanel, RendererContext
@@ -865,6 +868,62 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
         text = Path(environment["DXVK_CONFIG_FILE"]).read_text()
 
         self.assertNotIn("leftover", text)
+
+
+class OptionAvailableTests(unittest.TestCase):
+    """The one rule for whether a renderer option is offered and written.
+
+    Each case turns on one of its four parts with the other three holding,
+    so each part has to be there for the answer to come out right.
+    """
+
+    def available(self, key, renderer, sarek=False, environment=None):
+        return option_available(OPTION_BY_KEY[key], renderer, sarek, environment)
+
+    def test_an_option_of_another_renderer_is_not_available(self):
+        self.assertTrue(self.available("ddraw.forceLegacyPresent", "d7vk"))
+        self.assertFalse(self.available("ddraw.forceLegacyPresent", "vkd3d"))
+
+    def test_a_sarek_only_option_needs_sarek(self):
+        self.assertTrue(OPTION_BY_KEY["d3d11.dcSingleUseMode"].sarek_only)
+        self.assertTrue(self.available("d3d11.dcSingleUseMode", "dxvk", sarek=True))
+        self.assertFalse(self.available("d3d11.dcSingleUseMode", "dxvk", sarek=False))
+
+    def test_an_option_sarek_does_not_implement_is_not_available_with_sarek(self):
+        self.assertTrue(self.available("d3d11.clampNegativeLodBias", "dxvk", sarek=False))
+        self.assertFalse(self.available("d3d11.clampNegativeLodBias", "dxvk", sarek=True))
+
+    def test_a_switched_on_variable_can_block_an_option(self):
+        key = "d3d9.forceDrawTimeBufferUpload"
+        self.assertTrue(self.available(key, "d3d9"))
+        self.assertTrue(self.available(key, "d3d9", environment={"PROTON_DXVK_LOWLATENCY": "0"}))
+        self.assertFalse(self.available(key, "d3d9", environment={"PROTON_DXVK_LOWLATENCY": "1"}))
+
+    def test_an_option_can_need_a_variable_switched_on(self):
+        self.assertFalse(self.available("dxvk.hud.fps", "d3d9"))
+        self.assertTrue(self.available("dxvk.hud.fps", "d3d9", environment={"DXVK_HUD": "1"}))
+
+    def test_the_editor_and_activation_keep_the_same_keys(self):
+        """options_for_renderer (the editor) and supported_renderer_values
+        (activation) answer from option_available alike, for every renderer,
+        both DXVK builds and every environment switch an option names."""
+        switches = sorted({
+            name for option in RENDERER_OPTIONS
+            for name in option.requires_any_environment | option.blocked_by_environment
+        })
+        environments = [None] + [{name: "1"} for name in switches]
+        every_key = {option.key: "1" for option in RENDERER_OPTIONS}
+        for renderer in get_args(Renderer):
+            seen = set()
+            for sarek in (False, True):
+                for environment in environments:
+                    with self.subTest(renderer=renderer, sarek=sarek, environment=environment):
+                        offered = {o.key for o in options_for_renderer(renderer, sarek, environment)}
+                        kept = set(supported_renderer_values(every_key, renderer, sarek, environment))
+                        self.assertEqual(offered, kept)
+                        seen |= offered
+            with self.subTest(renderer=renderer):
+                self.assertTrue(seen, "the table compared nothing for this renderer")
 
 
 class DxvkHudTests(unittest.TestCase):
