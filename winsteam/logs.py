@@ -22,6 +22,7 @@ So nothing is discarded any more. Two pieces:
              printed to the pipe.
 """
 import codecs
+import io
 import os
 import shutil
 import subprocess
@@ -29,7 +30,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, Qt, QTimer
+from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
 from PyQt6.QtGui import QFont, QGuiApplication
 from PyQt6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
@@ -215,12 +216,12 @@ class Runner:
         self.on_output = on_output
         self.on_finished = on_finished
         self.log_path = Path(log_path) if log_path is not None else None
-        self._tail = None
-        self._decoder = None
-        self._timer = None
+        self._tail: io.BufferedReader | None = None
+        self._decoder: codecs.IncrementalDecoder | None = None
+        self._timer: QTimer | None = None
         self._start_error = None
-        self.proc = None
-        self.buffer = []
+        self.proc: QProcess | subprocess.Popen[bytes] | _Adopted | None = None
+        self.buffer: list[str] = []
         # Whatever arrived after the last newline. A read returns whatever the
         # pipe had, not whole lines, so a line longer than the buffer used to
         # be delivered as two.
@@ -247,19 +248,19 @@ class Runner:
             self._started_at = _now()
             self._start_outliving(program, args, env_extra)
             return True
-        self.proc = QProcess(self.parent)
-        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        proc = QProcess(self.parent)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         if env_extra:
-            from PyQt6.QtCore import QProcessEnvironment
-            pe = QProcessEnvironment.systemEnvironment()
+            pe: QProcessEnvironment = QProcessEnvironment.systemEnvironment()
             for k, v in env_extra.items():
                 pe.insert(k, v)
-            self.proc.setProcessEnvironment(pe)
-        self.proc.readyRead.connect(self._read)
-        self.proc.finished.connect(self._finished)
-        self.proc.errorOccurred.connect(self._error)
+            proc.setProcessEnvironment(pe)
+        proc.readyRead.connect(self._read)
+        proc.finished.connect(self._finished)
+        proc.errorOccurred.connect(self._error)
+        self.proc = proc
         self._started_at = _now()
-        self.proc.start(program, args)
+        proc.start(program, args)
         return True
 
     def _start_outliving(self, program, args, env_extra):
@@ -377,9 +378,10 @@ class Runner:
         self._started_at = _now()
         self.proc = _Adopted(pid)
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self._timer = QTimer(self.parent)
-        self._timer.timeout.connect(self._follow)
-        self._timer.start(FOLLOW_INTERVAL_MS)
+        timer = QTimer(self.parent)
+        timer.timeout.connect(self._follow)
+        timer.start(FOLLOW_INTERVAL_MS)
+        self._timer = timer
         return True
 
     def _could_not_start(self, error):

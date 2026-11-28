@@ -437,7 +437,8 @@ def game_name(appid: str) -> str:
     name = installed_games(metadata).get(appid, ("", ""))[0]
     if name == appid or _PLACEHOLDER_NAME.match(name):
         name = ""
-    return name or (metadata.get(appid) or {}).get("name", "")
+    meta = metadata.get(appid)
+    return name or (meta.get("name", "") if meta else "")
 
 
 def main(argv: list[str]) -> int:

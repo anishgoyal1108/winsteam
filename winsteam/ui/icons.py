@@ -33,7 +33,7 @@ def system_icon(name: str) -> QIcon:
     if name in _SYSTEM_ICON_CACHE:
         return _SYSTEM_ICON_CACHE[name]
 
-    icon = QIcon.fromTheme(name)
+    icon: QIcon = QIcon.fromTheme(name)
     if icon.isNull():
         roots = (
             Path("/usr/share/icons/breeze-dark/actions/16"),
