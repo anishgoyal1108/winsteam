@@ -16,7 +16,8 @@ Linux client runs, and a mapping the user chose is never touched.
     WINSTEAM_LINUX_MAPPING_TOOL   the tool a mapping names; proton_experimental
                                   by default
 
-Exit: 0 done or nothing to do, 2 usage, 3 the Linux client is running
+Exit: 0 done or nothing to do, 1 the Linux client's config.vdf could not be
+read or written (remove only), 2 usage, 3 the Linux client is running
 (remove only).
 """
 import sys
@@ -50,7 +51,11 @@ def main(argv: list[str]) -> int:
         if linux_steam_running():
             print("not removed: the Linux Steam client is running")
             return 3
-        removed, left = linux_mapping.remove(env.steam_root, record_path())
+        try:
+            removed, left = linux_mapping.remove(env.steam_root, record_path())
+        except OSError as error:
+            print(f"not removed: {error}")
+            return 1
         print(f"removed {len(removed)} mapping(s)"
               + (f"; left {len(left)} the user changed: {' '.join(left)}"
                  if left else ""))

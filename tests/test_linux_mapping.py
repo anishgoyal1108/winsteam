@@ -82,6 +82,11 @@ class MappingCase(unittest.TestCase):
     def add(self, appid="105600", tool="proton_experimental", running=False):
         return linux_mapping.add(self.steam, self.record, appid, tool, running)
 
+    def unreadable_config(self):
+        """A directory where the Linux client's config.vdf is."""
+        self.vdf.unlink()
+        self.vdf.mkdir()
+
 
 class ReadTests(MappingCase):
     def test_the_mappings_are_read_by_app_id(self):
@@ -210,6 +215,24 @@ class RemoveTests(MappingCase):
         self.assertEqual(linux_mapping.remove(self.steam, self.record), ([], []))
         self.assertEqual(self.vdf.read_bytes(), before)
 
+    def test_a_config_that_cannot_be_read_is_not_taken_for_the_users_changes(self):
+        # Every recorded mapping was reported as "changed by the user", and
+        # the record kept: nothing was removed, and nothing said why.
+        self.add()
+        self.unreadable_config()
+
+        with self.assertRaises(IsADirectoryError):
+            linux_mapping.remove(self.steam, self.record)
+        self.assertEqual(linux_mapping.read_record(self.record),
+                         [("105600", "proton_experimental")])
+
+    def test_with_no_config_there_is_no_mapping_left_to_take_back(self):
+        self.add()
+        self.vdf.unlink()
+
+        self.assertEqual(linux_mapping.remove(self.steam, self.record), ([], []))
+        self.assertEqual(linux_mapping.read_record(self.record), [])
+
 
 class CommandTests(MappingCase):
     def run_command(self, *args, running=False, **environment):
@@ -275,6 +298,18 @@ class CommandTests(MappingCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("removed 1 mapping(s)", result.stdout)
         self.assertEqual(self.vdf.read_text(), CONFIG)
+
+    def test_remove_with_a_config_it_cannot_read_says_so_and_fails(self):
+        self.run_command("add", "105600")
+        self.unreadable_config()
+
+        result = self.run_command("remove")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("not removed:", result.stdout)
+        self.assertNotIn("the user changed", result.stdout)
+        self.assertEqual(linux_mapping.read_record(self.base / "state" / "linux-mappings"),
+                         [("105600", "proton_experimental")])
 
     def test_list_shows_the_record(self):
         self.run_command("add", "105600")
@@ -374,6 +409,18 @@ class SettingsButtonTests(MappingCase):
         self.press(running=True)
         self.assertEqual(self.vdf.read_text(), written)
         self.assertIn("Quit the Linux Steam client first", self.warn.call_args.args[2])
+
+    def test_a_config_it_cannot_read_is_reported_and_the_record_kept(self):
+        self.add()
+        self.unreadable_config()
+
+        self.press()
+
+        self.warn.assert_called_once()
+        self.assertEqual(self.warn.call_args.args[1], "Not removed")
+        self.info.assert_not_called()
+        self.assertEqual(linux_mapping.read_record(self.record),
+                         [("105600", "proton_experimental")])
 
     def test_with_none_written_it_says_so(self):
         self.press()

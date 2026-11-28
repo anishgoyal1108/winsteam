@@ -216,7 +216,8 @@ def add(steam_root: Path, record: Path, appid: str, tool: str,
         linux_running: bool) -> str:
     """Write appid's mapping if it has none. Returns what to say, or ""
     when there is nothing to say (a mapping is there already, or the Linux
-    client has never written its config)."""
+    client has never written its config). A write that fails raises
+    OSError."""
     if not appid.isdigit():
         return ""
     vdf = config_vdf(steam_root)
@@ -245,15 +246,20 @@ def add(steam_root: Path, record: Path, appid: str, tool: str,
 def remove(steam_root: Path, record: Path) -> tuple[list[str], list[str]]:
     """Take back every recorded mapping still as written. Returns (removed
     app ids, app ids left because the user changed or removed them). The
-    record is emptied either way: what is left is the user's now."""
+    record is emptied either way: what is left is the user's now.
+
+    With no config.vdf there is no mapping left to take back, and the
+    record is emptied. A config.vdf that is there but cannot be read or
+    written raises OSError, and the record is kept."""
     rows = read_record(record)
     if not rows:
         return [], []
     vdf = config_vdf(steam_root)
     try:
         text = vdf.read_text(encoding="utf-8", errors="surrogateescape")
-    except OSError:
-        return [], [a for a, _t in rows]
+    except FileNotFoundError:
+        _write_record(record, [])
+        return [], []
     removed, left = [], []
     for appid, tool in rows:
         new = without_mapping(text, appid, tool)
