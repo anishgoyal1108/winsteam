@@ -64,7 +64,7 @@ gamemode_preload() {
 }
 
 # --- parse the [appid] section ---
-# Same rules as GamesConf in winsteam_games.py: a trailing-space header still
+# Same rules as GamesConf in winsteam/games.py: a trailing-space header still
 # counts, and only the FIRST block for an appid is read.
 sect=$(awk -v want="[$APPID]" '
     { line = $0; sub(/[ \t]+$/, "", line) }

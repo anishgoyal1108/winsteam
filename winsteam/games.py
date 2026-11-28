@@ -1,8 +1,8 @@
 """The Steam library and per-game configuration.
 
 Everything the launcher knows about games that does not need Qt: the games
-config file, manifests and metadata from the Steam clients, install state,
-process probes and renderer detection caching.
+config file, manifests and metadata from the Steam clients, install state and
+renderer detection caching.
 """
 
 import os
@@ -14,7 +14,7 @@ from typing import Final, Literal
 import winsteam.appinfo as appinfo_module
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
-from winsteam.env import env, steam_client_running
+from winsteam.env import env
 from winsteam.steamfiles import (AppsWalker, installed_depots, manifest_appid,
                                  read_manifest)
 from winsteam.atomicfile import atomic_write

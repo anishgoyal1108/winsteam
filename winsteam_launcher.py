@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """winsteam_launcher.py -- per-game config editor and launcher for Windows Steam.
 
-A GUI front end for `winsteam-games.conf` + `winsteam-game.sh`. It exists
-because Windows Steam has no `%command%` and no per-game environment field, so
-a game's environment has to be set BEFORE the client starts -- which makes
-"edit the settings, then launch" a single operation rather than two.
+A GUI front end for `games.conf` (in the winsteam folder of the XDG config
+directory, or wherever WINSTEAM_GAMES_CONF points) + `winsteam-game.sh`. It
+exists because Windows Steam has no `%command%` and no per-game environment
+field, so a game's environment has to be set BEFORE the client starts -- which
+makes "edit the settings, then launch" a single operation rather than two.
 
 What it handles that a text editor does not:
 
@@ -14,8 +15,8 @@ What it handles that a text editor does not:
   * the awkward cases: the Linux-client session conflict, games with no
     Windows executable, and HDR outputs that are not currently connected
 
-Comments in winsteam-games.conf are preserved on save -- the file is edited
-line-wise, not regenerated.
+Comments in games.conf are preserved on save -- the file is edited line-wise,
+not regenerated.
 """
 
 import os

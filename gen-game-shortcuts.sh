@@ -3,8 +3,9 @@
 # games through Windows Steam instead of the native Linux client.
 #
 # Each entry calls winsteam-game.sh <appid>, so a game gets its per-game
-# environment, HDR toggle and gamemode from winsteam-games.conf. Games with no
-# config section still launch, just with defaults.
+# environment, HDR toggle and gamemode from games.conf (in the winsteam folder
+# of the XDG config directory, or wherever WINSTEAM_GAMES_CONF points). Games
+# with no config section still launch, just with defaults.
 #
 # Entries are written to the user's applications folder
 # (~/.local/share/applications, or under XDG_DATA_HOME) as winsteam-<appid>.desktop and
@@ -100,7 +101,7 @@ for acf in "$lib"/steamapps/appmanifest_*.acf; do
 Type=Application
 Name=$safe
 GenericName=Steam game (Windows Steam)
-Comment=Launch via Windows Steam on native Wayland, with per-game environment from winsteam-games.conf
+Comment=Launch via Windows Steam on native Wayland, with per-game environment from games.conf
 Exec=$DIR/winsteam-game.sh $aid
 Icon=steam_icon_$aid
 Terminal=false

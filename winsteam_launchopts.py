@@ -5,7 +5,7 @@ client's localconfig.vdf.
 
 WHY
 ---
-`ARGS=` in winsteam-games.conf names trailing arguments for a game, and this
+`ARGS=` in games.conf names trailing arguments for a game, and this
 is what gets them to the game. There is no way to smuggle arguments through
 `steam://rungameid/<id>`, and Windows Steam has no %command%. What it does
 have is the ordinary per-app launch-options box, whose value lives in

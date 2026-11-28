@@ -780,6 +780,17 @@ class EntryFolderTests(SetupStagesTestCase):
         (steamapps / f"appmanifest_{appid}.acf").write_text(
             f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"name"\t\t"{name}"\n}}\n')
 
+    def test_an_entry_names_the_games_file_by_its_name(self):
+        result = self.generate()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = (self.apps / "winsteam-70.desktop").read_text()
+        comment = [line for line in entry.splitlines()
+                   if line.startswith("Comment=")]
+        self.assertEqual(len(comment), 1, entry)
+        self.assertIn("games.conf", comment[0])
+        self.assertNotIn("winsteam-games.conf", comment[0])
+
     def test_every_library_the_launcher_lists_gets_entries(self):
         # The launcher lists games from the detected install, the folders
         # added in Settings and the prefix's own library. Only the first got

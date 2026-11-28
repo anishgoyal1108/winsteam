@@ -1076,6 +1076,13 @@ class SessionProbeTests(unittest.TestCase):
             self.assertTrue(launcher.winsteam_session_running())
 
 
+class GamesModuleSurfaceTests(unittest.TestCase):
+    def test_the_process_probes_are_not_offered_by_the_games_module(self):
+        # They live in winsteam.env, and every caller imports them from
+        # there; winsteam.games neither uses nor passes one on.
+        self.assertFalse(hasattr(games_module, "steam_client_running"))
+
+
 class ShellConfReaderParityTests(unittest.TestCase):
     """winsteam-game.sh parses games.conf with awk; it must agree with
     GamesConf on the cases a hand-edited file actually produces."""
