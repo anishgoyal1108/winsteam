@@ -115,16 +115,19 @@ def candidate_exes(root: Path) -> list[Path]:
 # versions per title) and exposes it through a cargo query keyed by Steam
 # AppID, which is what this uses.
 PCGW_API = "https://www.pcgamingwiki.com/w/api.php"
+# The wiki's answer for one appid is a few hundred bytes. A longer body is
+# not one, and is read no further.
+PCGW_MAX_BYTES = 1 << 20
 
 
 def _cache_file(appid: str) -> Path:
-    d = env.cache / "renderer"
-    d.mkdir(parents=True, exist_ok=True)
-    return d / f"{appid}.json"
+    return env.cache / "renderer" / f"{appid}.json"
 
 
 def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
-    """{'d3d': str, 'gl': str, 'vk': str} for an appid, or None.
+    """What the wiki lists for an appid: {page, d3d, gl, vk} for a wiki
+    entry, {} when the wiki has no entry, and None when it could not be
+    asked or gave no answer of that shape.
 
     Cached on disk: this is stable metadata, and re-querying once per game per
     launch would be rude to a volunteer-run wiki.
@@ -150,7 +153,10 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     req = urllib.request.Request(url, headers={"User-Agent": "winsteam-detect/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            rows = json.loads(r.read().decode("utf-8", "replace")).get("cargoquery", [])
+            body = r.read(PCGW_MAX_BYTES + 1)
+        if len(body) > PCGW_MAX_BYTES:
+            return None
+        rows = json.loads(body.decode("utf-8", "replace")).get("cargoquery", [])
         # The wiki's answer, in the shape it has had: anything else is no
         # answer, and is not cached.
         out = {} if not rows else {
@@ -162,6 +168,7 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return None
     try:
+        cf.parent.mkdir(parents=True, exist_ok=True)
         cf.write_text(json.dumps(out))
     except OSError:
         pass  # an uncacheable answer is still a usable one
@@ -247,6 +254,14 @@ def _classify_backend(
 
 
 def detect(appid: str) -> tuple[str | None, Path | None]:
+    """The engine a game renders with, and the file that showed it.
+
+    The first element is an engine, NO_WINDOWS_BUILD, or None when nothing
+    decided it. The second is the PE file the engine was read from (the game
+    executable, a bundled ddraw.dll or an engine runtime DLL), or None when
+    the answer came from which modules are present, from the wiki, or from
+    there being no Windows build.
+    """
     root = install_dir(appid)
     if root is None:
         # Not installed, so there is nothing local to inspect -- but the engine
@@ -266,7 +281,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
         eng = engine_from_apis(pcgw_apis(appid))
         if eng:
             return eng, None
-        return NO_WINDOWS_BUILD, root
+        return NO_WINDOWS_BUILD, None
 
     # Source 2 picks its backend from separate rendersystem modules, and its
     # game exe is a thin launcher that names no renderer at all. Ship both and
@@ -277,9 +292,9 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
           if name.startswith("rendersystem")}
     if rs:
         if "rendersystemvulkan.dll" in rs and "rendersystemdx11.dll" not in rs:
-            return "vulkan", root
+            return "vulkan", None
         if "rendersystemdx11.dll" in rs:
-            return "dxvk", root
+            return "dxvk", None
 
     # Source 1 names its backend the same way Source 2 does, one module per
     # renderer under bin/. The game exe is a thin launcher that imports no
@@ -292,11 +307,11 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
         # presence of shaderapivk.dll does not make Vulkan the default. Put
         # -vulkan in ARGS= and declare RENDERER=vulkan to use it.
         if "shaderapidx10.dll" in sh:
-            return "dxvk", root
+            return "dxvk", None
         if "shaderapidx9.dll" in sh:
-            return "d3d9", root
+            return "d3d9", None
         if "shaderapivk.dll" in sh:
-            return "vulkan", root
+            return "vulkan", None
 
     # FNA/XNA titles keep the renderer in FNA3D, and their game assembly is
     # managed .NET that imports no graphics library, so the scans below find
@@ -304,7 +319,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # evidence, so it outranks the wiki -- which still lists Terraria as 9.0c
     # from its XNA days.
     if any(p.name.lower() in ("fna3d.dll", "fna.dll") for p in dlls):
-        return "dxvk", root
+        return "dxvk", None
 
     # A real XNA title ships no renderer at all: its assembly references
     # Microsoft.Xna.Framework and expects the system to have it. Under Proton
@@ -435,10 +450,7 @@ def dynamic_vulkan_exe(root: Path) -> Path | None:
 def vulkan_exe(appid: str) -> Path | None:
     """The executable next to which the loader must sit."""
     engine, exe = detect(appid)
-    # is_file: the Source/Source 2 branches of detect() return the install ROOT
-    # as their second value, not an executable. Taking that at face value made
-    # prepare_vulkan() write the loader to root.parent -- outside the game.
-    if exe is not None and exe.is_file() and engine == "vulkan":
+    if exe is not None and engine == "vulkan":
         return exe
     root = install_dir(appid)
     if root is None:

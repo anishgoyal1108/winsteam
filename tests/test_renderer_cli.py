@@ -386,6 +386,49 @@ class PcgwLookupTests(RendererTestCase):
                 self.assertEqual(apis["d3d"], "11")
                 self.assertEqual(json.loads(cached.read_text())["d3d"], "11")
 
+    def test_an_answer_that_cannot_be_cached_is_still_returned(self):
+        # A regular file where the renderer cache folder belongs.
+        self.cache.mkdir(parents=True, exist_ok=True)
+        (self.cache / "renderer").write_text("not a folder")
+
+        with patch.object(
+            detection.urllib.request, "urlopen",
+            return_value=self.wiki_response(d3d="11", gl="", vk=""),
+        ):
+            apis = detection.pcgw_apis("8")
+
+        self.assertEqual(apis, {"page": "Game", "d3d": "11", "gl": "", "vk": ""})
+
+    def sized_response(self, size):
+        """A well-formed wiki answer padded to SIZE bytes; read(n) returns at
+        most n of them, as a real response does, and an unbounded read is
+        refused: the body is read only up to the cap."""
+        text = json.dumps({"cargoquery": [{"title": {"page": "Big", "d3d": "11"}}]})
+        body = (text + " " * (size - len(text))).encode()
+
+        def read(n=-1):
+            if n is None or n < 0:
+                raise AssertionError("the wiki response was read without a bound")
+            return body[:n]
+
+        response = Mock()
+        response.read.side_effect = read
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        return response
+
+    def test_an_answer_over_the_size_cap_is_no_answer_and_not_cached(self):
+        with patch.object(detection.urllib.request, "urlopen",
+                          return_value=self.sized_response((1 << 20) + 1)):
+            self.assertIsNone(detection.pcgw_apis("9"))
+        self.assertFalse((self.cache / "renderer" / "9.json").exists())
+
+    def test_an_answer_at_the_size_cap_is_read(self):
+        with patch.object(detection.urllib.request, "urlopen",
+                          return_value=self.sized_response(1 << 20)):
+            apis = detection.pcgw_apis("10")
+        self.assertEqual(apis["d3d"], "11")
+
     def test_missing_api_columns_become_empty_strings(self):
         with patch.object(
             detection.urllib.request, "urlopen",
@@ -451,7 +494,7 @@ class DetectTests(RendererTestCase):
         (game / "game_x64").write_bytes(b"\x7fELF")
 
         self.assertEqual(
-            self.detect(game, None), (detection.NO_WINDOWS_BUILD, game)
+            self.detect(game, None), (detection.NO_WINDOWS_BUILD, None)
         )
 
     def test_the_wiki_answers_for_the_windows_depot_that_is_not_installed_yet(
@@ -468,14 +511,14 @@ class DetectTests(RendererTestCase):
         (vulkan_only / "game" / "bin" / "win64"
          / "rendersystemvulkan.dll").write_bytes(b"\0")
 
-        self.assertEqual(self.detect(vulkan_only), ("vulkan", vulkan_only))
+        self.assertEqual(self.detect(vulkan_only), ("vulkan", None))
 
         both = self.root / "Both"
         write_pe(both / "bin" / "launcher.exe")
         for name in ("rendersystemvulkan.dll", "rendersystemdx11.dll"):
             (both / "bin" / name).write_bytes(b"\0")
 
-        self.assertEqual(self.detect(both), ("dxvk", both))
+        self.assertEqual(self.detect(both), ("dxvk", None))
 
     def test_source_1_shader_api_modules_decide_the_backend(self):
         for module, expected in (
@@ -488,14 +531,14 @@ class DetectTests(RendererTestCase):
                 write_pe(game / "bin" / "hl2.exe")
                 (game / "bin" / module).write_bytes(b"\0")
 
-                self.assertEqual(self.detect(game), (expected, game))
+                self.assertEqual(self.detect(game), (expected, None))
 
     def test_a_bundled_fna_runtime_means_direct3d_11(self):
         game = self.root / "Terraria"
         write_pe(game / "Terraria.exe")
         (game / "FNA3D.dll").write_bytes(b"\0")
 
-        self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("dxvk", game))
+        self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("dxvk", None))
 
     def test_an_xna_title_is_vulkan_under_wine_mono_whatever_the_wiki_says(self):
         # A real XNA game ships no renderer; it references
@@ -517,7 +560,7 @@ class DetectTests(RendererTestCase):
         write_pe(game / "Celeste.exe", imports=("Microsoft.Xna.Framework",))
         (game / "FNA3D.dll").write_bytes(b"\0")
 
-        self.assertEqual(self.detect(game), ("dxvk", game))
+        self.assertEqual(self.detect(game), ("dxvk", None))
 
     def test_a_game_naming_vulkan_outranks_its_dxgi_use(self):
         game = self.root / "NMS"
@@ -596,7 +639,7 @@ class DetectTests(RendererTestCase):
                 write_pe(game / "GAME.EXE")
                 (game / module).write_bytes(b"\0")
 
-                found = game / module if expected == "d7vk" else game
+                found = game / module if expected == "d7vk" else None
                 self.assertEqual(self.detect(game), (expected, found))
 
         with self.subTest(module="UNITYPLAYER.DLL"):
@@ -615,13 +658,16 @@ class DetectTests(RendererTestCase):
 
 
 class VulkanExecutableTests(RendererTestCase):
-    def test_an_install_root_is_never_mistaken_for_an_executable(self):
+    def test_a_source_game_finds_its_executable_beside_the_render_module(self):
+        """detect() names no file for a Source game: the render module
+        decided it, so the executable is found beside that module."""
         game = self.root / "Deadlock"
         exe = write_pe(game / "game" / "bin" / "deadlock.exe")
         (game / "game" / "bin" / "rendersystemvulkan.dll").write_bytes(b"\0")
 
-        with patch.object(detection, "detect", return_value=("vulkan", game)), \
-                patch.object(detection, "install_dir", return_value=game):
+        with patch.object(detection, "install_dir", return_value=game), \
+                patch.object(detection, "pcgw_apis", return_value=None):
+            self.assertEqual(detection.detect("1"), ("vulkan", None))
             self.assertEqual(detection.vulkan_exe("1"), exe)
 
     def test_a_detected_vulkan_executable_is_used_directly(self):
@@ -670,6 +716,17 @@ class VulkanExecutableTests(RendererTestCase):
 
         self.assertIsNone(detection.dynamic_vulkan_exe(game))
 
+    def test_the_executable_of_another_engine_is_not_the_vulkan_one(self):
+        """A Direct3D game's own executable is not where a Vulkan loader
+        goes: the one that imports vulkan-1.dll is."""
+        game = self.root / "Game"
+        direct3d = write_pe(game / "game.exe", imports=("d3d11.dll",))
+        vulkan = write_pe(game / "bin" / "vk.exe", imports=("vulkan-1.dll",))
+
+        with patch.object(detection, "detect", return_value=("dxvk", direct3d)), \
+                patch.object(detection, "install_dir", return_value=game):
+            self.assertEqual(detection.vulkan_exe("1"), vulkan)
+
     def test_an_uninstalled_game_has_no_vulkan_executable(self):
         with patch.object(detection, "detect", return_value=(None, None)), \
                 patch.object(detection, "install_dir", return_value=None):
@@ -683,12 +740,16 @@ class DetectedExecutableTests(RendererTestCase):
         with patch.object(detection, "detect", return_value=("dxvk", exe)):
             self.assertEqual(detection.detected_game_executable("1"), exe)
 
-    def test_a_detected_directory_falls_back_to_the_best_candidate(self):
+    def test_a_detected_library_falls_back_to_the_best_candidate(self):
+        """An engine runtime DLL or a bundled ddraw.dll can decide the
+        engine; it is not the process image."""
         game = self.root / "Game"
         exe = write_pe(game / "game.exe", padding=1000)
         write_pe(game / "other.exe", padding=10)
+        runtime = game / "UnityPlayer.dll"
+        runtime.write_bytes(b"MZ")
 
-        with patch.object(detection, "detect", return_value=("vulkan", game)), \
+        with patch.object(detection, "detect", return_value=("dxvk", runtime)), \
                 patch.object(detection, "install_dir", return_value=game):
             self.assertEqual(detection.detected_game_executable("1"), exe)
 

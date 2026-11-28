@@ -48,9 +48,7 @@ class CacheRootTests(unittest.TestCase):
         self.assertEqual(winsteam_vksumi.cache_root(), cache)
         self.assertEqual(renderer_detect._cache_file("620"),
                          cache / "renderer" / "620.json")
-        # What the detector stores: the directory it made is the cache's,
-        # and nothing was made in the decoy home.
-        self.assertTrue((cache / "renderer").is_dir())
+        # Nothing was made in the decoy home.
         self.assertFalse((self.home / ".cache").exists())
 
     def test_the_config_file_names_the_cache(self):
