@@ -131,6 +131,14 @@ class UpdateFlowTestCase(unittest.TestCase):
             listed.write_text(f"{'0' * 128}  {self.asset(tag)}\n")
         elif checksum == "empty":
             listed.write_text("\n")
+        elif checksum == "page":
+            # What a proxy or captive portal answers with a 200.
+            listed.write_text("<!DOCTYPE html><html><body>Sign in</body>"
+                              "</html>\n")
+        elif checksum == "short":
+            listed.write_text(f"{digest[:127]}  {self.asset(tag)}\n")
+        elif checksum == "upper":
+            listed.write_text(f"{digest.upper()}  {self.asset(tag)}\n")
         elif listed.exists():
             listed.unlink()
         return data
@@ -381,6 +389,25 @@ class BadDownloadTests(UpdateFlowTestCase):
         self.unchanged()
         self.assertEqual((self.cache / self.asset("tag-a")).read_bytes(),
                          self.good)
+
+    def test_a_published_checksum_that_is_not_a_sum_stops_before_the_download(self):
+        # Caught before 360 MB are fetched, not as "sha512 mismatch" after.
+        for form in ("page", "short", "upper"):
+            with self.subTest(form=form):
+                self.publish("tag-a", label="unchecked", checksum=form)
+
+                result = self.update("tag-a", WINSTEAM_FORCE="1")
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("checksum file for proton-tag-a", result.stderr)
+                self.assertIn("does not hold a sha512 sum; nothing was "
+                              "changed", result.stderr)
+                self.assertNotIn("downloading", result.stdout)
+                self.assertNotIn("mismatch", result.stderr)
+                self.unchanged()
+                self.assertEqual(
+                    (self.cache / self.asset("tag-a")).read_bytes(),
+                    self.good)
 
     def test_an_archive_that_does_not_unpack_leaves_no_stage_directory(self):
         self.publish("tag-a", checksum=None, truncate=True)

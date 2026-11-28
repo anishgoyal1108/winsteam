@@ -396,6 +396,8 @@ cmd_update() {
         if have sha512sum; then
             _want=$(awk '{print $1}' "$_part.sha512sum")
             [ -n "$_want" ] || die "the published checksum file for $(basename "$_url") is empty; nothing was changed"
+            [ "${#_want}" -eq 128 ] && case $_want in *[!0-9a-f]*) false ;; esac \
+                || die "the published checksum file for $(basename "$_url") does not hold a sha512 sum; nothing was changed"
         else
             echo "  WARNING: sha512sum is not installed; the archive is not verified" >&2
         fi
