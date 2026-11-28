@@ -4,9 +4,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1525,6 +1527,128 @@ def _extract_function(name):
     block = re.search(rf'^{name}\(\) \{{\n.*?\n\}}$', source, re.M | re.S)
     assert block, f"the {name} helper moved or changed shape"
     return block.group(0)
+
+
+class ResolveGamePidTests(unittest.TestCase):
+    """resolve_game_pid of winsteam-game.sh against processes the test
+    starts: the cases overlay-harness.py's copy was measured with. Every
+    stand-in is this Python interpreter sleeping, under an install folder
+    and exe names no other process on the machine carries."""
+
+    PYTHON = os.path.realpath(sys.executable)
+    SLEEP = "import time; time.sleep(60)"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.FUNC = _extract_function("resolve_game_pid")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.tag = uuid.uuid4().hex
+        self.dir = f"Test Game {self.tag}"
+        self.exe = f"L{self.tag[:12]}.exe"
+        self.prefix = self.base / "prefix" / "pfx"
+        self.prefix.mkdir(parents=True)
+
+    def start(self, *args, program=None, cwd=None, wineprefix=None):
+        """A stand-in game, once it runs as itself (not as the forked test)."""
+        environment = {key: value for key, value in os.environ.items()
+                       if key != "WINEPREFIX"}
+        if wineprefix is not None:
+            environment["WINEPREFIX"] = str(wineprefix)
+        process = subprocess.Popen(
+            [str(program or self.PYTHON), "-c", self.SLEEP, *args], cwd=cwd,
+            env=environment, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait, 10)
+        self.addCleanup(process.kill)
+        cmdline = Path(f"/proc/{process.pid}/cmdline")
+        deadline = time.monotonic() + 10
+        while self.SLEEP.encode() not in cmdline.read_bytes():
+            self.assertLess(time.monotonic(), deadline, "the stand-in never ran")
+            time.sleep(0.01)
+        return process
+
+    def installed(self, folder):
+        tree = self.base / "library" / "steamapps" / "common" / folder
+        (tree / "Binaries").mkdir(parents=True)
+        return tree / "Binaries"
+
+    def resolve(self, exe, folder, path=None, before=""):
+        script = f'{self.FUNC}\n{before}resolve_game_pid "$1" "$2"\n'
+        environment = dict(os.environ, WINSTEAM_PREFIX=str(self.prefix))
+        if path is not None:
+            environment["PATH"] = f"{path}:{environment['PATH']}"
+        result = subprocess.run(["sh", "-c", script, "_", exe, folder],
+                                capture_output=True, text=True, timeout=30,
+                                env=environment)
+        return result.stdout.strip()
+
+    def test_a_process_naming_the_install_folder_is_the_game(self):
+        game = self.start(f"C:\\steamapps\\common\\{self.dir}\\Game.exe")
+
+        self.assertEqual(self.resolve(self.exe, self.dir), str(game.pid))
+
+    def test_the_shell_running_the_hunt_is_never_its_answer(self):
+        # The command substitution around pgrep has the shell's own command
+        # line, so a real self-match cannot be told apart: a pgrep that
+        # lists 1 and then the shell stands in for one.
+        stubs = self.base / "bin"
+        stubs.mkdir()
+        pgrep = stubs / "pgrep"
+        pgrep.write_text('#!/bin/sh\necho 1\necho "$SELF"\n')
+        pgrep.chmod(0o755)
+
+        self.assertEqual(
+            self.resolve("", self.dir, path=stubs,
+                         before="SELF=$$; export SELF\n"),
+            "1")
+
+    def test_a_long_exe_name_is_found_by_the_15_characters_the_kernel_keeps(self):
+        name = f"G{self.tag[:14]}-Win64-Shipping.exe"
+        link = self.base / name
+        link.symlink_to(self.PYTHON)
+        game = self.start(program=link)
+
+        self.assertEqual(self.resolve(name, ""), str(game.pid))
+
+    def test_of_two_processes_in_the_install_folder_the_newest_wins(self):
+        first = self.start(f"C:\\steamapps\\common\\{self.dir}\\Launcher.exe")
+        second = self.start(f"C:\\steamapps\\common\\{self.dir}\\Game.exe")
+
+        self.assertEqual(self.resolve(self.exe, self.dir),
+                         str(max(first.pid, second.pid)))
+
+    def test_a_game_started_by_a_relative_path_is_found_by_its_folder(self):
+        # Outlast as measured: no name anywhere, argv[0] empty, and the
+        # launcher gone. A process of this prefix working in the game's
+        # install tree is what is left; the newest of them wins.
+        tree = self.installed(self.dir)
+        first = self.start(cwd=tree, wineprefix=self.prefix)
+        second = self.start(cwd=tree, wineprefix=self.prefix)
+
+        self.assertEqual(self.resolve(self.exe, self.dir),
+                         str(max(first.pid, second.pid)))
+
+    def test_a_prefix_written_with_a_trailing_slash_is_the_same_prefix(self):
+        game = self.start(cwd=self.installed(self.dir),
+                          wineprefix=f"{self.prefix}/")
+
+        self.assertEqual(self.resolve(self.exe, self.dir), str(game.pid))
+
+    def test_the_working_directory_alone_is_not_enough(self):
+        # A terminal somebody opened in the game's folder is not the game.
+        self.start(cwd=self.installed(self.dir))
+
+        self.assertEqual(self.resolve(self.exe, self.dir), "")
+
+    def test_a_longer_install_name_is_another_game(self):
+        self.start(cwd=self.installed(f"{self.dir} 2"),
+                   wineprefix=self.prefix)
+
+        self.assertEqual(self.resolve(self.exe, self.dir), "")
 
 
 class FlatpakPinWarningTests(unittest.TestCase):

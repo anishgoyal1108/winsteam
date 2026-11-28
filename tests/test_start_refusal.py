@@ -15,8 +15,11 @@ import os
 import pty
 import re
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
@@ -371,6 +374,65 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertIn("usage:", result.stderr)
         self.assertNotIn("launching:", result.stdout)
         self.assertEqual(self.calls(), [])
+
+    def test_a_started_client_gets_the_game_and_postlaunch_its_pid(self):
+        # The launch tail: PRELAUNCH, the rungameid dispatch, the pid hunt
+        # in the client's log and POSTLAUNCH. The wrapper stub becomes a
+        # stand-in client: this interpreter named steam.exe in the
+        # fixture's prefix, alive for four seconds; sleep is an instant exit.
+        installdir = f"Fixture Game {uuid.uuid4().hex}"
+        write_game(self.steam, flags="4", installdir=installdir)
+        python = os.path.realpath(sys.executable)
+        client = self.base / "client" / "steam.exe"
+        client.parent.mkdir()
+        client.symlink_to(python)
+        wrapper = self.home / "run-winsteam-safe.sh"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f'echo "run-winsteam-safe.sh $*" >> "{self.called}"\n'
+            'WINEPREFIX="$WINSTEAM_PREFIX"; export WINEPREFIX\n'
+            f'exec "{client}" -c "import time; time.sleep(4)"\n')
+        (self.bin / "sleep").write_text("#!/bin/sh\nexit 0\n")
+        (self.bin / "sleep").chmod(0o755)
+        marker, post = self.base / "prelaunched", self.base / "postlaunch"
+        (self.base / "games.conf").write_text(
+            f"[{APPID}]\nNAME=Fixture Game\n"
+            f"PRELAUNCH=touch '{marker}'\n"
+            f"POSTLAUNCH=printf '%s %s' \"$GAMEPID\" \"$GAMEEXE\" > '{post}'\n")
+        root = self.base / f"prefix-{os.getpid()}"
+        steam_dir = root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        (steam_dir / "logs").mkdir(parents=True)
+        exe = f"C:\\Program Files (x86)\\Steam\\steamapps\\common\\{installdir}\\Game.exe"
+        (steam_dir / "logs" / "console_log.txt").write_text(
+            f'[2026-11-28 12:00:00] Game process updated : AppID {APPID} '
+            f'""{exe}"", ProcID 1234\n')
+        game = subprocess.Popen(
+            [python, "-c", "import time; time.sleep(60)", exe],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+        self.addCleanup(game.wait, 10)
+        self.addCleanup(game.kill)
+        cmdline = Path(f"/proc/{game.pid}/cmdline")
+        deadline = time.monotonic() + 10
+        while installdir.encode() not in cmdline.read_bytes():
+            self.assertLess(time.monotonic(), deadline, "the game never ran")
+            time.sleep(0.01)
+
+        result = self.launch(WINSTEAM_PREFIX_ROOT=str(root))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"winsteam-url-handler.sh steam://rungameid/{APPID}",
+                      self.calls())
+        out = result.stdout
+        self.assertLess(out.index("  prelaunch: "),
+                        out.index(f"  dispatching steam://rungameid/{APPID}"))
+        self.assertIn(f"(pid {game.pid})", out)
+        deadline = time.monotonic() + 10
+        while not (marker.exists() and post.exists() and post.read_text()):
+            self.assertLess(time.monotonic(), deadline,
+                            "PRELAUNCH or POSTLAUNCH never ran")
+            time.sleep(0.05)
+        self.assertEqual(post.read_text(), f"{game.pid} Game.exe")
 
     def test_a_ready_install_goes_on(self):
         write_game(self.steam, flags="4")

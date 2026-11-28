@@ -730,8 +730,7 @@ log "dispatched rungameid/$APPID rc=$?"
 # ProcID is a WINE pid and means nothing to the host, so the exe basename is
 # what gets matched instead. On the host the wine process's comm IS the exe
 # basename -- but comm is capped at 15 chars by the kernel, so a long name like
-# Crysis2Remastered.exe never matches `pgrep -x`. Try the truncated comm first,
-# then fall back to a full-path match on the command line.
+# Crysis2Remastered.exe never matches `pgrep -x` unless it is cut to 15 first.
 CLOG="$PREFIX_STEAM/logs/console_log.txt"
 
 # Resolving the host pid from the client log is harder than it looks. Two traps,
@@ -745,9 +744,10 @@ CLOG="$PREFIX_STEAM/logs/console_log.txt"
 #      that actually exists on the host is SB-Win64-Shipping.exe, a child. Name
 #      matching alone therefore cannot work for this class of game.
 #
-# So: try the exe name, then fall back to matching the game's install DIRECTORY
-# anywhere in a process command line, which catches the real child regardless of
-# what it is called. Newest match wins.
+# So: match the game's install DIRECTORY anywhere in a process command line
+# first, which catches the real child regardless of what it is called, then the
+# exe name, then a process of this prefix working in the install tree. Both
+# directory matches take the newest process.
 resolve_game_pid() {
     exe="$1"; dir="$2"
     # Directory match FIRST. The exe name from the log is the launcher, so
@@ -761,8 +761,26 @@ resolve_game_pid() {
         p=$(pgrep -f "\\\\$dir\\\\" 2>/dev/null | grep -vx "$$" | tail -1)
         [ -n "$p" ] && { printf '%s' "$p"; return 0; }
     fi
-    [ -n "$exe" ] && pgrep -x "$(printf '%.15s' "$exe")" 2>/dev/null | head -1 && return 0
-    [ -n "$exe" ] && pgrep -f "[\\\\/]$exe" 2>/dev/null | grep -vx "$$" | head -1
+    if [ -n "$exe" ]; then
+        p=$(pgrep -x "$(printf '%.15s' "$exe")" 2>/dev/null | head -1)
+        [ -n "$p" ] && { printf '%s' "$p"; return 0; }
+    fi
+    # Last, a game a launcher started by a RELATIVE path and then left: its
+    # comm and argv[0] are empty, so nothing names it. What is left is a
+    # process of this prefix whose working directory is the game's install
+    # tree. Newest (highest pid) wins here too.
+    [ -n "$dir" ] || return 1
+    _rg_pfx=${WINSTEAM_PREFIX%/}; p=""
+    for _rg_d in /proc/[0-9]*; do
+        _rg_q=${_rg_d#/proc/}
+        [ "$_rg_q" = "$$" ] && continue
+        grep -zFqx -e "WINEPREFIX=$_rg_pfx" -e "WINEPREFIX=$_rg_pfx/" \
+            "$_rg_d/environ" 2>/dev/null || continue
+        _rg_cwd=$(readlink "$_rg_d/cwd" 2>/dev/null) || continue
+        case "$_rg_cwd/" in *"/steamapps/common/$dir/"*) ;; *) continue ;; esac
+        if [ -z "$p" ] || [ "$_rg_q" -gt "$p" ]; then p=$_rg_q; fi
+    done
+    [ -n "$p" ] && printf '%s' "$p"
 }
 # The pid hunt runs for POSTLAUNCH: a command run once the game is up, with
 # $GAMEPID exported. POSTLAUNCH is how the Linux-side tools that ride along
