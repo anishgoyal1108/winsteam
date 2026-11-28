@@ -25,7 +25,8 @@
 # whose own winewayland identifies the compositor GPU
 # (wineland-11.0-20261124 and later; measured 2026-11-26 with the UI on an
 # RTX 5090 and the display on an RX 9060 XT). The module's "usable" mode
-# answers for the configured build. Where neither holds, "gpu" resolves to
+# says which, and winsteam/compat.py reads the same files for the configured
+# build. Where neither holds, "gpu" resolves to
 # software with the reason logged. The saved preference is left alone -- it
 # takes effect again on a build that can do it.
 #
@@ -45,7 +46,7 @@
 # CEF, and why KWin does it is not known. Games presenting across the same
 # two GPUs do not do this.
 #
-# "Known" is winsteam_gpu.py drives-display saying so: the compositor was
+# "Known" is winsteam/gpu.py's drives_display saying so: the compositor was
 # asked which outputs it has (KDE, Hyprland, Sway), or only one card has a
 # display attached. Where it cannot be told, nothing is dropped. The same
 # selection on a single-GPU machine, or on the display GPU itself, is not
@@ -58,8 +59,8 @@
 # interface renders whatever is selected here (measured for a game the same
 # day: GPU=card1 exported DRI_PRIME for the AMD card and the process had the
 # override's DRI_PRIME=10de:2b85). A selection the overrides disagree with
-# (winsteam_gpu.py pinned-elsewhere) therefore resolves to software as well:
-# it cannot be said to render on a display GPU.
+# (gpu.pinned_elsewhere) therefore resolves to software as well, whether or
+# not the desktop can be asked: it cannot be said to render on a display GPU.
 #
 # BIG PICTURE FOLLOWS THE SAME RULES
 # Until 2026-11-27 a client started in Big Picture (-gamepadui, -bigpicture,
@@ -92,132 +93,34 @@
 #   WINSTEAM_CEF_ENV         GPU-selection environment, or ""
 #   WINSTEAM_CEF_RESOLVED    one-line reason, for the logs
 #   WINSTEAM_CEF_DXVK_CONFIG what to add to DXVK_CONFIG, or ""
+#   WINSTEAM_CEF_CROSS_WHY   why the interface is not on a display GPU, also
+#                            when the payload carries it across; or ""
 
-# Whether GPU acceleration can take effect in the configured build: the
-# cross-GPU CEF payload is installed, the build does not need it, or the
-# fallback was explicitly waived. winsteam-game.sh asks the same question
-# before it ties a game's GPU to the interface GPU, so the rule lives in one
-# place.
-winsteam_cef_gpu_usable() {
-    [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 0
-    sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" usable \
-        "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
-}
-
-# Whether the cross-GPU payload is installed in the configured build. With it
-# an interface rendered on one GPU reaches a desktop shown on another through
-# system memory, which the desktop's GPU can always read, so neither rule
-# below applies. Measured 2026-11-26 on wineland-11.0-20261124, the interface
-# on an RTX 5090 and the desktop on an RX 9060 XT: see patches/README.md.
-winsteam_cef_bridged() {
-    sh "$WINSTEAM_HOME/patches/30-wine-cross-gpu-cef.sh" active \
-        "${WINSTEAM_TOOL_DIR:-}" >/dev/null 2>&1
-}
-
-# Whether a configured "gpu" is dropped to software because the interface
-# would not render on a GPU the desktop is shown on (see the header), with
-# the reason in WINSTEAM_CEF_CROSS_WHY. Exit status 1 from drives-display is
-# the only "known not"; 3 is "cannot be told".
-winsteam_cef_cross_gpu() {
-    winsteam_cef_off_display || return 1
-    # Known to be off the display, and the build bridges that: not dropped.
-    # WINSTEAM_CEF_CROSS_WHY stays set, so the caller can say how the
-    # interface gets to the screen.
-    winsteam_cef_bridged && return 1
-    return 0
-}
-
-# Whether the interface is known not to render on a GPU the desktop is shown
-# on, whatever the build does about it. The reason is left in
-# WINSTEAM_CEF_CROSS_WHY, empty when this returns 1.
-winsteam_cef_off_display() {
-    WINSTEAM_CEF_CROSS_WHY=""
-    [ "${WINSTEAM_CEF_FORCE_GPU:-0}" = 1 ] && return 1
-    [ -n "${WINSTEAM_CEF_GPU:-}" ] || return 1
-    [ -x "$WINSTEAM_HOME/winsteam_gpu.py" ] || return 1
-    python3 "$WINSTEAM_HOME/winsteam_gpu.py" drives-display \
-        "$WINSTEAM_CEF_GPU" >/dev/null 2>&1
-    case $? in
-        1) WINSTEAM_CEF_CROSS_WHY="the desktop is shown on another GPU"
-           return 0 ;;
-        0) ;;
-        *) return 1 ;;
-    esac
-    if python3 "$WINSTEAM_HOME/winsteam_gpu.py" pinned-elsewhere \
-            "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
-        WINSTEAM_CEF_CROSS_WHY="Steam's Flatpak overrides pin rendering to another GPU"
-        return 0
-    fi
-    return 1
-}
-
-# The frame limit for an interface accelerated across GPUs (see the header),
-# into WINSTEAM_CEF_DXVK_CONFIG and the decision line.
-winsteam_cef_frame_limit() {
-    _cef_fl=${WINSTEAM_CEF_FRAME_LIMIT:-120}
-    case "$_cef_fl" in
-        0|off) ;;
-        *[!0-9]*)
-            WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED; not limited: WINSTEAM_CEF_FRAME_LIMIT=$_cef_fl is not a number of frames" ;;
-        *)
-            WINSTEAM_CEF_DXVK_CONFIG="[steamwebhelper.exe];dxgi.maxFrameRate=$_cef_fl"
-            WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED, limited to $_cef_fl frames a second" ;;
-    esac
-    unset _cef_fl
-}
-
+# The decision is winsteam/compat.py's (cef_resolve), the same code Settings
+# and the launcher's Play ask: it is run once, through the GPU command line,
+# and the assignments it prints are evaluated here. It exits 1 when GPU
+# acceleration could take effect but no GPU of this machine is selected,
+# and so does this function. If it cannot run at all, the interface is
+# software-rendered and the decision line says why.
 winsteam_cef_resolve() {
     WINSTEAM_CEF_FLAG=""
     WINSTEAM_CEF_ENV=""
     WINSTEAM_CEF_RESOLVED=""
     WINSTEAM_CEF_DXVK_CONFIG=""
-
-    _cef_mode=${WINSTEAM_CEF_MODE:-software}
-
-    case "$_cef_mode" in
-        software)
-            WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-            WINSTEAM_CEF_RESOLVED="software (configured)"
-            unset _cef_mode
-            return 0 ;;
-        gpu)
-            if ! winsteam_cef_gpu_usable; then
-                WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-                WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured, but the cross-GPU CEF payload is not installed in ${WINSTEAM_TOOL:-this build} and that build cannot do without it)"
-                unset _cef_mode
-                return 0
-            fi
-            if winsteam_cef_cross_gpu; then
-                WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-                WINSTEAM_CEF_RESOLVED="software (GPU acceleration is configured on ${WINSTEAM_CEF_GPU}, but $WINSTEAM_CEF_CROSS_WHY: accelerating the interface from a GPU the desktop is not shown on overloads the desktop compositor)"
-                unset _cef_mode
-                return 0
-            fi
-            _cef_gpu=${WINSTEAM_CEF_GPU:-}
-            if [ -n "$_cef_gpu" ] && [ -x "$WINSTEAM_HOME/winsteam_gpu.py" ]; then
-                WINSTEAM_CEF_ENV=$(python3 "$WINSTEAM_HOME/winsteam_gpu.py" \
-                    env "$_cef_gpu" 2>/dev/null || true)
-            fi
-            if [ -n "$WINSTEAM_CEF_ENV" ]; then
-                WINSTEAM_CEF_RESOLVED="GPU acceleration, $_cef_gpu"
-                # Not an error and not a fallback: say that the frames take
-                # the longer way, so a log shows which path was measured.
-                if [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ]; then
-                    WINSTEAM_CEF_RESOLVED="$WINSTEAM_CEF_RESOLVED, shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
-                    winsteam_cef_frame_limit
-                fi
-                unset _cef_mode _cef_gpu
-                return 0
-            else
-                WINSTEAM_CEF_RESOLVED="GPU acceleration needs a valid GPU selection"
-            fi
-            unset _cef_mode _cef_gpu
+    WINSTEAM_CEF_CROSS_WHY=""
+    _cef_out=$(python3 "$WINSTEAM_HOME/winsteam_gpu.py" cef-resolve)
+    _cef_rc=$?
+    case "$_cef_out" in
+        *WINSTEAM_CEF_RESOLVED=*)
+            eval "$_cef_out"
+            unset _cef_out
+            [ "$_cef_rc" = 0 ] && { unset _cef_rc; return 0; }
+            unset _cef_rc
             return 1 ;;
     esac
-
     WINSTEAM_CEF_FLAG="-cef-disable-gpu"
-    WINSTEAM_CEF_RESOLVED="software (invalid mode '${WINSTEAM_CEF_MODE:-}')"
-    unset _cef_mode
+    WINSTEAM_CEF_RESOLVED="software (the GPU check winsteam_gpu.py cef-resolve exited with status $_cef_rc)"
+    unset _cef_out _cef_rc
     return 0
 }
 

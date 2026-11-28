@@ -1486,7 +1486,8 @@ class AbsentToolDirReaderTests(unittest.TestCase):
 
     def absent(self, module):
         return patch.object(module, "env", SimpleNamespace(
-            tool_dir=None, compat_dir=None, home=Path(winsteam.env.env.home)))
+            tool_dir=None, compat_dir=None, home=Path(winsteam.env.env.home),
+            cfg={}))
 
     def test_no_cross_gpu_payload_is_active_in_no_build(self):
         import winsteam.compat as compat

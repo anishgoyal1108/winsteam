@@ -415,19 +415,29 @@ class CefResolutionTests(unittest.TestCase):
             if entry.suffix in (".sh", ".py") or entry.name in (
                     "patches", "winsteam", "VERSION"):
                 (self.winsteam_home / entry.name).symlink_to(entry)
+        # The real GPU command line on stand-in hardware: what the desktop
+        # is shown on (STAND_IN_DRIVES_DISPLAY: 0 this GPU, 1 another, 3
+        # cannot be told), whether Steam's Flatpak overrides pin rendering
+        # elsewhere (STAND_IN_PINNED_ELSEWHERE=0), and every GPU but
+        # "no-such-gpu" existing. STAND_IN_BROKEN=1 makes it fail outright.
         stand_in = self.winsteam_home / "winsteam_gpu.py"
         stand_in.write_text(
             "#!/usr/bin/env python3\n"
             "import os, sys\n"
-            "command, selector = sys.argv[1], (sys.argv[2:] or [''])[0]\n"
-            "if command == 'drives-display':\n"
-            "    sys.exit(int(os.environ.get('STAND_IN_DRIVES_DISPLAY', '0')))\n"
-            "if command == 'pinned-elsewhere':\n"
-            "    sys.exit(int(os.environ.get('STAND_IN_PINNED_ELSEWHERE', '1')))\n"
-            "if command == 'env' and selector != 'no-such-gpu':\n"
-            "    print('STAND_IN_GPU=' + selector)\n"
-            "    sys.exit(0)\n"
-            "sys.exit(1)\n")
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "if os.environ.get('STAND_IN_BROKEN') == '1':\n"
+            "    raise RuntimeError('a broken install')\n"
+            "from winsteam import gpu\n"
+            "drives = os.environ.get('STAND_IN_DRIVES_DISPLAY', '0')\n"
+            "pinned = os.environ.get('STAND_IN_PINNED_ELSEWHERE', '1') == '0'\n"
+            "known = lambda selector: selector not in ('', 'no-such-gpu')\n"
+            "gpu.drives_display = lambda selector: (\n"
+            "    None if drives == '3' else drives == '0')\n"
+            "gpu.pinned_elsewhere = lambda selector: pinned\n"
+            "gpu.resolve = lambda selector: object() if known(selector) else None\n"
+            "gpu.env_for = lambda selector: (\n"
+            "    {'STAND_IN_GPU': selector} if known(selector) else {})\n"
+            "sys.exit(gpu.main(sys.argv))\n")
         stand_in.chmod(0o755)
 
     def _environment(self, **extra):
@@ -447,6 +457,43 @@ class CefResolutionTests(unittest.TestCase):
             env=self._environment(**extra))
         return dict(line.split(":", 1) for line in result.stdout.splitlines()
                     if ":" in line)
+
+    def test_the_shell_keeps_no_copy_of_the_rule(self):
+        # winsteam/compat.py decides (cef_resolve); the scripts ask it once
+        # through winsteam_cef_resolve and keep nothing of their own.
+        defined = re.findall(r"^(winsteam_cef_\w+)\(\)",
+                             (ROOT / "winsteam-cef.sh").read_text(), re.M)
+        called = set(re.findall(r"\bwinsteam_cef_\w+",
+                                (ROOT / "winsteam-game.sh").read_text()))
+
+        self.assertEqual(defined, ["winsteam_cef_resolve"])
+        self.assertEqual(called, {"winsteam_cef_resolve"})
+
+    def test_a_check_that_cannot_run_leaves_the_interface_in_software(self):
+        result = subprocess.run(
+            ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
+             f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; "
+             'echo "rc=$? flag=$WINSTEAM_CEF_FLAG $WINSTEAM_CEF_RESOLVED"'],
+            capture_output=True, text=True, timeout=30,
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU="0000:01:00.0",
+                                  WINSTEAM_CEF_CROSS_WHY="left from before",
+                                  STAND_IN_BROKEN="1"))
+
+        self.assertEqual(result.stdout.strip(),
+                         "rc=0 flag=-cef-disable-gpu software (the GPU check "
+                         "winsteam_gpu.py cef-resolve exited with status 1)")
+        self.assertNotIn("left from before", result.stdout)
+        script = (f". {ROOT / 'winsteam-env.sh'}; . {ROOT / 'winsteam-cef.sh'}; "
+                  'winsteam_cef_resolve; echo "why=[$WINSTEAM_CEF_CROSS_WHY]"')
+        result = subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=30,
+            env=self._environment(WINSTEAM_CEF_MODE="gpu",
+                                  WINSTEAM_CEF_GPU="0000:01:00.0",
+                                  WINSTEAM_CEF_CROSS_WHY="left from before",
+                                  STAND_IN_BROKEN="1"))
+        self.assertIn("why=[]", result.stdout)
+        self.assertIn("a broken install", result.stderr)
 
     def test_software_is_software_whatever_is_installed(self):
         report = self._resolve(WINSTEAM_CEF_MODE="software")
@@ -838,6 +885,25 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("LOG gpu: interface GPU acceleration on 0000:01:00.0 "
                       "is not used", output)
 
+    def test_a_game_keeps_its_gpu_when_the_build_cannot_accelerate(self):
+        output = self._game_gpu_decision("desktop")
+
+        self.assertIn("EFFECTIVE=software", output)
+        self.assertNotIn("cef: the Steam interface", output)
+        self.assertIn("LOG gpu: the Steam interface is not accelerated: "
+                      "software (GPU acceleration is configured, but the "
+                      "cross-GPU CEF payload is not installed in a-build", output)
+
+    def test_a_game_follows_an_interface_the_payload_carries_across(self):
+        self._install_payload()
+
+        output = self._game_gpu_decision("desktop", STAND_IN_DRIVES_DISPLAY="1")
+
+        self.assertIn("EFFECTIVE=gpu", output)
+        self.assertIn("cef: the Steam interface is GPU-accelerated on "
+                      "0000:01:00.0 and shown through system memory (the "
+                      "desktop is shown on another GPU)", output)
+
     def test_the_game_launcher_honours_the_waiver_too(self):
         self._make_native()
 
@@ -845,6 +911,162 @@ class CefResolutionTests(unittest.TestCase):
                                          WINSTEAM_CEF_FORCE_GPU="1")
 
         self.assertIn("EFFECTIVE=gpu", output)
+
+
+class CefGateStateTableTests(unittest.TestCase):
+    """Whether the Steam interface is accelerated, asked in every state the
+    rule knows, of both halves: winsteam-cef.sh, which the client start
+    runs, and winsteam.compat, which Settings and the launcher's Play ask.
+    On a simulated machine (tests/_machines.py), with the real scripts and
+    sandbox tool trees: an AMD card shows the desktop (Plasma, DP-1), an
+    NVIDIA card renders and has nothing plugged in, and Steam is the
+    Flatpak."""
+
+    WHY_DISPLAY = "the desktop is shown on another GPU"
+    WHY_PINNED = "Steam's Flatpak overrides pin rendering to another GPU"
+
+    def setUp(self):
+        from tests._machines import Machine
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.machine = machine = Machine(directory.name)
+        self.display = machine.gpu("card0", "1002", "1111", "0000:0a:00.0",
+                                   "amdgpu", boot=True)
+        self.render = machine.gpu("card1", "10de", "2222", "0000:0c:00.0",
+                                  "nvidia")
+        machine.connector("card0", "DP-1")
+        machine.connector("card1", "HDMI-A-1", connected=False)
+        machine.nvidia_driver()
+        machine.kde(["DP-1"])
+        machine.steam_flatpak()
+        machine.configure(WINSTEAM_CEF_MODE="gpu")
+
+    def pin_rendering_to_the_render_card(self):
+        self.machine.flatpak_overrides({"DRI_PRIME": "10de:2222"})
+
+    def ask(self, selector):
+        """(the shell's report, the Python half's (usable, state))."""
+        self.machine.configure(WINSTEAM_CEF_GPU=selector)
+        return (self.machine.interface(),
+                self.machine.settings_state(selector))
+
+    def assertSoftware(self, report, because):
+        self.assertEqual(report["flag"], "-cef-disable-gpu", report["decision"])
+        self.assertEqual(report["env"], "<none>")
+        self.assertIn(because, report["decision"])
+
+    def assertAccelerated(self, report, selector):
+        self.assertEqual(report["flag"], "<none>", report["decision"])
+        self.assertTrue(report["decision"].startswith(
+            f"GPU acceleration, {selector}"), report["decision"])
+
+    def test_no_payload_in_a_build_that_needs_it(self):
+        self.machine.build(native=False, payload=False)
+
+        report, python = self.ask(self.display)
+
+        self.assertSoftware(report, "payload is not installed in some-build")
+        self.assertEqual(python, (False, ""))
+
+    def test_the_payload_applied(self):
+        self.machine.build(payload=True)
+
+        report, python = self.ask(self.render)
+
+        self.assertAccelerated(report, self.render)
+        self.assertIn(f"shown through system memory ({self.WHY_DISPLAY}), "
+                      "limited to 120 frames a second", report["decision"])
+        self.assertEqual(python, (True, "bridged"))
+
+    def test_applied_and_then_the_trees_payload_refreshed(self):
+        # The build holds the payload an earlier WinSteam installed, the
+        # build's own libraries kept beside it; this tree carries another.
+        # Nothing can vouch for those two libraries any more, so the
+        # payload is not active (patches/30 `active`), although they are
+        # not the build's own either. Being built from such a build's
+        # source, they carry the marker, so acceleration is usable.
+        from tests._machines import NATIVE_MARKER
+
+        tool = self.machine.build(native=True, payload=False)
+        unix = tool / "files" / "lib" / "wine" / "x86_64-unix"
+        for name in ("win32u.so", "winewayland.so"):
+            (unix / (name + ".winsteam-orig")).write_bytes(
+                (unix / name).read_bytes())
+            (unix / name).write_bytes(
+                b"\x7fELF an earlier payload " + NATIVE_MARKER + b"\0")
+
+        report, python = self.ask(self.render)
+
+        self.assertSoftware(report, self.WHY_DISPLAY)
+        self.assertEqual(python, (True, "display"))
+
+    def test_no_interface_gpu_selected(self):
+        self.machine.build(native=True)
+
+        report, python = self.ask("")
+
+        self.assertEqual(report["flag"], "<none>")
+        self.assertEqual(report["decision"],
+                         "GPU acceleration needs a valid GPU selection")
+        self.assertEqual(python, (True, ""))
+
+    def test_a_selector_that_names_no_gpu_while_the_overrides_pin_one(self):
+        self.machine.build(native=True)
+        self.pin_rendering_to_the_render_card()
+
+        report, python = self.ask("0000:99:00.0")
+
+        self.assertEqual(report["flag"], "<none>")
+        self.assertEqual(report["decision"],
+                         "GPU acceleration needs a valid GPU selection")
+        self.assertEqual(python, (True, ""))
+
+    def test_an_interface_gpu_off_the_display(self):
+        self.machine.build(native=True)
+
+        report, python = self.ask(self.render)
+
+        self.assertSoftware(report, self.WHY_DISPLAY)
+        self.assertEqual(python, (True, "display"))
+
+    def test_the_overrides_pin_rendering_elsewhere(self):
+        self.machine.build(native=True)
+        self.pin_rendering_to_the_render_card()
+
+        report, python = self.ask(self.display)
+
+        self.assertSoftware(report, self.WHY_PINNED)
+        self.assertEqual(python, (True, "sandbox"))
+
+    def test_the_overrides_pin_elsewhere_and_the_desktop_cannot_be_asked(self):
+        # GNOME, and a monitor on each card: which one shows the desktop
+        # cannot be told. The overrides still decide where the interface is
+        # drawn, so the selection says nothing about it.
+        self.machine.build(native=True)
+        self.machine.gnome()
+        connector = self.machine.drm / "card1-HDMI-A-1"
+        (connector / "status").write_text("connected\n")
+        (connector / "edid").write_bytes(bytes(128))
+        self.pin_rendering_to_the_render_card()
+
+        report, python = self.ask(self.display)
+
+        self.assertEqual(self.machine.gpu_rc("drives-display", self.display), 3)
+        self.assertSoftware(report, self.WHY_PINNED)
+        self.assertEqual(python, (True, "sandbox"))
+
+    def test_the_waiver_set_only_in_the_config_file(self):
+        # winsteam-env.sh exports every WINSTEAM_* line of the config file,
+        # so the shell honours it there; so does the Python half.
+        self.machine.build(native=False, payload=False)
+        self.machine.configure(WINSTEAM_CEF_FORCE_GPU="1")
+
+        report, python = self.ask(self.render)
+
+        self.assertAccelerated(report, self.render)
+        self.assertNotIn("another GPU", report["decision"])
+        self.assertEqual(python, (True, ""))
 
 
 class CheckScopeTests(unittest.TestCase):

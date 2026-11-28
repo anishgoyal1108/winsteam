@@ -347,7 +347,8 @@ class UsageTests(GpuCliTestCase):
 
     def test_the_usage_text_lists_every_command_it_accepts(self):
         _, out = self.run_command("nonsense")
-        for command in ("list", "env", "current", "same", "confirm"):
+        for command in ("list", "env", "current", "same", "confirm",
+                        "cef-resolve"):
             with self.subTest(command=command):
                 self.assertIn(command, out)
 
@@ -360,6 +361,106 @@ class UsageTests(GpuCliTestCase):
                 code, _ = self.run_command(*args)
                 self.assertIsInstance(code, int)
                 self.assertIn(code, (0, 1, 2))
+
+
+class CefResolveTests(GpuCliTestCase):
+    """cef-resolve: how the Steam interface is rendered, decided by
+    winsteam.compat and printed as shell assignments for winsteam-cef.sh
+    to eval."""
+
+    NAMES = ["WINSTEAM_CEF_FLAG", "WINSTEAM_CEF_ENV", "WINSTEAM_CEF_RESOLVED",
+             "WINSTEAM_CEF_DXVK_CONFIG", "WINSTEAM_CEF_CROSS_WHY"]
+
+    def resolve(self, **settings):
+        import winsteam.env
+
+        self.env = {"WINSTEAM_CONFIG": str(self.base / "no-config"),
+                    "WINSTEAM_TOOL_DIR": str(self.base / "tool"), **settings}
+        self.addCleanup(winsteam.env.env.reload)
+        winsteam.env.env.reload()
+        return self.run_command("cef-resolve")
+
+    def evaluated(self, out):
+        """What sh makes of the printed assignments."""
+        result = subprocess.run(
+            ["sh", "-c", 'eval "$1"; shift; for name; do eval "printf \'%s\\n\' \\"\\$$name\\""; done',
+             "_", out, *self.NAMES],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(zip(self.NAMES, result.stdout.split("\n")))
+
+    def test_it_prints_the_five_assignments_and_nothing_else(self):
+        code, out = self.resolve(WINSTEAM_CEF_MODE="software")
+
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split("=", 1)[0] for line in out.splitlines()],
+                         self.NAMES)
+        self.assertEqual(self.evaluated(out), {
+            "WINSTEAM_CEF_FLAG": "-cef-disable-gpu",
+            "WINSTEAM_CEF_ENV": "",
+            "WINSTEAM_CEF_RESOLVED": "software (configured)",
+            "WINSTEAM_CEF_DXVK_CONFIG": "",
+            "WINSTEAM_CEF_CROSS_WHY": ""})
+
+    def test_an_unset_mode_is_software(self):
+        code, out = self.resolve()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.evaluated(out)["WINSTEAM_CEF_RESOLVED"],
+                         "software (configured)")
+
+    def test_a_value_reaches_the_shell_as_it_was_written(self):
+        from winsteam import compat
+
+        tool = "it's a build; $(echo not run) `echo nor this` \\ \"x\""
+        with patch.object(compat, "cef_gpu_usable", return_value=False):
+            code, out = self.resolve(WINSTEAM_CEF_MODE="gpu",
+                                     WINSTEAM_CEF_GPU="card0",
+                                     WINSTEAM_TOOL=tool)
+
+        self.assertEqual(code, 0)
+        values = self.evaluated(out)
+        self.assertEqual(values["WINSTEAM_CEF_FLAG"], "-cef-disable-gpu")
+        self.assertEqual(
+            values["WINSTEAM_CEF_RESOLVED"],
+            "software (GPU acceleration is configured, but the cross-GPU CEF "
+            f"payload is not installed in {tool} and that build cannot do "
+            "without it)")
+
+    def test_no_gpu_by_that_name_is_exit_status_1(self):
+        from winsteam import compat
+
+        self.three_gpu_machine()
+        with patch.object(compat, "cef_gpu_usable", return_value=True):
+            code, out = self.resolve(WINSTEAM_CEF_MODE="gpu",
+                                     WINSTEAM_CEF_GPU="card9")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.evaluated(out)["WINSTEAM_CEF_RESOLVED"],
+                         "GPU acceleration needs a valid GPU selection")
+
+    def test_an_unknown_mode_is_software_and_says_which(self):
+        code, out = self.resolve(WINSTEAM_CEF_MODE="fast")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.evaluated(out), {
+            "WINSTEAM_CEF_FLAG": "-cef-disable-gpu",
+            "WINSTEAM_CEF_ENV": "",
+            "WINSTEAM_CEF_RESOLVED": "software (invalid mode 'fast')",
+            "WINSTEAM_CEF_DXVK_CONFIG": "",
+            "WINSTEAM_CEF_CROSS_WHY": ""})
+
+    def test_the_gpu_module_loads_the_rule_only_for_this_verb(self):
+        # winsteam.compat imports this module, and the other verbs run on
+        # every client start: they do not load it.
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys, winsteam.gpu\n"
+             "print('winsteam.compat' in sys.modules)"],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(result.stdout.strip(), "False", result.stderr)
 
 
 class CurrentProfileTests(GpuCliTestCase):

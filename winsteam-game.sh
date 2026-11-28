@@ -442,14 +442,17 @@ export WINSTEAM_CLIENT_ARGS
 CEF_EFFECTIVE=$WINSTEAM_CEF_MODE
 if [ "$CEF_EFFECTIVE" = gpu ]; then
     . "$DIR/winsteam-cef.sh"
-    if ! winsteam_cef_gpu_usable; then
-        CEF_EFFECTIVE=software
-        log "gpu: interface GPU acceleration is unavailable in $WINSTEAM_TOOL (the build cannot present across GPUs by itself and the cross-GPU CEF payload is not installed); the game keeps its own GPU"
-    elif winsteam_cef_cross_gpu; then
+    # Exit status 1 is "no GPU selected that exists here", which the block
+    # below refuses with its own message.
+    winsteam_cef_resolve || :
+    if [ -n "$WINSTEAM_CEF_FLAG" ] && [ -n "$WINSTEAM_CEF_CROSS_WHY" ]; then
         CEF_EFFECTIVE=software
         echo "  cef: the Steam interface is software-rendered ($WINSTEAM_CEF_GPU: $WINSTEAM_CEF_CROSS_WHY)"
         log "gpu: interface GPU acceleration on $WINSTEAM_CEF_GPU is not used ($WINSTEAM_CEF_CROSS_WHY); the game keeps its own GPU"
-    elif [ -n "${WINSTEAM_CEF_CROSS_WHY:-}" ]; then
+    elif [ -n "$WINSTEAM_CEF_FLAG" ]; then
+        CEF_EFFECTIVE=software
+        log "gpu: the Steam interface is not accelerated: $WINSTEAM_CEF_RESOLVED; the game keeps its own GPU"
+    elif [ -n "$WINSTEAM_CEF_CROSS_WHY" ]; then
         # Accelerated, with the installed payload carrying the frames across.
         echo "  cef: the Steam interface is GPU-accelerated on $WINSTEAM_CEF_GPU and shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"
         log "gpu: interface GPU acceleration on $WINSTEAM_CEF_GPU is shown through system memory ($WINSTEAM_CEF_CROSS_WHY)"

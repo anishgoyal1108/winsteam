@@ -31,8 +31,9 @@ TARGET=${1:-$WINSTEAM_TOOL_DIR}
 # WINSTEAM_PATCH_DIR is a seam for tests, which put stand-in modules there.
 # It changes which modules this script runs and nothing else: module 30 still
 # takes its verdict from $WINSTEAM_HOME/patches/compat-fingerprint, and
-# winsteam-cef.sh asks $WINSTEAM_HOME/patches/30-... whether the payload is
-# usable. A real install never sets it.
+# winsteam-cef.sh compares the build with the payload under
+# $WINSTEAM_HOME/patches/data (winsteam/compat.py). A real install never
+# sets it.
 PATCH_DIR=${WINSTEAM_PATCH_DIR:-$WINSTEAM_HOME/patches}
 
 [ -f "$TARGET/proton" ] || {

@@ -429,17 +429,19 @@ release's source and carries every string the release's library has.
 
 ### What reads `usable` and `active`
 
-`winsteam-cef.sh` resolves how the interface is rendered on every client
-start, and `winsteam-game.sh`, the launcher's GPU alignment and Settings ask
-the same questions (`winsteam/compat.py` is the Python spelling). With
+`winsteam/compat.py` decides how the interface is rendered, and reads the
+same files `usable` and `active` compare. `winsteam-cef.sh` asks it on every
+client start (`winsteam_gpu.py cef-resolve`), and `winsteam-game.sh`, the
+launcher's GPU alignment and Settings ask the same code. With
 `WINSTEAM_CEF_MODE=gpu`:
 
 1. **`usable` fails**: software, "the cross-GPU CEF payload is not installed
    in … and that build cannot do without it".
 2. **The interface GPU is known not to be one the desktop is shown on**
    (`winsteam_gpu.py drives-display`), or Steam's Flatpak overrides pin
-   rendering to another GPU than the selected one (`pinned-elsewhere`),
-   **and `active` fails**: software, with the reason.
+   rendering to another GPU than the selected one (`pinned-elsewhere`, also
+   when the desktop cannot be asked), **and `active` fails**: software, with
+   the reason.
 3. Otherwise GPU acceleration. If case 2 applied and `active` succeeded, the
    decision line ends "shown through system memory (…)".
 

@@ -506,6 +506,9 @@ COMMANDS = """\
     winsteam-gpu pin-agrees <selector> <KEY=VALUE>
                                  whether a pinned variable keeps that GPU
     winsteam-gpu confirm <a> <b> confirm using GPU a instead of GPU b
+    winsteam-gpu cef-resolve     how the Steam interface is rendered, as
+                                 shell assignments for winsteam-cef.sh; 1
+                                 when no GPU is selected that exists here
 """
 
 
@@ -601,6 +604,23 @@ def main(argv: list[str]) -> int:
         if len(argv) < 4:
             return 2
         return confirm_alignment(argv[2], argv[3])
+    if cmd == "cef-resolve":
+        # winsteam/compat.py decides, for the client start as for Settings
+        # and Play; the inputs are the settings winsteam-env.sh exported.
+        # Imported here: compat imports this module, and no other verb
+        # needs it.
+        import shlex
+        from winsteam import compat
+
+        values, code = compat.cef_resolve(
+            os.environ.get("WINSTEAM_CEF_MODE") or "software",
+            os.environ.get("WINSTEAM_CEF_GPU", ""),
+            tool=os.environ.get("WINSTEAM_TOOL", ""),
+            tool_dir=os.environ.get("WINSTEAM_TOOL_DIR") or None,
+            frame_limit=os.environ.get("WINSTEAM_CEF_FRAME_LIMIT") or "120")
+        print("\n".join(f"{name}={shlex.quote(value)}"
+                        for name, value in values.items()))
+        return code
     print(COMMANDS)
     return 2
 

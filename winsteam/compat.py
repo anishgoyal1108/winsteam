@@ -72,12 +72,28 @@ def load_index() -> Index:
 CEF_PAYLOAD = ("win32u.so", "winewayland.so")
 
 
+def _setting(name: str, default: str = "") -> str:
+    """A WINSTEAM_* setting as the shell scripts see it: winsteam-env.sh
+    exports every WINSTEAM_* line of the config file, a variable in the
+    environment beats the file, and an empty one counts as unset."""
+    import os
+
+    return os.environ.get(name) or env.cfg.get(name) or default
+
+
+def cef_force_gpu() -> bool:
+    """WINSTEAM_CEF_FORCE_GPU=1: the acceleration rules below are waived,
+    for measuring them. Not a setting the windows offer."""
+    return _setting("WINSTEAM_CEF_FORCE_GPU", "0") == "1"
+
+
 def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
     """Whether the cross-GPU CEF payload is installed in a build.
 
-    The Python spelling of `patches/30-wine-cross-gpu-cef.sh active`: the two
-    payload libraries are byte-identical to the build's own. Defaults to the
-    configured build.
+    What `patches/30-wine-cross-gpu-cef.sh active` answers: the build's two
+    installed libraries are byte-identical to the payload this tree carries.
+    A payload an earlier WinSteam installed is not active: nothing can vouch
+    for it any more. Defaults to the configured build.
     """
     import filecmp
 
@@ -98,14 +114,11 @@ def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
 def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
     """Whether GPU acceleration of the Steam interface can take effect.
 
-    The same rule winsteam-cef.sh applies when it resolves the mode
-    (`patches/30-wine-cross-gpu-cef.sh usable`): the payload is installed,
-    the build's own winewayland does not need it, or
-    WINSTEAM_CEF_FORCE_GPU=1 waives the fallback.
+    What `patches/30-wine-cross-gpu-cef.sh usable` answers: the payload is
+    installed, or the build's own winewayland does not need it. Or
+    WINSTEAM_CEF_FORCE_GPU=1 waives the fallback (cef_force_gpu).
     """
-    import os
-
-    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
+    if cef_force_gpu():
         return True
     if cef_payload_active(tool_dir):
         return True
@@ -167,8 +180,7 @@ def _cef_off_display(selector: str | None) -> str:
     """Whether the interface is known not to render on a display GPU:
     OFF_DISPLAY, PINNED_ELSEWHERE or "".
 
-    The same rule as winsteam_cef_cross_gpu in winsteam-cef.sh. With the
-    interface on one GPU and the display on another, the Steam window kept the
+    With the interface on one GPU and the display on another, the Steam window kept the
     desktop compositor at about 26 of 32 cores from its first frame, in
     desktop mode as much as in Big Picture (measured 2026-11-26 on
     wineland-11.0-20261124, RTX 5090 and RX 9060 XT).
@@ -176,13 +188,12 @@ def _cef_off_display(selector: str | None) -> str:
     OFF_DISPLAY: the selected GPU is known not to be one the desktop is shown
     on. PINNED_ELSEWHERE: Steam's Flatpak overrides send rendering to another
     GPU than the selected one, so the selection says nothing about where the
-    interface would be drawn. Only what is known counts: a selector that
-    names nothing, or a desktop that cannot be asked, drops nothing.
-    WINSTEAM_CEF_FORCE_GPU=1 waives it.
+    interface would be drawn, whatever the desktop answers. Only what is
+    known counts: a selector that names no GPU drops nothing, and a desktop
+    that cannot be asked is not OFF_DISPLAY. WINSTEAM_CEF_FORCE_GPU=1
+    waives both.
     """
-    import os
-
-    if os.environ.get("WINSTEAM_CEF_FORCE_GPU", "0") == "1":
+    if cef_force_gpu():
         return ""
     if not selector:
         return ""
@@ -198,6 +209,93 @@ def _cef_off_display(selector: str | None) -> str:
 def cef_cross_gpu(selector: str | None) -> bool:
     """Whether cef_cross_gpu_reason has a reason."""
     return bool(cef_cross_gpu_reason(selector))
+
+
+# What the client start's decision line says about each reason.
+CROSS_WHY = {
+    OFF_DISPLAY: "the desktop is shown on another GPU",
+    PINNED_ELSEWHERE: "Steam's Flatpak overrides pin rendering to another GPU",
+}
+SOFTWARE_FLAG = "-cef-disable-gpu"
+
+
+def cef_frame_limit(value: str) -> tuple[str, str]:
+    """For an interface accelerated across GPUs: (what to add to
+    DXVK_CONFIG, what to add to the decision line) for a
+    WINSTEAM_CEF_FRAME_LIMIT value. 0 or off is no limit; DXVK applies a
+    [steamwebhelper.exe] section to that program alone, so the games the
+    client starts are not limited."""
+    if value in ("0", "off"):
+        return "", ""
+    if not value or not value.isascii() or not value.isdigit():
+        return "", (f"; not limited: WINSTEAM_CEF_FRAME_LIMIT={value} is not "
+                    "a number of frames")
+    return (f"[steamwebhelper.exe];dxgi.maxFrameRate={value}",
+            f", limited to {value} frames a second")
+
+
+def cef_resolve(mode: str, selector: str, *, tool: str = "",
+                tool_dir: str | Path | None = None,
+                frame_limit: str = "120") -> tuple[dict[str, str], int]:
+    """How the Steam client's interface is rendered at a client start.
+
+    The values winsteam-cef.sh exports, by name: WINSTEAM_CEF_FLAG (the
+    client argument, or ""), WINSTEAM_CEF_ENV (the GPU's environment),
+    WINSTEAM_CEF_RESOLVED (one line for the logs), WINSTEAM_CEF_DXVK_CONFIG
+    (the frame limit) and WINSTEAM_CEF_CROSS_WHY (why the interface is not
+    on a display GPU, said also when the payload carries it across). With
+    them 0, or 1 when acceleration could take effect but the selection names
+    no GPU here: the client is not started then.
+
+    "gpu" is software when the build cannot present across GPUs
+    (cef_gpu_usable), or when the interface would not render on a GPU the
+    desktop is shown on and the payload is not there to carry it
+    (_cef_off_display, cef_payload_active). Big Picture has no rule of its
+    own. The saved preference is never changed here.
+    """
+    from winsteam import gpu
+
+    values = dict.fromkeys(("WINSTEAM_CEF_FLAG", "WINSTEAM_CEF_ENV",
+                            "WINSTEAM_CEF_RESOLVED", "WINSTEAM_CEF_DXVK_CONFIG",
+                            "WINSTEAM_CEF_CROSS_WHY"), "")
+
+    def software(why: str) -> tuple[dict[str, str], int]:
+        values.update(WINSTEAM_CEF_FLAG=SOFTWARE_FLAG,
+                      WINSTEAM_CEF_RESOLVED=f"software ({why})")
+        return values, 0
+
+    if mode == "software":
+        return software("configured")
+    if mode != "gpu":
+        return software(f"invalid mode '{mode}'")
+    if not cef_gpu_usable(tool_dir):
+        return software("GPU acceleration is configured, but the cross-GPU "
+                        f"CEF payload is not installed in {tool or 'this build'} "
+                        "and that build cannot do without it")
+    why = CROSS_WHY.get(_cef_off_display(selector), "")
+    values["WINSTEAM_CEF_CROSS_WHY"] = why
+    if why and not cef_payload_active(tool_dir):
+        return software(f"GPU acceleration is configured on {selector}, but "
+                        f"{why}: accelerating the interface from a GPU the "
+                        "desktop is not shown on overloads the desktop "
+                        "compositor")
+    environment = gpu.env_for(selector) if selector else {}
+    if not environment:
+        values["WINSTEAM_CEF_RESOLVED"] = ("GPU acceleration needs a valid "
+                                           "GPU selection")
+        return values, 1
+    values["WINSTEAM_CEF_ENV"] = " ".join(f"{key}={value}" for key, value
+                                          in environment.items())
+    resolved = f"GPU acceleration, {selector}"
+    if why:
+        # Not a fallback: the frames take the longer way, and a log shows
+        # which path was measured.
+        resolved += f", shown through system memory ({why})"
+        dxvk, said = cef_frame_limit(frame_limit)
+        values["WINSTEAM_CEF_DXVK_CONFIG"] = dxvk
+        resolved += said
+    values["WINSTEAM_CEF_RESOLVED"] = resolved
+    return values, 0
 
 
 def refresh_outcome(force: bool = False,

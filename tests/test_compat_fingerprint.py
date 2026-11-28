@@ -1256,6 +1256,39 @@ class IndexReaderTests(unittest.TestCase):
         with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "1"}):
             self.assertTrue(reader.cef_gpu_usable(tool))
 
+    def test_the_waiver_is_read_from_the_config_file_as_the_shell_reads_it(self):
+        # winsteam-env.sh exports every WINSTEAM_* line of the config file;
+        # a variable in the environment beats the file, and an empty one
+        # counts as unset.
+        from winsteam import compat as reader
+        from winsteam import gpu
+        from winsteam.env import env
+
+        self._use(ROOT)
+        tool = self._tool_with_libraries(payload_installed=False)
+        config = self.tmp / "config"
+        config.write_text("WINSTEAM_CEF_FORCE_GPU=1\n")
+        for environment, forced in (({}, True),
+                                    ({"WINSTEAM_CEF_FORCE_GPU": ""}, True),
+                                    ({"WINSTEAM_CEF_FORCE_GPU": "0"}, False)):
+            with (self.subTest(environment=environment),
+                  patch.dict(os.environ, {"WINSTEAM_CONFIG": str(config),
+                                          # This build, not one a Steam
+                                          # root on the machine holds.
+                                          "WINSTEAM_COMPAT_DIR": str(tool.parent),
+                                          "WINSTEAM_TOOL": tool.name,
+                                          **environment}),
+                  patch.object(gpu, "drives_display", return_value=False),
+                  patch.object(gpu, "resolve", return_value=object()),
+                  patch.object(gpu, "pinned_elsewhere", return_value=False)):
+                if not environment:
+                    os.environ.pop("WINSTEAM_CEF_FORCE_GPU", None)
+                env.reload()
+                self.assertIs(reader.cef_gpu_usable(tool), forced)
+                self.assertEqual(reader.cef_cross_gpu_reason("0000:01:00.0"),
+                                 "" if forced else reader.OFF_DISPLAY)
+        env.reload()
+
     def test_gpu_acceleration_is_usable_on_a_build_that_needs_no_payload(self):
         from winsteam import compat as reader
 
