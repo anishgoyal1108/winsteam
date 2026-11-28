@@ -323,8 +323,10 @@ class Env:
             tool = next((d.name for d in cands if patched(d)),
                         cands[0].name if cands else "")
         self.tool = tool or ""
+        # None without a build: the compat folder itself is not one, and
+        # readers take None for "no build configured".
         self.tool_dir = (self.compat_dir / self.tool
-                         if self.compat_dir is not None else None)
+                         if self.compat_dir is not None and self.tool else None)
 
         # The Steam Linux Runtime Proton starts through. WinSteam keeps its
         # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls

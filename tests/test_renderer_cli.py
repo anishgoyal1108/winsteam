@@ -902,6 +902,23 @@ class NoBuildTests(RendererTestCase):
     """With no Proton build configured the renderer says so and goes on,
     instead of handing Path(None) to the DXVK staging."""
 
+    def test_a_compat_folder_without_a_build_is_no_build(self):
+        # Not patched out: the build comes from env, over a compat folder that
+        # holds nothing. The folder itself is not a build to stage from.
+        compat = self.root / "compatibilitytools.d"
+        compat.mkdir()
+        self.set_environment(WINSTEAM_COMPAT_DIR=str(compat), WINSTEAM_TOOL="")
+        env.reload()
+        with patch.object(renderer, "ensure_d3d8_backend",
+                          side_effect=AssertionError("staged")), \
+                patch.object(renderer, "log") as log:
+            environment = renderer._prepare_d3d8(True)
+
+        self.assertIsNone(renderer._wineland())
+        self.assertEqual(environment, {"PROTON_DXVK_D3D8": "1"})
+        self.assertTrue(any("no Proton build is configured" in c.args[0]
+                            for c in log.call_args_list))
+
     def test_no_build_has_no_d7vk_components(self):
         with patch.object(renderer, "_wineland", lambda: None):
             self.assertFalse(renderer.d7vk_components_present())
@@ -1190,7 +1207,8 @@ class PrepareEngineTests(RendererTestCase):
     ):
         with patch.object(renderer, "ensure_d3d8_backend",
                           return_value=True) as restore:
-            environment = self.prepare("d3d8")
+            environment = self.prepare("d3d8",
+                                       _wineland=self.root / "wineland")
 
         self.assertEqual(environment, {"PROTON_DXVK_D3D8": "1"})
         restore.assert_called_once()
@@ -1405,6 +1423,8 @@ class PrepareEngineTests(RendererTestCase):
         self.set_environment(WINSTEAM_GAME_ENV="WINEDLLOVERRIDES=dsound=n,b")
 
         with patch.object(renderer, "detect", return_value=("d7vk", None)), \
+                patch.object(renderer, "_wineland",
+                             return_value=self.root / "wineland"), \
                 patch.object(renderer, "install_dir", return_value=target), \
                 patch.object(renderer, "prepare_renderer_config",
                              return_value={}), \

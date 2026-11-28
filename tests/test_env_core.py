@@ -402,7 +402,10 @@ class CompatToolSelectionTests(unittest.TestCase):
 
             self.assertEqual(build_env(home).tool, "real")
 
-    def test_an_empty_compat_directory_leaves_the_tool_unnamed(self):
+    def test_an_empty_compat_directory_leaves_no_build(self):
+        # No build means no build directory: the compat folder itself is not
+        # one, and every reader of tool_dir takes None for "nothing
+        # configured".
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
@@ -410,8 +413,22 @@ class CompatToolSelectionTests(unittest.TestCase):
 
             resolved = build_env(home)
 
+            self.assertEqual(resolved.compat_dir, compat)
             self.assertEqual(resolved.tool, "")
-            self.assertEqual(resolved.tool_dir, compat)
+            self.assertIsNone(resolved.tool_dir)
+            self.assertEqual(resolved.installed_tag(), "")
+            self.assertEqual(resolved.runtime_asked, "")
+
+    def test_a_named_build_is_its_directory_whether_or_not_it_is_there(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            compat = home / "compat"
+            compat.mkdir()
+
+            resolved = build_env(home, WINSTEAM_COMPAT_DIR=str(compat),
+                                 WINSTEAM_TOOL="not-unpacked-yet")
+
+            self.assertEqual(resolved.tool_dir, compat / "not-unpacked-yet")
 
     @unittest.skipIf(os.geteuid() == 0, "root can read any file")
     def test_an_unreadable_launcher_counts_as_unpatched(self):
@@ -1444,6 +1461,16 @@ class NoSteamRootPathTests(unittest.TestCase):
         self.assertEqual(resolved.tool, "")
         self.assertEqual(resolved.installed_tag(), "")
         self.assertEqual(perms._proton_requirements(resolved), [])
+
+    def test_a_build_named_without_a_compat_folder_has_no_directory(self):
+        # The name is kept, but there is nowhere to look for it: the working
+        # directory's "stray" build is not it.
+        resolved = build_env(self.home, WINSTEAM_TOOL="stray")
+
+        self.assertEqual(resolved.tool, "stray")
+        self.assertIsNone(resolved.compat_dir)
+        self.assertIsNone(resolved.tool_dir)
+        self.assertEqual(resolved.installed_tag(), "")
 
     def test_the_runtime_paths_are_unset_and_none_is_active(self):
         resolved = build_env(self.home)

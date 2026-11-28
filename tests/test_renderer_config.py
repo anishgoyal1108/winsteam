@@ -440,6 +440,11 @@ class RendererConfigTests(unittest.TestCase):
                     "prepare_dxwrapper",
                     return_value="ddraw=n,b;d3d9=n,b",
                 ),
+                patch.object(
+                    renderer_helper,
+                    "_wineland",
+                    return_value=root / "wineland",
+                ),
             ):
                 environment = renderer_helper.prepare("6310", "dxwrapper")
 

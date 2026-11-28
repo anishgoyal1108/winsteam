@@ -46,7 +46,7 @@ class SuiteRootsTests(unittest.TestCase):
                      env.cache, env.games_conf, env.prefix_root,
                      env.steam_root, env.compat_dir, env.tool_dir):
             with self.subTest(path=path):
-                self.assertFalse(_inside_real_roots(path))
+                self.assertFalse(path is not None and _inside_real_roots(path))
 
     def test_the_steam_root_is_an_empty_folder_of_the_suite(self):
         base = Path(conftest.SUITE_ROOTS)
@@ -57,6 +57,7 @@ class SuiteRootsTests(unittest.TestCase):
         self.assertEqual(list(env.steam_root.iterdir()), [])
         self.assertEqual(env.compat_dir, base / "steam/compatibilitytools.d")
         self.assertEqual(env.tool, "")
+        self.assertIsNone(env.tool_dir)
         self.assertFalse(env.flatpak)
 
     def test_child_shells_resolve_the_suite_steam_root(self):

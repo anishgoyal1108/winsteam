@@ -94,6 +94,24 @@ class HarnessInstallStateTests(unittest.TestCase):
         self.assertIn(f"PASS: Fixture Game ({APPID}) install state",
                       out.getvalue())
 
+    def test_check_with_no_build_reports_the_backend_missing(self):
+        # No build configured: env.tool_dir is None, and the check
+        # says the tool's DXVK is missing instead of raising.
+        self.cache({APPID: {"depots": {"9001": ("windows",)}}})
+        out = io.StringIO()
+
+        with contextlib.redirect_stdout(out), \
+                patch.object(Env, "tool_dir", new_callable=PropertyMock,
+                             return_value=None, create=True):
+            code = harness.check(APPID, "dxvk")
+            labels = set(harness.reference_hashes().values())
+
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: syswow64/d3d9.dll is byte-identical to the "
+                      "tool's DXVK build", out.getvalue())
+        self.assertFalse(labels & {"dxvk-d3d9", "dxvk-d3d8", "d7vk-ddraw",
+                                   "wine-ddraw", "wine-d3d8"})
+
     def test_install_does_not_skip_the_linux_build_as_installed(self):
         self.cache(LINUX_BUILD)
         out = io.StringIO()

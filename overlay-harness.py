@@ -119,22 +119,25 @@ def reference_hashes() -> dict[str, str]:
     to identify what is on disk NOW, and a stale pin would misidentify a
     module after a tool update.
     """
-    tool = env.tool_dir / "files" / "lib" / "wine"
     refs = {
-        tool / "dxvk" / "i386-windows" / "d3d9.dll": "dxvk-d3d9",
-        tool / "dxvk" / "i386-windows" / "d3d8.dll": "dxvk-d3d8",
-        # A 64-bit D3D9 game maps system32's copy, which is the tool's
-        # x86_64 build: same backend, different bytes. Without these a
-        # 64-bit title on DXVK reads as "unknown" and the run as WRONG-PATH
-        # (Outlast's OLGame.exe).
-        tool / "dxvk" / "x86_64-windows" / "d3d9.dll": "dxvk-d3d9",
-        tool / "dxvk" / "x86_64-windows" / "d3d8.dll": "dxvk-d3d8",
-        tool / "d7vk" / "i386-windows" / "ddraw.dll": "d7vk-ddraw",
-        tool / "i386-windows" / "ddraw.dll": "wine-ddraw",
-        tool / "i386-windows" / "d3d8.dll": "wine-d3d8",
         REPO / "patches" / "data" / "d7vk-steam-overlay" / "ddraw.dll":
             "d7vk-ddraw-payload",
     }
+    if env.tool_dir is not None:    # None: no build configured
+        tool = env.tool_dir / "files" / "lib" / "wine"
+        refs = {
+            tool / "dxvk" / "i386-windows" / "d3d9.dll": "dxvk-d3d9",
+            tool / "dxvk" / "i386-windows" / "d3d8.dll": "dxvk-d3d8",
+            # A 64-bit D3D9 game maps system32's copy, which is the tool's
+            # x86_64 build: same backend, different bytes. Without these a
+            # 64-bit title on DXVK reads as "unknown" and the run as
+            # WRONG-PATH (Outlast's OLGame.exe).
+            tool / "dxvk" / "x86_64-windows" / "d3d9.dll": "dxvk-d3d9",
+            tool / "dxvk" / "x86_64-windows" / "d3d8.dll": "dxvk-d3d8",
+            tool / "d7vk" / "i386-windows" / "ddraw.dll": "d7vk-ddraw",
+            tool / "i386-windows" / "ddraw.dll": "wine-ddraw",
+            tool / "i386-windows" / "d3d8.dll": "wine-d3d8",
+        } | refs
     out = {}
     for path, label in refs.items():
         digest = sha256(path)
@@ -149,6 +152,9 @@ def reference_hashes() -> dict[str, str]:
 
 
 def dxvk_d3d9_hash() -> str:
+    """The tool's 32-bit DXVK d3d9.dll digest; "" without a build."""
+    if env.tool_dir is None:
+        return ""
     return sha256(env.tool_dir / "files" / "lib" / "wine" / "dxvk"
                   / "i386-windows" / "d3d9.dll")
 
