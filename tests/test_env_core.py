@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1345,3 +1346,59 @@ class OfferedRestrictionsAreEnforcedTests(unittest.TestCase):
                         )
                     })
                     self.assertNotEqual(shown, complained)
+
+
+class PrefixProcessProbeTests(unittest.TestCase):
+    """The two probes that scan /proc for WinSteam's prefix: steam.exe alone
+    (steam_client_running) and anything at all (winsteam_session_running)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.proc = Path(directory.name) / "proc"
+        self.proc.mkdir()
+        self.root = Path(directory.name) / "prefix-9999998"
+        self.enterContext(patch.object(winsteam.env, "PROC", self.proc))
+        self.enterContext(patch.object(
+            winsteam.env, "env",
+            SimpleNamespace(prefix_root=self.root, prefix=self.root / "pfx")))
+
+    def add_process(self, pid, comm, *environ):
+        d = self.proc / str(pid)
+        d.mkdir()
+        (d / "comm").write_text(comm + "\n")
+        (d / "environ").write_bytes(b"".join(
+            e.encode() + b"\0" for e in ("HOME=/home/x", *environ)))
+
+    def test_any_process_in_the_prefix_is_a_session(self):
+        self.add_process(201, "wineserver", f"WINEPREFIX={self.root / 'pfx'}")
+
+        self.assertTrue(winsteam.env.winsteam_session_running())
+        self.assertFalse(winsteam.env.steam_client_running())
+
+    def test_a_game_named_by_its_compat_data_path_is_a_session(self):
+        self.add_process(202, "game.exe", f"STEAM_COMPAT_DATA_PATH={self.root}/")
+
+        self.assertTrue(winsteam.env.winsteam_session_running())
+
+    def test_the_client_in_the_prefix_is_both(self):
+        self.add_process(203, "steam.exe", f"WINEPREFIX={self.root / 'pfx'}/")
+
+        self.assertTrue(winsteam.env.winsteam_session_running())
+        self.assertTrue(winsteam.env.steam_client_running())
+
+    def test_a_process_in_another_prefix_is_neither(self):
+        self.add_process(204, "steam.exe", "WINEPREFIX=/home/x/.wine")
+
+        self.assertFalse(winsteam.env.winsteam_session_running())
+        self.assertFalse(winsteam.env.steam_client_running())
+
+    def test_an_unlistable_proc_stops_the_session_probe(self):
+        # True would offer Force Kill; the exception already stops a reset.
+        with patch.object(winsteam.env, "PROC", self.proc / "gone"):
+            with self.assertRaises(OSError):
+                winsteam.env.winsteam_session_running()
+
+    def test_an_unlistable_proc_reads_as_a_running_client(self):
+        with patch.object(winsteam.env, "PROC", self.proc / "gone"):
+            self.assertTrue(winsteam.env.steam_client_running())

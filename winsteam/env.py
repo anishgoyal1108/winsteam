@@ -444,14 +444,18 @@ PROC = Path("/proc")
 _STEAM_CLIENT_COMM = "steam.exe"
 
 
-def _client_in_prefix() -> bool:
-    """Whether a steam.exe whose environment names WinSteam's own prefix is up.
+def _prefix_process_running(comm: str | None = None) -> bool:
+    """Whether a process of ours whose environment names WinSteam's own
+    prefix is up; with COMM, only a process of that name counts.
 
     Scoped to env.prefix on purpose: a Steam client running in a different wine
     prefix -- a plain ~/.wine install, another tool's prefix -- is not WinSteam's
     and must not be mistaken for it. Matching only the process name (as a bare
     `pgrep steam.exe` did) reported any such client as ours and then refused to
     launch the client or a game, with no way out of the UI.
+
+    Raises OSError when PROC cannot be listed; each caller decides what that
+    means.
     """
     root = str(env.prefix_root).rstrip("/")
     prefix = str(env.prefix).rstrip("/")
@@ -469,8 +473,8 @@ def _client_in_prefix() -> bool:
             try:
                 if entry.stat(follow_symlinks=False).st_uid != uid:
                     continue
-                if (Path(entry.path) / "comm").read_text().strip() \
-                        != _STEAM_CLIENT_COMM:
+                if comm is not None and \
+                        (Path(entry.path) / "comm").read_text().strip() != comm:
                     continue
                 environ = (Path(entry.path) / "environ").read_bytes()
             except OSError:
@@ -487,9 +491,19 @@ def steam_client_running() -> bool:
     rewriting a config under a live client is not.
     """
     try:
-        return _client_in_prefix()
+        return _prefix_process_running(_STEAM_CLIENT_COMM)
     except OSError:
         return True
+
+
+def winsteam_session_running() -> bool:
+    """Whether any process at all runs in WinSteam's prefix: the client, a
+    game, or a helper left behind.
+
+    An unlistable PROC raises instead of answering. True would offer Force
+    Kill for nothing, and the exception already stops a reset.
+    """
+    return _prefix_process_running()
 
 
 def assign_drive_letters(

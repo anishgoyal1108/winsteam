@@ -1283,7 +1283,7 @@ class ResetConfirmationTests(ServiceTestCase):
     def test_the_session_check_is_the_prefix_wide_one(self):
         # Not steam.exe alone: a game or a helper left in the prefix is as
         # much in the way of deleting it as the client is.
-        with patch("winsteam.games.winsteam_session_running",
+        with patch("winsteam.env.winsteam_session_running",
                    return_value=True) as wide:
             self.assertTrue(services.session_running())
         self.assertTrue(wide.called)

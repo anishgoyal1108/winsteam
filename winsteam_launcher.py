@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam.compat import cef_cross_gpu, cef_gpu_usable, cef_interface_gpu
-from winsteam.env import env, steam_client_running
+from winsteam.env import env, steam_client_running, winsteam_session_running
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
 import winsteam.flatpak
@@ -58,14 +58,13 @@ from winsteam.games import (
     game_install_root,
     has_windows_exe,
     install_state,
-    linux_steam_running,
     session_appid,
     sorted_game_items,
     steam_game_metadata,
     steam_last_played,
     update_reason,
-    winsteam_session_running,
 )
+from winsteam.tools_library import linux_steam_running
 from winsteam.ui.icons import (
     icon_label, set_themed_icon, set_themed_pixmap, set_themed_svg, svg_icon,
     system_icon, themed_svg_icon,

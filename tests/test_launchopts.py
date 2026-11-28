@@ -534,14 +534,36 @@ def config_text_with(apps, indent="\t\t\t\t\t", eol="\n"):
 
 
 class SignedInAccountTests(LaunchOptsCase):
-    def registry(self, active):
+    def registry(self, active, before=""):
+        """A prefix whose user.reg holds BEFORE and then the client's own key
+        with ActiveUser=ACTIVE, for both modules that read it."""
+        import contextlib
+        import winsteam.login as login
         prefix = Path(self._tmp.name) / "prefix"
         prefix.mkdir(parents=True, exist_ok=True)
         (prefix / "user.reg").write_text(
-            'WINE REGISTRY Version 2\n\n'
+            'WINE REGISTRY Version 2\n\n' + before +
             '[Software\\\\Valve\\\\Steam]\n'
             f'"ActiveUser"=dword:{active:08x}\n')
-        return patch.object(launchopts, "env", SimpleNamespace(prefix=prefix))
+        stack = contextlib.ExitStack()
+        for module in (launchopts, login):
+            stack.enter_context(patch.object(module, "env",
+                                             SimpleNamespace(prefix=prefix)))
+        return stack
+
+    def test_an_old_clients_copy_of_the_key_does_not_sign_anyone_in(self):
+        # The plain key is the one the current client writes; a nonzero
+        # leftover under Wow6432Node is an older client's.
+        stale = ('[Software\\\\Wow6432Node\\\\Valve\\\\Steam]\n'
+                 '"ActiveUser"=dword:0000012c\n\n')
+        with self.registry(0, before=stale):
+            self.assertIsNone(launchopts._active_account_id())
+
+    def test_the_plain_key_wins_over_an_old_clients_copy(self):
+        stale = ('[Software\\\\Wow6432Node\\\\Valve\\\\Steam]\n'
+                 '"ActiveUser"=dword:0000012c\n\n')
+        with self.registry(200, before=stale):
+            self.assertEqual(launchopts._active_account_id(), "200")
 
     def test_the_account_the_client_is_signed_in_to_is_the_one_written_to(self):
         for user in ("300", "100", "200"):

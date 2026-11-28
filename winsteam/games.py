@@ -8,7 +8,6 @@ process probes and renderer detection caching.
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import winsteam.renderer.detect as renderer_detect
@@ -613,37 +612,6 @@ def _tree_has_windows_exe(root: Path) -> bool:
             return True
         if cur.count(os.sep) - base > 3:
             dirs[:] = []
-    return False
-
-
-
-def linux_steam_running() -> bool:
-    return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
-
-
-def winsteam_session_running() -> bool:
-    """Whether a process belongs to the configured WinSteam Wine prefix."""
-    root = str(env.prefix_root).rstrip("/")
-    prefix = str(env.prefix).rstrip("/")
-    markers = {
-        f"STEAM_COMPAT_DATA_PATH={root}".encode(),
-        f"STEAM_COMPAT_DATA_PATH={root}/".encode(),
-        f"WINEPREFIX={prefix}".encode(),
-        f"WINEPREFIX={prefix}/".encode(),
-    }
-    user_id = os.getuid()
-    with os.scandir("/proc") as processes:
-        for process in processes:
-            if not process.name.isdigit():
-                continue
-            try:
-                if process.stat(follow_symlinks=False).st_uid != user_id:
-                    continue
-                environ = Path(process.path, "environ").read_bytes()
-            except OSError:
-                continue  # a process that exited or is not ours is not the game
-            if markers.intersection(environ.split(b"\0")):
-                return True
     return False
 
 

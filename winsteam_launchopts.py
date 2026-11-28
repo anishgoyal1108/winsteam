@@ -55,6 +55,7 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env, steam_client_running
+from winsteam import login
 from winsteam.games import GamesConf
 from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
 
@@ -90,15 +91,8 @@ def _active_account_id():
     number the userdata directory is named for -- and zeroes it on logout, so
     zero or absent means it cannot say.
     """
-    try:
-        text = (env.prefix / "user.reg").read_text(errors="replace")
-    except OSError:
-        return None
-    for m in re.finditer(r'"ActiveUser"=dword:([0-9a-fA-F]+)', text):
-        value = int(m.group(1), 16)
-        if value:
-            return str(value)
-    return None
+    value = login.active_user()
+    return str(value) if value else None
 
 
 def config_path():

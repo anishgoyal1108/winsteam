@@ -26,6 +26,7 @@ from winsteam.env import (
     assign_drive_letters, config_path, env, load_config, windows_path_for,
 )
 import winsteam.compat as compat_mod
+import winsteam.env as env_module
 from winsteam.pinned_archive import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.ui.theme import set_tone
@@ -264,13 +265,10 @@ def reset_kept_client() -> bool:
 
 
 def session_running() -> bool:
-    """Whether anything is running in the configured wine prefix.
-
-    Imported at call time: winsteam.games reads the libraries and has no
-    business being loaded for a module that only edits the settings file.
-    """
-    from winsteam.games import winsteam_session_running
-    return winsteam_session_running()
+    """Whether anything is running in the configured wine prefix, not
+    steam.exe alone: a game or a helper left in the prefix is as much in the
+    way of deleting it as the client is."""
+    return env_module.winsteam_session_running()
 
 
 def _safe_to_remove(path: Path) -> bool:

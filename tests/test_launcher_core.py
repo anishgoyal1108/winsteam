@@ -906,11 +906,18 @@ class SessionProbeTests(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
 
     def test_the_linux_steam_probe_asks_about_the_right_process_name(self):
+        import winsteam.tools_library as tools_library
         found = SimpleNamespace(returncode=0)
-        with patch.object(games_module.subprocess, "run",
+        with patch.object(tools_library.subprocess, "run",
                           return_value=found) as run:
             self.assertTrue(launcher.linux_steam_running())
         self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
+
+    def test_a_linux_steam_probe_that_cannot_run_reads_as_a_running_client(self):
+        # The library must not move under a client that may have it loaded.
+        with patch.object(subprocess, "run",
+                          side_effect=FileNotFoundError(2, "pgrep")):
+            self.assertTrue(launcher.linux_steam_running())
 
     def test_the_windows_client_probe_is_scoped_to_our_prefix(self):
         # An empty /proc means nothing of ours is up; a foreign steam.exe in a
@@ -930,17 +937,21 @@ class SessionProbeTests(unittest.TestCase):
             self.assertEqual(launcher.session_appid(), "")
 
     def test_an_unwritten_prefix_is_never_reported_as_running(self):
-        # A real /proc scan against a prefix path nothing can be using.
-        # The probe lives in winsteam.games and reads that module's env, so
-        # that is the one to replace: patching the launcher's reference left
-        # the scan pointed at the real prefix, and the test failed whenever a
-        # real WinSteam session happened to be running.
+        # The probe lives in winsteam.env and reads that module's env and
+        # PROC, so those are the ones to replace: patching the launcher's
+        # reference left the scan pointed at the real prefix, and the test
+        # failed whenever a real WinSteam session happened to be running.
+        import winsteam.env as env_mod
         root = self.dir / "prefix-9999998"
-        with patch.object(
-            games_module, "env",
-            SimpleNamespace(prefix_root=root, prefix=root / "pfx"),
-        ):
+        proc = self.dir / "proc" / "1"
+        proc.mkdir(parents=True)
+        (proc / "environ").write_bytes(b"WINEPREFIX=/home/x/.wine\0")
+        with patch.object(env_mod, "env",
+                          SimpleNamespace(prefix_root=root, prefix=root / "pfx")), \
+                patch.object(env_mod, "PROC", self.dir / "proc"):
             self.assertFalse(launcher.winsteam_session_running())
+            (proc / "environ").write_bytes(f"WINEPREFIX={root / 'pfx'}\0".encode())
+            self.assertTrue(launcher.winsteam_session_running())
 
 
 class ShellConfReaderParityTests(unittest.TestCase):
