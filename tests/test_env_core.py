@@ -676,6 +676,92 @@ class DriveLetterTests(unittest.TestCase):
                          "E:\\Games")
 
 
+class LibraryFolderTests(unittest.TestCase):
+    """The one rule for which folder a library pick stands for."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def test_a_folder_holding_steamapps_is_the_library(self):
+        library = self.root / "Games"
+        (library / "steamapps").mkdir(parents=True)
+
+        self.assertEqual(winsteam.env.library_folder_of(library), library)
+
+    def test_a_steamapps_pick_stands_for_its_parent(self):
+        library = self.root / "Games"
+        (library / "steamapps").mkdir(parents=True)
+
+        self.assertEqual(
+            winsteam.env.library_folder_of(library / "steamapps"), library)
+
+    def test_a_folder_without_steamapps_is_no_library(self):
+        plain = self.root / "documents"
+        plain.mkdir()
+
+        self.assertIsNone(winsteam.env.library_folder_of(plain))
+        self.assertIsNone(winsteam.env.library_folder_of(self.root / "absent"))
+
+    def test_a_file_named_steamapps_is_no_library(self):
+        (self.root / "steamapps").write_text("")
+
+        self.assertIsNone(
+            winsteam.env.library_folder_of(self.root / "steamapps"))
+
+
+class PendingPrefixRootTests(unittest.TestCase):
+    """The prefix the drive letters are predicted against, from typed text."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.prefix = self.root / "prefix-9999990"
+        (self.prefix / "pfx" / "drive_c").mkdir(parents=True)
+        self.saved = self.root / "saved-9999991"
+
+    def test_blank_text_is_the_saved_prefix(self):
+        for text in ("", "   "):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    winsteam.env.pending_prefix_root(text, self.saved),
+                    self.saved)
+
+    def test_each_accepted_level_is_read_as_the_prefix_root(self):
+        steam = self.prefix / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+        steam.mkdir(parents=True)
+        for typed in (self.prefix, self.prefix / "pfx",
+                      self.prefix / "pfx" / "drive_c", steam):
+            with self.subTest(typed=typed):
+                self.assertEqual(
+                    winsteam.env.pending_prefix_root(f" {typed} ", self.saved),
+                    self.prefix)
+
+    def test_a_home_relative_path_is_expanded(self):
+        with patch.dict(os.environ, {"HOME": str(self.root)}):
+            self.assertEqual(
+                winsteam.env.pending_prefix_root("~/prefix-9999990/pfx",
+                                                 self.saved),
+                self.prefix)
+
+    def test_text_that_names_no_prefix_is_used_as_typed(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        for typed in ("/does/not/exist/yet", str(plain)):
+            with self.subTest(typed=typed):
+                self.assertEqual(
+                    winsteam.env.pending_prefix_root(typed, self.saved), typed)
+
+    def test_a_walk_that_fails_leaves_the_text_as_typed(self):
+        with patch.object(winsteam.env, "prefix_root_of",
+                          side_effect=OSError("unreadable")):
+            self.assertEqual(
+                winsteam.env.pending_prefix_root(str(self.prefix), self.saved),
+                str(self.prefix))
+
+
 class EnvironmentOptionTableTests(unittest.TestCase):
     """Invariants the curated switch table has to satisfy as a whole."""
 

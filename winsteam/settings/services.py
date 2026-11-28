@@ -26,7 +26,8 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from winsteam.env import (
-    assign_drive_letters, config_path, env, read_config, steam_client_in,
+    assign_drive_letters, config_path, env, library_folder_of,
+    pending_prefix_root, prefix_root_of, read_config, steam_client_in,
     steam_dir_of, windows_path_for, write_config,
 )
 import winsteam.compat as compat_mod
@@ -82,19 +83,6 @@ def windows_client_installed() -> bool:
     return steam_client_in(env.steam_dir)
 
 
-def _prefix_root_of(p):
-    """The prefix root implied by a pick at any of the three accepted levels."""
-    if (p / "pfx" / "drive_c").is_dir():
-        return p
-    if p.name == "pfx" and (p / "drive_c").is_dir():
-        return p.parent
-    # Walk up from a deeper pick until the pfx/drive_c pair appears.
-    for anc in p.parents:
-        if anc.name == "pfx" and (anc / "drive_c").is_dir():
-            return anc.parent
-    return None
-
-
 def _prefix_root_warnings(root):
     """Non-fatal things worth saying about an otherwise usable prefix root."""
     warnings = []
@@ -133,7 +121,7 @@ def normalize_prefix_root(path: str | Path) -> tuple[Path | None, str | None]:
     if not p.is_dir():
         return None, "that path is not a directory"
 
-    root = _prefix_root_of(p)
+    root = prefix_root_of(p)
     if root is None:
         if (p / "drive_c").is_dir():
             return None, (
@@ -957,22 +945,11 @@ class SettingsActions(QDialog):
 
     def _pending_prefix_root(self):
         """The prefix the letters are predicted against: the one being typed,
-        not the one last saved.
-
-        Letters come from <prefix>/pfx/dosdevices, so a different prefix means
-        different mappings. A half-typed path is normal here and falls back to
-        the saved prefix; a missing dosdevices reads as "nothing mounted yet",
-        which is the right prediction for a prefix that does not exist.
-        """
+        not the one last saved (winsteam.env.pending_prefix_root, which the
+        wizard uses too)."""
         edit = self.prefix_edit
-        text = edit.text().strip() if edit is not None else ""
-        if not text:
-            return env.prefix_root
-        try:
-            root, _msg = normalize_prefix_root(text)
-        except Exception:
-            root = None
-        return root or text
+        return pending_prefix_root(edit.text() if edit is not None else "",
+                                   env.prefix_root)
 
     def _row_path(self, item):
         """The folder a row stands for. The detected install stores no path of
@@ -1027,16 +1004,12 @@ class SettingsActions(QDialog):
         )
         if not d:
             return
-        p = Path(d)
-        # A library folder is one with steamapps in it. Accept a pick of the
-        # steamapps directory itself, which is the obvious mistake.
-        if p.name == "steamapps":
-            p = p.parent
-        if not (p / "steamapps").is_dir():
+        p = library_folder_of(d)
+        if p is None:
             QMessageBox.warning(
                 self,
                 "Not a Steam library",
-                f"{p} has no steamapps folder in it.\n\nPick the folder that "
+                f"{d} has no steamapps folder in it.\n\nPick the folder that "
                 "contains steamapps, for example a SteamLibrary directory on "
                 "another disk.",
             )

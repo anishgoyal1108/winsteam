@@ -659,6 +659,52 @@ def windows_path_for(path: str | Path, letter: str) -> str:
     return f"{letter.upper()}:\\{Path(path).name}"
 
 
+def library_folder_of(picked: str | Path) -> Path | None:
+    """The library folder a pick stands for, or None when it is not one.
+
+    A library folder is one with steamapps in it. A pick of the steamapps
+    folder itself, the obvious mistake, stands for the folder above it.
+    """
+    folder = Path(picked)
+    if folder.name == "steamapps":
+        folder = folder.parent
+    return folder if (folder / "steamapps").is_dir() else None
+
+
+def prefix_root_of(p: Path) -> Path | None:
+    """The prefix root implied by a pick at any of the three accepted levels."""
+    if (p / "pfx" / "drive_c").is_dir():
+        return p
+    if p.name == "pfx" and (p / "drive_c").is_dir():
+        return p.parent
+    # Walk up from a deeper pick until the pfx/drive_c pair appears.
+    for anc in p.parents:
+        if anc.name == "pfx" and (anc / "drive_c").is_dir():
+            return anc.parent
+    return None
+
+
+def pending_prefix_root(text: str, saved: Path) -> Path | str:
+    """The prefix drive letters are predicted against, from the text typed
+    for it: the saved prefix when the text is blank, else the prefix root the
+    typed folder names, else the text as typed.
+
+    Letters come from <prefix>/pfx/dosdevices, so a different prefix means
+    different mappings. A half-typed path is normal while typing; its missing
+    dosdevices reads as "nothing mounted yet", which is the right prediction
+    for a prefix that does not exist.
+    """
+    text = text.strip()
+    if not text:
+        return saved
+    try:
+        picked = Path(text).expanduser().resolve()
+        root = prefix_root_of(picked) if picked.is_dir() else None
+    except (OSError, RuntimeError, ValueError):
+        root = None  # an unreadable or malformed path predicts as typed
+    return root or text
+
+
 if __name__ == "__main__":
     # Diagnostic dump, not a supported command.
     env.dump()

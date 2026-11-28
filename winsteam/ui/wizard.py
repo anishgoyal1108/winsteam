@@ -43,7 +43,8 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam.env import (
-    assign_drive_letters, env, windows_path_for, write_config,
+    assign_drive_letters, env, library_folder_of, pending_prefix_root,
+    windows_path_for, write_config,
 )
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
@@ -622,13 +623,11 @@ class SetupWizard(QDialog):
         self._refresh_nav()
 
     def _assign_letters(self, paths):
-        """[(path, letter)], from the shared rule the Settings window also uses.
-
-        The rule lives in winsteam.env, shared with the Settings window, so
-        the two cannot drift apart.
-        """
-        return assign_drive_letters(
-            paths, self.prefix_edit.text().strip() or env.prefix_root)
+        """[(path, letter)] for the rows, predicted against the prefix being
+        typed. The Settings window calls the same two functions of
+        winsteam.env, pending_prefix_root and assign_drive_letters."""
+        typed = pending_prefix_root(self.prefix_edit.text(), env.prefix_root)
+        return assign_drive_letters(paths, typed)
 
     def refresh_library_list(self) -> None:
         """Rebuild the list so the detected install is in it, not just implied.
@@ -688,13 +687,11 @@ class SetupWizard(QDialog):
                                              str(Path.home()))
         if not d:
             return
-        p = Path(d)
-        if p.name == "steamapps" and (p / "common").is_dir():
-            p = p.parent
-        if not (p / "steamapps").is_dir():
+        p = library_folder_of(d)
+        if p is None:
             QMessageBox.warning(
                 self, "Not a Steam library",
-                f"{p} has no steamapps folder in it.")
+                f"{d} has no steamapps folder in it.")
             return
         have = self._extra_paths
         if str(p) in have or str(p) == self.migrate_from:

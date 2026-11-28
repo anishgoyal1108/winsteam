@@ -816,6 +816,36 @@ class LibraryPageTests(WizardCase):
             self.wiz._add_library()
         self.assertEqual(self.wiz.extra_libraries(), [str(extra)])
 
+    def test_a_steamapps_folder_without_a_common_folder_adds_its_parent(self):
+        # A library nothing is installed in yet has no steamapps/common.
+        # Settings takes the folder above it; the wizard does the same.
+        bare = self.root / "Bare"
+        (bare / "steamapps").mkdir(parents=True)
+        with patch.object(wizard.QFileDialog, "getExistingDirectory",
+                          return_value=str(bare / "steamapps")), \
+                patch.object(wizard.QMessageBox, "warning") as warned:
+            self.wiz._add_library()
+
+        self.assertEqual(self.wiz.extra_libraries(), [str(bare)])
+        warned.assert_not_called()
+
+    def test_a_prefix_typed_at_its_pfx_level_predicts_the_drive_it_mounts(self):
+        # The letters come from <root>/pfx/dosdevices, so a prefix typed as
+        # <root>/pfx is read as <root>, as Settings reads it.
+        typed = self.root / "other-9999990"
+        (typed / "pfx" / "drive_c").mkdir(parents=True)
+        (typed / "pfx" / "dosdevices").mkdir()
+        disk = self.root / "disk"
+        library = self.make_library("disk/Games")
+        os.symlink(disk, typed / "pfx" / "dosdevices" / "g:")
+        self.wiz.prefix_edit.setText(str(typed / "pfx"))
+        self.wiz._extra_paths = [str(library)]
+
+        self.wiz.refresh_library_list()
+
+        self.assertTrue(self.wiz.extra_list.item(0).text().startswith("G:\\Games"),
+                        self.wiz.extra_list.item(0).text())
+
     def test_a_folder_that_is_not_a_library_is_refused(self):
         plain = self.root / "documents"
         plain.mkdir()

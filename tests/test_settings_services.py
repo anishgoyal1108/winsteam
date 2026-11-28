@@ -1036,12 +1036,13 @@ class PendingPrefixTests(ServiceTestCase):
         self.assertIn("drive letter(s)", self.dialog.lib_note.text())
 
     def test_a_prefix_that_cannot_be_parsed_is_used_as_typed(self):
-        self.dialog.prefix_edit.setText("/some/path")
+        # A folder, so the prefix walk is reached and its failure is seen.
+        self.dialog.prefix_edit.setText(str(self.tmp))
 
         with patch.object(
-            services, "normalize_prefix_root", side_effect=RuntimeError("boom")
+            winsteam.env, "prefix_root_of", side_effect=RuntimeError("boom")
         ):
-            self.assertEqual(self.dialog._pending_prefix_root(), "/some/path")
+            self.assertEqual(self.dialog._pending_prefix_root(), str(self.tmp))
 
 
 class PrefixFeedbackTests(ServiceTestCase):
