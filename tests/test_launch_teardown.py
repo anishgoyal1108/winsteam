@@ -430,7 +430,7 @@ class GpuReportTests(Case):
         switch and its restore fails, as a log that cannot be written
         does; the tool writes down each call."""
         start = SOURCE.index('        if [ "$GPU_PREV" = "$GAME_GPU" ]; then\n')
-        end = SOURCE.index("\n    else\n        # Native, or Flatpak", start)
+        end = SOURCE.index("\n    else\n", start)
         tool = self.dir / "gpu-tool"
         tool.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir / "gpu-calls"}"\n')
         tool.chmod(0o755)
