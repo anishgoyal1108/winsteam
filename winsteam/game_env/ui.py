@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPlainTextEdit,
     QScrollArea,
     QVBoxLayout,
@@ -45,7 +44,7 @@ from winsteam.game_env.issues import EnvIssueGroup, group_environment_issues
 from winsteam.severity import ConfigIssue, conflicts_first, group_by_severity
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color, set_tone
-from winsteam.ui.widgets import WrappingLabel
+from winsteam.ui.widgets import WrappingLabel, confirm_launch_anyway
 
 
 class EnvironmentLineHighlighter(QSyntaxHighlighter):
@@ -731,21 +730,11 @@ def confirm_launch_issues(
     if unknown:
         label = "category" if unknown == 1 else "categories"
         counts.append(f"{unknown} unknown {label}")
-    dialog = QMessageBox(parent)
-    dialog.setWindowTitle("Settings need attention")
-    dialog.setIcon(QMessageBox.Icon.Warning)
-    dialog.setText("Some settings for this game may not work as intended")
-    dialog.setInformativeText(
-        f"WinSteam found {' and '.join(counts)}. "
-        "Select Show Details to review every setting and reason. You can "
-        "still launch the game."
+    return confirm_launch_anyway(
+        parent,
+        "Settings need attention",
+        "Some settings for this game may not work as intended",
+        f"WinSteam found {' and '.join(counts)}. Select Show Details to "
+        "review every setting and reason. You can still launch the game.",
+        "\n\n".join(text for _severity, text in sections),
     )
-    dialog.setDetailedText("\n\n".join(text for _severity, text in sections))
-    launch_button = dialog.addButton(
-        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
-    )
-    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
-    dialog.setDefaultButton(cancel_button)
-    dialog.setEscapeButton(cancel_button)
-    dialog.exec()
-    return dialog.clickedButton() is launch_button

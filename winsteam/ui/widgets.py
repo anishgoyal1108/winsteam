@@ -360,16 +360,18 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
     return "cancel"
 
 
-def confirm_hdr_outputs(parent, problems) -> bool:
-    """Ask before launching with HDR ticked for an output that cannot be
-    switched. True to launch anyway."""
+def confirm_launch_anyway(parent, title: str, text: str, informative: str,
+                          details: str = "") -> bool:
+    """A warning that asks whether to launch anyway, with Cancel as the
+    default and the escape route. True only when the launch button is
+    clicked."""
     dialog = QMessageBox(parent)
-    dialog.setWindowTitle("HDR will not be switched on")
+    dialog.setWindowTitle(title)
     dialog.setIcon(QMessageBox.Icon.Warning)
-    dialog.setText("\n\n".join(problems))
-    dialog.setInformativeText(
-        "Untick it under HDR output, or launch anyway."
-    )
+    dialog.setText(text)
+    dialog.setInformativeText(informative)
+    if details:
+        dialog.setDetailedText(details)
     launch_button = dialog.addButton(
         "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
     )
@@ -378,6 +380,14 @@ def confirm_hdr_outputs(parent, problems) -> bool:
     dialog.setEscapeButton(cancel_button)
     dialog.exec()
     return dialog.clickedButton() is launch_button
+
+
+def confirm_hdr_outputs(parent, problems) -> bool:
+    """Ask before launching with HDR ticked for an output that cannot be
+    switched. True to launch anyway."""
+    return confirm_launch_anyway(
+        parent, "HDR will not be switched on", "\n\n".join(problems),
+        "Untick it under HDR output, or launch anyway.")
 
 
 def choose_close_action(parent, starting=None) -> str:

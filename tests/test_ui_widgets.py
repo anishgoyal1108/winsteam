@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
 from PyQt6.QtGui import QColor, QMouseEvent, QPalette
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QApplication, QDialog, QDialogButtonBox, QFrame,
     QLabel, QMessageBox, QSizePolicy, QWidget,
@@ -845,6 +846,48 @@ class RendererConfirmationTests(WidgetTestCase):
         )
 
 
+class ConfirmLaunchAnywayTests(WidgetTestCase):
+    """The one Launch Anyway / Cancel question the launch confirms share."""
+
+    def ask(self, label, **details):
+        return self.answer_dialog(label, lambda: ui.confirm_launch_anyway(
+            None, "A title", "The text", "The informative text", **details))
+
+    def test_only_launch_anyway_answers_yes(self):
+        self.assertTrue(self.ask("Launch Anyway")[0])
+        self.assertFalse(self.ask("Cancel")[0])
+
+    def test_cancel_is_the_default_and_the_escape_route(self):
+        _result, dialog = self.ask("Cancel")
+        self.assertEqual(dialog.defaultButton().text().replace("&", ""), "Cancel")
+        self.assertEqual(dialog.escapeButton().text().replace("&", ""), "Cancel")
+
+    def test_escape_cancels(self):
+        captured = {}
+
+        def press_escape():
+            dialog = QApplication.activeModalWidget()
+            captured["dialog"] = dialog
+            QTest.keyClick(dialog, Qt.Key.Key_Escape)
+
+        QTimer.singleShot(0, press_escape)
+        self.assertFalse(ui.confirm_launch_anyway(None, "T", "X", "I"))
+        self.assertIsNotNone(captured.get("dialog"))
+
+    def test_the_texts_reach_a_warning_dialog(self):
+        _result, dialog = self.ask("Cancel")
+        self.assertEqual(dialog.windowTitle(), "A title")
+        self.assertEqual(dialog.text(), "The text")
+        self.assertEqual(dialog.informativeText(), "The informative text")
+        self.assertEqual(dialog.icon(), QMessageBox.Icon.Warning)
+
+    def test_details_are_set_only_when_given(self):
+        _result, dialog = self.ask("Cancel", details="Every reason.")
+        self.assertEqual(dialog.detailedText(), "Every reason.")
+        _result, dialog = self.ask("Cancel")
+        self.assertEqual(dialog.detailedText(), "")
+
+
 class LaunchIssuesConfirmationTests(WidgetTestCase):
     """Environment and renderer findings share one Launch Anyway question."""
 
@@ -894,8 +937,7 @@ class EmptyIssueDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_no_findings_of_either_kind_raise_no_dialog(self):
-        import winsteam.game_env.ui as env_ui
-        with patch.object(env_ui.QMessageBox, "exec") as shown:
+        with patch.object(ui.QMessageBox, "exec") as shown:
             self.assertTrue(confirm_launch_issues(None, [], []))
         shown.assert_not_called()
 

@@ -1749,7 +1749,6 @@ class LaunchGuardTests(LauncherWidgetTest):
     def test_launch_anyway_is_asked_once_for_both_kinds(self):
         """The real dialog, answered Launch Anyway: one question, then the
         launch (two questions in a row before)."""
-        import winsteam.game_env.ui as env_ui
         import winsteam.ui.widgets as ui_widgets
         window, _env_issue, _renderer_issue = self.both_kinds_window()
         asked = []
@@ -1766,8 +1765,7 @@ class LaunchGuardTests(LauncherWidgetTest):
                      if button.text().replace("&", "") == "Launch Anyway").click()
                 return 0
 
-        with patch.object(env_ui, "QMessageBox", AnsweredBox), \
-                patch.object(ui_widgets, "QMessageBox", AnsweredBox):
+        with patch.object(ui_widgets, "QMessageBox", AnsweredBox):
             launcher.Launcher.launch(window)
 
         self.assertEqual(len(asked), 1)
