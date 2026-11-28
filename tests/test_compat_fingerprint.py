@@ -407,6 +407,22 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("needs more arguments", err)
 
+    def test_a_truncated_library_gives_no_verdict(self):
+        """Exit 2 is "could not be measured" to the patch module; exit 1
+        would read as "measured, and the payload does not fit"."""
+        for name, stub in (("header cut after the magic", b"\x7fELF"),
+                           ("header cut before the section table",
+                            b"\x7fELF\x02\x01" + bytes(26))):
+            with self.subTest(name):
+                tool = make_tree(self.tmp / name.replace(" ", "-"))
+                library = tool / compat.UNIX_DIR / "winex11.so"
+                library.write_bytes(stub)
+
+                code, _out, err = self._main("check", str(tool))
+
+                self.assertEqual(code, 2)
+                self.assertIn(f"malformed ELF file {library}", err)
+
     def test_fingerprint_prints_one_digest(self):
         tool = make_tree(self.tmp / "build")
 

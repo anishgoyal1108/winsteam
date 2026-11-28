@@ -155,19 +155,25 @@ def dynsym(path: Path) -> tuple[set[str], set[str]]:
         raise CompatError(f"cannot read {path}: {exc}") from exc
     defined: set[str] = set()
     undefined: set[str] = set()
-    sections = _sections(data, path)
-    for section in sections:
-        if section["type"] != SHT_DYNSYM or not section["entsize"]:
-            continue
-        strtab = sections[section["link"]]
-        for i in range(section["size"] // section["entsize"]):
-            offset = section["off"] + i * section["entsize"]
-            st_name, _info, _other, st_shndx, _value, _size = struct.unpack_from(
-                "<IBBHQQ", data, offset)
-            if not st_name:
+    # A file cut short, or a header that points past its end, fails inside
+    # the reads below. It is a tree that cannot be measured, which callers
+    # answer with no verdict, never with "does not fit".
+    try:
+        sections = _sections(data, path)
+        for section in sections:
+            if section["type"] != SHT_DYNSYM or not section["entsize"]:
                 continue
-            name = _string_at(data, strtab["off"], st_name)
-            (undefined if st_shndx == SHN_UNDEF else defined).add(name)
+            strtab = sections[section["link"]]
+            for i in range(section["size"] // section["entsize"]):
+                offset = section["off"] + i * section["entsize"]
+                st_name, _info, _other, st_shndx, _value, _size = (
+                    struct.unpack_from("<IBBHQQ", data, offset))
+                if not st_name:
+                    continue
+                name = _string_at(data, strtab["off"], st_name)
+                (undefined if st_shndx == SHN_UNDEF else defined).add(name)
+    except (struct.error, IndexError) as exc:
+        raise CompatError(f"malformed ELF file {path}: {exc}") from exc
     if not defined and not undefined:
         raise CompatError(f"no dynamic symbols in {path}")
     return defined, undefined
