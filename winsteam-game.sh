@@ -121,9 +121,13 @@ echo "launching: $GAME_NAME ($APPID)"
 # says it: on stderr, in the log, and as a notification when nobody is at a
 # terminal (a desktop entry). A start that only opens the session for the
 # game (NO_LAUNCH=1) is let through: that is how its update gets done.
+# A check that cannot run (any other exit, or exit 5 with no reason: a
+# broken install of WinSteam, a Python error) says nothing about the game.
+# The start goes on, with a warning on stderr and in the log.
 if [ "${FORCE_INSTALL_STATE:-0}" != 1 ] && [ "${NO_LAUNCH:-0}" != 1 ]; then
     _why=$(python3 "$DIR/winsteam_games.py" refusal "$APPID" 2>>"$LOG")
-    if [ $? = 5 ] && [ -n "$_why" ]; then
+    _rc=$?
+    if [ "$_rc" = 5 ] && [ -n "$_why" ]; then
         printf '%s cannot start yet.\n\n%s\n\nTo start it all the same: FORCE_INSTALL_STATE=1 %s %s\n' \
             "$GAME_NAME" "$_why" "$0" "$APPID" >&2
         log "refused: the install cannot start yet: $(printf '%s' "$_why" | head -1)"
@@ -132,8 +136,11 @@ if [ "${FORCE_INSTALL_STATE:-0}" != 1 ] && [ "${NO_LAUNCH:-0}" != 1 ]; then
                 "$GAME_NAME cannot start yet" "$_why" >/dev/null 2>&1
         fi
         exit 5
+    elif [ "$_rc" != 0 ]; then
+        echo "WARNING: the install check for $GAME_NAME could not run (exit $_rc; see $LOG). The game starts without it." >&2
+        log "install check could not run (exit $_rc); the game starts without it"
     fi
-    unset _why
+    unset _why _rc
 fi
 
 # kscreen-doctor EXITS 0 FOR AN UNKNOWN OUTPUT. It prints "Output with name or

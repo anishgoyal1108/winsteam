@@ -358,7 +358,46 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run-winsteam-safe.sh ", self.calls())
         self.assertNotIn("cannot start yet", result.stderr)
+        self.assertNotIn("install check", result.stderr + self.log())
         self.assertFalse((self.base / "notified").exists())
+
+    # The check itself failing says nothing about the game. It happened
+    # where winsteam_games.py could not import and an unfinished
+    # install started without a word. The start goes on, and says so.
+    WARNING = ("WARNING: the install check for Fixture Game could not run "
+               "(exit {rc}; see {log}). The game starts without it.\n")
+
+    def test_a_check_that_cannot_run_is_said_and_the_start_goes_on(self):
+        write_game(self.steam, flags="2")
+        (self.home / "winsteam_games.py").write_text(
+            "import winsteam_no_such_module\n")
+
+        result = self.launch()
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run-winsteam-safe.sh ", self.calls())
+        self.assertIn(self.WARNING.format(
+            rc=1, log=self.state / "logs" / "winsteam-game.log"),
+            result.stderr)
+        self.assertNotIn("cannot start yet", result.stderr)
+        self.assertIn("[game] install check could not run (exit 1); the "
+                      "game starts without it\n", self.log())
+        self.assertIn("ModuleNotFoundError", self.log())
+        self.assertFalse((self.base / "notified").exists())
+
+    def test_a_refusal_without_a_reason_is_a_check_that_did_not_run(self):
+        write_game(self.steam, flags="2")
+        (self.home / "winsteam_games.py").write_text("raise SystemExit(5)\n")
+
+        result = self.launch()
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run-winsteam-safe.sh ", self.calls())
+        self.assertIn(self.WARNING.format(
+            rc=5, log=self.state / "logs" / "winsteam-game.log"),
+            result.stderr)
+        self.assertIn("[game] install check could not run (exit 5)",
+                      self.log())
 
     def test_forced_or_session_only_starts_go_on(self):
         write_game(self.steam, flags="2")
