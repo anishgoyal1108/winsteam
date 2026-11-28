@@ -2135,6 +2135,148 @@ class FinishWithoutSignInTests(WizardCase):
         self.assertEqual(wiz.index, wizard.SetupWizard.PAGE_LOGIN)
 
 
+class FinishingProblemTests(WizardCase):
+    """A finishing step that did not do its work is said on the last
+    page; the sign-in page's note, which named it, is left at once."""
+
+    def setUp(self):
+        super().setUp()
+        self.goto(wizard.SetupWizard.PAGE_LOGIN)
+        self.calls = []
+
+    def shell(self, answer):
+        """Answer each subprocess call with answer(command)."""
+
+        def run(cmd, **_kwargs):
+            self.calls.append(list(cmd))
+            return answer(" ".join(cmd))
+
+        return patch.object(wizard.subprocess, "run", side_effect=run)
+
+    @staticmethod
+    def library_fails(cmd):
+        if "winsteam-setup.sh" in cmd:
+            return completed("  stage library\n", returncode=2,
+                             stderr="FAILED: verification failed\n")
+        return completed("done\n")
+
+    def test_a_library_that_was_not_re_attached_is_said_on_the_last_page(self):
+        with self.shell(self.library_fails):
+            self.wiz.run_finishing()
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
+        self.assertEqual(
+            self.wiz.done_note.text(),
+            "Refreshing the library did not work: could not re-attach "
+            "libraries: FAILED: verification failed. Run first-time setup "
+            "again from Settings to try it again.")
+        self.assertEqual(self.wiz.done_note.property("tone"), "warning")
+
+    def test_a_clean_finish_says_nothing_on_the_last_page(self):
+        with self.shell(lambda _cmd: completed("done\n")):
+            self.wiz.run_finishing()
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
+        self.assertEqual(self.wiz.done_note.text(), "")
+        self.assertEqual(self.wiz.done_note.property("tone"), "muted")
+        self.assertEqual(self.wiz._problems, [])
+
+    def test_a_second_finish_does_not_repeat_the_first_ones_problem(self):
+        with self.shell(self.library_fails):
+            self.wiz.run_finishing()
+        self.goto(wizard.SetupWizard.PAGE_LOGIN)
+        with self.shell(lambda _cmd: completed("done\n")):
+            self.wiz.run_finishing()
+        self.assertEqual(self.wiz.done_note.text(), "")
+        self.assertEqual(self.wiz.done_note.property("tone"), "muted")
+
+    def test_the_note_without_a_sign_in_keeps_the_page_s_dim_tone(self):
+        with self.shell(lambda _cmd: completed("done\n")):
+            self.wiz.finish_without_login()
+        self.assertEqual(self.wiz.done_note.text(), wizard.NOT_SIGNED_IN_NOTE)
+        self.assertEqual(self.wiz.done_note.property("tone"), "muted")
+
+    def test_the_rescan_says_a_failure_is_a_problem_and_a_success_is_not(self):
+        with self.shell(self.library_fails):
+            failed = self.wiz._rescan()
+        with self.shell(lambda _cmd: completed("done\n")):
+            fine = self.wiz._rescan()
+        self.assertIsInstance(failed, wizard.StepProblem)
+        self.assertEqual(failed, "could not re-attach libraries: FAILED: "
+                                 "verification failed")
+        self.assertNotIsInstance(fine, wizard.StepProblem)
+
+    def test_a_migration_that_failed_gives_its_reason_not_its_count(self):
+        with self.shell(lambda _cmd: completed(
+                "  111  -dx11\n\nwrote LaunchOptions for 0 game(s)\n",
+                returncode=1,
+                stderr="\nsteam.exe is running; it rewrites localconfig.vdf "
+                       "on exit. Stop it first.\n")):
+            out = self.wiz._migrate_launchopts()
+        self.assertIsInstance(out, wizard.StepProblem)
+        self.assertEqual(out, "not every game's launch options came across: "
+                              "steam.exe is running; it rewrites "
+                              "localconfig.vdf on exit. Stop it first.")
+
+    def test_a_migration_that_failed_silently_still_says_so(self):
+        with self.shell(lambda _cmd: completed("", returncode=1)):
+            out = self.wiz._migrate_launchopts()
+        self.assertEqual(out, "not every game's launch options came across: "
+                              "failed")
+
+    def test_a_migration_that_worked_is_no_problem(self):
+        with self.shell(lambda _cmd: completed("wrote LaunchOptions for 2 game(s)\n")):
+            out = self.wiz._migrate_launchopts()
+        self.assertEqual(out, "wrote LaunchOptions for 2 game(s)")
+        self.assertNotIsInstance(out, wizard.StepProblem)
+
+    def test_a_failed_migration_reaches_the_last_page(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
+
+        def answer(cmd):
+            if "winsteam_migrate.py" in cmd:
+                return completed("wrote LaunchOptions for 1 game(s)\n",
+                                 returncode=1, stderr="  app 222: no\n")
+            return completed("done\n")
+
+        with self.shell(answer):
+            self.wiz.run_finishing()
+        self.assertEqual(
+            self.wiz.done_note.text(),
+            "Bringing across launch options did not work: not every game's "
+            "launch options came across: app 222: no. Run first-time setup "
+            "again from Settings to try it again.")
+
+    def test_a_reason_that_ends_a_sentence_is_not_given_a_second_full_stop(self):
+        self.wiz.boxes["migrate-launchopts"].setChecked(True)
+
+        def answer(cmd):
+            if "winsteam_migrate.py" in cmd:
+                return completed("", returncode=1,
+                                 stderr="steam.exe is running. Stop it first.\n")
+            return completed("done\n")
+
+        with self.shell(answer):
+            self.wiz.run_finishing()
+        self.assertIn("came across: steam.exe is running. Stop it first. Run "
+                      "first-time setup", self.wiz.done_note.text())
+        self.assertNotIn("..", self.wiz.done_note.text())
+
+    def test_a_failed_migration_with_nothing_on_stderr_gives_its_last_line(self):
+        with self.shell(lambda _cmd: completed(
+                "reading config\nwrote LaunchOptions for 0 game(s)\n",
+                returncode=1)):
+            out = self.wiz._migrate_launchopts()
+        self.assertEqual(out, "not every game's launch options came across: "
+                              "wrote LaunchOptions for 0 game(s)")
+
+    def test_without_a_sign_in_the_problem_comes_first_then_the_sign_in(self):
+        with self.shell(self.library_fails):
+            self.wiz.finish_without_login()
+        problem, sign_in = self.wiz.done_note.text().split("\n\n")
+        self.assertTrue(problem.startswith("Refreshing the library did not work"))
+        self.assertEqual(sign_in, wizard.NOT_SIGNED_IN_NOTE)
+        self.assertEqual(self.wiz.done_note.property("tone"), "warning")
+
+
 class AdoptedSteamRootTests(WizardCase):
     """A whole Steam installation setup will adopt is written down and
     is what the permissions page checks."""

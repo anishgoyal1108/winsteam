@@ -159,6 +159,18 @@ TOOLS_LEFT_TEXT = (
 # Where the client the sign-in page starts writes, in the log directory.
 WIZARD_CLIENT_LOG = "winsteam-wizard-client.log"
 
+
+class StepProblem(str):
+    """What a finishing step returns when it did not do its work and setup
+    goes on without it. Such a step was named only in the sign-in
+    page's note, which the wizard leaves at once, so nobody saw it; the
+    last page says it now."""
+
+
+# The last page, for each StepProblem the finishing steps returned.
+FINISH_PROBLEM_NOTE = "{title} did not work: {why}."
+FINISH_RETRY_NOTE = "Run first-time setup again from Settings to try it again."
+
 ACK_TEXT = (
     "WinSteam technically still calls your Proton runtime from your system's "
     "native Steam package to run the games themselves. It's just the "
@@ -1212,6 +1224,7 @@ class SetupWizard(QDialog):
             return
         self._finishing = True
         self._signed_in = signed_in
+        self._problems = []
         steps = [("Closing Steam", self._stop_client)]
         # Only when its box was ticked: this ran whatever the box said, and
         # the box starts unticked. It runs here rather than in setup
@@ -1239,6 +1252,9 @@ class SetupWizard(QDialog):
                 self.skip_login_btn.setEnabled(True)
                 self._refresh_nav()
                 return
+            if isinstance(out, StepProblem):
+                self._problems.append(FINISH_PROBLEM_NOTE.format(
+                    title=title, why=str(out).rstrip(".")))
             if out:
                 self.login_note.setText(f"{title}: {out}")
             QApplication.processEvents()
@@ -1276,6 +1292,13 @@ class SetupWizard(QDialog):
             ["python3", str(env.home / "winsteam_migrate.py"), "launchopts",
              "--apply"], capture_output=True, text=True, timeout=180)
         lines = [l for l in (r.stdout or "").splitlines() if l.strip()]
+        if r.returncode != 0:
+            # Why is on stderr ("has not logged in yet", "steam.exe is
+            # running", one line per game that failed); the last stdout line
+            # still read "wrote LaunchOptions for N game(s)".
+            why = [l.strip() for l in (r.stderr or "").splitlines() if l.strip()]
+            return StepProblem("not every game's launch options came across: "
+                               + (why or lines or ["failed"])[-1])
         return lines[-1] if lines else ""
 
     def _rescan(self):
@@ -1298,7 +1321,8 @@ class SetupWizard(QDialog):
                            capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
-            return "could not re-attach libraries: " + (tail[-1] if tail else "failed")
+            return StepProblem("could not re-attach libraries: "
+                               + (tail[-1] if tail else "failed"))
         subprocess.run(["python3", str(env.home / "winsteam_library.py"), "list"],
                        capture_output=True, text=True, timeout=60)
         return "done"
@@ -1337,11 +1361,16 @@ class SetupWizard(QDialog):
         return w
 
     def _done_text(self):
-        if getattr(self, "_signed_in", True):
-            return ""
-        if self.boxes["migrate-launchopts"].isChecked():
-            return NOT_SIGNED_IN_NOTE + " " + LAUNCHOPTS_LATER_NOTE
-        return NOT_SIGNED_IN_NOTE
+        parts = []
+        problems = getattr(self, "_problems", [])
+        if problems:
+            parts.append(" ".join(problems + [FINISH_RETRY_NOTE]))
+        if not getattr(self, "_signed_in", True):
+            if self.boxes["migrate-launchopts"].isChecked():
+                parts.append(NOT_SIGNED_IN_NOTE + " " + LAUNCHOPTS_LATER_NOTE)
+            else:
+                parts.append(NOT_SIGNED_IN_NOTE)
+        return "\n\n".join(parts)
 
     def _launcher_window(self):
         """The launcher this wizard was opened from, when it is on screen."""
@@ -1432,6 +1461,9 @@ class SetupWizard(QDialog):
         self._anim = ui.fade_in(page)
         if idx == self.PAGE_DONE:
             self.done_note.setText(self._done_text())
+            # Dim, as the page made it, unless a step did not work.
+            ui.set_tone(self.done_note,
+                        "warning" if getattr(self, "_problems", []) else "muted")
         elif idx == self.PAGE_STAGES:
             self._sync_beta_box()
         elif idx == self.PAGE_PERMS:
