@@ -84,24 +84,25 @@ def win_to_host(winpath) -> Path | None:
     return base.joinpath(*parts) if parts else base
 
 
-def _recorded_contentid(host_dir: Path):
+def _recorded_contentid(host_dir: Path) -> str | None:
     """The contentid the owning Steam has already given this folder, if any.
 
     Inventing a different one makes the owning client disagree with its own
     marker, and it then prunes the library on exit: adopting a library would
-    break the Steam it was adopted from.
+    break the Steam it was adopted from. So a list that is there but cannot
+    be read raises OSError instead of letting a derived id be written.
     """
     want = str(host_dir).rstrip("/").lower()
     candidates = [host_dir / "steamapps" / "libraryfolders.vdf",
                   host_dir / "config" / "libraryfolders.vdf"]
-    src = getattr(env, "source_steam_dir", None) or getattr(env, "linux_steam_dir", None)
-    if src:
-        candidates += [Path(src) / "steamapps" / "libraryfolders.vdf",
-                       Path(src) / "config" / "libraryfolders.vdf"]
+    src = env.steam_root
+    if src is not None:
+        candidates += [src / "steamapps" / "libraryfolders.vdf",
+                       src / "config" / "libraryfolders.vdf"]
     for vdf in candidates:
         try:
             text = vdf.read_text(errors="replace")
-        except OSError:
+        except FileNotFoundError:
             continue
         # Walk path/contentid pairs in order; they belong to the same block.
         path_now = None
@@ -142,7 +143,11 @@ def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]
               "alone rather than overwriting it", file=sys.stderr)
         return None, False
 
-    cid = _recorded_contentid(host_dir)
+    try:
+        cid = _recorded_contentid(host_dir)
+    except OSError as e:
+        print(f"warning: cannot read {e.filename}: {e.strerror}", file=sys.stderr)
+        return None, False
     derived = cid is None
     if derived:
         # Derive from the path so a re-run produces the same id.
@@ -162,10 +167,12 @@ def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]
     return cid, True
 
 
-def read():
+def read() -> str:
+    """The client's list, or EMPTY when it has none yet. A list that is
+    there but cannot be read raises OSError."""
     try:
         return _vdf().read_text(errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return EMPTY
 
 
@@ -242,7 +249,12 @@ def entry_block(index, win_path, cid, total, label="") -> str:
 
 
 def add(path) -> int:
-    text = read()
+    try:
+        text = read()
+    except OSError as e:
+        print(f"cannot read {_vdf()}: {e.strerror or e}; left unchanged",
+              file=sys.stderr)
+        return 1
     existing = entries(text)
     # VDF stores a Windows path with escaped separators; compare normalised.
     def norm(p):
@@ -332,7 +344,11 @@ def main(argv: list[str]) -> int:
         return 2
     cmd = argv[1]
     if cmd == "list":
-        for i, p in entries(read()):
+        try:
+            text = read()
+        except OSError:
+            text = EMPTY    # list writes nothing; it shows what it can read
+        for i, p in entries(text):
             print(f"  {i}: {p}")
         return 0
     if cmd == "add":

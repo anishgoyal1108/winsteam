@@ -78,7 +78,8 @@ class LibraryTestCase(unittest.TestCase):
         (dosdevices / "d:").symlink_to(self.disk)
 
         self.vdf = self.client_dir / "steamapps" / "libraryfolders.vdf"
-        self.env = SimpleNamespace(prefix=self.prefix, steam_dir=self.client_dir)
+        self.env = SimpleNamespace(prefix=self.prefix, steam_dir=self.client_dir,
+                                   steam_root=None)
         patcher = patch.object(library, "env", self.env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -116,9 +117,12 @@ class VdfPathTests(LibraryTestCase):
         self.vdf.write_text(SAMPLE)
         self.assertEqual(library.read(), SAMPLE)
 
-    def test_an_unreadable_file_falls_back_to_empty(self):
+    def test_an_unreadable_file_is_not_read_as_empty(self):
+        # Read as empty, the file add() then writes would hold only the new
+        # entry, and every other library the client had listed would go.
         self.vdf.mkdir()
-        self.assertEqual(library.read(), library.EMPTY)
+        with self.assertRaises(IsADirectoryError):
+            library.read()
 
 
 class WinToHostTests(LibraryTestCase):
@@ -345,6 +349,48 @@ class MarkerContentIdTests(LibraryTestCase):
         self.assertIsNone(cid)
         self.assertFalse(created)
 
+    def linux_steam(self, where):
+        """A Linux Steam root as env.steam_root, whose libraryfolders.vdf
+        under WHERE records this folder with contentid 7070707070."""
+        root = self.tmp / f"linux-steam-{where}"
+        (root / where).mkdir(parents=True)
+        (root / where / "libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"0"\n\t{\n'
+            f'\t\t"path"\t\t"{root}"\n'
+            '\t\t"contentid"\t\t"1212121212"\n\t}\n\t"1"\n\t{\n'
+            f'\t\t"path"\t\t"{self.host_library}"\n'
+            '\t\t"contentid"\t\t"7070707070"\n\t}\n}\n')
+        self.env.steam_root = root
+        return root
+
+    def test_the_contentid_the_linux_client_recorded_is_reused(self):
+        # The folder belongs to the Linux client, which prunes it on exit if
+        # its marker disagrees with what it recorded.
+        for where in ("config", "steamapps"):
+            with self.subTest(where=where):
+                marker = self.host_library / "libraryfolder.vdf"
+                marker.unlink(missing_ok=True)
+                self.linux_steam(where)
+
+                self.assertEqual(
+                    library.ensure_marker_contentid(self.host_library),
+                    ("7070707070", True))
+                self.assertEqual(self.field(self.marker_text(self.host_library),
+                                            "contentid"), "7070707070")
+
+    def test_a_linux_client_list_that_cannot_be_read_writes_no_marker(self):
+        # A derived id here would be the one the owning client then prunes.
+        root = self.tmp / "linux-steam"
+        (root / "config" / "libraryfolders.vdf").mkdir(parents=True)
+        self.env.steam_root = root
+
+        found, _out, err = self.call(library.ensure_marker_contentid,
+                                     self.host_library)
+
+        self.assertEqual(found, (None, False))
+        self.assertIn("cannot read", err)
+        self.assertFalse((self.host_library / "libraryfolder.vdf").exists())
+
     def test_a_marker_that_cannot_be_written_reports_no_id(self):
         with patch.object(library, "atomic_write",
                           side_effect=OSError(28, "no space")):
@@ -502,6 +548,29 @@ class AddTests(LibraryTestCase):
         self.assertEqual(library.entries(self.vdf.read_text())[-1],
                          ("1", "D:\\SteamLibrary"))
 
+    def test_a_list_that_cannot_be_read_is_refused_before_any_marker(self):
+        self.vdf.mkdir()
+
+        code, _out, err = self.call(library.add, "D:\\SteamLibrary")
+
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read", err)
+        self.assertTrue(self.vdf.is_dir())
+        self.assertFalse((self.host_library / "libraryfolder.vdf").exists())
+        self.assertFalse((self.client_dir / "libraryfolder.vdf").exists())
+
+    def test_a_list_it_may_not_read_is_left_as_it_was(self):
+        # Rewritten from an empty list, it would keep only slot 0 and the new
+        # entry: every other library the client had would be gone.
+        self.vdf.write_text(SAMPLE)
+        with patch.object(library.Path, "read_text",
+                          side_effect=PermissionError(13, "Permission denied")):
+            code, _out, err = self.call(library.add, "D:\\Games")
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"cannot read {self.vdf}", err)
+        self.assertEqual(self.vdf.read_text(), SAMPLE)
+
     def test_adopting_a_library_does_not_rename_it(self):
         self.call(library.add, "D:\\SteamLibrary")
         marker = (self.host_library / "libraryfolder.vdf").read_text()
@@ -539,6 +608,13 @@ class CommandTests(LibraryTestCase):
         code, out, _ = self.run_main("list")
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "")
+
+    def test_list_reads_a_list_it_cannot_open_as_empty(self):
+        # list writes nothing, so it only says what it can see.
+        self.vdf.mkdir()
+        code, out, _ = self.run_main("list")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
 
     def test_add_without_a_path_prints_the_usage(self):
         code, out, _ = self.run_main("add")
