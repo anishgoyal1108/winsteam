@@ -123,5 +123,39 @@ class RedirectRootsTests(unittest.TestCase):
         self.assertEqual(environ["WINSTEAM_STEAM_ROOT"], "/suite/steam")
 
 
+class ContinuousIntegrationUserTests(unittest.TestCase):
+    """The tests of unreadable and unwritable files skip as root, and the CI
+    container runs as root, so the workflow runs the suite and its coverage
+    report as a user of its own."""
+
+    WORKFLOW = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
+
+    def lines_running(self, command):
+        return [line for line in self.WORKFLOW.splitlines() if command in line]
+
+    def test_the_user_is_made_after_the_checkout_and_owns_it(self):
+        checkout = self.WORKFLOW.index("uses: actions/checkout@")
+        made = self.WORKFLOW.index("useradd -m tester\n")
+        owned = self.WORKFLOW.index('chown -R tester "$GITHUB_WORKSPACE"\n')
+
+        self.assertLess(checkout, made)
+        self.assertLess(made, owned)
+        self.assertLess(owned, self.WORKFLOW.index("python3 -m pytest tests"))
+
+    def test_the_suite_and_the_coverage_report_run_as_that_user(self):
+        for command in ("python3 -m pytest tests", "python3 -m coverage"):
+            with self.subTest(command=command):
+                lines = self.lines_running(command)
+                self.assertEqual(len(lines), 1, lines)
+                before = lines[0].split(command)[0]
+                self.assertTrue(
+                    before.lstrip().startswith("runuser -u tester -- "), lines[0])
+                self.assertNotIn("&&", before)
+
+    def test_the_suite_still_runs_offscreen(self):
+        line, = self.lines_running("python3 -m pytest tests")
+        self.assertIn("QT_QPA_PLATFORM=offscreen python3 -m pytest", line)
+
+
 if __name__ == "__main__":
     unittest.main()
