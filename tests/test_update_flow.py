@@ -129,6 +129,8 @@ class UpdateFlowTestCase(unittest.TestCase):
             listed.write_text(f"{digest}  {self.asset(tag)}\n")
         elif checksum == "wrong":
             listed.write_text(f"{'0' * 128}  {self.asset(tag)}\n")
+        elif checksum == "empty":
+            listed.write_text("\n")
         elif listed.exists():
             listed.unlink()
         return data
@@ -362,6 +364,21 @@ class BadDownloadTests(UpdateFlowTestCase):
 
         self.update("tag-a", WINSTEAM_FORCE="1")
 
+        self.assertEqual((self.cache / self.asset("tag-a")).read_bytes(),
+                         self.good)
+
+    def test_an_empty_published_checksum_changes_nothing(self):
+        # Published but holding no hash: that is not "no checksum", and the
+        # archive used to go in unverified without a word about it.
+        self.publish("tag-a", label="unchecked", checksum="empty")
+
+        result = self.update("tag-a", WINSTEAM_FORCE="1")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checksum file for proton-tag-a", result.stderr)
+        self.assertIn("is empty; nothing was changed", result.stderr)
+        self.assertNotIn("downloading", result.stdout)
+        self.unchanged()
         self.assertEqual((self.cache / self.asset("tag-a")).read_bytes(),
                          self.good)
 

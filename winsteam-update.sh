@@ -395,6 +395,7 @@ cmd_update() {
     if curl -fsSL -o "$_part.sha512sum" "$_sum" 2>/dev/null; then
         if have sha512sum; then
             _want=$(awk '{print $1}' "$_part.sha512sum")
+            [ -n "$_want" ] || die "the published checksum file for $(basename "$_url") is empty; nothing was changed"
         else
             echo "  WARNING: sha512sum is not installed; the archive is not verified" >&2
         fi
