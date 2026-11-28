@@ -1058,6 +1058,36 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(self.notes(), {})
         self.assertEqual(launchopts.launch_options("620"), "-novid")
 
+    def test_a_games_file_that_cannot_be_read_takes_nothing_back(self):
+        # Read as a file with no games, every option WinSteam wrote would
+        # count as emptied and be removed from Steam.
+        path = self.write_config()
+        self.state.mkdir(parents=True)
+        self.record.write_text('{"620": "-novid"}\n')
+        self.conf.unlink()
+        self.conf.mkdir()
+        config_before, notes_before = path.read_bytes(), self.record.read_bytes()
+
+        with self.assertRaises(launchopts.LaunchOptsError):
+            launchopts.reconcile()
+        code, out, err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(f"cannot read {self.conf}", err)
+        self.assertEqual(path.read_bytes(), config_before)
+        self.assertEqual(self.record.read_bytes(), notes_before)
+
+    def test_no_notes_are_seeded_from_a_games_file_that_cannot_be_read(self):
+        self.write_config()
+        self.conf.unlink()
+        self.conf.mkdir()
+
+        code, out, _err = self.run_main("reconcile")
+
+        self.assertEqual((code, out), (0, ""))
+        self.assertFalse(self.record.exists())
+        self.assertEqual(launchopts.launch_options("620"), "-novid")
+
     def test_notes_that_cannot_be_read_take_nothing_back(self):
         path = self.write_config()
         self.games(_620="")

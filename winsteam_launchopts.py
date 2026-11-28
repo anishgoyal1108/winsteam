@@ -243,8 +243,15 @@ def _record_path() -> Path:
 
 
 def _configured_args() -> dict[str, str]:
-    """appid -> ARGS= for every game that has a block in the games file."""
+    """appid -> ARGS= for every game that has a block in the games file.
+
+    A games file that is there but cannot be read raises LaunchOptsError:
+    read as one with no games, every option WinSteam wrote would count as
+    emptied and be taken back.
+    """
     conf = GamesConf(env.games_conf)
+    if conf.unreadable:
+        raise LaunchOptsError(f"cannot read {env.games_conf}: {conf.unreadable}")
     return {appid: (conf.get(appid) or {}).get("ARGS", "")
             for appid in conf.sections()}
 
