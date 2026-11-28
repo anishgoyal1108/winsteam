@@ -18,13 +18,17 @@ set -u
 DIR="${1:-}"; shift 2>/dev/null || true
 [ -d "$DIR" ] || { echo "usage: $0 <game-dir> <args...>" >&2; exit 2; }
 
-BINS=$(find "$DIR" \( -name '*.dll' -o -name '*.exe' -o -name '*.so' \) -size +40k 2>/dev/null)
-[ -n "$BINS" ] || { echo "no binaries under $DIR" >&2; exit 1; }
+# find hands the names on itself: most game folders have a space in theirs.
+modules() {
+    find "$DIR" \( -name '*.dll' -o -name '*.exe' -o -name '*.so' \) -size +40k "$@" 2>/dev/null
+}
+NBINS=$(modules | wc -l)
+[ "$NBINS" -gt 0 ] || { echo "no binaries under $DIR" >&2; exit 1; }
 
 CACHE=$(mktemp)
 # One pass over every module; matching each arg separately would re-read ~1 GB.
-for b in $BINS; do strings -a "$b" 2>/dev/null; done | sort -u > "$CACHE"
-echo "indexed $(wc -l < "$CACHE") unique strings from $(echo "$BINS" | wc -l) modules"
+modules -exec strings -a {} + | sort -u > "$CACHE"
+echo "indexed $(wc -l < "$CACHE") unique strings from $NBINS modules"
 echo
 
 seen=""
