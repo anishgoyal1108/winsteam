@@ -143,11 +143,11 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.enter(mock.patch.object(
             dialog_module.compat_mod, "cef_gpu_usable",
             lambda *_args: self.cef_usable))
-        # Whether the saved interface GPU is off the display. Asked of this
+        # How the saved interface GPU relates to the display. Asked of this
         # machine's compositor otherwise.
         self.cef_crossed = ""
         self.enter(mock.patch.object(
-            dialog_module.compat_mod, "cef_cross_gpu_reason",
+            dialog_module.compat_mod, "cef_cross_gpu_state",
             lambda *_args: self.cef_crossed))
         self.enter(mock.patch.object(
             dialog_module, "gpus", lambda: list(self.devices)))
@@ -710,6 +710,17 @@ class GpuSaveTests(SettingsDialogTestCase):
         stored = self.stored_config()
         self.assertEqual(stored["WINSTEAM_CEF_MODE"], "gpu")
         self.assertEqual(stored["WINSTEAM_CEF_GPU"], "0000:02:00.0")
+
+    def test_the_cross_gpu_note_says_what_compat_answers(self):
+        self.write_config(
+            "WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n")
+        self.cef_crossed = "display"
+        dialog = self.build()
+        self.assertIn("Not used with", dialog.gpu_section.cross_note.text())
+
+        self.cef_crossed = ""
+        dialog = self.build()
+        self.assertEqual(dialog.gpu_section.cross_note.text(), "")
 
     def test_the_frame_limit_round_trips(self):
         # The interface's frame limit.

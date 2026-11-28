@@ -1036,7 +1036,7 @@ class PythonHalfTests(unittest.TestCase):
 
         self.use(self.published.as_uri())
 
-        self.assertTrue(reader.refresh())
+        self.assertIn(reader.refresh_outcome()[0], compat.INDEX_OK)
         self.assertEqual(reader.whitelisted(reader.load_index()),
                          ["fetched-new", "shipped-good"])
         self.assertEqual(reader.refresh_outcome()[0], compat.FRESH)
@@ -1052,7 +1052,7 @@ class PythonHalfTests(unittest.TestCase):
         self.use("")
         self.assertEqual(env.compat_index_url, self.published.as_uri())
 
-        self.assertTrue(reader.refresh())
+        self.assertIn(reader.refresh_outcome()[0], compat.INDEX_OK)
         self.assertIn("fetched-new", reader.load_index())
 
     def test_a_refused_index_is_false_and_says_why(self):
@@ -1062,7 +1062,7 @@ class PythonHalfTests(unittest.TestCase):
             document({"fetched-new": build(epoch=20)}, patchset=THEIRS))
         self.use(self.published.as_uri())
 
-        self.assertFalse(reader.refresh())
+        self.assertNotIn(reader.refresh_outcome()[0], compat.INDEX_OK)
         outcome, said = reader.refresh_outcome(force=True)
         self.assertEqual(outcome, compat.FOREIGN)
         self.assertIn(outcome, reader.INDEX_NOT_READ)
@@ -1078,13 +1078,24 @@ class PythonHalfTests(unittest.TestCase):
             document({"fetched-earlier": build(epoch=20)}))
         self.use("off")
 
-        self.assertFalse(reader.refresh(force=True))
+        self.assertNotIn(reader.refresh_outcome(force=True)[0], compat.INDEX_OK)
         self.assertEqual(reader.refresh_outcome(force=True)[0], compat.OFF)
         self.assertNotIn(compat.OFF, reader.INDEX_NOT_READ)
         self.assertEqual(reader.index_files(),
                          [self.home / "patches" / "compat-index.json"])
         self.assertEqual(reader.whitelisted(reader.load_index()),
                          ["shipped-good"])
+
+    def test_the_reader_offers_only_what_its_callers_use(self):
+        # The status words, the bool refresh, the schema and the per-tag
+        # readers are winsteam_compat's; the reader passes none of them on.
+        from winsteam import compat as reader
+
+        for name in ("refresh", "SUPPORTED", "INCOMPATIBLE", "UNKNOWN",
+                     "INDEX_OK", "status_of", "cef_gpu_of", "SCHEMA",
+                     "cef_cross_gpu_reason"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(reader, name))
 
     def test_with_an_address_the_fetched_copy_is_read_first(self):
         from winsteam import compat as reader

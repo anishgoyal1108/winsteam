@@ -1,5 +1,6 @@
-"""What the build dropdowns know about Wine ABI compatibility, before a
-320 MB download decides it for them.
+"""Two halves: what the build dropdowns know about Wine ABI compatibility,
+before a 320 MB download decides it for them, and how the Steam interface is
+rendered at every client start and game launch.
 
 `patches/30-wine-cross-gpu-cef.sh` replaces two Wine unix libraries with
 prebuilt ones, so it can only be applied to a release whose internal ABI
@@ -23,9 +24,13 @@ per tag, which is how a release measured later becomes known without shipping
 a new package. A copy measured against other patches than the installed ones
 is not read (winsteam_compat.patchset), and `off` turns the fetch off.
 
-Nothing here runs on the way to starting Steam or a game: winsteam-update.sh
-asks the address from `check` and `update`, at most once a day, and the
-settings window asks when its button is pressed.
+The index half is never on the way to starting Steam or a game:
+winsteam-update.sh asks the address from `check` and `update`, at most once a
+day, and the settings window asks when its button is pressed. The rendering
+half is on it: cef_resolve, with CEF_PAYLOAD and the checks around it,
+decides at every client start and game launch, through winsteam-cef.sh
+calling `winsteam_gpu.py cef-resolve`. It asks the GPU probes, which is why
+this module imports winsteam.gpu.
 """
 
 from __future__ import annotations
@@ -40,15 +45,9 @@ from winsteam.env import env
 # cannot leave the two halves reading it differently. Both files sit in the
 # same directory in every layout -- the repo, and /usr/lib/winsteam -- so this
 # import works wherever the other one does.
-from winsteam_compat import (FOREIGN, INDEX_OK, MALFORMED, SCHEMA,
-                             UNREACHABLE, Index, cef_gpu_of,
+from winsteam_compat import (FOREIGN, MALFORMED, UNREACHABLE, Index,
                              index_address_off, merge_indexes,
-                             native_cross_gpu, refresh_index, status_of,
-                             whitelisted)
-
-SUPPORTED = "supported"
-INCOMPATIBLE = "incompatible"
-UNKNOWN = "unknown"
+                             native_cross_gpu, refresh_index, whitelisted)
 
 CACHE_NAME = "compat-index.json"
 
@@ -155,7 +154,7 @@ def cef_cross_gpu_state(selector: str | None) -> str:
     """How an accelerated interface on this GPU relates to the display: ""
     when it is drawn on a GPU the desktop is shown on (or that cannot be
     told), BRIDGED when it is not and the payload carries it across, else
-    the reason acceleration is dropped (see cef_cross_gpu_reason).
+    the reason acceleration is dropped (see cef_cross_gpu).
 
     Settings shows a note for every non-empty answer; only the last two mean
     software rendering.
@@ -164,15 +163,6 @@ def cef_cross_gpu_state(selector: str | None) -> str:
     if raw and cef_payload_active():
         return BRIDGED
     return raw
-
-
-def cef_cross_gpu_reason(selector: str | None) -> str:
-    """Why a configured GPU acceleration is dropped for this interface GPU:
-    OFF_DISPLAY, PINNED_ELSEWHERE, or "" when it is not dropped. With the
-    cross-GPU payload installed it never is: see cef_cross_gpu_state.
-    """
-    state = cef_cross_gpu_state(selector)
-    return "" if state == BRIDGED else state
 
 
 def _cef_off_display(selector: str | None) -> str:
@@ -204,8 +194,10 @@ def _cef_off_display(selector: str | None) -> str:
 
 
 def cef_cross_gpu(selector: str | None) -> bool:
-    """Whether cef_cross_gpu_reason has a reason."""
-    return bool(cef_cross_gpu_reason(selector))
+    """Whether a configured GPU acceleration is dropped for this interface
+    GPU: cef_cross_gpu_state is OFF_DISPLAY or PINNED_ELSEWHERE, not "" or
+    BRIDGED (with the cross-GPU payload installed it never is dropped)."""
+    return cef_cross_gpu_state(selector) not in ("", BRIDGED)
 
 
 # What the client start's decision line says about each reason.
@@ -310,10 +302,3 @@ def refresh_outcome(force: bool = False,
                          Path(env.cache) / CACHE_NAME,
                          Path(env.home) / "patches" / CACHE_NAME,
                          force=force, timeout=timeout)
-
-
-def refresh(force: bool = False, timeout: int = 10) -> bool:
-    """Whether the fetched copy is now as new as the address has: the bool
-    form of refresh_outcome, kept for the checks that only ask that. The
-    other names here are winsteam_compat's own."""
-    return refresh_outcome(force, timeout)[0] in INDEX_OK

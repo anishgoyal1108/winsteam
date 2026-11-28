@@ -1072,10 +1072,10 @@ class ShippedDataTests(unittest.TestCase):
         # whitelisted -- and it is not the build the CEF payload was made
         # for, so that capability is recorded as absent. What is under test
         # is that both verdicts survive the trip, separately.
-        self.assertEqual(index_reader.status_of(entries, "a-measured-tag"),
-                         index_reader.SUPPORTED)
+        self.assertEqual(compat.status_of(entries, "a-measured-tag"),
+                         "supported")
         self.assertIn("a-measured-tag", index_reader.whitelisted(entries))
-        self.assertIs(index_reader.cef_gpu_of(entries, "a-measured-tag"),
+        self.assertIs(compat.cef_gpu_of(entries, "a-measured-tag"),
                       False)
 
     def test_a_build_that_does_without_the_payload_is_recorded_as_capable(self):
@@ -1095,7 +1095,7 @@ class ShippedDataTests(unittest.TestCase):
         # The payload still does not fit it, and that is said in words the
         # other two outcomes do not use.
         self.assertIn("payload was not built for it", written.stdout)
-        self.assertIs(index_reader.cef_gpu_of(entries, "a-native-tag"), True)
+        self.assertIs(compat.cef_gpu_of(entries, "a-native-tag"), True)
 
     def test_a_build_the_required_patches_do_not_fit_stays_off_the_whitelist(self):
         from winsteam import compat as index_reader
@@ -1158,8 +1158,8 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status_of(index, reader.whitelisted(index)[0]),
-                         reader.SUPPORTED)
+        self.assertEqual(compat.status_of(index, reader.whitelisted(index)[0]),
+                         "supported")
 
     def test_a_fetched_index_wins_but_does_not_erase_what_shipped(self):
         from winsteam import compat as reader
@@ -1178,9 +1178,9 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status_of(index, "shared"), reader.SUPPORTED)
-        self.assertEqual(reader.status_of(index, "old-build"), reader.INCOMPATIBLE)
-        self.assertEqual(reader.status_of(index, "new-build"), reader.SUPPORTED)
+        self.assertEqual(compat.status_of(index, "shared"), "supported")
+        self.assertEqual(compat.status_of(index, "old-build"), "incompatible")
+        self.assertEqual(compat.status_of(index, "new-build"), "supported")
 
     def test_an_index_from_another_schema_is_ignored_rather_than_misread(self):
         from winsteam import compat as reader
@@ -1202,7 +1202,7 @@ class IndexReaderTests(unittest.TestCase):
 
         index = reader.load_index()
 
-        self.assertEqual(reader.status_of(index, "anything"), reader.UNKNOWN)
+        self.assertEqual(compat.status_of(index, "anything"), "unknown")
         self.assertEqual(reader.whitelisted(index), [])
 
     def test_the_whitelist_holds_only_supported_builds_newest_first(self):
@@ -1301,8 +1301,7 @@ class IndexReaderTests(unittest.TestCase):
                     os.environ.pop("WINSTEAM_CEF_FORCE_GPU", None)
                 env.reload()
                 self.assertIs(reader.cef_gpu_usable(tool), forced)
-                self.assertEqual(reader.cef_cross_gpu_reason("0000:01:00.0"),
-                                 "" if forced else reader.OFF_DISPLAY)
+                self.assertIs(reader.cef_cross_gpu("0000:01:00.0"), not forced)
         env.reload()
 
     def test_gpu_acceleration_is_usable_on_a_build_that_needs_no_payload(self):
@@ -1351,15 +1350,13 @@ class IndexReaderTests(unittest.TestCase):
         from winsteam import gpu
 
         def reason(on_display, pinned=False, selector="0000:01:00.0",
-                   payload=False, state=False):
+                   payload=False):
             with (patch.object(gpu, "drives_display", return_value=on_display),
                   patch.object(gpu, "resolve", return_value=object()),
                   patch.object(gpu, "pinned_elsewhere", return_value=pinned),
                   patch.object(reader, "cef_payload_active",
                                return_value=payload)):
-                if state:
-                    return reader.cef_cross_gpu_state(selector)
-                return reader.cef_cross_gpu_reason(selector)
+                return reader.cef_cross_gpu_state(selector)
 
         with patch.dict(os.environ, {"WINSTEAM_CEF_FORCE_GPU": "0"}):
             self.assertEqual(reason(False), reader.OFF_DISPLAY)
@@ -1372,17 +1369,20 @@ class IndexReaderTests(unittest.TestCase):
             self.assertEqual(reason(False, pinned=True), reader.OFF_DISPLAY)
             # The installed payload carries the frames across: nothing is
             # dropped, and the state says how they get to the screen.
-            self.assertEqual(reason(False, payload=True), "")
-            self.assertEqual(reason(True, pinned=True, payload=True), "")
-            self.assertEqual(reason(False, payload=True, state=True),
+            self.assertEqual(reason(False, payload=True), reader.BRIDGED)
+            self.assertEqual(reason(True, pinned=True, payload=True),
                              reader.BRIDGED)
-            self.assertEqual(reason(True, payload=True, state=True), "")
-            self.assertEqual(reason(None, payload=True, state=True), "")
-            self.assertEqual(reason(False, state=True), reader.OFF_DISPLAY)
+            self.assertEqual(reason(True, payload=True), "")
+            self.assertEqual(reason(None, payload=True), "")
             with (patch.object(gpu, "drives_display", return_value=False),
                   patch.object(reader, "cef_payload_active", return_value=False),
                   patch.object(gpu, "pinned_elsewhere", return_value=False)):
                 self.assertTrue(reader.cef_cross_gpu("0000:01:00.0"))
+            with (patch.object(gpu, "drives_display", return_value=False),
+                  patch.object(reader, "cef_payload_active", return_value=True),
+                  patch.object(gpu, "pinned_elsewhere", return_value=False)):
+                # A bridged GPU drops nothing.
+                self.assertFalse(reader.cef_cross_gpu("0000:01:00.0"))
             with (patch.object(gpu, "drives_display", return_value=True),
                   patch.object(gpu, "resolve", return_value=object()),
                   patch.object(gpu, "pinned_elsewhere", return_value=False)):
@@ -1396,7 +1396,7 @@ class IndexReaderTests(unittest.TestCase):
 
         self._use(self.tmp / "home", address="off")
 
-        self.assertFalse(reader.refresh(force=True))
+        self.assertNotIn(reader.refresh_outcome(force=True)[0], compat.INDEX_OK)
         self.assertFalse((self.tmp / "cache").exists())
 
     @unittest.skipUnless(shutil.which("curl"), "curl is not installed")
@@ -1410,18 +1410,18 @@ class IndexReaderTests(unittest.TestCase):
         self._write_index(good, {"fetched": {"status": "supported",
                                              "fingerprint": "e" * 64}})
         self._use(home, cache, address=good.as_uri())
-        self.assertTrue(reader.refresh())
-        self.assertEqual(reader.status_of(reader.load_index(), "fetched"),
-                         reader.SUPPORTED)
+        self.assertIn(reader.refresh_outcome()[0], compat.INDEX_OK)
+        self.assertEqual(compat.status_of(reader.load_index(), "fetched"),
+                         "supported")
 
         # The same address now sends something else. Asked again because it
         # is told to: left alone it would wait out the day.
         good.write_text("<html>not an index</html>")
-        self.assertFalse(reader.refresh(force=True))
+        self.assertNotIn(reader.refresh_outcome(force=True)[0], compat.INDEX_OK)
 
         # The working index survived the bad fetch.
-        self.assertEqual(reader.status_of(reader.load_index(), "fetched"),
-                         reader.SUPPORTED)
+        self.assertEqual(compat.status_of(reader.load_index(), "fetched"),
+                         "supported")
 
 
 class PatchModuleTests(unittest.TestCase):

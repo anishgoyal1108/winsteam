@@ -74,10 +74,10 @@ from typing import Any, TypedDict
 # version is not silently compared against fingerprints that mean something
 # else. It is part of the hashed input for exactly that reason.
 #
-# winsteam/compat.py, which reads the index for the dropdowns, pins the same
-# number. The two are deliberately separate modules -- this one has to run
-# from a patch script with nothing but python3 and pefile, with no winsteam
-# package on the path -- so a test asserts they still agree.
+# winsteam/compat.py reads the index for the dropdowns through this module's
+# merge_indexes, so this is the only copy of the number. This module runs
+# from a patch script with nothing but python3 and pefile, and imports
+# nothing from the winsteam package.
 SCHEMA = 1
 
 # The two libraries the payload replaces. Their own contents say nothing about
