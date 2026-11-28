@@ -255,6 +255,14 @@ cmd_update() {
     say "installed $(describe "$WINSTEAM_RUNTIME_DIR")"
 }
 
+# The private copy lives in the Steam folder. Without one there is nowhere
+# to put it, and the stage's name would be relative to the working folder.
+case "${1:-status}" in
+    ensure|update)
+        [ -n "$WINSTEAM_RUNTIME_DIR" ] \
+            || die "no Steam installation was found (WINSTEAM_STEAM_ROOT names one)" ;;
+esac
+
 case "${1:-status}" in
     status) cmd_status ;;
     ensure) cmd_ensure ;;

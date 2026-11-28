@@ -131,9 +131,10 @@ if [ -n "$MIGRATE_FROM" ]; then
          2>/dev/null | grep -q '"full_install": true'; then
         _old_root=${WINSTEAM_STEAM_ROOT:-}
         export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
-        # Only the folder derived from the old root follows the new one: a
-        # WINSTEAM_COMPAT_DIR the user set is kept.
-        if [ "$WINSTEAM_COMPAT_DIR" = "$_old_root/compatibilitytools.d" ]; then
+        # Only the folder derived from the old root follows the new one (none
+        # without a root, as winsteam-env.sh derives it): a WINSTEAM_COMPAT_DIR
+        # the user set is kept.
+        if [ "$WINSTEAM_COMPAT_DIR" = "${_old_root:+$_old_root/compatibilitytools.d}" ]; then
             WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
         fi
         unset _old_root

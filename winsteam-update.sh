@@ -290,6 +290,10 @@ cmd_check() {
 }
 
 cmd_update() {
+    # Builds are installed in the Steam folder's compatibilitytools.d unless
+    # WINSTEAM_COMPAT_DIR names another folder.
+    [ -n "$WINSTEAM_COMPAT_DIR" ] \
+        || die "no Steam installation was found (WINSTEAM_STEAM_ROOT names one)"
     index_daily
     _tag=${1:-$(whitelist_tags | head -1)}
     [ -n "$_tag" ] || die "no tag, and the whitelist is empty"

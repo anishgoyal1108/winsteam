@@ -1091,6 +1091,14 @@ class AdoptedInstallCompatDirTests(SetupStagesTestCase):
                             WINSTEAM_COMPAT_DIR=str(mine))
         self.assertEqual(self.compat_line(result), str(mine))
 
+    def test_with_no_steam_found_the_adopted_installation_gives_the_folder(self):
+        # Nothing under HOME is a Steam folder, so winsteam-env.sh derived
+        # no compat folder at all (test_shell_without_steam).
+        result = self.setup("preflight", f"--migrate-from={self.other}",
+                            WINSTEAM_STEAM_ROOT=None, WINSTEAM_TOOL=None)
+        self.assertEqual(self.compat_line(result),
+                         str(self.other / "compatibilitytools.d"))
+
 
 if __name__ == "__main__":
     unittest.main()

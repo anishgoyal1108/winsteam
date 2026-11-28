@@ -97,6 +97,9 @@ export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
 # WINSTEAM_STEAM_ROOT always wins; the fixed order only breaks ties. Kept
 # equivalent to _pick_steam_root() in winsteam/env.py, because the shell and
 # Python disagreeing here would make every derived path disagree too.
+# Empty, not unset, when none is found: every script that sources this file
+# runs under `set -u`, and the folders below are empty then too (env.py has
+# None for each). The scripts that write into one of them stop first.
 if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
     _ws_best=""; _ws_best_n=-1
     for _c in \
@@ -111,7 +114,7 @@ if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
             _ws_best=$_c; _ws_best_n=$_ws_n
         fi
     done
-    [ -n "$_ws_best" ] && WINSTEAM_STEAM_ROOT=$_ws_best
+    WINSTEAM_STEAM_ROOT=$_ws_best
     unset _ws_best _ws_best_n _ws_n
 fi
 export WINSTEAM_STEAM_ROOT
@@ -131,7 +134,7 @@ fi
 : "${WINSTEAM_FLATPAK_APP:=com.valvesoftware.Steam}"
 export WINSTEAM_FLATPAK WINSTEAM_FLATPAK_APP
 
-: "${WINSTEAM_COMPAT_DIR:=$WINSTEAM_STEAM_ROOT/compatibilitytools.d}"
+: "${WINSTEAM_COMPAT_DIR:=${WINSTEAM_STEAM_ROOT:+$WINSTEAM_STEAM_ROOT/compatibilitytools.d}}"
 export WINSTEAM_COMPAT_DIR
 
 # --- the compatibility tool (the wineland build) -----------------------------
@@ -211,7 +214,7 @@ export WINSTEAM_RUNTIME_APPID WINSTEAM_RUNTIME_NAME WINSTEAM_RUNTIME_SOURCE \
 # has installed one). A directory the user named is kept as it is.
 if [ -z "${WINSTEAM_RUNTIME_DIR:-}" ] \
    || [ "$WINSTEAM_RUNTIME_DIR" = "${WINSTEAM_RUNTIME_DIR_AUTO:-}" ]; then
-    WINSTEAM_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/winsteam-runtime/$WINSTEAM_RUNTIME_NAME"
+    WINSTEAM_RUNTIME_DIR=${WINSTEAM_STEAM_ROOT:+$WINSTEAM_STEAM_ROOT/winsteam-runtime/$WINSTEAM_RUNTIME_NAME}
     WINSTEAM_RUNTIME_DIR_AUTO=$WINSTEAM_RUNTIME_DIR
 fi
 export WINSTEAM_RUNTIME_DIR WINSTEAM_RUNTIME_DIR_AUTO
@@ -235,7 +238,7 @@ export WINSTEAM_TOOLS_LIBRARY WINSTEAM_TOOLS_LIBRARY_DIR
 
 # The Linux client's own copy of the runtime: in the library, or in the tools
 # library once it has been moved there.
-WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_STEAM_ROOT/steamapps/common/$WINSTEAM_RUNTIME_NAME"
+WINSTEAM_LIBRARY_RUNTIME_DIR=${WINSTEAM_STEAM_ROOT:+$WINSTEAM_STEAM_ROOT/steamapps/common/$WINSTEAM_RUNTIME_NAME}
 if [ ! -d "$WINSTEAM_LIBRARY_RUNTIME_DIR" ] && [ -n "$WINSTEAM_TOOLS_LIBRARY_DIR" ] \
    && [ -d "$WINSTEAM_TOOLS_LIBRARY_DIR/steamapps/common/$WINSTEAM_RUNTIME_NAME" ]; then
     WINSTEAM_LIBRARY_RUNTIME_DIR="$WINSTEAM_TOOLS_LIBRARY_DIR/steamapps/common/$WINSTEAM_RUNTIME_NAME"
