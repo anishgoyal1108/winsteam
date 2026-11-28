@@ -70,7 +70,6 @@ shell can do:  eval "$(winsteam_renderer.py prepare 275850 vulkan)"
 """
 import os
 import re
-import subprocess
 import sys
 import zipfile
 from pathlib import Path

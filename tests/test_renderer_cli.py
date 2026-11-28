@@ -1224,7 +1224,7 @@ class PrepareEngineTests(RendererTestCase):
                                   return_value=None), \
                         patch.object(renderer, "prepare_renderer_config",
                                      return_value={}), \
-                        patch.object(renderer.subprocess, "run") as run, \
+                        patch.object(subprocess, "run") as run, \
                         contextlib.redirect_stderr(io.StringIO()) as err:
                     environment = renderer.prepare("1", engine)
 
