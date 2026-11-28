@@ -47,7 +47,6 @@ class DxvkSelection:
     tool_dir: str | Path
     sarek: bool = False
     low_latency: bool = False
-    cache_root: str | Path | None = None
 
 
 def runtime_root(root: str | Path | None = None) -> Path:
@@ -263,10 +262,13 @@ def conflicting_files(target: str | Path, mode: str = "ddraw") -> tuple[Path, ..
 def prepare(
     target: str | Path,
     values: Mapping[str, str],
-    selection: DxvkSelection,
     mode: str = "ddraw",
+    cache_root: str | Path | None = None,
 ) -> str:
-    """Stage dxwrapper and use Proton's selected 32-bit DXVK backend."""
+    """Stage dxwrapper and use Proton's selected 32-bit DXVK backend.
+
+    The dxwrapper runtime comes from cache_root, or env.cache when None.
+    """
     target = Path(target)
     conflicts = conflicting_files(target, mode)
     if conflicts:
@@ -274,7 +276,7 @@ def prepare(
         raise FileExistsError(
             f"dxwrapper cannot replace game-owned files: {names}"
         )
-    runtime = install_runtime(selection.cache_root)
+    runtime = install_runtime(cache_root)
     stub = "d3d8.dll" if mode == "d3d8" else "ddraw.dll"
     sources = {
         stub: runtime / stub,

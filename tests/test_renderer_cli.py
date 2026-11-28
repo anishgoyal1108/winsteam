@@ -1044,10 +1044,9 @@ class NoBuildTests(RendererTestCase):
                 patch.object(renderer, "prepare_dxwrapper",
                              side_effect=AssertionError("prepared")), \
                 patch.object(renderer, "log") as log:
-            environment = renderer.prepare_dxwrapper_renderer(
-                "220", {"KEPT": "1"}, apply=True)
+            environment = renderer.prepare_dxwrapper_renderer("220", apply=True)
 
-        self.assertEqual(environment, {"KEPT": "1"})
+        self.assertEqual(environment, {})
         self.assertTrue(any("no Proton build is configured" in c.args[0]
                             for c in log.call_args_list))
 
@@ -1247,7 +1246,7 @@ class ManagedLoaderRemovalTests(RendererTestCase):
         self.marker.write_text("staged")
 
         with self.captured() as (_out, err):
-            renderer.remove_managed_vulkan_loader(self.exe, renderer="d7vk")
+            renderer.remove_managed_vulkan_loader(self.exe, label="d7vk")
 
         self.assertFalse(self.loader.exists())
         self.assertFalse(self.marker.exists())
@@ -1543,6 +1542,73 @@ class PrepareEngineTests(RendererTestCase):
         )
         self.assertEqual(staged.call_args.kwargs["mode"], "ddraw")
         self.assertIn("ddraw conversion", err.getvalue())
+
+    def test_the_d7vk_preparer_returns_only_its_own_variables(self):
+        overlay = {"WINEDLLOVERRIDES": "vulkan-1=n,b",
+                   "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"}
+        with patch.object(renderer, "d7vk_components_present",
+                          return_value=True), \
+                patch.object(renderer, "detected_game_executable",
+                             return_value=None), \
+                patch.object(renderer, "prepare_vulkan_overlay",
+                             return_value=dict(overlay)) as staged, \
+                contextlib.redirect_stderr(io.StringIO()):
+            environment = renderer.prepare_d7vk("1", apply=False)
+
+        self.assertEqual(environment, overlay | {"PROTON_D7VK_DDRAW": "1"})
+        self.assertEqual(staged.call_args.args, (None, False, "d7vk overlay"))
+
+    def test_the_dxwrapper_preparer_returns_only_its_own_overrides(self):
+        target = self.root / "Game"
+        target.mkdir()
+        with patch.object(renderer, "detect", return_value=("d3d8", None)), \
+                patch.object(renderer, "dxwrapper_target", return_value=target), \
+                patch.object(renderer, "detected_game_executable",
+                             return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            environment = renderer.prepare_dxwrapper_renderer("1", apply=False)
+
+        self.assertEqual(environment, {"WINEDLLOVERRIDES": "d3d8=n,b;d3d9=n,b"})
+
+    def test_d7vk_keeps_the_renderer_config_beside_its_own_variables(self):
+        with patch.object(renderer, "d7vk_components_present",
+                          return_value=True), \
+                patch.object(renderer, "detected_game_executable",
+                             return_value=None), \
+                patch.object(renderer, "install_dir", return_value=None), \
+                patch.object(renderer, "prepare_renderer_config",
+                             return_value={"DXVK_CONFIG_FILE": "/tmp/x"}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            environment = renderer.prepare("1", "d7vk")
+
+        self.assertEqual(environment, {"DXVK_CONFIG_FILE": "/tmp/x",
+                                       "PROTON_D7VK_DDRAW": "1"})
+
+    def test_a_staged_dxwrapper_keeps_the_renderer_config_too(self):
+        target = self.root / "Game"
+        target.mkdir()
+        with patch.object(renderer, "detect", return_value=("ddraw", None)), \
+                patch.object(renderer, "_wineland",
+                             return_value=self.root / "wineland"), \
+                patch.object(renderer, "install_dir", return_value=target), \
+                patch.object(renderer, "prepare_renderer_config",
+                             return_value={"DXVK_CONFIG_FILE": "/tmp/x"}), \
+                patch.object(renderer, "dxwrapper_target", return_value=target), \
+                patch.object(renderer, "prepare_dxwrapper",
+                             return_value="ddraw=n,b;d3d9=n,b") as staged, \
+                patch.object(renderer, "cleanup_dxwrapper", return_value=()), \
+                patch.object(renderer, "detected_game_executable",
+                             return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            environment = renderer.prepare("1", "dxwrapper")
+
+        self.assertEqual(environment, {"DXVK_CONFIG_FILE": "/tmp/x",
+                                       "WINEDLLOVERRIDES": "ddraw=n,b;d3d9=n,b"})
+        # The DXVK build comes from Proton at run time: dxwrapper is handed
+        # its target, its values and its mode, and no build selection.
+        self.assertEqual(len(staged.call_args.args), 2)
+        self.assertEqual(staged.call_args.args[0], target)
+        self.assertEqual(staged.call_args.kwargs, {"mode": "ddraw"})
 
     def test_sarek_supplies_the_d7vk_path_when_it_is_selected(self):
         self.set_environment(WINSTEAM_GLOBAL_ENV="PROTON_DXVK_SAREK=1")

@@ -517,6 +517,11 @@ class OwnershipTests(unittest.TestCase):
                 (target / "d3d8.dll",),
             )
 
+    def test_a_selection_names_a_build_and_no_cache(self):
+        # The cache the dxwrapper runtime comes from is prepare's own argument.
+        with self.assertRaises(TypeError):
+            DxvkSelection("/t", cache_root="/cache")  # type: ignore[call-arg]
+
     def test_conflicts_are_reported_in_a_stable_order(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
@@ -549,9 +554,7 @@ class PrepareTests(unittest.TestCase):
             (target / "d3d9.dll").write_bytes(b"game")
 
             with self.assertRaises(FileExistsError) as caught:
-                dxwrapper.prepare(
-                    target, {}, DxvkSelection(root / "tool", cache_root=cache)
-                )
+                dxwrapper.prepare(target, {}, cache_root=cache)
 
             message = str(caught.exception)
             self.assertIn("ddraw.dll", message)
@@ -567,11 +570,31 @@ class PrepareTests(unittest.TestCase):
             target = root / "game"
             with patch.object(dxwrapper, "install_runtime", return_value=empty):
                 with self.assertRaises(FileNotFoundError):
-                    dxwrapper.prepare(
-                        target, {}, DxvkSelection(root / "tool")
-                    )
+                    dxwrapper.prepare(target, {})
 
             self.assertFalse((target / dxwrapper.MARKER_NAME).exists())
+
+    def test_the_runtime_is_taken_from_the_cache_root_it_is_given(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = self._runtime(root / "elsewhere")
+            cache = root / "cache"
+            with patch.object(dxwrapper, "install_runtime",
+                              return_value=runtime) as installed:
+                dxwrapper.prepare(root / "game", {}, cache_root=cache)
+
+            installed.assert_called_once_with(cache)
+            self.assertTrue((root / "game" / "ddraw.dll").is_file())
+
+    def test_the_cache_root_defaults_to_the_one_env_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = self._runtime(root / "elsewhere")
+            with patch.object(dxwrapper, "install_runtime",
+                              return_value=runtime) as installed:
+                dxwrapper.prepare(root / "game", {})
+
+            installed.assert_called_once_with(None)
 
     def test_d3d8_mode_stages_the_d3d8_stub_and_its_override(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -583,8 +606,8 @@ class PrepareTests(unittest.TestCase):
             overrides = dxwrapper.prepare(
                 target,
                 {"dxwrapper.Dd7to9.DdrawCustomWidth": "2880"},
-                DxvkSelection(root / "tool", cache_root=cache),
-                "d3d8",
+                mode="d3d8",
+                cache_root=cache,
             )
 
             self.assertEqual(overrides, "d3d8=n,b;d3d9=n,b")
@@ -599,9 +622,7 @@ class PrepareTests(unittest.TestCase):
             self._runtime(cache)
             target = root / "game"
 
-            dxwrapper.prepare(
-                target, {}, DxvkSelection(root / "tool", cache_root=cache)
-            )
+            dxwrapper.prepare(target, {}, cache_root=cache)
 
             marker = json.loads((target / dxwrapper.MARKER_NAME).read_text())
             self.assertEqual(marker["version"], dxwrapper.VERSION)
@@ -622,10 +643,8 @@ class PrepareTests(unittest.TestCase):
             cache = root / "cache"
             self._runtime(cache)
             target = root / "game"
-            selection = DxvkSelection(root / "tool", cache_root=cache)
-
-            dxwrapper.prepare(target, {"dxwrapper.A.B": "1"}, selection)
-            dxwrapper.prepare(target, {"dxwrapper.A.B": "0"}, selection)
+            dxwrapper.prepare(target, {"dxwrapper.A.B": "1"}, cache_root=cache)
+            dxwrapper.prepare(target, {"dxwrapper.A.B": "0"}, cache_root=cache)
 
             self.assertIn("B=0", (target / "dxwrapper.ini").read_text())
 
@@ -640,8 +659,7 @@ class PrepareTests(unittest.TestCase):
             before = sorted(path.name for path in target.iterdir())
 
             dxwrapper.prepare(
-                target, {"dxwrapper.A.B": "1"},
-                DxvkSelection(root / "tool", cache_root=cache),
+                target, {"dxwrapper.A.B": "1"}, cache_root=cache,
             )
             preserved = dxwrapper.cleanup(target)
 
@@ -982,13 +1000,12 @@ class DxwrapperTests(unittest.TestCase):
             root = Path(directory)
             cache = root / "cache"
             self._runtime(cache)
-            tool = self._tool(root)
             target = root / "game"
 
             overrides = prepare(
                 target,
                 {"dxwrapper.Dd7to9.DdrawCustomHeight": "2160"},
-                DxvkSelection(tool, sarek=True, cache_root=cache),
+                cache_root=cache,
             )
 
             self.assertEqual(overrides, "ddraw=n,b;d3d9=n,b")
@@ -1002,7 +1019,6 @@ class DxwrapperTests(unittest.TestCase):
             root = Path(directory)
             cache = root / "cache"
             self._runtime(cache)
-            tool = self._tool(root)
             target = root / "game"
             target.mkdir()
             old_d3d9 = target / "d3d9.dll"
@@ -1015,11 +1031,7 @@ class DxwrapperTests(unittest.TestCase):
             }
             (target / MARKER_NAME).write_text(json.dumps(marker))
 
-            prepare(
-                target,
-                {},
-                DxvkSelection(tool, cache_root=cache),
-            )
+            prepare(target, {}, cache_root=cache)
 
             self.assertFalse(old_d3d9.exists())
             files = json.loads((target / MARKER_NAME).read_text())["files"]
