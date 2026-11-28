@@ -1,15 +1,10 @@
 """Group environment findings for compact UI and dialog presentation."""
 
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Sequence
 
-from winsteam.game_env.validation import (
-    UNKNOWN,
-    EnvEntry,
-    EnvIssue,
-    Severity,
-)
+from winsteam.game_env.validation import EnvEntry, EnvIssue
+from winsteam.severity import Severity, group_by_severity
 
 
 @dataclass(frozen=True)
@@ -24,24 +19,12 @@ def group_environment_issues(
     issues: Sequence[EnvIssue],
 ) -> list[EnvIssueGroup]:
     """Group findings by conflict type without repeating shared explanations."""
-    order: list[tuple[Severity, str]] = []
-    entries: dict[tuple[Severity, str], list[EnvEntry]] = defaultdict(list)
-    reasons: dict[tuple[Severity, str], list[str]] = defaultdict(list)
-    for issue in issues:
-        key = (issue.severity, issue.category)
-        if key not in entries:
-            order.append(key)
-        if issue.entry not in entries[key]:
-            entries[key].append(issue.entry)
-        if issue.reason not in reasons[key]:
-            reasons[key].append(issue.reason)
-    order.sort(key=lambda key: key[0] == UNKNOWN)
     return [
         EnvIssueGroup(
             severity,
             category,
-            tuple(entries[(severity, category)]),
-            tuple(reasons[(severity, category)]),
+            tuple(dict.fromkeys(issue.entry for issue in grouped)),
+            tuple(dict.fromkeys(issue.reason for issue in grouped)),
         )
-        for severity, category in order
+        for (severity, category), grouped in group_by_severity(issues)
     ]

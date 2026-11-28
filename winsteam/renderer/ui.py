@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam.severity import CONFLICT, ConfigIssue
+from winsteam.severity import CONFLICT, UNKNOWN, ConfigIssue, group_by_severity
 from winsteam.renderer.config import (
     read_renderer_config,
     parse_config,
@@ -35,6 +35,7 @@ from winsteam.renderer.options import (
     options_for_renderer,
 )
 from winsteam.ui.theme import set_tone
+from winsteam.ui.widgets import WrappingLabel
 
 
 @dataclass(frozen=True)
@@ -455,7 +456,7 @@ class RendererCompatibilityPanel(QWidget):
         """
         return [
             ConfigIssue(
-                "unknown",
+                UNKNOWN,
                 "Removed on save",
                 key,
                 f"{key} is saved for this game but the selected renderer, "
@@ -516,16 +517,19 @@ class RendererWarningsPanel(QWidget):
             item = self.box.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        groups: dict[tuple[str, str], list[ConfigIssue]] = {}
-        for issue in issues:
-            groups.setdefault((issue.severity, issue.category), []).append(issue)
+        groups: dict[tuple[str, str], list[ConfigIssue]] = dict(
+            group_by_severity(issues))
         for (severity, category), grouped in groups.items():
-            heading = QLabel(category)
+            conflict = severity == CONFLICT
+            # Severity is spelled out, as the environment panel does: warning
+            # and unknown are the same colour in some palettes.
+            heading = WrappingLabel(
+                f"{'Conflict' if conflict else 'Unrecognised'}: {category}")
             heading.setToolTip("\n\n".join(issue.reason for issue in grouped))
-            set_tone(heading, "warning" if severity == CONFLICT else "unknown")
+            set_tone(heading, "warning" if conflict else "unknown")
             self.box.addWidget(heading)
-            keys = QLabel("\n".join(dict.fromkeys(issue.key for issue in grouped)))
-            keys.setWordWrap(True)
+            keys = WrappingLabel(
+                "\n".join(dict.fromkeys(issue.key for issue in grouped)))
             keys.setToolTip(heading.toolTip())
             self.box.addWidget(keys)
         self.box.addStretch(1)

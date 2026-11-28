@@ -27,8 +27,7 @@ from winsteam.game_env.validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
 from winsteam.ui.theme import resolve_theme
 from winsteam.game_env.ui import (
     EnvironmentWarningsPanel,
-    confirm_environment_issues,
-    confirm_renderer_issues,
+    confirm_launch_issues,
 )
 from winsteam.ui.widgets import (
     SettingsScrollDialog,
@@ -721,7 +720,7 @@ class EnvironmentConfirmationTests(WidgetTestCase):
     def ask(self, label, issues=None, inspect=None):
         issues = self.ISSUES if issues is None else issues
         return self.answer_dialog(
-            label, lambda: confirm_environment_issues(None, issues),
+            label, lambda: confirm_launch_issues(None, issues, []),
             inspect=inspect,
         )
 
@@ -768,7 +767,7 @@ class EnvironmentConfirmationTests(WidgetTestCase):
         _result, dialog = self.ask("Cancel")
         self.assertEqual(dialog.icon(), QMessageBox.Icon.Warning)
         self.assertEqual(
-            dialog.text(), "Some environment settings may not work as intended"
+            dialog.text(), "Some settings for this game may not work as intended"
         )
 
 
@@ -787,7 +786,7 @@ class RendererConfirmationTests(WidgetTestCase):
     def ask(self, label, issues=None):
         issues = self.ISSUES if issues is None else issues
         return self.answer_dialog(
-            label, lambda: confirm_renderer_issues(None, issues)
+            label, lambda: confirm_launch_issues(None, [], issues)
         )
 
     def test_the_user_can_launch_despite_the_findings(self):
@@ -842,8 +841,51 @@ class RendererConfirmationTests(WidgetTestCase):
         _result, dialog = self.ask("Cancel")
         self.assertEqual(dialog.icon(), QMessageBox.Icon.Warning)
         self.assertEqual(
-            dialog.text(), "Some renderer compatibility settings may not work"
+            dialog.text(), "Some settings for this game may not work as intended"
         )
+
+
+class LaunchIssuesConfirmationTests(WidgetTestCase):
+    """Environment and renderer findings share one Launch Anyway question."""
+
+    ENV = [
+        EnvIssue(UNKNOWN, "Unrecognised variable",
+                 EnvEntry("MADE_UP_VARIABLE", "1", "game", 0), "Env unknown."),
+        EnvIssue(CONFLICT, "Low latency conflict",
+                 EnvEntry("PROTON_DXVK_LOWLATENCY", "1", "global"), "Env conflict."),
+    ]
+    RENDERER = [
+        RendererIssue(UNKNOWN, "Unknown renderer option", "dxvk.notAThing",
+                      "Renderer unknown."),
+        RendererIssue(CONFLICT, "Frame limiter conflict", "dxvk.maxFrameRate",
+                      "Renderer conflict."),
+    ]
+
+    def ask(self, label):
+        return self.answer_dialog(
+            label, lambda: confirm_launch_issues(None, self.ENV, self.RENDERER))
+
+    def test_one_dialog_holds_both_kinds(self):
+        result, dialog = self.ask("Launch Anyway")
+        self.assertTrue(result)
+        self.assertEqual(dialog.windowTitle(), "Settings need attention")
+        details = dialog.detailedText()
+        for reason in ("Env unknown.", "Env conflict.",
+                       "Renderer unknown.", "Renderer conflict."):
+            self.assertIn(reason, details)
+
+    def test_every_conflict_comes_before_any_unknown(self):
+        _result, dialog = self.ask("Cancel")
+        details = dialog.detailedText()
+        order = [details.index(reason) for reason in (
+            "Env conflict.", "Renderer conflict.",
+            "Env unknown.", "Renderer unknown.")]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_categories_of_both_kinds_are_counted(self):
+        _result, dialog = self.ask("Cancel")
+        self.assertIn("2 conflict categories and 2 unknown categories",
+                      dialog.informativeText())
 
 
 class EmptyIssueDialogTests(unittest.TestCase):
@@ -851,16 +893,10 @@ class EmptyIssueDialogTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_no_environment_issues_raises_no_dialog(self):
+    def test_no_findings_of_either_kind_raise_no_dialog(self):
         import winsteam.game_env.ui as env_ui
         with patch.object(env_ui.QMessageBox, "exec") as shown:
-            self.assertTrue(confirm_environment_issues(None, []))
-        shown.assert_not_called()
-
-    def test_no_renderer_issues_raises_no_dialog(self):
-        import winsteam.game_env.ui as env_ui
-        with patch.object(env_ui.QMessageBox, "exec") as shown:
-            self.assertTrue(confirm_renderer_issues(None, []))
+            self.assertTrue(confirm_launch_issues(None, [], []))
         shown.assert_not_called()
 
 

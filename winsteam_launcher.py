@@ -77,8 +77,8 @@ from winsteam.ui.icons import (
 from winsteam.logs import (LogViewer, OutputDialog, Runner,
                            failure_message, launch_writing_to)
 from winsteam.ui.theme import apply_app_theme, color, set_tone
+from winsteam.severity import CONFLICT
 from winsteam.game_env.validation import (
-    CONFLICT as ENV_CONFLICT,
     EnvIssue,
     FALSE_VALUES as ENV_FALSE_VALUES,
     GameGpu,
@@ -108,8 +108,7 @@ from winsteam.game_env.ui import (
     EnvironmentContext,
     EnvironmentWarningsPanel,
     GameEnvironmentPanel,
-    confirm_environment_issues,
-    confirm_renderer_issues,
+    confirm_launch_issues,
 )
 from winsteam.ui.widgets import (
     choose_close_action,
@@ -1593,11 +1592,8 @@ class Launcher(QMainWindow):
             return
         issue_color = (
             color("warning")
-            if (
-                any(group.severity == ENV_CONFLICT for group in groups)
-                or any(issue.severity == ENV_CONFLICT
-                       for issue in renderer_issues)
-            )
+            if any(issue.severity == CONFLICT
+                   for issue in [*issues, *renderer_issues])
             else color("unknown")
         )
         self.env_tabs.setTabIcon(index, svg_icon("warning", 15, issue_color))
@@ -1992,12 +1988,8 @@ class Launcher(QMainWindow):
             return
         if not self.confirm_hdr_launch():
             return
-        issues = self.validate_environment_rows()
-        if issues and not confirm_environment_issues(self, issues):
-            return
-        renderer_issues = self.compatibility.issues()
-        if renderer_issues and not confirm_renderer_issues(
-            self, renderer_issues
+        if not confirm_launch_issues(
+            self, self.validate_environment_rows(), self.compatibility.issues()
         ):
             return
         if not self.save():

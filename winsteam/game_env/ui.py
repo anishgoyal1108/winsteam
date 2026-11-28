@@ -36,13 +36,13 @@ from winsteam.game_env.options import (
 )
 from winsteam.game_env.validation import (
     CONFLICT,
-    UNKNOWN,
     EnvEntry,
     EnvIssue,
     EnvParseResult,
     parse_environment,
 )
 from winsteam.game_env.issues import EnvIssueGroup, group_environment_issues
+from winsteam.severity import ConfigIssue, conflicts_first, group_by_severity
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color, set_tone
 from winsteam.ui.widgets import WrappingLabel
@@ -697,21 +697,33 @@ class EnvironmentWarningsPanel(QWidget):
         self.details_scroll.verticalScrollBar().setValue(0)
 
 
-def confirm_environment_issues(
+def confirm_launch_issues(
     parent: QWidget | None,
-    issues: Sequence[EnvIssue],
+    env_issues: Sequence[EnvIssue],
+    renderer_issues: Sequence[ConfigIssue],
 ) -> bool:
-    """Let the user review every environment issue before launching."""
-    groups = group_environment_issues(issues)
-    if not groups:
+    """Let the user review every environment and renderer finding before
+    launching, in one question."""
+    sections = [
+        (group.severity,
+         f"{group.category}\n{_environment_entry_label(group)}\n"
+         + "\n\n".join(group.reasons))
+        for group in group_environment_issues(env_issues)
+    ] + [
+        (severity,
+         f"{category}\n"
+         + ", ".join(dict.fromkeys(issue.key for issue in grouped)) + "\n"
+         + "\n\n".join(dict.fromkeys(issue.reason for issue in grouped)))
+        for (severity, category), grouped in group_by_severity(renderer_issues)
+    ]
+    if not sections:
         # Otherwise the dialog reads "WinSteam found ." over empty details.
         return True
-    dialog = QMessageBox(parent)
-    dialog.setWindowTitle("Environment settings need attention")
-    dialog.setIcon(QMessageBox.Icon.Warning)
-    conflicts = sum(group.severity == CONFLICT for group in groups)
-    unknown = sum(group.severity == UNKNOWN for group in groups)
-    dialog.setText("Some environment settings may not work as intended")
+    # Every conflict before any unknown; within a severity the environment's
+    # findings come before the renderer's.
+    sections = conflicts_first(sections, lambda section: section[0])
+    conflicts = sum(severity == CONFLICT for severity, _text in sections)
+    unknown = len(sections) - conflicts
     counts = []
     if conflicts:
         label = "category" if conflicts == 1 else "categories"
@@ -719,63 +731,16 @@ def confirm_environment_issues(
     if unknown:
         label = "category" if unknown == 1 else "categories"
         counts.append(f"{unknown} unknown {label}")
-    details = []
-    for group in groups:
-        details.append(
-            f"{group.category}\n{_environment_entry_label(group)}\n"
-            + "\n\n".join(group.reasons)
-        )
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Settings need attention")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText("Some settings for this game may not work as intended")
     dialog.setInformativeText(
         f"WinSteam found {' and '.join(counts)}. "
-        "Select Show Details to review every variable and reason. You can "
+        "Select Show Details to review every setting and reason. You can "
         "still launch the game."
     )
-    dialog.setDetailedText("\n\n".join(details))
-    launch_button = dialog.addButton(
-        "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
-    )
-    cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
-    dialog.setDefaultButton(cancel_button)
-    dialog.setEscapeButton(cancel_button)
-    dialog.exec()
-    return dialog.clickedButton() is launch_button
-
-
-def confirm_renderer_issues(parent, issues) -> bool:
-    """Let the user review renderer config issues before launching."""
-    groups: dict[tuple[str, str], list] = {}
-    for issue in issues:
-        groups.setdefault((issue.severity, issue.category), []).append(issue)
-    if not groups:
-        return True
-    dialog = QMessageBox(parent)
-    dialog.setWindowTitle("Compatibility settings need attention")
-    dialog.setIcon(QMessageBox.Icon.Warning)
-    dialog.setText("Some renderer compatibility settings may not work")
-    conflict_count = sum(
-        severity == CONFLICT for severity, _category in groups
-    )
-    unknown_count = len(groups) - conflict_count
-    counts = []
-    if conflict_count:
-        label = "category" if conflict_count == 1 else "categories"
-        counts.append(f"{conflict_count} conflict {label}")
-    if unknown_count:
-        label = "category" if unknown_count == 1 else "categories"
-        counts.append(f"{unknown_count} unknown {label}")
-    dialog.setInformativeText(
-        f"WinSteam found {' and '.join(counts)}. Select Show Details to review "
-        "every option and reason. You can still launch the game."
-    )
-    details = []
-    # Conflicts first, as confirm_environment_issues lists them; the sort is
-    # stable, so each severity keeps the order its issues came in.
-    for (_severity, category), grouped in sorted(
-            groups.items(), key=lambda item: item[0][0] == UNKNOWN):
-        keys = ", ".join(dict.fromkeys(issue.key for issue in grouped))
-        reasons = "\n\n".join(dict.fromkeys(issue.reason for issue in grouped))
-        details.append(f"{category}\n{keys}\n{reasons}")
-    dialog.setDetailedText("\n\n".join(details))
+    dialog.setDetailedText("\n\n".join(text for _severity, text in sections))
     launch_button = dialog.addButton(
         "Launch Anyway", QMessageBox.ButtonRole.AcceptRole
     )

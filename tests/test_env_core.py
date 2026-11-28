@@ -59,6 +59,7 @@ from winsteam.game_env.options import (
     env_options_for_renderer,
 )
 from winsteam.game_env.issues import group_environment_issues
+from winsteam.severity import ConfigIssue, group_by_severity
 from winsteam.game_env.validation import (
     CONFLICT,
     UNKNOWN,
@@ -1092,6 +1093,41 @@ class EnvironmentIssueGroupingTests(unittest.TestCase):
 
     def test_no_findings_produce_no_groups(self):
         self.assertEqual(group_environment_issues([]), [])
+
+
+class GroupBySeverityTests(unittest.TestCase):
+    """The one grouper behind the environment and renderer findings."""
+
+    def test_conflicts_come_first_and_each_kind_keeps_its_first_seen_order(self):
+        issues = [
+            ConfigIssue(UNKNOWN, "U1", "a", "1"),
+            ConfigIssue(CONFLICT, "C1", "b", "2"),
+            ConfigIssue(UNKNOWN, "U2", "c", "3"),
+            ConfigIssue(CONFLICT, "C2", "d", "4"),
+            ConfigIssue(CONFLICT, "C1", "e", "5"),
+        ]
+
+        groups = group_by_severity(issues)
+
+        self.assertEqual([key for key, _records in groups], [
+            (CONFLICT, "C1"), (CONFLICT, "C2"), (UNKNOWN, "U1"), (UNKNOWN, "U2")])
+        self.assertEqual([record.key for record in groups[0][1]], ["b", "e"])
+
+    def test_the_same_category_under_two_severities_is_two_groups(self):
+        groups = group_by_severity([
+            ConfigIssue(UNKNOWN, "Same", "a", "1"),
+            ConfigIssue(CONFLICT, "Same", "b", "2"),
+        ])
+
+        self.assertEqual([key for key, _records in groups],
+                         [(CONFLICT, "Same"), (UNKNOWN, "Same")])
+
+    def test_environment_findings_group_through_it_too(self):
+        entry = EnvEntry("DXVK_HDR", "1", "global")
+        issue = EnvIssue(CONFLICT, "HDR conflict", entry, "Pick one.")
+
+        self.assertEqual(group_by_severity([issue]),
+                         [((CONFLICT, "HDR conflict"), [issue])])
 
 
 class SteamClientHelperTests(unittest.TestCase):

@@ -1238,6 +1238,9 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
 
         self.assertEqual(keys_for(panel.issues(), "Removed on save"),
                          ["leftover.option"])
+        # Advisory: it must not colour the Warnings tab as a conflict.
+        self.assertEqual({issue.severity for issue in panel.issues()
+                          if issue.category == "Removed on save"}, {"unknown"})
 
     def test_the_preserved_note_is_worded_for_more_than_one_setting(self):
         write_renderer_config(
@@ -1477,6 +1480,28 @@ class WarningsPanelTests(TemporaryConfigTestCase):
 
         self.assertEqual(len(first), 2)
         self.assertTrue(all(sip.isdeleted(label) for label in first))
+
+    def test_conflicts_come_first_and_each_heading_names_its_severity(self):
+        from PyQt6.QtCore import Qt
+        panel = RendererWarningsPanel()
+
+        groups = panel.set_issues([
+            ConfigIssue("unknown", "Unknown renderer option", "<b>odd</b>", "Not read."),
+            ConfigIssue("conflict", "Frame limiter conflict", "dxvk.maxFrameRate", "Two."),
+        ])
+
+        labels = [panel.box.itemAt(index).widget()
+                  for index in range(panel.box.count())
+                  if panel.box.itemAt(index).widget()]
+        self.assertEqual(
+            [label.text() for label in labels],
+            ["Conflict: Frame limiter conflict", "dxvk.maxFrameRate",
+             "Unrecognised: Unknown renderer option", "<b>odd</b>"],
+        )
+        self.assertEqual(list(groups), [("conflict", "Frame limiter conflict"),
+                                        ("unknown", "Unknown renderer option")])
+        for label in labels:
+            self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
 
     def test_a_second_update_replaces_the_previous_warnings(self):
         panel = RendererWarningsPanel()

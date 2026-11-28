@@ -29,7 +29,7 @@ from winsteam.settings.ui import SAREK_WARNING, EnvironmentSection
 from winsteam.settings.services import GLOBAL_ENV_CHOICES
 from winsteam.game_env.ui import (
     EnvironmentContext, EnvironmentTextEdit, EnvironmentWarningsPanel,
-    GameEnvironmentPanel, confirm_environment_issues,
+    GameEnvironmentPanel, confirm_launch_issues,
 )
 from winsteam.game_env.options import ENV_CATEGORY_ORDER, ENV_OPTIONS
 
@@ -880,7 +880,7 @@ class EnvironmentValidationTests(unittest.TestCase):
             button.click()
 
         QTimer.singleShot(0, click_button)
-        return confirm_environment_issues(None, issues)
+        return confirm_launch_issues(None, issues, [])
 
     def test_launch_warning_lists_every_issue_and_allows_override(self):
         issues = [

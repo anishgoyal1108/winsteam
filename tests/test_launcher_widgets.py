@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 
 import winsteam.gpu as winsteam_gpu
 from winsteam.game_env.validation import EnvEntry, EnvIssue
+from winsteam.severity import ConfigIssue
 from winsteam.flatpak import SandboxEnvironment
 from winsteam.renderer.ui import RendererWarningsPanel
 from winsteam.ui.theme import color
@@ -1278,6 +1279,23 @@ class EnvironmentTests(LauncherWidgetTest):
             window.env_tabs.tabBar().tabTextColor(index).name(), color("unknown")
         )
 
+    def test_a_renderer_conflict_colours_the_tab_as_a_conflict(self):
+        window = self.make_warnings_window(renderer_issues=[
+            ConfigIssue("conflict", "Renderer mismatch", "a", "One."),
+        ])
+        issues = [
+            EnvIssue("unknown", "unknown",
+                     EnvEntry("MYSTERY_VAR", "1", "game", 0), "not recognised"),
+        ]
+
+        launcher.Launcher._update_environment_warnings(window, issues)
+
+        index = window._warnings_tab_index
+        self.assertEqual(window.env_tabs.tabText(index), "Warnings (2)")
+        self.assertEqual(
+            window.env_tabs.tabBar().tabTextColor(index).name(), color("warning")
+        )
+
 
 class GameLoadTests(LauncherWidgetTest):
     def make_window(self, games, conf):
@@ -1707,42 +1725,64 @@ class LaunchGuardTests(LauncherWidgetTest):
         window.save.assert_not_called()
         window._launch.assert_not_called()
 
-    def test_unconfirmed_environment_problems_stop_the_launch(self):
-        issue = EnvIssue("conflict", "duplicate",
-                         EnvEntry("DXVK_HDR", "1", "game", 0), "set twice")
+    def both_kinds_window(self):
+        env_issue = EnvIssue("conflict", "duplicate",
+                             EnvEntry("DXVK_HDR", "1", "game", 0), "set twice")
+        renderer_issue = ConfigIssue("unknown", "Unknown renderer option",
+                                     "dxvk.notAThing", "Not read.")
         window = self.make_window(
-            validate_environment_rows=Mock(return_value=[issue])
+            validate_environment_rows=Mock(return_value=[env_issue]),
+            compatibility=SimpleNamespace(issues=lambda: [renderer_issue]),
         )
+        return window, env_issue, renderer_issue
 
-        with patch.object(launcher, "confirm_environment_issues",
+    def test_both_kinds_of_finding_are_confirmed_in_one_call(self):
+        window, env_issue, renderer_issue = self.both_kinds_window()
+
+        with patch.object(launcher, "confirm_launch_issues",
+                          return_value=True) as confirm:
+            launcher.Launcher.launch(window)
+
+        confirm.assert_called_once_with(window, [env_issue], [renderer_issue])
+        window._launch.assert_called_once_with()
+
+    def test_launch_anyway_is_asked_once_for_both_kinds(self):
+        """The real dialog, answered Launch Anyway: one question, then the
+        launch (two questions in a row before)."""
+        import winsteam.game_env.ui as env_ui
+        import winsteam.ui.widgets as ui_widgets
+        window, _env_issue, _renderer_issue = self.both_kinds_window()
+        asked = []
+
+        class AnsweredBox(QMessageBox):
+            """The stand-in window cannot parent a dialog: drop the parent,
+            and answer Launch Anyway instead of waiting for a click."""
+            def __init__(self, _parent=None):
+                super().__init__(None)
+
+            def exec(self):
+                asked.append(self.detailedText())
+                next(button for button in self.buttons()
+                     if button.text().replace("&", "") == "Launch Anyway").click()
+                return 0
+
+        with patch.object(env_ui, "QMessageBox", AnsweredBox), \
+                patch.object(ui_widgets, "QMessageBox", AnsweredBox):
+            launcher.Launcher.launch(window)
+
+        self.assertEqual(len(asked), 1)
+        self.assertIn("set twice", asked[0])
+        self.assertIn("Not read.", asked[0])
+        window._launch.assert_called_once_with()
+
+    def test_unconfirmed_findings_stop_the_launch(self):
+        window, _env_issue, _renderer_issue = self.both_kinds_window()
+
+        with patch.object(launcher, "confirm_launch_issues",
                           return_value=False) as confirm:
             launcher.Launcher.launch(window)
 
         confirm.assert_called_once()
-        window._launch.assert_not_called()
-
-    def test_confirmed_environment_problems_let_the_launch_continue(self):
-        issue = EnvIssue("conflict", "duplicate",
-                         EnvEntry("DXVK_HDR", "1", "game", 0), "set twice")
-        window = self.make_window(
-            validate_environment_rows=Mock(return_value=[issue])
-        )
-
-        with patch.object(launcher, "confirm_environment_issues",
-                          return_value=True):
-            launcher.Launcher.launch(window)
-
-        window._launch.assert_called_once_with()
-
-    def test_unconfirmed_renderer_problems_stop_the_launch(self):
-        window = self.make_window(
-            compatibility=SimpleNamespace(issues=lambda: ["something"])
-        )
-
-        with patch.object(launcher, "confirm_renderer_issues",
-                          return_value=False):
-            launcher.Launcher.launch(window)
-
         window.save.assert_not_called()
         window._launch.assert_not_called()
 
