@@ -332,6 +332,70 @@ class LaunchAdviceTests(unittest.TestCase):
         )
         self.assertTrue(window._restart_for_gpu_alignment)
 
+    def aligned_twice(self, first_answer_cancelled_later):
+        """Play once (the game's GPU taken for the interface, the client
+        up), then Play again. What the second Play is told to restart."""
+        config = {"WINSTEAM_CEF_MODE": "gpu",
+                  "WINSTEAM_CEF_GPU": "0000:01:00.0"}
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        chooser = Mock(return_value="use_game_for_interface")
+        started = []
+        window.ensure_gpu_alignment = (
+            lambda: launcher.Launcher.ensure_gpu_alignment(window))
+        window.current = "220"
+        window._not_installed = window._needs_update = False
+        window._renderer_resolved = lambda: True
+        # The first Play stops at a later question (HDR advice declined).
+        window.hdr_advice = Mock(side_effect=[not first_answer_cancelled_later,
+                                              True])
+        window.validate_environment_rows = Mock(return_value=[])
+        window.compatibility = SimpleNamespace(issues=lambda: [])
+        window.save = Mock(return_value=True)
+
+        def launch_now():
+            # What _launch does with the flag: it carries it, then clears it.
+            started.append(window._restart_for_gpu_alignment)
+            window._restart_for_gpu_alignment = False
+
+        window._launch = Mock(side_effect=launch_now)
+        with (
+            patch.object(launcher, "read_config", side_effect=lambda: dict(config)),
+            patch.object(launcher, "write_config", side_effect=config.update),
+            patch.object(launcher, "choose_gpu_alignment", chooser),
+            patch.object(launcher, "steam_client_running", return_value=True),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", return_value=False),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
+            patch.object(launcher.QMessageBox, "warning"),
+        ):
+            launcher.Launcher.launch(window)
+            launcher.Launcher.launch(window)
+        return config, chooser, started
+
+    def test_a_restart_still_owed_survives_a_cancelled_play(self):
+        # The interface GPU was changed for a client that is running; that
+        # Play stopped at a later question. The next Play finds the config
+        # aligned already and must still restart the client, or the change
+        # never reaches it.
+        config, chooser, started = self.aligned_twice(True)
+
+        self.assertEqual(config["WINSTEAM_CEF_GPU"], "0000:02:00.0")
+        chooser.assert_called_once()
+        self.assertEqual(started, [True])
+
+    def test_a_restart_is_asked_for_once_per_change(self):
+        # Both Plays went through: the first carried the restart, the
+        # second owes none.
+        _config, chooser, started = self.aligned_twice(False)
+
+        chooser.assert_called_once()
+        self.assertEqual(started, [True, False])
+
     def test_interface_gpu_can_replace_game_gpu(self):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,

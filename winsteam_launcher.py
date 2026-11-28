@@ -1868,8 +1868,11 @@ class Launcher(QMainWindow):
         Returns True to continue the launch and False to abort it. Aligning
         may write WINSTEAM_CEF_GPU to the global config and change the
         selected game GPU, then restart Windows Steam.
+
+        A restart asked for here stays owed until a launch carries it
+        (_launch clears it): a Play that stops at a later question leaves
+        the running client on the old interface GPU.
         """
-        self._restart_for_gpu_alignment = False
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
             return True
