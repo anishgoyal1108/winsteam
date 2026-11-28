@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -23,7 +25,10 @@ from winsteam.renderer.dxwrapper import (
     prepare,
     render_ini,
 )
+import winsteam.atomicfile as atomicfile
 import winsteam.pinned_archive as archive_transport
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class _Response:
@@ -817,6 +822,9 @@ class IniSafetyTests(unittest.TestCase):
 
 
 class DurableWriteTests(unittest.TestCase):
+    """winsteam.atomicfile, which every installer and settings writer uses
+    (the Vulkan runtime's copy of these tests went with it)."""
+
     def test_the_bytes_are_on_the_disk_before_the_rename(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "ddraw.dll"
@@ -827,8 +835,8 @@ class DurableWriteTests(unittest.TestCase):
                 synced.append(fileno)
                 return real_fsync(fileno)
 
-            with patch.object(archive_transport.os, "fsync", record):
-                archive_transport.atomic_write(target, b"payload")
+            with patch.object(atomicfile.os, "fsync", record):
+                atomicfile.atomic_write(target, b"payload")
 
             self.assertTrue(synced)
             self.assertEqual(target.read_bytes(), b"payload")
@@ -836,9 +844,27 @@ class DurableWriteTests(unittest.TestCase):
     def test_a_staged_file_is_readable_by_more_than_its_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "ddraw.dll"
-            archive_transport.atomic_write(target, b"payload")
+            atomicfile.atomic_write(target, b"payload")
 
             self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_the_archive_clients_get_the_same_function(self):
+        self.assertIs(archive_transport.atomic_write, atomicfile.atomic_write)
+
+    def test_importing_it_loads_no_downloader(self):
+        # env.py writes the config through it, and must not pull the
+        # download and unpack modules in with it. Asked in a process of its
+        # own: this one has loaded both already. urllib.parse is not asked
+        # about: pathlib loads it on older Pythons.
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys, winsteam.atomicfile\n"
+             "loaded = [m for m in ('urllib.request', 'zipfile')"
+             " if m in sys.modules]\n"
+             "assert not loaded, loaded\n"],
+            cwd=ROOT, capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class ArchiveContentsTests(unittest.TestCase):

@@ -32,7 +32,7 @@ import re
 import shutil
 from pathlib import Path
 
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 from winsteam.steamfiles import vdf_escape, vdf_unescape
 
 DEFAULT_TOOL = "proton_experimental"

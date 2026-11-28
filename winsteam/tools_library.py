@@ -50,7 +50,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 from winsteam.steamfiles import (manifest_appid, read_manifest, vdf_escape,
                                  vdf_unescape)
 

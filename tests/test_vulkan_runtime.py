@@ -323,31 +323,6 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("usage:", err)
 
 
-class DurableWriteTests(unittest.TestCase):
-    def test_the_bytes_are_on_the_disk_before_the_rename(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "vulkan-1.dll"
-            synced = []
-            real_fsync = os.fsync
-
-            def record(fileno):
-                synced.append(fileno)
-                return real_fsync(fileno)
-
-            with patch.object(archive_transport.os, "fsync", record):
-                archive_transport.atomic_write(target, b"payload")
-
-            self.assertTrue(synced)
-            self.assertEqual(target.read_bytes(), b"payload")
-
-    def test_a_staged_loader_is_readable_by_more_than_its_owner(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "vulkan-1.dll"
-            archive_transport.atomic_write(target, b"payload")
-
-            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
-
-
 class ArchiveContentsTests(unittest.TestCase):
     def test_a_zip_without_the_expected_members_is_a_value_error(self):
         output = BytesIO()

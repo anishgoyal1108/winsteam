@@ -27,7 +27,7 @@ from winsteam.env import (
 )
 import winsteam.compat as compat_mod
 import winsteam.env as env_module
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.ui.theme import set_tone
 

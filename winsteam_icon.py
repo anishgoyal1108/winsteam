@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 from winsteam.env import env
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 
 # Sizes a desktop actually asks for: panel and menu at the small end, dock and
 # alt-tab in the middle, settings dialogs and Wayland toplevel icons at 256.

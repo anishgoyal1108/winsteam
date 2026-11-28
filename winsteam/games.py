@@ -14,7 +14,7 @@ import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
 from winsteam.env import env, steam_client_running
 from winsteam.steamfiles import installed_depots, manifest_appid, read_manifest
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
         "PRELAUNCH", "POSTLAUNCH")

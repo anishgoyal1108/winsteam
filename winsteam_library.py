@@ -41,7 +41,7 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env, steam_client_running
-from winsteam.pinned_archive import atomic_write
+from winsteam.atomicfile import atomic_write
 from winsteam.steamfiles import vdf_escape, vdf_unescape
 
 def _vdf() -> Path:

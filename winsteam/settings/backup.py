@@ -148,7 +148,7 @@ def parse_backup(text: str) -> Backup:
 def write_backup(path: Path, settings: str, games: str,
                  created: str = "") -> None:
     """Write a backup document to path (atomically via a sibling temp file)."""
-    from winsteam.pinned_archive import atomic_write
+    from winsteam.atomicfile import atomic_write
 
     atomic_write(path, render_backup(settings, games, created).encode(
         "utf-8", "surrogateescape"))
