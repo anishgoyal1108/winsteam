@@ -230,25 +230,15 @@ def heading(text, size=21):
     return lab
 
 
-def body(text, colour=None, size=None) -> QLabel:
+def body(text: str, tone: str | None = None, size: int | None = None) -> QLabel:
+    """A wrapping, selectable label in a theme tone ("muted", "warning", ...)
+    and a point size, each when given."""
     lab = QLabel(text)
     lab.setWordWrap(True)
-    semantic = next(
-        (role for role in ("text", "muted", "accent", "success", "warning")
-         if colour == theme_color(role)),
-        None,
-    ) if colour else None
-    # One stylesheet, built once: a second setStyleSheet call replaces the
-    # first, so a separate call for the size would throw the colour away.
-    rules = []
-    if semantic:
-        set_tone(lab, semantic)
-    elif colour:
-        rules.append(f"color:{colour};")
+    if tone:
+        set_tone(lab, tone)
     if size:
-        rules.append(f"font-size:{size}pt;")
-    if rules:
-        lab.setStyleSheet("".join(rules))
+        lab.setStyleSheet(f"font-size:{size}pt;")
     lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lab
 
@@ -263,14 +253,3 @@ QPushButton#back { padding: 9px 20px; }
 QPushButton#copy { padding: 5px 12px; }
 QPlainTextEdit, QTextEdit { font-family: monospace; }
 """
-
-
-def __getattr__(name):
-    """Keep concise semantic names available to wizard page composition."""
-    roles = {
-        "INK": "text", "DIM": "muted", "ACCENT": "accent",
-        "GO": "success", "WARN": "warning",
-    }
-    if name in roles:
-        return theme_color(roles[name])
-    raise AttributeError(name)

@@ -320,11 +320,11 @@ class SetupWizard(QDialog):
             "overlay on Wayland, and Steam Input support is patchy. Running the "
             "Windows client instead brings both back, and lets you use the same "
             "games you already have installed without downloading them again.",
-            ui.INK))
+            "text"))
         v.addWidget(ui.body(
             "This wizard will pick a Proton build, create the prefix, install "
             "the client, and connect it to your existing Steam library. You can "
-            "change any of it later in Settings.", ui.DIM))
+            "change any of it later in Settings.", "muted"))
         v.addStretch(2)
         return w
 
@@ -354,12 +354,12 @@ class SetupWizard(QDialog):
         # the list, and having both would show the same build twice.
         self.tool_combo = QComboBox()
         v.addWidget(self.tool_combo)
-        self.tool_note = ui.body("Looking for releases...", ui.DIM)
+        self.tool_note = ui.body("Looking for releases...", "muted")
         v.addWidget(self.tool_note)
         v.addSpacing(6)
         v.addWidget(ui.body(
             "Changing this later keeps your prefix and your games: Proton "
-            "upgrades the prefix in place rather than recreating it.", ui.DIM))
+            "upgrades the prefix in place rather than recreating it.", "muted"))
         v.addStretch(1)
         return w
 
@@ -446,7 +446,7 @@ class SetupWizard(QDialog):
         row.addWidget(self.prefix_edit, 1)
         row.addWidget(browse)
         v.addLayout(row)
-        self.prefix_note = ui.body("", ui.DIM)
+        self.prefix_note = ui.body("", "muted")
         v.addWidget(self.prefix_note)
         v.addStretch(1)
         self._check_prefix()
@@ -481,13 +481,13 @@ class SetupWizard(QDialog):
             return
         p = self.prefix_choice()
         msgs = []
-        colour = ui.DIM
+        tone = "muted"
         if (p / "pfx" / "drive_c").is_dir():
             msgs.append("A prefix already exists here and will be reused.")
         if not any(c.isdigit() for c in p.name):
             # protonfixes parses an app id out of this path and raises
             # IndexError without one, which surfaces as an opaque launch crash.
-            colour = ui.WARN
+            tone = "warning"
             msgs.append(f"The folder name {p.name!r} has no digits in it; "
                         "Proton needs some. Try adding -9999998.")
         try:
@@ -499,7 +499,7 @@ class SetupWizard(QDialog):
         except Exception:
             pass
         self.prefix_note.setText(" ".join(msgs))
-        self.prefix_note.setStyleSheet(f"color:{colour};")
+        ui.set_tone(self.prefix_note, tone)
         self._refresh_nav()
 
     # ---- 5 library ---------------------------------------------------------
@@ -521,9 +521,9 @@ class SetupWizard(QDialog):
         v.addLayout(row)
         v.addWidget(ui.body(
             "These folders will be symlinked as separate drives under Steam.",
-            ui.DIM))
+            "muted"))
         # Where Linux Steam's own tools go, from _tools_text.
-        self.tools_note = ui.body("", ui.DIM)
+        self.tools_note = ui.body("", "muted")
         self.tools_note.setTextFormat(Qt.TextFormat.PlainText)
         v.addWidget(self.tools_note)
         self.extra_list = QListWidget()
@@ -537,7 +537,7 @@ class SetupWizard(QDialog):
         rmrow.addWidget(self.rm_btn)
         rmrow.addStretch(1)
         v.addLayout(rmrow)
-        self.src_hint = ui.body("", ui.DIM)
+        self.src_hint = ui.body("", "muted")
         v.addWidget(self.src_hint)
         v.addStretch(1)
         return w
@@ -730,9 +730,7 @@ class SetupWizard(QDialog):
                 cb.setText(title + "   (required)")
             self.boxes[key] = cb
             iv.addWidget(cb)
-            note = ui.body("      " + blurb, ui.DIM)
-            ui.set_tone(note, "muted")
-            iv.addWidget(note)
+            iv.addWidget(ui.body("      " + blurb, "muted"))
         iv.addStretch(1)
         v.addWidget(self._scroll(inner), 1)
         # What the beta box was last set to from the prefix; see
@@ -771,7 +769,7 @@ class SetupWizard(QDialog):
         v.addWidget(self.perm_heading)
         self.perm_intro = ui.body(PERM_TEXTS["missing"][1])
         v.addWidget(self.perm_intro)
-        self.perm_howto = ui.body(PERM_HOWTO + " " + PERM_NOTHING_ELSE, ui.DIM)
+        self.perm_howto = ui.body(PERM_HOWTO + " " + PERM_NOTHING_ELSE, "muted")
         v.addWidget(self.perm_howto)
         self.perm_box = QWidget()
         self.perm_layout = QVBoxLayout(self.perm_box)
@@ -785,7 +783,7 @@ class SetupWizard(QDialog):
         row.addWidget(self.recheck_btn)
         row.addStretch(1)
         v.addLayout(row)
-        self.perm_status = ui.body("", ui.DIM)
+        self.perm_status = ui.body("", "muted")
         v.addWidget(self.perm_status)
         return w
 
@@ -826,14 +824,14 @@ class SetupWizard(QDialog):
             self.perm_layout.addWidget(ui.body(
                 "Press Re-check to try again. If this keeps happening, run "
                 "'python3 winsteam_perms.py' in a terminal for the details.",
-                ui.DIM))
+                "muted"))
         elif outcome == "ok":
             self._perm_ok = True
             self.perm_status.setText("The sandbox can reach everything it needs.")
             ui.set_tone(self.perm_status, "success")
             for r in reqs:
                 self.perm_layout.addWidget(ui.body(
-                    f"ok    {r.mode:<6} {r.label}", ui.DIM))
+                    f"ok    {r.mode:<6} {r.label}", "muted"))
         else:
             self._perm_ok = False
             bits = []
@@ -848,12 +846,12 @@ class SetupWizard(QDialog):
                 self.perm_layout.addWidget(ui.body(
                     f"<b>{escape(str(r.label))}</b><br>"
                     f"cannot {escape(str(r.mode))}: {escape(str(r.target))}",
-                    ui.INK))
+                    "text"))
             for cmd in perms.override_commands(missing, env=proposed):
                 self.perm_layout.addWidget(CommandRow(cmd))
             for label, fix in caps:
                 self.perm_layout.addWidget(
-                    ui.body(f"{label} is not available in the sandbox", ui.INK))
+                    ui.body(f"{label} is not available in the sandbox", "text"))
                 self.perm_layout.addWidget(CommandRow(fix))
         self.perm_layout.addStretch(1)
         self._refresh_nav()
@@ -907,11 +905,11 @@ class SetupWizard(QDialog):
     def page_install(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Installing"))
-        self.stage_label = ui.body("Ready when you are.", ui.INK)
+        self.stage_label = ui.body("Ready when you are.", "text")
         v.addWidget(self.stage_label)
         self.bar = ui.Sheen()
         v.addWidget(self.bar)
-        self.substep = ui.body("", ui.DIM)
+        self.substep = ui.body("", "muted")
         v.addWidget(self.substep)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -1121,7 +1119,7 @@ class SetupWizard(QDialog):
         row.addWidget(self.skip_login_btn)
         row.addStretch(1)
         v.addLayout(row)
-        self.login_note = ui.body("", ui.DIM)
+        self.login_note = ui.body("", "muted")
         self.login_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.login_note)
         self.login_bar = ui.Sheen()
@@ -1329,7 +1327,7 @@ class SetupWizard(QDialog):
         h = ui.heading("Ready to play!", 24)
         h.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(h)
-        self.done_note = ui.body("", ui.DIM)
+        self.done_note = ui.body("", "muted")
         self.done_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.done_note)
         v.addSpacing(16)

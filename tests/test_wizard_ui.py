@@ -6,10 +6,11 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import winsteam.ui.wizard_ui as ui
-from winsteam.ui.theme import color as theme_color
+from winsteam.ui.theme import apply_app_theme, color as theme_color, reset_theme
 
 
 WIZARD_SOURCE = (Path(__file__).parents[1] / "winsteam" / "ui"
@@ -118,14 +119,25 @@ class BodyLabelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_a_sized_label_keeps_the_colour_it_was_given(self):
-        label = ui.body("Careful", "#ff8800", 9)
+    def test_a_tone_is_set_beside_the_size(self):
+        label = ui.body("Careful", tone="warning", size=9)
 
-        self.assertIn("#ff8800", label.styleSheet())
-        self.assertIn("9pt", label.styleSheet())
+        self.assertEqual(label.property("tone"), "warning")
+        self.assertEqual(label.styleSheet(), "font-size:9pt;")
 
-    def test_a_semantic_colour_still_becomes_a_tone(self):
-        label = ui.body("Careful", ui.WARN, 9)
+    def test_a_tone_survives_a_palette_where_two_tones_share_a_colour(self):
+        # In monochrome dark, success and warning are the same white: a tone
+        # read back from a colour came out as success.
+        previous_palette = QPalette(self.app.palette())
+        previous_sheet = self.app.styleSheet()
+        self.addCleanup(reset_theme)
+        self.addCleanup(self.app.setStyleSheet, previous_sheet)
+        self.addCleanup(self.app.setPalette, previous_palette)
+        apply_app_theme(self.app, {"WINSTEAM_THEME_PALETTE": "monochrome",
+                                   "WINSTEAM_THEME_MODE": "dark"})
+        self.assertEqual(theme_color("success"), theme_color("warning"))
+
+        label = ui.body("x", tone="warning", size=9)
 
         self.assertEqual(label.property("tone"), "warning")
         self.assertIn("9pt", label.styleSheet())
@@ -276,18 +288,13 @@ class TextTests(unittest.TestCase):
                         & Qt.TextInteractionFlag.TextSelectableByMouse)
         self.assertEqual(lab.text(), "A location is required.")
 
-    def test_a_theme_colour_is_kept_as_a_role_not_frozen_as_a_value(self):
-        # Anything that resolves to a palette role has to stay a role, or the
-        # colour stops following the theme the moment it is applied.
+    def test_a_tone_is_kept_as_a_role_not_frozen_as_a_value(self):
+        # A role follows the theme; a colour written into the label would not.
         for role in ("text", "muted", "accent", "success", "warning"):
-            lab = ui.body("x", theme_color(role))
-            self.assertEqual(lab.property("tone"), role)
-            self.assertEqual(lab.styleSheet(), "")
-
-    def test_a_colour_outside_the_palette_is_applied_directly(self):
-        lab = ui.body("x", "#ff00ff")
-        self.assertIn("#ff00ff", lab.styleSheet())
-        self.assertIsNone(lab.property("tone"))
+            with self.subTest(role=role):
+                lab = ui.body("x", role)
+                self.assertEqual(lab.property("tone"), role)
+                self.assertEqual(lab.styleSheet(), "")
 
     def test_plain_body_text_carries_no_colour_of_its_own(self):
         lab = ui.body("x")
@@ -312,26 +319,14 @@ class StyleSheetTests(unittest.TestCase):
         self.assertNotRegex(ui.wizard_qss(), r"#[0-9a-fA-F]{3,8}\b")
 
 
-class SemanticNameTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_the_short_names_resolve_to_the_active_theme(self):
-        self.assertEqual(ui.INK, theme_color("text"))
-        self.assertEqual(ui.DIM, theme_color("muted"))
-        self.assertEqual(ui.ACCENT, theme_color("accent"))
-        self.assertEqual(ui.GO, theme_color("success"))
-        self.assertEqual(ui.WARN, theme_color("warning"))
-
-    def test_the_short_names_are_the_ones_the_wizard_actually_asks_for(self):
-        used = set(re.findall(r"\bui\.([A-Z]+)\b", WIZARD_SOURCE))
-        for name in sorted(used):
-            self.assertTrue(hasattr(ui, name), name)
-
-    def test_an_unknown_name_is_still_an_attribute_error(self):
-        with self.assertRaises(AttributeError):
-            ui.MAUVE
+class ToneVocabularyTests(unittest.TestCase):
+    def test_the_module_offers_no_colour_aliases(self):
+        # Pages name theme tones; no module __getattr__ turns an unknown
+        # ui.<name> into a colour, so mypy checks every name the wizard uses.
+        self.assertNotIn("__getattr__", vars(ui))
+        for name in ("INK", "DIM", "ACCENT", "GO", "WARN"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(ui, name))
 
 
 if __name__ == "__main__":

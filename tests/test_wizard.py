@@ -492,7 +492,23 @@ class PrefixPageTests(WizardCase):
         note = self.wiz.prefix_note.text()
         self.assertIn("plainname", note)
         self.assertIn("digits", note)
-        self.assertIn(ui.WARN, self.wiz.prefix_note.styleSheet())
+        self.assertEqual(self.wiz.prefix_note.property("tone"), "warning")
+
+    def test_an_emptied_location_is_shown_as_a_warning(self):
+        # The first check must leave no colour of its own on the note, or it
+        # would outrank the warning tone the empty field asks for.
+        self.wiz.prefix_edit.setText(str(self.root / "prefix-9999998"))
+        self.wiz.prefix_edit.setText("")
+
+        self.assertEqual(self.wiz.prefix_note.styleSheet(), "")
+        self.assertEqual(self.wiz.prefix_note.property("tone"), "warning")
+
+    def test_a_usable_location_after_a_flagged_one_is_muted_again(self):
+        self.wiz.prefix_edit.setText(str(self.root / "plainname"))
+        self.wiz.prefix_edit.setText(str(self.root / "prefix-9999998"))
+
+        self.assertEqual(self.wiz.prefix_note.property("tone"), "muted")
+        self.assertEqual(self.wiz.prefix_note.styleSheet(), "")
 
     def test_a_folder_name_with_digits_is_not_flagged(self):
         self.wiz.prefix_edit.setText(str(self.root / "prefix-9999998"))
