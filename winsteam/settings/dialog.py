@@ -215,7 +215,7 @@ class SettingsDialog(SettingsActionsBase):
         apply_app_theme(QApplication.instance(), self._original_theme)
         super().reject()
 
-    def save(self):
+    def save(self) -> None:
         """Validate the current choices, then atomically write the config."""
         pairs = [
             box.property("pair") for box in self.env_boxes if box.isChecked()

@@ -120,7 +120,7 @@ def set_themed_pixmap(label, name, size=16, role="text"):
     return label
 
 
-def themed_svg_text(path):
+def themed_svg_text(path: str | Path) -> str:
     """Substitute every role the active theme defines.
 
     A fixed subset silently left unknown tokens in the markup, where the

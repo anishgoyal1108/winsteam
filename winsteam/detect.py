@@ -29,6 +29,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from winsteam.env import STEAM_ROOT_CANDIDATES
 
@@ -54,7 +55,7 @@ HINT = (
 )
 
 
-def candidate_roots():
+def candidate_roots() -> list[tuple[Path, str]]:
     """Every place a Steam install is plausibly installed, in priority order."""
     home = Path.home()
     candidates = [
@@ -70,7 +71,8 @@ def candidate_roots():
     ]
     # The shared list already holds two of the paths spelled out below, and a
     # folder offered twice is reported twice.
-    out, seen = [], set()
+    out: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
     for path, kind in candidates:
         if path in seen:
             continue
@@ -85,14 +87,14 @@ def score(path: Path):
     return len(present), present
 
 
-def library_paths(root: Path):
+def library_paths(root: Path) -> list[Path]:
     """Extra library folders this install knows about, from libraryfolders.vdf.
 
     A user with games on a second disk has them listed here and nowhere else,
     so missing this would silently drop most of their library.
     """
     vdf = root / "steamapps" / "libraryfolders.vdf"
-    out = []
+    out: list[Path] = []
     try:
         text = vdf.read_text(errors="replace")
     except OSError:
@@ -109,7 +111,7 @@ def library_paths(root: Path):
     return out
 
 
-def count_dir(p: Path, dirs_only=False):
+def count_dir(p: Path, dirs_only: bool = False) -> int:
     try:
         return sum(1 for e in p.iterdir() if not dirs_only or e.is_dir())
     except OSError:
@@ -136,7 +138,22 @@ def is_full_install(root: Path) -> bool:
         return False
 
 
-def describe(root: Path, kind: str):
+class SteamInstall(TypedDict):
+    """What describe() finds in one Steam folder."""
+    path: str
+    kind: str
+    full_install: bool
+    games: int
+    manifests: int
+    compatdata: int
+    accounts: list[str]
+    has_userdata: bool
+    has_config: bool
+    has_shortcuts: bool
+    extra_libraries: list[str]
+
+
+def describe(root: Path, kind: str) -> SteamInstall:
     """What is actually inside, so the wizard can say 'migrate 83 games' rather
     than 'migrate a directory'."""
     sa = root / "steamapps"
@@ -170,11 +187,11 @@ def describe(root: Path, kind: str):
     }
 
 
-def detect():
+def detect() -> list[SteamInstall]:
     """Every distinct Steam install found, best first. Resolved paths are
     de-duplicated because ~/.steam/steam is usually a symlink to one of the
     others and would otherwise be reported twice."""
-    seen = {}
+    seen: dict[Path, SteamInstall] = {}
     for path, kind in candidate_roots():
         try:
             if not path.is_dir():
@@ -193,7 +210,8 @@ def detect():
     return out
 
 
-def check(path, _seen=None):
+def check(path: str | Path, _seen: set[Path] | None = None
+          ) -> tuple[bool, str, SteamInstall | None]:
     """Validate a directory the user picked. Returns (ok, message, info)."""
     try:
         p = Path(path).expanduser().resolve()

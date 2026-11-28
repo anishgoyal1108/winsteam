@@ -30,6 +30,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
 from PyQt6.QtGui import QFont, QGuiApplication
@@ -528,21 +529,25 @@ class Runner:
         if self.on_finished:
             self.on_finished(ok, code, ran_for, "\n".join(self.buffer))
 
-    def stop(self, timeout_ms=3000):
+    def stop(self, timeout_ms: int = 3000) -> None:
         """Kill the child and free the slot without waiting for its signals."""
         proc, self.proc = self.proc, None
         if proc is None:
             return
+        # A log file means a command that outlives the window (start, adopt);
+        # without one it is the QProcess start made.
         if self.log_path is not None:
+            outliving = cast("subprocess.Popen[bytes] | _Adopted", proc)
             self._stop_following()
-            proc.kill()
+            outliving.kill()
             try:
-                proc.wait(timeout_ms / 1000)
+                outliving.wait(timeout_ms / 1000)
             except subprocess.TimeoutExpired:
                 pass  # killed; whoever reaps it is not this window's wait
             return
-        proc.kill()
-        proc.waitForFinished(timeout_ms)
+        child = cast(QProcess, proc)
+        child.kill()
+        child.waitForFinished(timeout_ms)
 
     def text(self):
         return "\n".join(self.buffer)

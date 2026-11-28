@@ -92,7 +92,7 @@ def driver_of(d):
         return ""
 
 
-def modules_alias_path():
+def modules_alias_path() -> Path:
     """The running kernel's table of which module binds which device.
 
     WINSTEAM_MODULES_ALIAS overrides it, for the same reason WINSTEAM_SYS_HID
@@ -113,7 +113,7 @@ def driver_module(driver):
         return driver.replace("-", "_")
 
 
-def driver_products(driver=STEAM_INPUT_DRIVER):
+def driver_products(driver: str = STEAM_INPUT_DRIVER) -> list[str]:
     """Every product the driver's module says it binds, plugged in or not.
 
     Empty when the table cannot be read or does not list the module, which
@@ -125,7 +125,7 @@ def driver_products(driver=STEAM_INPUT_DRIVER):
         text = modules_alias_path().read_text(errors="replace")
     except OSError:
         return []
-    found = set()
+    found: set[str] = set()
     for line in text.splitlines():
         m = _HID_ALIAS.match(line)
         if m and m.group(3) == module:
@@ -150,7 +150,7 @@ def read(p, default=""):
         return default
 
 
-def parse_uevent(d):
+def parse_uevent(d: Path) -> dict[str, str] | None:
     """The KEY=VALUE settings in a device's uevent.
 
     None when the file is there and cannot be read, which is not the same as
@@ -164,7 +164,7 @@ def parse_uevent(d):
         return {}
     except OSError:
         return None
-    out = {}
+    out: dict[str, str] = {}
     for line in text.splitlines():
         key, separator, value = line.partition("=")
         # Anything that is not KEY=VALUE is not a setting. Storing it as a key
@@ -176,13 +176,14 @@ def parse_uevent(d):
     return out
 
 
-def guess_kind(d):
+def guess_kind(d: Path) -> str:
     """Best-effort device class from the report descriptor's usage page/usage."""
     try:
         blob = (d / "report_descriptor").read_bytes()
     except OSError:
         return ""
-    page = usage = None
+    page: int | None = None
+    usage: int | None = None
     i = 0
     while i < len(blob) and i < 64:
         b = blob[i]
@@ -197,6 +198,8 @@ def guess_kind(d):
         if page is not None and usage is not None:
             break
         i += 1 + size
+    if page is None or usage is None:
+        return ""
     return KIND.get((page, usage), "")
 
 

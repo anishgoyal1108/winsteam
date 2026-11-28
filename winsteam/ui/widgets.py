@@ -146,7 +146,7 @@ class SettingsSection(QGroupBox):
         return label
 
 
-def configure_text_wrapping(root):
+def configure_text_wrapping(root: QWidget) -> None:
     """Make wrapping a property of the settings surface, not each call site."""
     for label in root.findChildren(QLabel):
         if not label.text() or label.property("winsteam-nowrap"):
@@ -160,7 +160,7 @@ def configure_text_wrapping(root):
         label.updateGeometry()
 
 
-def setup_settings_window(dialog):
+def setup_settings_window(dialog) -> None:
     """Install the shared scroll/content/action shell on a QDialog."""
     dialog._initial_size_applied = False
     outer = QVBoxLayout(dialog)
@@ -198,7 +198,7 @@ def setup_settings_window(dialog):
     outer.addWidget(dialog.button_bar)
 
 
-def apply_screen_aware_size(dialog):
+def apply_screen_aware_size(dialog) -> None:
     """Choose a useful initial size without exceeding the available desktop."""
     if dialog._initial_size_applied:
         return

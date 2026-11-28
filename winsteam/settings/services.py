@@ -16,8 +16,12 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QFileDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
     QListWidgetItem,
     QMessageBox,
 )
@@ -121,7 +125,7 @@ def _prefix_root_warnings(root):
     return warnings
 
 
-def normalize_prefix_root(path):
+def normalize_prefix_root(path: str | Path) -> tuple[Path | None, str | None]:
     """Map whatever the user picked in the file dialog onto the prefix root.
 
     People reasonably point at any of three levels, so accept all of them:
@@ -280,7 +284,7 @@ def prefix_library_games() -> list[tuple[str, int]]:
     rather than saying "Either choice keeps your installed games".
     """
     steamapps = Path(env.steam_dir) / "steamapps"
-    games = []
+    games: list[tuple[str, int]] = []
     try:
         manifests = sorted(steamapps.glob("appmanifest_*.acf"))
     except OSError:
@@ -515,11 +519,11 @@ class SettingsActions(QDialog):
     slots can fire.
     """
 
-    lib_list = None
-    lib_note = None
-    prefix_edit = None
-    prefix_note = None
-    proton_combo = None
+    lib_list: QListWidget = None  # type: ignore[assignment]
+    lib_note: QLabel = None  # type: ignore[assignment]
+    prefix_edit: QLineEdit = None  # type: ignore[assignment]
+    prefix_note: QLabel = None  # type: ignore[assignment]
+    proton_combo: QComboBox = None  # type: ignore[assignment]
     _proton_start = ""
 
     # ---- maintenance ------------------------------------------------------
@@ -528,7 +532,7 @@ class SettingsActions(QDialog):
 
         LogViewer(self).exec()
 
-    def remove_linux_mappings(self):
+    def remove_linux_mappings(self) -> None:
         """Take back the Proton mappings WinSteam wrote for the games it
         started (winsteam/linux_mapping.py)."""
         from winsteam import linux_mapping
@@ -562,7 +566,7 @@ class SettingsActions(QDialog):
                      "as they are: " + ", ".join(left))
         QMessageBox.information(self, "Proton mappings removed", text)
 
-    def regen_shortcuts(self):
+    def regen_shortcuts(self) -> None:
         script = env.home / "gen-game-shortcuts.sh"
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
@@ -593,7 +597,7 @@ class SettingsActions(QDialog):
             self, "Desktop shortcuts", (r.stdout or "done").strip()[-1500:]
         )
 
-    def select_wineland(self):
+    def select_wineland(self) -> None:
         """Refresh the whitelist and put the newest build in front of the user.
 
         There is nothing to "check" upstream any more: only whitelisted
@@ -657,7 +661,7 @@ class SettingsActions(QDialog):
             f"bundled patches. {how}{unread}",
         )
 
-    def check_winsteam(self):
+    def check_winsteam(self) -> None:
         """Ask winsteam-selfupdate.sh, and offer an install only where it can
         put one in.
 
@@ -790,7 +794,7 @@ class SettingsActions(QDialog):
         self.accept()
 
     # ---- reset ------------------------------------------------------------
-    def reset_winsteam(self):
+    def reset_winsteam(self) -> None:
         """Pick a scope, offer a backup, confirm once, then wipe and hand the
         user back to first-time setup."""
         # Before any question: a reset under a running session deletes the
@@ -885,7 +889,7 @@ class SettingsActions(QDialog):
     def _perform_reset(self, everything):
         removed, failed = [], []
 
-        def rm(path):
+        def rm(path: str | Path) -> None:
             path = Path(path)
             if not path.exists():
                 return
@@ -918,7 +922,7 @@ class SettingsActions(QDialog):
         self.accept()
 
     # ---- library folders --------------------------------------------------
-    def load_libraries(self):
+    def load_libraries(self) -> None:
         """The detected install is shown but not editable: it is where the
         compatibility tools live, so removing it would break the session."""
         self.lib_list.clear()
@@ -1023,7 +1027,7 @@ class SettingsActions(QDialog):
             "Folders on the same disk share a letter."
         )
 
-    def add_library(self):
+    def add_library(self) -> None:
         d = QFileDialog.getExistingDirectory(
             self, "Add a Steam library folder", str(Path.home())
         )
@@ -1043,10 +1047,8 @@ class SettingsActions(QDialog):
                 "another disk.",
             )
             return
-        existing = [
-            self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.lib_list.count())
-        ]
+        existing = [item.data(Qt.ItemDataRole.UserRole)
+                    for item in self._library_items()]
         if str(p) in existing or (env.steam_root and p == Path(env.steam_root)):
             QMessageBox.information(
                 self, "Already added", f"{p} is already in the list."
@@ -1072,16 +1074,20 @@ class SettingsActions(QDialog):
         self._relabel_libraries()
         self._update_lib_note()
 
-    def collect_libraries(self):
+    def collect_libraries(self) -> str:
         return ":".join(
             filter(
                 None,
                 (
-                    self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
-                    for i in range(self.lib_list.count())
+                    item.data(Qt.ItemDataRole.UserRole)
+                    for item in self._library_items()
                 ),
             )
         )
+
+    def _library_items(self) -> list[QListWidgetItem]:
+        rows = (self.lib_list.item(i) for i in range(self.lib_list.count()))
+        return [item for item in rows if item is not None]
 
     def _critical_changes(self, updates):
         """Gather the (label, old, new) rows and their notes for a save, and
@@ -1137,7 +1143,7 @@ class SettingsActions(QDialog):
         return changes, notes, env.proposed(prefix_root=new_prefix or None,
                                             extra_libraries=new_libs)
 
-    def review_critical_changes(self, updates):
+    def review_critical_changes(self, updates: dict[str, str]) -> bool:
         """Show the review dialog when something risky changed.
 
         Returns True to continue saving. The environment handed to the checker
@@ -1162,7 +1168,7 @@ class SettingsActions(QDialog):
         dlg = ChangeReview(self, changes, notes, after, bool(env.flatpak))
         return dlg.exec() == QDialog.DialogCode.Accepted
 
-    def apply_proton_choice(self):
+    def apply_proton_choice(self) -> str:
         """Install the selected build if it is not the one already in use.
 
         Done after the config is written so the rest of the settings are saved
@@ -1221,7 +1227,7 @@ class SettingsActions(QDialog):
         )
         return kept
 
-    def local_tags(self):
+    def local_tags(self) -> set[str]:
         """Release tags that are unpacked in compatibilitytools.d.
 
         A build can be on disk without being the one in use, so "installed" and
@@ -1241,7 +1247,7 @@ class SettingsActions(QDialog):
             pass  # an unreadable compat dir lists no installed tags
         return out
 
-    def browse_prefix(self):
+    def browse_prefix(self) -> None:
         d = QFileDialog.getExistingDirectory(
             self, "Locate a wine prefix", self.prefix_edit.text() or str(Path.home())
         )
@@ -1252,7 +1258,7 @@ class SettingsActions(QDialog):
                 return
             self.prefix_edit.setText(str(root))
 
-    def check_prefix(self, _text=None):
+    def check_prefix(self, _text: str | None = None) -> None:
         """Live feedback, but never blocking -- a path that does not exist yet is
         legitimate if the user is about to run setup into it."""
         t = self.prefix_edit.text().strip()

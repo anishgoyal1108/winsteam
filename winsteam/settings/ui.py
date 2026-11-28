@@ -42,7 +42,7 @@ SAREK_WARNING = (
 class ThemeSection(SettingsSection):
     """Live appearance controls backed by semantic application palettes."""
 
-    changed = pyqtSignal()
+    changed = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, config, parent=None):
         super().__init__("Appearance", parent)
@@ -114,7 +114,7 @@ class InstallationSection(SettingsSection):
 
 
 class PrefixSection(SettingsSection):
-    browseRequested = pyqtSignal()
+    browseRequested = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, value, parent=None):
         super().__init__("Wine prefix", parent)
@@ -156,8 +156,8 @@ class ProtonSection(SettingsSection):
 
 
 class LibrarySection(SettingsSection):
-    addRequested = pyqtSignal()
-    removeRequested = pyqtSignal()
+    addRequested = pyqtSignal()  # type: ignore[call-arg]
+    removeRequested = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, parent=None):
         super().__init__("Steam library folders", parent)
@@ -641,7 +641,7 @@ class HidSection(SettingsSection):
         """WINSTEAM_HIDRAW_AUTO as the config file holds it."""
         return "1" if self.auto.isChecked() else "0"
 
-    def value(self):
+    def value(self) -> str:
         if self.every.isChecked():
             return "1"
         selected = []
@@ -661,15 +661,15 @@ class HidSection(SettingsSection):
 
 
 class MaintenanceSection(SettingsSection):
-    logsRequested = pyqtSignal()
-    shortcutsRequested = pyqtSignal()
-    winelandUpdateRequested = pyqtSignal()
-    winsteamUpdateRequested = pyqtSignal()
-    resetRequested = pyqtSignal()
-    backupRequested = pyqtSignal()
-    restoreRequested = pyqtSignal()
-    firstTimeSetupRequested = pyqtSignal()
-    linuxMappingsRequested = pyqtSignal()
+    logsRequested = pyqtSignal()  # type: ignore[call-arg]
+    shortcutsRequested = pyqtSignal()  # type: ignore[call-arg]
+    winelandUpdateRequested = pyqtSignal()  # type: ignore[call-arg]
+    winsteamUpdateRequested = pyqtSignal()  # type: ignore[call-arg]
+    resetRequested = pyqtSignal()  # type: ignore[call-arg]
+    backupRequested = pyqtSignal()  # type: ignore[call-arg]
+    restoreRequested = pyqtSignal()  # type: ignore[call-arg]
+    firstTimeSetupRequested = pyqtSignal()  # type: ignore[call-arg]
+    linuxMappingsRequested = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, parent=None):
         super().__init__("Maintenance", parent)

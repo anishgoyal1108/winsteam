@@ -90,7 +90,8 @@ def vdf_unescape(value: str) -> str:
     return "".join(out)
 
 
-def find_block(lines: list[str], start: int, key: str):
+def find_block(lines: list[str], start: int, key: str
+               ) -> tuple[int, int, int] | None:
     """Locate the `"key" {` block at or after line `start`.
 
     Returns (key_line, open_brace_line, close_brace_line), or None.

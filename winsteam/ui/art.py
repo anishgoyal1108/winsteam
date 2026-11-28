@@ -42,7 +42,7 @@ NAMES = {
 # appid/kind pairs with nothing on disk, each remembered against the state of
 # the folders that were searched. Steam downloads artwork while the launcher is
 # open, so a miss is only worth reusing until those folders change.
-_MISS = {}
+_MISS: dict[tuple[str | int, str], object] = {}
 _MISS_LIMIT = 4096
 
 

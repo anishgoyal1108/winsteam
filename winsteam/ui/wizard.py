@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Mapping
 from html import escape
 from pathlib import Path
 
@@ -276,7 +277,7 @@ class SetupWizard(QDialog):
         sa.setFrameShape(QFrame.Shape.NoFrame)
         return sa
 
-    def _page(self):
+    def _page(self) -> tuple[QWidget, QVBoxLayout]:
         w = QWidget()
         w.setObjectName("page")
         v = QVBoxLayout(w)
@@ -285,7 +286,7 @@ class SetupWizard(QDialog):
         return w, v
 
     # ---- 1 welcome ---------------------------------------------------------
-    def page_welcome(self):
+    def page_welcome(self) -> QWidget:
         w, v = self._page()
         v.addStretch(2)
         big = QLabel()
@@ -315,7 +316,7 @@ class SetupWizard(QDialog):
         return w
 
     # ---- 2 acknowledgement -------------------------------------------------
-    def page_ack(self):
+    def page_ack(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("How WinSteam relates to your Steam"))
         card = QLabel(ACK_TEXT)
@@ -330,7 +331,7 @@ class SetupWizard(QDialog):
         return w
 
     # ---- 3 proton ----------------------------------------------------------
-    def page_proton(self):
+    def page_proton(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Choose a Proton build"))
         v.addWidget(ui.body(
@@ -349,7 +350,7 @@ class SetupWizard(QDialog):
         v.addStretch(1)
         return w
 
-    def load_releases(self):
+    def load_releases(self) -> None:
         # Cleared first: it runs again once a newer whitelist is read, and
         # the entries would otherwise accumulate.
         self.tool_combo.clear()
@@ -386,7 +387,7 @@ class SetupWizard(QDialog):
             + "verified against the bundled patches, so any of them installs "
               "cleanly.")
 
-    def ask_for_newer_whitelist(self):
+    def ask_for_newer_whitelist(self) -> None:
         """Ask whether a newer whitelist was published, in a process of its
         own, and read the list again when the answer is in.
 
@@ -416,7 +417,7 @@ class SetupWizard(QDialog):
                 self.tool_combo.setCurrentIndex(at)
 
     # ---- 4 prefix ----------------------------------------------------------
-    def page_prefix(self):
+    def page_prefix(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Where should the prefix live?"))
         v.addWidget(ui.body(
@@ -489,7 +490,7 @@ class SetupWizard(QDialog):
         self._refresh_nav()
 
     # ---- 5 library ---------------------------------------------------------
-    def page_library(self):
+    def page_library(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Your existing Steam"))
         self.src_label = ui.body("Looking for a Steam installation...")
@@ -528,7 +529,7 @@ class SetupWizard(QDialog):
         v.addStretch(1)
         return w
 
-    def adopted_steam_root(self):
+    def adopted_steam_root(self) -> Path | None:
         """The Steam folder setup will run things from, when it is not the one
         WinSteam finds by itself; None otherwise.
 
@@ -548,7 +549,7 @@ class SetupWizard(QDialog):
             pass
         return chosen
 
-    def detect_steam_install(self):
+    def detect_steam_install(self) -> None:
         self.migrate_from = ""
         self.migrate_full = False
         try:
@@ -560,7 +561,7 @@ class SetupWizard(QDialog):
         # a timer callback, leaving the step on "Looking for a Steam
         # installation..." for good.
         first = found[0] if isinstance(found, list) and found else None
-        d = first if isinstance(first, dict) else {}
+        d: Mapping[str, object] = first if isinstance(first, dict) else {}
         path = str(d.get("path") or "")
         if path:
             self.migrate_from = path
@@ -615,7 +616,7 @@ class SetupWizard(QDialog):
         return assign_drive_letters(
             paths, self.prefix_edit.text().strip() or env.prefix_root)
 
-    def refresh_library_list(self):
+    def refresh_library_list(self) -> None:
         """Rebuild the list so the detected install is in it, not just implied.
 
         Showing every mount, with the drive letter and the Windows path each
@@ -698,7 +699,7 @@ class SetupWizard(QDialog):
                 if x != self.migrate_from]
 
     # ---- 6 stages ----------------------------------------------------------
-    def page_stages(self):
+    def page_stages(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("What should setup do?"))
         v.addWidget(ui.body("Everything here is optional except the patches."))
@@ -750,7 +751,7 @@ class SetupWizard(QDialog):
             box.setChecked(self._beta_shown)
 
     # ---- 7 flatpak permissions --------------------------------------------
-    def page_perms(self):
+    def page_perms(self) -> QWidget:
         w, v = self._page()
         # Written by refresh_perms from what the check found: a fixed text
         # can say "cannot reach these paths yet" above "The sandbox can reach
@@ -777,15 +778,15 @@ class SetupWizard(QDialog):
         v.addWidget(self.perm_status)
         return w
 
-    def refresh_perms(self):
+    def refresh_perms(self) -> None:
         for i in reversed(range(self.perm_layout.count())):
             item = self.perm_layout.takeAt(i)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
             if widget is not None:
                 # Unparented first: deleteLater only queues the deletion, so
                 # until the event loop runs again the old rows are still
                 # painted, over whatever has replaced them.
-                widget.setParent(None)
+                widget.setParent(None)  # type: ignore[call-overload]
                 widget.deleteLater()
         # The choices from earlier steps decide which paths matter, so they are
         # applied to the environment before asking.
@@ -881,7 +882,7 @@ class SetupWizard(QDialog):
         self.perm_howto.setVisible(outcome in ("missing", "capabilities"))
 
     # ---- 8 confirm ---------------------------------------------------------
-    def page_confirm(self):
+    def page_confirm(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Ready to install"))
         v.addWidget(ui.body(
@@ -892,7 +893,7 @@ class SetupWizard(QDialog):
         v.addWidget(self.summary, 1)
         return w
 
-    def refresh_summary(self):
+    def refresh_summary(self) -> None:
         lines = []
         tag = self.tool_combo.currentData() or "(newest available)"
         lines.append(f"Proton build       {tag}")
@@ -914,7 +915,7 @@ class SetupWizard(QDialog):
         self.summary.setPlainText("\n".join(lines))
 
     # ---- 9 install ---------------------------------------------------------
-    def page_install(self):
+    def page_install(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Installing"))
         self.stage_label = ui.body("Ready when you are.", ui.INK)
@@ -936,7 +937,7 @@ class SetupWizard(QDialog):
         v.addLayout(row)
         return w
 
-    def build_args(self):
+    def build_args(self) -> list[str]:
         args = ["run"]
         for key, cb in self.boxes.items():
             if key == "beta":
@@ -957,7 +958,7 @@ class SetupWizard(QDialog):
             args.append(f"--tool-tag={tag}")
         return args
 
-    def persist_choices(self):
+    def persist_choices(self) -> bool:
         """Write what was chosen where the Settings window reads it.
 
         Done before the install so that a run which fails halfway still leaves
@@ -987,7 +988,7 @@ class SetupWizard(QDialog):
         """The running setup process, None when no install is in flight."""
         return self._setup_runner.proc
 
-    def start_install(self):
+    def start_install(self) -> None:
         if self.proc is not None:
             return
         if not self.persist_choices():
@@ -1027,7 +1028,7 @@ class SetupWizard(QDialog):
             self.substep.setText(line.strip()[:120])
             self.log.appendPlainText(line)
 
-    def confirm_close_during_install(self):
+    def confirm_close_during_install(self) -> str:
         """What to do about a running install when the window is closed."""
         box = QMessageBox(self)
         box.setWindowTitle("Setup is still running")
@@ -1091,7 +1092,7 @@ class SetupWizard(QDialog):
             self.next_btn.setEnabled(True)
 
     # ---- 9 sign in ---------------------------------------------------------
-    def page_login(self):
+    def page_login(self) -> QWidget:
         w, v = self._page()
         v.addStretch(1)
         v.addWidget(ui.heading("Almost there"))
@@ -1191,7 +1192,7 @@ class SetupWizard(QDialog):
         except OSError:
             return {}
 
-    def confirm_login(self):
+    def confirm_login(self) -> None:
         st = self.login_status()
         if not st.get("signed_in"):
             self.login_note.setText(
@@ -1217,7 +1218,7 @@ class SetupWizard(QDialog):
         self.login_bar.setVisible(True)
         self.run_finishing(signed_in=False)
 
-    def run_finishing(self, signed_in=True):
+    def run_finishing(self, signed_in: bool = True) -> None:
         if getattr(self, "_finishing", False):
             return
         self._finishing = True
@@ -1323,7 +1324,7 @@ class SetupWizard(QDialog):
         return "done"
 
     # ---- 10 done -----------------------------------------------------------
-    def page_done(self):
+    def page_done(self) -> QWidget:
         w, v = self._page()
         v.addStretch(1)
         big = QLabel()
@@ -1448,7 +1449,7 @@ class SetupWizard(QDialog):
             return page - 1
         return page
 
-    def show_page(self, idx):
+    def show_page(self, idx: int) -> None:
         self.index = idx
         self.pages.setCurrentIndex(idx)
         self.rail.set_current(self._rail_index(idx))
@@ -1496,7 +1497,7 @@ class SetupWizard(QDialog):
             ok = self._installed_ok and not installing
         self.next_btn.setEnabled(ok)
 
-    def go_next(self):
+    def go_next(self) -> None:
         idx = self.index
         if idx == 5:
             # Straight to the confirmation when there is no sandbox to check.
@@ -1520,7 +1521,7 @@ class SetupWizard(QDialog):
             return
         self.show_page(idx + 1)
 
-    def go_back(self):
+    def go_back(self) -> None:
         idx = self.index
         if idx == self.PAGE_CONFIRM and not self._flatpak_step_needed():
             self.show_page(5)

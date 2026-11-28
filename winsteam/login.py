@@ -36,19 +36,37 @@ Usage:
 import json
 import re
 import sys
+from typing import TypedDict
 
 from winsteam.env import env
 
 
-def login_accounts():
+class LoginAccount(TypedDict):
+    """One account loginusers.vdf lists."""
+    steamid: str
+    account: str
+    persona: str
+
+
+class LoginStatus(TypedDict):
+    """What status() reports about the client's sign-in."""
+    signed_in: bool
+    accounts: list[LoginAccount]
+    configured_ids: list[str]
+    active_user: int | None
+    matched: list[LoginAccount]
+    client_installed: bool
+
+
+def login_accounts() -> list[LoginAccount]:
     """[(steamid, account_name, persona)] from loginusers.vdf."""
     f = env.steam_dir / "config" / "loginusers.vdf"
     try:
         text = f.read_text(errors="replace")
     except OSError:
         return []
-    out = []
-    cur = None
+    out: list[LoginAccount] = []
+    cur: LoginAccount | None = None
     for line in text.splitlines():
         s = line.strip()
         m = re.match(r'^"(\d{17})"$', s)
@@ -67,7 +85,7 @@ def login_accounts():
     return out
 
 
-def active_user():
+def active_user() -> int | None:
     """The ActiveUser dword from the prefix registry, or None if unreadable.
 
     Steam writes the 32-bit account id here and zeroes it on logout.
@@ -82,7 +100,8 @@ def active_user():
         text = reg.read_text(errors="replace")
     except OSError:
         return None
-    found, section = [], ""
+    found: list[tuple[bool, int]] = []
+    section = ""
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("["):
@@ -97,9 +116,9 @@ def active_user():
     return found[0][1]
 
 
-def account_ids_with_config():
+def account_ids_with_config() -> list[str]:
     """Account ids the client has actually written a localconfig.vdf for."""
-    out = []
+    out: list[str] = []
     try:
         for d in (env.steam_dir / "userdata").iterdir():
             if d.is_dir() and d.name.isdigit() and \
@@ -110,13 +129,13 @@ def account_ids_with_config():
     return out
 
 
-def status():
+def status() -> LoginStatus:
     accounts = login_accounts()
     configured = account_ids_with_config()
     act = active_user()
 
     # steamid64 -> 32-bit account id, so the two lists can be compared.
-    def acct_id(steamid):
+    def acct_id(steamid: str) -> str:
         return str(int(steamid) - 76561197960265728)
 
     matched = [a for a in accounts if acct_id(a["steamid"]) in configured]

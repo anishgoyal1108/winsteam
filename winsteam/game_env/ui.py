@@ -61,7 +61,7 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
         self._severities = severities
         self.rehighlight()
 
-    def highlightBlock(self, text: str) -> None:
+    def highlightBlock(self, text: str | None) -> None:
         severity = self._severities.get(self.currentBlock().blockNumber())
         if not severity:
             return
@@ -69,7 +69,7 @@ class EnvironmentLineHighlighter(QSyntaxHighlighter):
         highlight.setAlpha(64)
         formatting = QTextCharFormat()
         formatting.setBackground(highlight)
-        self.setFormat(0, len(text), formatting)
+        self.setFormat(0, len(text or ""), formatting)
 
 
 class EnvironmentTextEdit(QPlainTextEdit):
@@ -125,8 +125,8 @@ class EnvironmentTextEdit(QPlainTextEdit):
             return
         super().keyPressEvent(event)
 
-    def setPlainText(self, text: str) -> None:
-        super().setPlainText(self._one_assignment_per_line(text))
+    def setPlainText(self, text: str | None) -> None:
+        super().setPlainText(self._one_assignment_per_line(text or ""))
 
     def insertFromMimeData(self, source) -> None:
         if source.hasText():
@@ -234,7 +234,7 @@ class EnvironmentContext:
 class GameEnvironmentPanel(QWidget):
     """Curated switches with a one-assignment-per-line custom editor."""
 
-    changed = pyqtSignal()
+    changed = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -743,7 +743,7 @@ def confirm_environment_issues(
 
 def confirm_renderer_issues(parent, issues) -> bool:
     """Let the user review renderer config issues before launching."""
-    groups = {}
+    groups: dict[tuple[str, str], list] = {}
     for issue in issues:
         groups.setdefault((issue.severity, issue.category), []).append(issue)
     if not groups:

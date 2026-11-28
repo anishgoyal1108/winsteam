@@ -12,7 +12,8 @@ from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import set_tone
 
 
-def art_icon(appid, w=88, h=41, dim=False, warning=False):
+def art_icon(appid: str | int, w: int = 88, h: int = 41, dim: bool = False,
+             warning: bool = False) -> QIcon | None:
     """List thumbnail, or None. Read straight from the Steam client's own
     image cache on disk, so it is instant and works offline."""
     try:
@@ -66,7 +67,7 @@ class Toast(QFrame):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
 
-    def show_message(self, text, msecs=4000, kind="info"):
+    def show_message(self, text: str, msecs: int = 4000, kind: str = "info") -> None:
         set_tone(self, {"good": "success", "warn": "warning"}.get(kind, "info"))
         self.label.setText(text)
         self.adjustSize()

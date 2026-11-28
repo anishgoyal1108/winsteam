@@ -250,7 +250,7 @@ class ChangeReview(QDialog):
                 widget.setParent(None)
                 widget.deleteLater()
 
-    def run_check(self):
+    def run_check(self) -> None:
         """Verify the sandbox against the NEW settings, not the saved ones."""
         self._clear_perms()
         self.status.setText("Checking what the Steam sandbox can reach...")
