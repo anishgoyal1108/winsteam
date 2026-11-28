@@ -14,6 +14,7 @@ from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
     config_not_saved, hid_devices, normalize_prefix_root, wineland_releases,
+    windows_client_installed,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
@@ -40,10 +41,8 @@ class SettingsDialog(SettingsActionsBase):
         self._original_theme = theme_preferences(cfg)
 
         tag = env.installed_tag() or "not installed"
-        client = "installed" if any(
-            (env.steam_dir / name).is_file()
-            for name in ("steam.exe", "Steam.exe")
-        ) else "not installed"
+        client = ("installed" if windows_client_installed()
+                  else "not installed")
         self.installation_section = InstallationSection([
             ("Proton build:", tag),
             ("Compat tool:", env.tool or "not installed"),

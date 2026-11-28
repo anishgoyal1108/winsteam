@@ -1094,6 +1094,45 @@ class EnvironmentIssueGroupingTests(unittest.TestCase):
         self.assertEqual(group_environment_issues([]), [])
 
 
+class SteamClientHelperTests(unittest.TestCase):
+    """Where the Windows client sits in a prefix, and whether it is there:
+    one rule for the launcher's gate, Settings, the review, the restore
+    note and the sign-in status."""
+
+    def test_either_spelling_of_the_client_counts(self):
+        for present, expected in ((["steam.exe"], True), (["Steam.exe"], True),
+                                  ([], False), (["steamwebhelper.exe"], False)):
+            with self.subTest(present=present), \
+                    tempfile.TemporaryDirectory() as directory:
+                steam_dir = Path(directory)
+                for name in present:
+                    (steam_dir / name).write_bytes(b"MZ")
+                self.assertIs(winsteam.env.steam_client_in(steam_dir), expected)
+
+    def test_a_folder_named_like_the_client_is_not_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "steam.exe").mkdir()
+
+            self.assertFalse(winsteam.env.steam_client_in(Path(directory)))
+
+    def test_a_folder_that_cannot_be_read_holds_no_client(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(Path, "is_file",
+                             side_effect=PermissionError(13, "denied")):
+            self.assertFalse(winsteam.env.steam_client_in(Path(directory)))
+
+    def test_the_client_folder_is_the_one_an_env_resolves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "prefixes" / "prefix-9999998"
+            resolved = build_env(home, WINSTEAM_PREFIX_ROOT=str(root))
+
+            self.assertEqual(winsteam.env.steam_dir_of(root), resolved.steam_dir)
+            self.assertEqual(
+                winsteam.env.steam_dir_of(root),
+                root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam")
+
+
 class ProposedSteamRootTests(unittest.TestCase):
     """A Steam root not saved yet, resolved as if it were."""
 

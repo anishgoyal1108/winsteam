@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
                              QWidget)
 
 import winsteam.perms as perms
+from winsteam.env import steam_client_in, steam_dir_of
 from winsteam.ui.theme import color, set_tone
 from winsteam.ui.widgets import CommandRow
 
@@ -58,10 +59,7 @@ def vet_prefix(path: str | Path) -> tuple[str, str]:
 
     marker = p / "pfx" / "drive_c"
     if marker.is_dir():
-        client = p / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
-        has_client = any((client / n).is_file()
-                         for n in ("steam.exe", "Steam.exe"))
-        if has_client:
+        if steam_client_in(steam_dir_of(p)):
             return "ok", ("An existing WinSteam prefix with the Windows Steam "
                           "client already installed. It will be reused as-is.")
         return "caution", ("An existing wine prefix, but with no Windows Steam "

@@ -26,8 +26,8 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from winsteam.env import (
-    assign_drive_letters, config_path, env, read_config, windows_path_for,
-    write_config,
+    assign_drive_letters, config_path, env, read_config, steam_client_in,
+    steam_dir_of, windows_path_for, write_config,
 )
 import winsteam.compat as compat_mod
 import winsteam.env as env_module
@@ -79,13 +79,7 @@ def windows_client_installed() -> bool:
     pointing at a directory that was moved or deleted is not a working setup,
     and silently loading an empty launcher is worse than offering the wizard.
     """
-    try:
-        # SteamSetup.exe writes "Steam.exe"; other routes produce "steam.exe".
-        # Wine is case-insensitive, Linux is not, and checking one spelling
-        # reports a working install as missing.
-        return any((env.steam_dir / n).is_file() for n in ("steam.exe", "Steam.exe"))
-    except OSError:
-        return False
+    return steam_client_in(env.steam_dir)
 
 
 def _prefix_root_of(p):
@@ -114,10 +108,7 @@ def _prefix_root_warnings(root):
             "without one, rename it (e.g. append -9999998) if games "
             "crash on launch."
         )
-    if not any(
-        (root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam" / n).is_file()
-        for n in ("steam.exe", "Steam.exe")
-    ):
+    if not steam_client_in(steam_dir_of(root)):
         warnings.append(
             "this looks like a wine prefix, but there is no Windows Steam "
             "client inside it yet. You can still register it and run the "
@@ -354,8 +345,7 @@ def restored_prefix_note(settings: str) -> str:
             root = value.strip().strip("\"'")
     if not root:
         return ""
-    steam = Path(root).expanduser() / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
-    if any((steam / n).is_file() for n in ("steam.exe", "Steam.exe")):
+    if steam_client_in(steam_dir_of(Path(root).expanduser())):
         return ""
     return (f"The backup names the wine prefix {root}, which holds no "
             "Windows Steam client on this machine. After the restore, "

@@ -201,6 +201,25 @@ def _pick_steam_root(home: Path) -> str | None:
     return best
 
 
+def steam_dir_of(prefix_root: Path) -> Path:
+    """Where the Windows Steam client lives in the prefix rooted at
+    PREFIX_ROOT."""
+    return Path(prefix_root) / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
+
+
+def steam_client_in(steam_dir: Path) -> bool:
+    """True when a Windows Steam client is a file in STEAM_DIR; False when
+    it is not, or the folder cannot be read."""
+    try:
+        # SteamSetup.exe writes "Steam.exe"; other routes produce "steam.exe".
+        # Wine is case-insensitive, Linux is not, and checking one spelling
+        # reports a working install as missing.
+        return any((Path(steam_dir) / n).is_file()
+                   for n in ("steam.exe", "Steam.exe"))
+    except OSError:
+        return False
+
+
 class Env:
     """The detected installation. Resolved lazily on first attribute access,
     so importing this module costs no filesystem work. env.reload() forgets
@@ -396,7 +415,7 @@ class Env:
     def _derive_prefix(self) -> None:
         """Everything that follows from where the prefix root is."""
         self.prefix = self.prefix_root / "pfx"
-        self.steam_dir = self.prefix / "drive_c" / "Program Files (x86)" / "Steam"
+        self.steam_dir = steam_dir_of(self.prefix_root)
 
     def proposed(self, prefix_root: str | Path | None = None,
                  extra_libraries: list[str | Path] | None = None,

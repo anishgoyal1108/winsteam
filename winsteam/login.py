@@ -38,7 +38,7 @@ import re
 import sys
 from typing import TypedDict
 
-from winsteam.env import env
+from winsteam.env import env, steam_client_in
 
 
 class LoginAccount(TypedDict):
@@ -59,7 +59,7 @@ class LoginStatus(TypedDict):
 
 
 def login_accounts() -> list[LoginAccount]:
-    """[(steamid, account_name, persona)] from loginusers.vdf."""
+    """The accounts in loginusers.vdf, as LoginAccount records."""
     f = env.steam_dir / "config" / "loginusers.vdf"
     try:
         text = f.read_text(errors="replace")
@@ -147,8 +147,7 @@ def status() -> LoginStatus:
         "configured_ids": configured,
         "active_user": act,
         "matched": matched,
-        "client_installed": any((env.steam_dir / n).is_file()
-                                for n in ("steam.exe", "Steam.exe")),
+        "client_installed": steam_client_in(env.steam_dir),
     }
 
 

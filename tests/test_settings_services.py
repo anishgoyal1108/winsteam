@@ -3112,6 +3112,12 @@ class RestoredPrefixNoteTests(ServiceTestCase):
         self.assertEqual(
             services.restored_prefix_note(f"WINSTEAM_PREFIX_ROOT={root}\n"), "")
 
+    def test_a_prefix_written_from_the_home_folder_is_looked_for_there(self):
+        self.make_prefix("prefix-4")
+        with patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            self.assertEqual(services.restored_prefix_note(
+                "WINSTEAM_PREFIX_ROOT=~/prefix-4\n"), "")
+
     def test_a_prefix_that_is_not_here_is_named(self):
         gone = self.tmp / "other-machine" / "prefix-9999998"
         note = services.restored_prefix_note(
