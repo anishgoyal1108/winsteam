@@ -33,6 +33,7 @@ import winsteam.compat as compat_mod
 import winsteam.env as env_module
 from winsteam.atomicfile import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
+from winsteam.logs import Runner
 from winsteam.ui.theme import set_tone
 
 # Application-wide environment offered as checkboxes. Anything not listed can
@@ -525,6 +526,10 @@ class SettingsActions(QDialog):
     prefix_note: QLabel = None  # type: ignore[assignment]
     proton_combo: QComboBox = None  # type: ignore[assignment]
     _proton_start = ""
+    # The Proton install Save started, while it runs and after it ended.
+    _proton_runner: Runner | None = None
+    _proton_want = ""
+    _proton_kept = ""
 
     # ---- maintenance ------------------------------------------------------
     def open_logs(self):
@@ -571,20 +576,14 @@ class SettingsActions(QDialog):
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
-        try:
-            # PRUNE=1: the entries of games no library has any more go too
-            # (setup runs the same script without it, adding only).
-            r = subprocess.run(
-                ["sh", str(script)], capture_output=True, text=True, timeout=600,
-                env=dict(os.environ, PRUNE="1"),
-            )
-        except subprocess.TimeoutExpired:
-            QMessageBox.warning(
-                self,
-                "Desktop shortcuts",
-                "The shortcut generator did not finish. A library folder on an "
-                "unresponsive mount will do that; check the library list.",
-            )
+        # PRUNE=1: the entries of games no library has any more go too
+        # (setup runs the same script without it, adding only).
+        r = self._run_script(
+            ["sh", str(script)], 600, "Desktop shortcuts",
+            environment=dict(os.environ, PRUNE="1"),
+            hint="A library folder on an unresponsive mount will do that; "
+                 "check the library list.")
+        if r is None:
             return
         if r.returncode != 0:
             QMessageBox.warning(
@@ -676,7 +675,7 @@ class SettingsActions(QDialog):
         if not script.is_file():
             QMessageBox.warning(self, "Not available", "The updater is not installed.")
             return
-        r = self._run_selfupdate(script, "check", 60, "Could not check")
+        r = self._run_script(["sh", str(script), "check"], 60, "Could not check")
         if r is None:
             return
         out = (r.stdout or "").strip()
@@ -692,7 +691,8 @@ class SettingsActions(QDialog):
                 != QMessageBox.StandardButton.Yes
             ):
                 return
-            ri = self._run_selfupdate(script, "install", 600, "Update failed")
+            ri = self._run_script(["sh", str(script), "install"], 600,
+                                  "Update failed")
             if ri is None:
                 return
             if ri.returncode == 0:
@@ -717,18 +717,21 @@ class SettingsActions(QDialog):
                 (r.stderr or out or "unknown error").strip()[-800:],
             )
 
-    def _run_selfupdate(self, script, command, timeout, title):
-        """One call of the self-updater with the wait cursor up; None, and the
-        reason shown under TITLE, when it could not be run or did not end in
-        time. A timeout raised out of this slot would end the program."""
+    def _run_script(self, argv: list[str], timeout: int, title: str,
+                    environment: dict[str, str] | None = None,
+                    hint: str = "") -> subprocess.CompletedProcess[str] | None:
+        """One short call of a WinSteam script (argv is ["sh", script,
+        ...]) with the wait cursor up; None, and the reason shown under
+        TITLE, when it could not be run or did not end in time. An error
+        raised out of a slot would end the program."""
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            return subprocess.run(
-                ["sh", str(script), command],
-                capture_output=True, text=True, timeout=timeout)
+            return subprocess.run(argv, capture_output=True, text=True,
+                                  timeout=timeout, env=environment)
         except subprocess.TimeoutExpired:
-            reason = (f"winsteam-selfupdate.sh {command} did not finish "
-                      f"within {timeout} s.")
+            reason = (" ".join([Path(argv[1]).name, *argv[2:]])
+                      + f" did not finish within {timeout} s."
+                      + (f" {hint}" if hint else ""))
         except (OSError, subprocess.SubprocessError) as error:
             reason = str(error)
         finally:
@@ -1168,16 +1171,20 @@ class SettingsActions(QDialog):
         dlg = ChangeReview(self, changes, notes, after, bool(env.flatpak))
         return dlg.exec() == QDialog.DialogCode.Accepted
 
-    def apply_proton_choice(self) -> str:
+    def apply_proton_choice(self) -> str | None:
         """Install the selected build if it is not the one already in use.
 
         Done after the config is written so the rest of the settings are saved
         even if the download fails.
 
-        Returns what to add to "Settings Saved" when the selected build was
-        not installed (declined, or the install failed), else "". Without
-        it, the saved message says only that the settings apply to the next
-        session, which reads as the new build too.
+        Returns what to add to "Settings Saved" when the selected build is
+        not installed (no change, or the download declined), and None when
+        the install was started. It runs through Runner, so the window is
+        not held for the minutes a download takes, and how it ended goes to
+        proton_install_ended: "" when the build was installed, else what to
+        add. Without that text, the saved message says only that the
+        settings apply to the next session, which reads as the new build
+        too.
         """
         want = self.proton_combo.currentData() or ""
         if not want or want == self._proton_start:
@@ -1200,32 +1207,33 @@ class SettingsActions(QDialog):
             != QMessageBox.StandardButton.Yes
         ):
             return kept
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            r = subprocess.run(
-                ["sh", str(env.home / "winsteam-update.sh"), "update", want],
-                capture_output=True,
-                text=True,
-                timeout=1800,
-            )
-        except (OSError, subprocess.SubprocessError) as e:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Install failed", str(e))
-            return kept
-        QApplication.restoreOverrideCursor()
-        if r.returncode == 0:
+        self._proton_want, self._proton_kept = want, kept
+        self._proton_runner = Runner(self,
+                                     on_finished=self._proton_install_finished)
+        self._proton_runner.start(
+            "sh", [str(env.home / "winsteam-update.sh"), "update", want],
+            label="winsteam-update.sh")
+        return None
+
+    def _proton_install_finished(self, _ok, code, _ran_for, text) -> None:
+        # By the exit code: Runner's ok is also False for any command that
+        # ends within TOO_QUICK_SECONDS, which a cached download can.
+        if code == 0:
             QMessageBox.information(
                 self, "Proton build installed",
-                proton_installed_text(want, self._proton_start,
+                proton_installed_text(self._proton_want, self._proton_start,
                                       env.compat_dir))
             env.reload()
-            return ""
+            self.proton_install_ended("")
+            return
         QMessageBox.warning(
-            self,
-            "Install failed",
-            (r.stderr or r.stdout or "unknown error").strip()[-1000:],
-        )
-        return kept
+            self, "Install failed",
+            (text or "").strip()[-1000:] or "unknown error")
+        self.proton_install_ended(self._proton_kept)
+
+    def proton_install_ended(self, kept: str) -> None:
+        """The install Save started has ended; KEPT as apply_proton_choice
+        returns it. The composing dialog finishes its save here."""
 
     def local_tags(self) -> set[str]:
         """Release tags that are unpacked in compatibilitytools.d.

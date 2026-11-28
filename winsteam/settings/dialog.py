@@ -5,7 +5,7 @@ assembles small section components and owns the current save workflow.
 """
 from pathlib import Path
 
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 
 import winsteam.compat as compat_mod
 from winsteam import tools_library
@@ -29,6 +29,8 @@ from winsteam.ui.widgets import (
 
 class SettingsDialog(SettingsActionsBase):
     """Application settings assembled from independent presentation sections."""
+
+    buttons: QDialogButtonBox    # set by setup_settings_window
 
     def __init__(self, parent=None):
         QDialog.__init__(self, parent)
@@ -214,6 +216,11 @@ class SettingsDialog(SettingsActionsBase):
         apply_app_theme(QApplication.instance(), self.theme_section.values())
 
     def reject(self):
+        # Not while the Proton install Save started runs: it reports to this
+        # window when it ends.
+        runner = self._proton_runner
+        if runner is not None and runner.proc is not None:
+            return
         apply_app_theme(QApplication.instance(), self._original_theme)
         super().reject()
 
@@ -305,6 +312,20 @@ class SettingsDialog(SettingsActionsBase):
             return
         self._original_theme = theme_preferences(updates)
         kept = self.apply_proton_choice()
+        if kept is None:
+            # The install runs; proton_install_ended finishes the save.
+            self.buttons.setEnabled(False)
+            tag = self.proton_combo.currentData() or "the selected build"
+            self.proton_note.setText(
+                f"Installing {tag}. Settings closes when the install ends.")
+            return
+        self._finish_save(kept)
+
+    def proton_install_ended(self, kept: str) -> None:
+        self.buttons.setEnabled(True)
+        self._finish_save(kept)
+
+    def _finish_save(self, kept: str) -> None:
         QMessageBox.information(
             self,
             "Settings Saved",

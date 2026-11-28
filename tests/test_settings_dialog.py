@@ -370,6 +370,51 @@ class SaveRoundTripTests(SettingsDialogTestCase):
         self.assertTrue(self.informed.call_args.args[-1].endswith(
             "\n\nThey apply to the next Steam session."))
 
+    def test_a_running_install_keeps_the_dialog_open_until_it_ends(self):
+        # None from apply_proton_choice: the install was started and runs.
+        dialog = self.build()
+        with mock.patch.object(dialog, "apply_proton_choice", return_value=None):
+            dialog.save()
+
+        self.informed.assert_not_called()
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted.value)
+        self.assertFalse(dialog.buttons.isEnabled())
+        self.assertIn("closes when the install ends", dialog.proton_note.text())
+
+        dialog.proton_install_ended("v2 was not installed, so v1 stays the "
+                                    "Proton build in use.")
+
+        self.assertEqual(self.informed.call_count, 1)
+        self.assertTrue(self.informed.call_args.args[-1].endswith(
+            "\n\nThey apply to the next Steam session. v2 was not "
+            "installed, so v1 stays the Proton build in use."))
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted.value)
+        self.assertTrue(dialog.buttons.isEnabled())
+
+    def test_an_install_that_worked_ends_with_the_plain_saved_message(self):
+        dialog = self.build()
+        with mock.patch.object(dialog, "apply_proton_choice", return_value=None):
+            dialog.save()
+
+        dialog.proton_install_ended("")
+
+        self.assertTrue(self.informed.call_args.args[-1].endswith(
+            "\n\nThey apply to the next Steam session."))
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted.value)
+
+    def test_the_window_cannot_be_closed_under_a_running_install(self):
+        dialog = self.build()
+        dialog.show()
+        self.addCleanup(dialog.hide)
+        dialog._proton_runner = mock.Mock(proc=object())
+
+        dialog.reject()
+
+        self.assertTrue(dialog.isVisible())
+        dialog._proton_runner.proc = None
+        dialog.reject()
+        self.assertFalse(dialog.isVisible())
+
     def test_an_empty_config_is_completed_rather_than_left_half_written(self):
         dialog = self.build()
         dialog.save()

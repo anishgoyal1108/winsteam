@@ -2,10 +2,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -22,6 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 import winsteam.env
+import winsteam.logs
 import winsteam.perms as winsteam_perms
 import winsteam.review
 import winsteam.settings.services as services
@@ -1841,6 +1843,48 @@ class ShortcutRegenerationTests(ServiceTestCase):
 
         self.assertEqual(info.call_args.args[2], "done")
 
+    def restore_cursor(self):
+        while QApplication.overrideCursor() is not None:
+            QApplication.restoreOverrideCursor()
+
+    def test_a_generator_that_cannot_be_run_is_reported(self):
+        # An OSError raised out of this slot would end the program.
+        (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
+        self.addCleanup(self.restore_cursor)
+
+        with (
+            patch.object(services.subprocess, "run", side_effect=OSError("no sh")),
+            patch.object(services.QMessageBox, "warning") as warning,
+            patch.object(services.QMessageBox, "information") as info,
+        ):
+            self.dialog.regen_shortcuts()
+
+        self.assertEqual(warning.call_args.args[1], "Desktop shortcuts")
+        self.assertIn("no sh", warning.call_args.args[2])
+        info.assert_not_called()
+        self.assertIsNone(QApplication.overrideCursor())
+
+    def test_a_generator_that_does_not_finish_names_the_likely_cause(self):
+        (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
+        self.addCleanup(self.restore_cursor)
+        waiting = []
+
+        def hang(argv, **_kwargs):
+            waiting.append(QApplication.overrideCursor() is not None)
+            raise subprocess.TimeoutExpired(argv, 600)
+
+        with (
+            patch.object(services.subprocess, "run", hang),
+            patch.object(services.QMessageBox, "warning") as warning,
+        ):
+            self.dialog.regen_shortcuts()
+
+        self.assertEqual(waiting, [True])
+        self.assertTrue(warning.call_args.args[2].startswith(
+            "gen-game-shortcuts.sh did not finish within 600 s. "))
+        self.assertIn("unresponsive mount", warning.call_args.args[2])
+        self.assertIsNone(QApplication.overrideCursor())
+
     def test_a_torrent_of_output_is_trimmed_to_the_tail(self):
         (self.env.home / "gen-game-shortcuts.sh").write_text("#!/bin/sh\n")
         noise = "".join(f"line {i}\n" for i in range(2000))
@@ -2246,155 +2290,164 @@ class ProtonInstalledTextTests(unittest.TestCase):
                          "v2 is now in use.")
 
 
+class StubRunner:
+    """Stands in for winsteam.logs.Runner: records the start and keeps
+    on_finished for the test to call."""
+
+    instances: list = []
+
+    def __init__(self, parent, on_output=None, on_finished=None,
+                 log_path=None):
+        self.parent = parent
+        self.on_finished = on_finished
+        self.started = None
+        self.proc = None
+        StubRunner.instances.append(self)
+
+    def start(self, program, args, label="", env_extra=None):
+        self.started = (program, list(args), label)
+        self.proc = object()
+        return True
+
+    def finish(self, ok, code, ran_for, text):
+        self.proc = None
+        self.on_finished(ok, code, ran_for, text)
+
+
 class ProtonInstallTests(ServiceTestCase):
+    """The install runs through Runner, not on the window's thread; how it
+    ended reaches the dialog through proton_install_ended."""
+
+    KEPT = "v2 was not installed, so v1 stays the Proton build in use."
+
     def setUp(self):
         super().setUp()
-        self.env = self.make_env()
+        self.env = self.make_env(reload=Mock())
         self.dialog = SettingsActions()
         self.addCleanup(self.dialog.deleteLater)
         self.dialog.proton_combo = QComboBox(self.dialog)
         for tag in ("v1", "v2"):
             self.dialog.proton_combo.addItem(tag, tag)
         self.dialog._proton_start = "v1"
+        self.ended = []
+        self.dialog.proton_install_ended = self.ended.append
+        del StubRunner.instances[:]
+        patcher = patch.object(services, "Runner", StubRunner, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(services.subprocess, "run")
+        self.run = patcher.start()
+        self.addCleanup(patcher.stop)
         self.addCleanup(self.restore_cursor)
 
     def restore_cursor(self):
         while QApplication.overrideCursor() is not None:
             QApplication.restoreOverrideCursor()
 
-    def apply(self, result, answer=QMessageBox.StandardButton.Yes):
-        calls = []
+    def choose(self, answer=QMessageBox.StandardButton.Yes, index=1):
+        self.dialog.proton_combo.setCurrentIndex(index)
+        self.boxes["question"].return_value = answer
+        return self.dialog.apply_proton_choice()
 
-        def fake_run(argv, **kwargs):
-            calls.append(argv)
-            if isinstance(result, Exception):
-                raise result
-            return result
+    def runner(self):
+        runner, = StubRunner.instances
+        return runner
 
-        with (
-            patch.object(services.subprocess, "run", fake_run),
-            patch.object(services.QMessageBox, "question", return_value=answer),
-            patch.object(services.QMessageBox, "information") as info,
-            patch.object(services.QMessageBox, "warning") as warning,
-        ):
-            self.dialog.apply_proton_choice()
-        return calls, info, warning
+    def test_accepting_starts_the_updater_and_returns_before_it_ends(self):
+        self.assertIsNone(self.choose())
 
-    def outcome(self, result, answer=QMessageBox.StandardButton.Yes):
-        """What apply_proton_choice returns for "Settings Saved"."""
-        def fake_run(argv, **kwargs):
-            if isinstance(result, Exception):
-                raise result
-            return result
+        self.run.assert_not_called()
+        runner = self.runner()
+        self.assertIs(self.dialog._proton_runner, runner)
+        self.assertEqual(runner.started, (
+            "sh", [str(self.env.home / "winsteam-update.sh"), "update", "v2"],
+            "winsteam-update.sh"))
+        self.assertEqual(self.ended, [])
 
-        with (
-            patch.object(services.subprocess, "run", fake_run),
-            patch.object(services.QMessageBox, "question", return_value=answer),
-            patch.object(services.QMessageBox, "information"),
-            patch.object(services.QMessageBox, "warning"),
-        ):
-            return self.dialog.apply_proton_choice()
+    def test_a_finished_install_says_so_and_keeps_nothing_back(self):
+        self.choose()
 
-    def test_what_stays_is_said_when_the_build_was_not_installed(self):
-        # "Settings Saved" said only that they apply to the next
-        # session, which read as the new build too.
-        kept = "v2 was not installed, so v1 stays the Proton build in use."
-        for result, answer in (
-                (completed(stderr="boom\n", returncode=1),
-                 QMessageBox.StandardButton.Yes),
-                (OSError("no sh"), QMessageBox.StandardButton.Yes),
-                (completed(), QMessageBox.StandardButton.No)):
-            with self.subTest(result=result, answer=answer):
-                self.dialog.proton_combo.setCurrentIndex(1)
-                self.assertEqual(self.outcome(result, answer), kept)
+        # A quick run is not ok to Runner, which is made for the client:
+        # the exit code is what says the install worked.
+        self.runner().finish(False, 0, 3.0, "")
 
-    def test_with_no_build_in_use_only_the_new_one_is_named(self):
-        self.dialog._proton_start = ""
-        self.dialog.proton_combo.setCurrentIndex(1)
-
-        self.assertEqual(self.outcome(completed(returncode=1)),
-                         "v2 was not installed.")
-
-    def test_nothing_is_said_after_an_install_or_without_a_change(self):
-        self.dialog.proton_combo.setCurrentIndex(1)
-        self.assertEqual(self.outcome(completed()), "")
-        self.dialog.proton_combo.setCurrentIndex(0)
-        self.assertEqual(self.outcome(completed(returncode=1)), "")
-        self.dialog.proton_combo.clear()
-        self.assertEqual(self.outcome(completed(returncode=1)), "")
-
-    def test_keeping_the_build_already_in_use_downloads_nothing(self):
-        self.dialog.proton_combo.setCurrentIndex(0)
-
-        calls, info, warning = self.apply(completed())
-
-        self.assertEqual(calls, [])
-        self.assertFalse(info.called)
-        self.assertFalse(warning.called)
-
-    def test_an_empty_selection_downloads_nothing(self):
-        self.dialog.proton_combo.clear()
-
-        calls, _info, _warning = self.apply(completed())
-
-        self.assertEqual(calls, [])
-
-    def test_declining_the_download_prompt_downloads_nothing(self):
-        self.dialog.proton_combo.setCurrentIndex(1)
-
-        calls, info, _warning = self.apply(
-            completed(), answer=QMessageBox.StandardButton.No
-        )
-
-        self.assertEqual(calls, [])
-        self.assertFalse(info.called)
-
-    def test_accepting_runs_the_updater_for_the_chosen_tag(self):
-        self.dialog.proton_combo.setCurrentIndex(1)
-
-        calls, info, warning = self.apply(completed())
-
-        self.assertEqual(
-            calls[0],
-            ["sh", str(self.env.home / "winsteam-update.sh"), "update", "v2"],
-        )
-        self.assertIn("v2", info.call_args.args[2])
+        info = self.boxes["information"]
+        self.assertEqual(info.call_args.args[1], "Proton build installed")
         self.assertEqual(
             info.call_args.args[2],
             services.proton_installed_text("v2", "v1", self.env.compat_dir))
-        self.assertFalse(warning.called)
+        self.env.reload.assert_called_once_with()
+        self.boxes["warning"].assert_not_called()
+        self.assertEqual(self.ended, [""])
 
-    def test_a_failed_install_reports_the_error_rather_than_success(self):
-        self.dialog.proton_combo.setCurrentIndex(1)
+    def test_a_failed_install_reports_the_error_and_what_stays(self):
+        self.choose()
 
-        _calls, info, warning = self.apply(
-            completed(stderr="download failed\n", returncode=1)
-        )
+        self.runner().finish(False, 1, 30.0, "fetching\ndownload failed\n")
 
-        self.assertFalse(info.called)
-        self.assertIn("download failed", warning.call_args.args[2])
+        warning = self.boxes["warning"]
+        self.assertEqual(warning.call_args.args[1], "Install failed")
+        self.assertTrue(warning.call_args.args[2].endswith("download failed"))
+        self.boxes["information"].assert_not_called()
+        self.env.reload.assert_not_called()
+        self.assertEqual(self.ended, [self.KEPT])
 
-    def test_an_updater_that_cannot_be_run_reports_the_error(self):
-        self.dialog.proton_combo.setCurrentIndex(1)
+    def test_an_updater_that_cannot_be_started_reports_it_and_what_stays(self):
+        self.choose()
 
-        _calls, info, warning = self.apply(
-            subprocess.TimeoutExpired("sh", 1800)
-        )
+        self.runner().finish(False, -1, 0.0, "")
 
-        self.assertFalse(info.called)
-        self.assertTrue(warning.called)
+        self.assertEqual(self.boxes["warning"].call_args.args[2],
+                         "unknown error")
+        self.assertEqual(self.ended, [self.KEPT])
 
-    def test_the_wait_cursor_is_always_given_back(self):
-        for outcome in (
-            completed(),
-            completed(returncode=1),
-            subprocess.TimeoutExpired("sh", 1800),
-        ):
-            with self.subTest(outcome=type(outcome).__name__):
-                self.dialog.proton_combo.setCurrentIndex(1)
-                self.apply(outcome)
+    def test_with_no_build_in_use_only_the_new_one_is_named(self):
+        self.dialog._proton_start = ""
+        self.choose()
 
-                self.assertIsNone(QApplication.overrideCursor())
+        self.runner().finish(False, 1, 30.0, "")
+
+        self.assertEqual(self.ended, ["v2 was not installed."])
+
+    def test_declining_the_download_starts_nothing_and_says_what_stays(self):
+        self.assertEqual(self.choose(QMessageBox.StandardButton.No), self.KEPT)
+
+        self.assertEqual(StubRunner.instances, [])
+        self.run.assert_not_called()
+
+    def test_keeping_the_build_in_use_or_choosing_none_starts_nothing(self):
+        self.assertEqual(self.choose(index=0), "")
+        self.dialog.proton_combo.clear()
+        self.assertEqual(self.dialog.apply_proton_choice(), "")
+
+        self.assertEqual(StubRunner.instances, [])
+        self.boxes["question"].assert_not_called()
+
+    def test_the_window_is_not_held_under_a_wait_cursor(self):
+        self.choose()
+
+        self.assertIsNone(QApplication.overrideCursor())
+
+    def test_the_real_runner_reports_the_install_s_end(self):
+        """The stand-in above keeps Runner's on_finished shape; this runs
+        the real one against a script that fails as an updater would."""
+        self.env.home.mkdir(parents=True)
+        (self.env.home / "winsteam-update.sh").write_text(
+            'echo "no such release: $2"\nexit 3\n')
+        with patch.object(services, "Runner", winsteam.logs.Runner):
+            self.assertIsNone(self.choose())
+        runner = self.dialog._proton_runner
+
+        deadline = time.monotonic() + 10
+        while not self.ended:
+            self.assertLess(time.monotonic(), deadline)
+            QApplication.processEvents()
+            time.sleep(0.02)
+
+        self.assertIsNone(runner.proc)
+        self.assertEqual(self.ended, [self.KEPT])
+        self.assertIn("no such release: v2",
+                      self.boxes["warning"].call_args.args[2])
 
 
 class LocalTagsTests(ServiceTestCase):
