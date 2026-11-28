@@ -1,8 +1,8 @@
 """Shared isolation for the whole suite.
 
 Every test runs against a snapshot of os.environ and starts with the
-process-wide caches empty, so no file needs its own restore helper and no
-test can leak state into its neighbour.
+process-wide caches and the suite's Steam folder empty, so no file needs its
+own restore helper and no test can leak state into its neighbour.
 """
 
 import atexit
@@ -21,19 +21,27 @@ _LOCATION_VARIABLES = ("WINSTEAM_CONFIG", "WINSTEAM_STATE", "WINSTEAM_CACHE",
 
 
 def redirect_roots(environ, base):
-    """Point the config, state and cache roots below base."""
+    """Point the config, state, cache and Steam roots below base."""
     for name in _LOCATION_VARIABLES:
         environ.pop(name, None)
     environ["XDG_CONFIG_HOME"] = os.path.join(base, "config")
     environ["XDG_STATE_HOME"] = os.path.join(base, "state")
     environ["XDG_CACHE_HOME"] = os.path.join(base, "cache")
+    # An empty Steam folder. Without it env picks the Steam installation of
+    # the machine running the suite, with its newest patched build and its
+    # libraries, and a test passes or fails by what is installed there. A
+    # test about the Steam root names its own.
+    environ["WINSTEAM_STEAM_ROOT"] = os.path.join(base, "steam")
 
 
 # Before winsteam.env is first read, so no test reads the developer's config,
-# state or cache, and the shell scripts the tests start inherit the same roots.
+# state, cache or Steam installation, and the shell scripts the tests start
+# inherit the same roots.
 SUITE_ROOTS = tempfile.mkdtemp(prefix="winsteam-suite-")
 atexit.register(shutil.rmtree, SUITE_ROOTS, ignore_errors=True)
 redirect_roots(os.environ, SUITE_ROOTS)
+SUITE_STEAM_ROOT = os.environ["WINSTEAM_STEAM_ROOT"]
+os.mkdir(SUITE_STEAM_ROOT)
 
 # The suite never asks the published compatibility index: with the default
 # address every `winsteam-update.sh check` in a test would be a request to
@@ -51,6 +59,10 @@ def _isolated_process_state():
     yield
     os.environ.clear()
     os.environ.update(saved_environ)
+    # Empty again for the next test: a build one test left there would be
+    # the next one's configured build.
+    shutil.rmtree(SUITE_STEAM_ROOT, ignore_errors=True)
+    os.makedirs(SUITE_STEAM_ROOT, exist_ok=True)
 
     import winsteam.env
     import winsteam.games

@@ -18,6 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 LEAVES = '''
+import os
+from pathlib import Path
+
 from winsteam.env import env
 import winsteam.games as games
 import winsteam.ui.art as art
@@ -26,6 +29,7 @@ import winsteam.ui.theme as theme
 
 
 def test_1_leaves_state_everywhere():
+    assert Path(os.environ["WINSTEAM_STEAM_ROOT"]).is_dir()
     env.tool
     env.__dict__["tool"] = "left-behind"
     games._RENDERER_CACHE["440"] = "left-behind"
@@ -36,6 +40,9 @@ def test_1_leaves_state_everywhere():
     theme._active_theme = object()
     theme._system_palette = object()
     theme._theme_config["left-behind"] = "yes"
+    build = Path(os.environ["WINSTEAM_STEAM_ROOT"]) / "compatibilitytools.d/left-behind"
+    build.mkdir(parents=True)
+    (build / "proton").write_text("#!/bin/sh\\n")
 
 
 def test_2_finds_none_of_it():
@@ -49,6 +56,9 @@ def test_2_finds_none_of_it():
     assert theme._active_theme is None
     assert theme._system_palette is None
     assert theme._theme_config == dict(theme.THEME_DEFAULTS)
+    steam = Path(os.environ["WINSTEAM_STEAM_ROOT"])
+    assert steam.is_dir() and list(steam.iterdir()) == [], list(steam.iterdir())
+    assert env.tool == "", env.tool
 '''
 
 

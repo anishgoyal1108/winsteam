@@ -1,13 +1,14 @@
 """The suite's own isolation: no test reads or writes the real WinSteam.
 
-tests/conftest.py points the config, state and cache roots at a directory
-of its own before winsteam.env is first read, and drops the WINSTEAM_
-variables that name a location, so a developer's shell cannot steer the
-suite back to the real files.
+tests/conftest.py points the config, state, cache and Steam roots at a
+directory of its own before winsteam.env is first read, and drops the
+WINSTEAM_ variables that name a location, so a developer's shell cannot
+steer the suite back to the real files or the installed builds.
 """
 
 import os
 import pwd
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -18,7 +19,9 @@ import winsteam.env
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 REAL_ROOTS = (REAL_HOME / ".config/winsteam",
               REAL_HOME / ".local/state/winsteam",
-              REAL_HOME / ".cache/winsteam")
+              REAL_HOME / ".cache/winsteam",
+              *(REAL_HOME / rel for rel in winsteam.env.STEAM_ROOT_CANDIDATES))
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _inside_real_roots(path: Path) -> bool:
@@ -40,15 +43,41 @@ class SuiteRootsTests(unittest.TestCase):
     def test_no_root_a_test_sees_is_the_real_one(self):
         env = winsteam.env.Env()
         for path in (winsteam.env.config_path(), env.state, env.log_dir,
-                     env.cache, env.games_conf, env.prefix_root):
+                     env.cache, env.games_conf, env.prefix_root,
+                     env.steam_root, env.compat_dir, env.tool_dir):
             with self.subTest(path=path):
                 self.assertFalse(_inside_real_roots(path))
+
+    def test_the_steam_root_is_an_empty_folder_of_the_suite(self):
+        base = Path(conftest.SUITE_ROOTS)
+        env = winsteam.env.Env()
+
+        self.assertEqual(env.steam_root, base / "steam")
+        self.assertTrue(env.steam_root.is_dir())
+        self.assertEqual(list(env.steam_root.iterdir()), [])
+        self.assertEqual(env.compat_dir, base / "steam/compatibilitytools.d")
+        self.assertEqual(env.tool, "")
+        self.assertFalse(env.flatpak)
+
+    def test_child_shells_resolve_the_suite_steam_root(self):
+        base = Path(conftest.SUITE_ROOTS)
+        result = subprocess.run(
+            ["sh", "-c", '. "$1/winsteam-env.sh" && '
+             'printf "%s\\n%s\\n" "$WINSTEAM_STEAM_ROOT" "$WINSTEAM_COMPAT_DIR"',
+             "sh", str(ROOT)],
+            capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [str(base / "steam"),
+                          str(base / "steam/compatibilitytools.d")])
 
     def test_child_shells_inherit_the_suite_roots(self):
         base = Path(conftest.SUITE_ROOTS)
         self.assertEqual(os.environ["XDG_CONFIG_HOME"], str(base / "config"))
         self.assertEqual(os.environ["XDG_STATE_HOME"], str(base / "state"))
         self.assertEqual(os.environ["XDG_CACHE_HOME"], str(base / "cache"))
+        self.assertEqual(os.environ["WINSTEAM_STEAM_ROOT"], str(base / "steam"))
 
     def test_the_suite_roots_are_not_under_the_real_home(self):
         self.assertFalse(Path(conftest.SUITE_ROOTS).is_relative_to(REAL_HOME))
@@ -84,6 +113,13 @@ class RedirectRootsTests(unittest.TestCase):
         # Data is not WinSteam's: the Flatpak lookup reads it, and tests that
         # are about that lookup set it themselves.
         self.assertEqual(environ["XDG_DATA_HOME"], "/real/data")
+
+    def test_a_steam_root_from_the_shell_is_replaced(self):
+        environ = {"WINSTEAM_STEAM_ROOT": "/real/Steam"}
+
+        conftest.redirect_roots(environ, "/suite")
+
+        self.assertEqual(environ["WINSTEAM_STEAM_ROOT"], "/suite/steam")
 
 
 if __name__ == "__main__":
