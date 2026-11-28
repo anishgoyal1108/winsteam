@@ -3809,6 +3809,15 @@ class LauncherConstructionTests(LauncherWidgetTest):
 
         self.assertNotIn("Could not read", window.toast.label.text())
 
+    def test_the_state_set_by_later_steps_is_declared_on_construction(self):
+        window = self.construct()
+
+        self.assertEqual(
+            (window._client_runner, window._proc_game, window._offered_why,
+             window._stopped_for_close, window._close_when_stopped),
+            (None, "", "", False, False),
+        )
+
     def test_a_launch_from_an_earlier_window_is_followed_from_its_end(self):
         """A stand-in winsteam-game.sh writing where a launch from the
         launcher writes, named in session-owner."""

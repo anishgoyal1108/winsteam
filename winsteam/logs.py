@@ -218,6 +218,7 @@ class Runner:
         self._tail: io.BufferedReader | None = None
         self._decoder: codecs.IncrementalDecoder | None = None
         self._timer: QTimer | None = None
+        self._started_at = 0.0
         self._start_error = None
         self.proc: QProcess | subprocess.Popen[bytes] | _Adopted | None = None
         self.buffer: list[str] = []
@@ -287,10 +288,17 @@ class Runner:
             # Bound now: the name is gone when the except block ends.
             QTimer.singleShot(0, lambda e=error: self._could_not_start(e))
             return
+        self._begin_following()
+
+    def _begin_following(self):
+        """Decode the log as it grows, and look at it every
+        FOLLOW_INTERVAL_MS: for a command this runner started into the
+        file, or one an earlier window started (adopt)."""
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self._timer = QTimer(self.parent)
-        self._timer.timeout.connect(self._follow)
-        self._timer.start(FOLLOW_INTERVAL_MS)
+        timer = QTimer(self.parent)
+        timer.timeout.connect(self._follow)
+        timer.start(FOLLOW_INTERVAL_MS)
+        self._timer = timer
 
     def _spawn(self, scope, sink):
         """Start the command into `sink`: in the scope systemd-run makes
@@ -376,11 +384,7 @@ class Runner:
         self.signal = 0
         self._started_at = _now()
         self.proc = _Adopted(pid)
-        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        timer = QTimer(self.parent)
-        timer.timeout.connect(self._follow)
-        timer.start(FOLLOW_INTERVAL_MS)
-        self._timer = timer
+        self._begin_following()
         return True
 
     def _could_not_start(self, error):

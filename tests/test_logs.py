@@ -110,6 +110,13 @@ class RunnerStartTests(unittest.TestCase):
         self.assertIsNone(runner.proc)
         self.assertEqual(runner.text(), "")
 
+    def test_a_new_runner_has_not_started_its_clock_or_its_follower(self):
+        runner = Runner(None)
+
+        self.assertEqual(runner._started_at, 0.0)
+        self.assertIsNone(runner._timer)
+        self.assertIsNone(runner._decoder)
+
     def test_starting_launches_the_command_that_was_asked_for(self):
         with fake_processes():
             runner = Runner(None)
@@ -474,6 +481,16 @@ class OutlivingCommandTests(unittest.TestCase):
         self.assertTrue(runner.start("sh", [str(self.script(body))]))
         self.follow(runner, lambda: self.results)
         return runner, self.results[0]
+
+    def test_a_started_command_is_looked_at_every_follow_interval(self):
+        runner = self.runner()
+        self.assertTrue(runner.start("sh", [str(self.script("exit 0\n"))]))
+
+        self.assertTrue(runner._timer.isActive())
+        self.assertEqual(runner._timer.interval(),
+                         winsteam.logs.FOLLOW_INTERVAL_MS)
+        self.assertIsNotNone(runner._decoder)
+        self.follow(runner, lambda: self.results)
 
     def test_what_the_command_prints_arrives_line_by_line(self):
         _runner, (_ok, code, _ran_for, text) = self.run_to_end(
@@ -1033,6 +1050,14 @@ class EarlierLaunchTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             runner._follow()
             time.sleep(0.02)
+
+    def test_adopted_it_is_looked_at_every_follow_interval(self):
+        runner = self.adopted(self.launch())
+
+        self.assertTrue(runner._timer.isActive())
+        self.assertEqual(runner._timer.interval(),
+                         winsteam.logs.FOLLOW_INTERVAL_MS)
+        self.assertIsNotNone(runner._decoder)
 
     def test_adopted_it_is_followed_from_the_end_until_it_ends(self):
         proc = self.launch()

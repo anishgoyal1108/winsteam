@@ -273,6 +273,14 @@ class Launcher(QMainWindow):
         self._loading_game = False
         self._force_stop_process = None
         self._restart_for_gpu_alignment = False
+        # Set by the steps that need them: the client this window started,
+        # the game a launch starts, why the GPU question was offered, and
+        # the close that waits for a stop.
+        self._client_runner = None
+        self._proc_game = ""
+        self._offered_why = ""
+        self._stopped_for_close = False
+        self._close_when_stopped = False
         # Widgets built further down. Declared here so slots that fire during
         # construction can test `is None` instead of probing with hasattr.
         self.env_panel = None
@@ -2047,14 +2055,14 @@ class Launcher(QMainWindow):
             # exited normally after 56s]") is not this launch's, and does not
             # belong in its Run Log. It is let go, as a replaced launch is.
             client = getattr(self, "_client_runner", None)
-            if client is not None and hasattr(client, "release"):
+            if client is not None:
                 client.release()
         self.out.clear()
         self.out.appendPlainText(f"$ winsteam-game.sh {appid}")
         # A launch this one replaces is let go, not ended: it still owes its
         # own teardown, and says nothing more here.
         previous = self.proc
-        if previous is not None and hasattr(previous, "release"):
+        if previous is not None:
             previous.release()
         # The launch outlives this window (Runner has the story): its exit
         # trap is what turns HDR off and puts the GPU profile back.
