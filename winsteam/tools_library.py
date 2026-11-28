@@ -87,11 +87,14 @@ PROBE_SECONDS = 10
 
 
 def linux_steam_running() -> bool:
-    """True when the probe cannot run or does not answer: a library must not
-    move under a client that has it loaded."""
+    """Whether this user's Linux Steam client runs. Only pgrep's "no match"
+    (exit 1) reads as not running; a probe that cannot run, does not answer
+    or fails reads as running, since a library must not move under a client
+    that has it loaded. Another user's client is not asked about."""
     try:
-        return subprocess.run(["pgrep", "-x", "steam"], capture_output=True,
-                              timeout=PROBE_SECONDS).returncode == 0
+        return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
+                              capture_output=True,
+                              timeout=PROBE_SECONDS).returncode != 1
     except (OSError, subprocess.TimeoutExpired):
         return True
 

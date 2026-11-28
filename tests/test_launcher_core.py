@@ -1025,7 +1025,8 @@ class SessionProbeTests(unittest.TestCase):
         with patch.object(tools_library.subprocess, "run",
                           return_value=found) as run:
             self.assertTrue(launcher.linux_steam_running())
-        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
+        self.assertEqual(run.call_args.args[0],
+                         ["pgrep", "-u", str(os.getuid()), "-x", "steam"])
 
     def test_a_linux_steam_probe_that_cannot_run_reads_as_a_running_client(self):
         # The library must not move under a client that may have it loaded.

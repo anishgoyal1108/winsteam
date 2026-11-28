@@ -180,6 +180,20 @@ class OtherPrefixGuardTests(LaunchTests):
     def test_with_no_other_client_it_starts(self):
         self.assertStarted(self.start())
 
+    def test_this_users_linux_steam_is_asked_about_by_owner(self):
+        # A pgrep that sees a Linux Steam only when asked about this user's
+        # processes: a bare `pgrep -x steam` would also see another user's.
+        (self.base / "shim" / "pgrep").write_text(
+            '#!/bin/sh\n'
+            f'[ "$*" = "-u {os.getuid()} -x steam" ] && exit 0\n'
+            'exit 1\n')
+
+        result = self.start()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NOT LAUNCHING: Native Linux Steam is running", result.stderr)
+        self.assertNotIn("exited", result.stdout)
+
     def test_another_prefixs_client_is_refused(self):
         other = self.base / "other" / "pfx"
         other.mkdir(parents=True)

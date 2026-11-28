@@ -385,11 +385,16 @@ class ExposedTests(LibraryCase):
         self.assertEqual(tools_library.default_dir(self.root), self.tools)
 
     def test_the_client_probe(self):
-        for code, expected in ((0, True), (1, False)):
-            with patch.object(tools_library.subprocess, "run",
-                              return_value=SimpleNamespace(returncode=code)) as run:
-                self.assertIs(tools_library.linux_steam_running(), expected)
-            self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
+        # Only "no match" means not running: pgrep's usage (2) and fatal (3)
+        # exits are a probe that did not answer. The client asked about is
+        # this user's: another user's Linux Steam is not in the way.
+        for code, expected in ((0, True), (1, False), (2, True), (3, True)):
+            with self.subTest(code=code):
+                with patch.object(tools_library.subprocess, "run",
+                                  return_value=SimpleNamespace(returncode=code)) as run:
+                    self.assertIs(tools_library.linux_steam_running(), expected)
+                self.assertEqual(run.call_args.args[0],
+                                 ["pgrep", "-u", str(os.getuid()), "-x", "steam"])
         with patch.object(tools_library.subprocess, "run",
                           side_effect=OSError("no pgrep")):
             self.assertTrue(tools_library.linux_steam_running())
@@ -810,7 +815,7 @@ class WrapperHookTests(unittest.TestCase):
         self.assertEqual(lines[2:], ["after"])
 
     def test_the_move_comes_after_the_guard_and_before_the_client(self):
-        guard = SCRIPT.index('if pgrep -x steam >/dev/null 2>&1; then')
+        guard = SCRIPT.index('if pgrep -u "$(id -u)" -x steam >/dev/null 2>&1; then')
         start = SCRIPT.index("echo \"client_args=")
 
         self.assertLess(guard, HOOK.start())

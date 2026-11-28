@@ -98,6 +98,7 @@ CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 # pgrep -x (comm match): the Linux client binary is exactly "steam"; Windows
 # Steam under wine is "steam.exe". Do NOT use pgrep -f here, any shell whose
 # command line quotes a path pattern self-matches and causes false refusals.
+# -u: this user's own client; another user's Linux Steam is not this session.
 #
 # A Windows Steam from another Wine prefix is the same conflict: a second
 # client on the account, and it holds the controller's raw HID as well. A
@@ -135,7 +136,7 @@ refuse() {
 }
 
 if [ "${SAFE_FORCE:-0}" != "1" ]; then
-    if pgrep -x steam >/dev/null 2>&1; then
+    if pgrep -u "$(id -u)" -x steam >/dev/null 2>&1; then
         refuse "Native Linux Steam is running, launching Windows Steam would kick its session (one session per account). Quit Linux Steam first, or run with SAFE_FORCE=1."
     fi
     if _other=$(other_windows_steam); then
