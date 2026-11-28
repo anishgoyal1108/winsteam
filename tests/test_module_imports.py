@@ -129,6 +129,22 @@ class SharedRecordImportTests(unittest.TestCase):
             [],
         )
 
+    def test_atomic_write_is_imported_only_from_its_own_module(self):
+        """The archive clients write through winsteam.atomicfile, as every
+        other writer does; no module passes the function on."""
+        found = []
+        for path in python_files():
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (isinstance(node, ast.ImportFrom)
+                        and any(a.name == "atomic_write" for a in node.names)):
+                    found.append((path.relative_to(ROOT).as_posix(), node.module))
+        self.assertTrue(found)
+        self.assertEqual(
+            [(path, module) for path, module in found
+             if module != "winsteam.atomicfile"],
+            [],
+        )
+
 
 
 class SingleDefinitionTests(unittest.TestCase):

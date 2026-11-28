@@ -12,8 +12,6 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-# Kept importable from here for the archive clients (dxwrapper, the Vulkan
-# runtime, vkSumi), and used below; it lives in its own stdlib-only module.
 from winsteam.atomicfile import atomic_write
 
 

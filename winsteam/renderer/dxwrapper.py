@@ -10,7 +10,8 @@ import sys
 
 from winsteam.env import env
 from winsteam.severity import CONFLICT, UNKNOWN, ConfigIssue
-from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
+from winsteam.atomicfile import atomic_write
+from winsteam.pinned_archive import PinnedSource, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
 ARCHIVE_URL = (

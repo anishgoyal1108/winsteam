@@ -883,9 +883,6 @@ class DurableWriteTests(unittest.TestCase):
 
             self.assertEqual(target.stat().st_mode & 0o777, 0o644)
 
-    def test_the_archive_clients_get_the_same_function(self):
-        self.assertIs(archive_transport.atomic_write, atomicfile.atomic_write)
-
     def test_importing_it_loads_no_downloader(self):
         # env.py writes the config through it, and must not pull the
         # download and unpack modules in with it. Asked in a process of its

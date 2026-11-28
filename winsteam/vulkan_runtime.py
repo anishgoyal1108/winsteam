@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 
 from winsteam.env import env
-from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
+from winsteam.atomicfile import atomic_write
+from winsteam.pinned_archive import PinnedSource, install_pinned_archive
 
 
 VERSION = "1.3.296.0"

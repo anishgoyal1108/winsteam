@@ -33,7 +33,8 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env
-from winsteam.pinned_archive import PinnedSource, atomic_write, fetch_pinned
+from winsteam.atomicfile import atomic_write
+from winsteam.pinned_archive import PinnedSource, fetch_pinned
 
 
 EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
