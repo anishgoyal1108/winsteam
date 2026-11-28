@@ -89,22 +89,12 @@ class SettingsDialog(SettingsActionsBase):
             cfg.get("WINSTEAM_ALLOW_CUSTOM_ENV", "0") == "1",
             cfg.get("WINSTEAM_SHOW_UNSUPPORTED_ENV", "0") == "1",
         )
-        self.env_boxes = self.environment_section.boxes
-        self.env_extra = self.environment_section.extra
-        self.allow_custom_env = self.environment_section.allow_custom
-        self.show_unsupported_env = self.environment_section.show_unsupported
         self.content_layout.addWidget(self.environment_section)
 
-        self.display_section = DisplaySection(
-            cfg.get("WINSTEAM_WAYLAND", "1") == "1"
-        )
-        self.wayland = self.display_section.wayland
+        self.display_section = DisplaySection(cfg)
         self.content_layout.addWidget(self.display_section)
 
-        self.game_editor_section = GameEditorSection(
-            cfg.get("WINSTEAM_SHOW_GAME_BANNER", "1") == "1",
-            cfg.get("WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS", "0") == "1",
-        )
+        self.game_editor_section = GameEditorSection(cfg)
         self.content_layout.addWidget(self.game_editor_section)
 
         gpu_rows = gpus()
@@ -147,9 +137,6 @@ class SettingsDialog(SettingsActionsBase):
             hid_devices(), chosen,
             auto=cfg.get("WINSTEAM_HIDRAW_AUTO", "1") != "0",
         )
-        self.hid_list = self.hid_section.list
-        self.hid_every = self.hid_section.every
-        self.hid_manual = self.hid_section.manual
         self.content_layout.addWidget(self.hid_section)
 
         self.maintenance_section = MaintenanceSection()
@@ -224,40 +211,25 @@ class SettingsDialog(SettingsActionsBase):
         super().reject()
 
     def save(self) -> None:
-        """Validate the current choices, then atomically write the config."""
-        pairs = [
-            box.property("pair") for box in self.env_boxes if box.isChecked()
-        ]
-        if self.allow_custom_env.isChecked():
-            lines = [line.strip()
-                     for line in self.env_extra.toPlainText().splitlines()
-                     if line.strip()]
-            # Only assignments can be stored, and a line that is not one is
-            # said out loud rather than disappearing between the editor and
-            # the file.
-            unusable = [line for line in lines if "=" not in line]
-            if unusable:
-                QMessageBox.warning(
-                    self,
-                    "Some entries are not assignments",
-                    "These lines are not KEY=VALUE assignments, so they "
-                    "cannot be saved and will be dropped:\n\n"
-                    + "\n".join(unusable[:8]),
-                )
-            pairs.extend(line for line in lines if "=" in line)
+        """Validate the current choices, then atomically write the config.
 
-        acceleration = self.gpu_section.acceleration.isChecked()
-        cef_gpu = self.gpu_section.stored_selector()
-        frame_limit = self.gpu_section.frame_limit.currentData()
-        if self.gpu_section.unavailable:
-            # Nothing here could be changed, so nothing here is rewritten:
-            # the preference on disk survives untouched, including a GPU the
-            # greyed-out picker could not show.
-            saved = read_config()
-            acceleration = saved.get("WINSTEAM_CEF_MODE", "software") == "gpu"
-            cef_gpu = saved.get("WINSTEAM_CEF_GPU", "")
-            frame_limit = saved.get("WINSTEAM_CEF_FRAME_LIMIT", "120")
-        elif acceleration and not cef_gpu:
+        Each section maps its own keys; what is checked here spans sections
+        or needs this window."""
+        # Only assignments can be stored, and a line that is not one is said
+        # out loud rather than disappearing between the editor and the file.
+        unusable = self.environment_section.rejected_lines()
+        if unusable:
+            QMessageBox.warning(
+                self,
+                "Some entries are not assignments",
+                "These lines are not KEY=VALUE assignments, so they "
+                "cannot be saved and will be dropped:\n\n"
+                + "\n".join(unusable[:8]),
+            )
+        gpu = self.gpu_section.values()
+        if (not self.gpu_section.unavailable
+                and gpu["WINSTEAM_CEF_MODE"] == "gpu"
+                and not gpu["WINSTEAM_CEF_GPU"]):
             QMessageBox.warning(
                 self,
                 "Choose a Steam interface GPU",
@@ -265,33 +237,11 @@ class SettingsDialog(SettingsActionsBase):
                 "the Steam interface, or turn off GPU acceleration.",
             )
             return
-        updates = {
-            "WINSTEAM_LIBRARIES": self.collect_libraries(),
-            "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
-            "WINSTEAM_ALLOW_CUSTOM_ENV": (
-                "1" if self.allow_custom_env.isChecked() else "0"
-            ),
-            "WINSTEAM_SHOW_UNSUPPORTED_ENV": (
-                "1" if self.show_unsupported_env.isChecked() else "0"
-            ),
-            "WINSTEAM_SHOW_GAME_BANNER": (
-                "1"
-                if self.game_editor_section.show_banner.isChecked()
-                else "0"
-            ),
-            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": (
-                "1"
-                if self.game_editor_section.show_other_renderers.isChecked()
-                else "0"
-            ),
-            "WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0",
-            "WINSTEAM_HIDRAW": self.hid_section.value(),
-            "WINSTEAM_HIDRAW_AUTO": self.hid_section.auto_value(),
-            "WINSTEAM_CEF_MODE": "gpu" if acceleration else "software",
-            "WINSTEAM_CEF_GPU": cef_gpu,
-            "WINSTEAM_CEF_FRAME_LIMIT": frame_limit,
-        }
-        updates.update(self.theme_section.values())
+        updates = {"WINSTEAM_LIBRARIES": self.collect_libraries()}
+        for section in (self.environment_section, self.game_editor_section,
+                        self.display_section, self.hid_section,
+                        self.gpu_section, self.theme_section):
+            updates.update(section.values())
         prefix = self.prefix_edit.text().strip()
         if prefix:
             # A pick of <root>/pfx or deeper is stored as <root>, which is

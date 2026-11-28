@@ -236,25 +236,6 @@ def apply_screen_aware_size(dialog) -> None:
     dialog.resize(width, height)
 
 
-class SettingsScrollDialog(QDialog):
-    """Settings window shell with fixed actions and scrollable content."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        setup_settings_window(self)
-
-    def finalize_settings_ui(self):
-        configure_text_wrapping(self.content)
-
-    def _apply_initial_size(self):
-        apply_screen_aware_size(self)
-
-    def showEvent(self, event):
-        self.finalize_settings_ui()
-        self._apply_initial_size()
-        super().showEvent(event)
-
-
 class WarningConfirmationDialog(QDialog):
     """Shared acknowledgement dialog for consequential settings."""
 

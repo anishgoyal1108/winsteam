@@ -449,24 +449,91 @@ class EnvironmentSectionTests(QtSectionTestCase):
 
 class DisplaySectionTests(QtSectionTestCase):
     def test_wayland_toggle_reflects_what_was_stored(self):
-        enabled = DisplaySection(True)
-        disabled = DisplaySection(False)
+        enabled = DisplaySection({"WINSTEAM_WAYLAND": "1"})
+        disabled = DisplaySection({"WINSTEAM_WAYLAND": "0"})
         self.assertTrue(enabled.wayland.isChecked())
         self.assertFalse(disabled.wayland.isChecked())
+        unset = DisplaySection({})
+        self.assertTrue(unset.wayland.isChecked())
+
+    def test_its_values_are_the_wayland_key(self):
+        section = DisplaySection({"WINSTEAM_WAYLAND": "1"})
+        self.assertEqual(section.values(), {"WINSTEAM_WAYLAND": "1"})
+        section.wayland.setChecked(False)
+        self.assertEqual(section.values(), {"WINSTEAM_WAYLAND": "0"})
 
 
 class GameEditorSectionTests(QtSectionTestCase):
     def test_defaults_show_artwork_and_hide_advanced_renderers(self):
-        section = GameEditorSection()
+        section = GameEditorSection({})
         self.assertTrue(section.show_banner.isChecked())
         self.assertFalse(section.show_other_renderers.isChecked())
 
     def test_stored_choices_are_restored(self):
-        section = GameEditorSection(
-            show_banner=False, show_other_renderers=True
-        )
+        section = GameEditorSection({
+            "WINSTEAM_SHOW_GAME_BANNER": "0",
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "1",
+        })
         self.assertFalse(section.show_banner.isChecked())
         self.assertTrue(section.show_other_renderers.isChecked())
+
+    def test_its_values_are_its_two_keys(self):
+        section = GameEditorSection({})
+        self.assertEqual(section.values(), {
+            "WINSTEAM_SHOW_GAME_BANNER": "1",
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "0",
+        })
+        section.show_banner.setChecked(False)
+        section.show_other_renderers.setChecked(True)
+        self.assertEqual(section.values(), {
+            "WINSTEAM_SHOW_GAME_BANNER": "0",
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "1",
+        })
+
+
+class EnvironmentValuesTests(QtSectionTestCase):
+    CHOICES = [("MANGOHUD=1", "overlay"), ("PROTON_LOG=1", "log")]
+
+    def section(self, custom):
+        section = EnvironmentSection(self.CHOICES, ["MANGOHUD=1"],
+                                     allow_custom=True)
+        section.extra.setPlainText(custom)
+        return section
+
+    def test_checked_boxes_then_usable_custom_lines_make_the_environment(self):
+        section = self.section("MY_VAR=7\nFOO=a b")
+
+        self.assertEqual(section.values(), {
+            "WINSTEAM_GLOBAL_ENV": "MANGOHUD=1 MY_VAR=7",
+            "WINSTEAM_ALLOW_CUSTOM_ENV": "1",
+            "WINSTEAM_SHOW_UNSUPPORTED_ENV": "0",
+        })
+        self.assertEqual(section.rejected_lines(), ["FOO=a b"])
+
+    def test_every_line_that_is_not_an_assignment_is_rejected(self):
+        section = self.section("  OTHER=x  \njust a note\n\n=7\nA=1 B=2")
+
+        self.assertEqual(section.rejected_lines(), ["just a note", "=7"])
+        self.assertEqual(section.values()["WINSTEAM_GLOBAL_ENV"],
+                         "MANGOHUD=1 OTHER=x A=1 B=2")
+
+    def test_a_pair_given_twice_is_kept_once(self):
+        section = self.section("MANGOHUD=1\nMY_VAR=7\nMY_VAR=7")
+
+        self.assertEqual(section.values()["WINSTEAM_GLOBAL_ENV"],
+                         "MANGOHUD=1 MY_VAR=7")
+
+    def test_custom_lines_count_only_while_custom_entries_are_allowed(self):
+        section = EnvironmentSection(self.CHOICES, [], allow_custom=False,
+                                     show_unsupported=True)
+        section.extra.setPlainText("MY_VAR=7\njust a note")
+
+        self.assertEqual(section.values(), {
+            "WINSTEAM_GLOBAL_ENV": "",
+            "WINSTEAM_ALLOW_CUSTOM_ENV": "0",
+            "WINSTEAM_SHOW_UNSUPPORTED_ENV": "1",
+        })
+        self.assertEqual(section.rejected_lines(), [])
 
 
 class GpuAccelerationSectionTests(QtSectionTestCase):
@@ -680,12 +747,42 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         self.assertFalse(disabled.acceleration.isChecked())
 
 
+class GpuAccelerationValuesTests(QtSectionTestCase):
+    def test_its_values_are_what_the_controls_show(self):
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True,
+                                         selected="0000:02:00.0",
+                                         frame_limit="60")
+        self.assertEqual(section.values(), {
+            "WINSTEAM_CEF_MODE": "gpu",
+            "WINSTEAM_CEF_GPU": "0000:02:00.0",
+            "WINSTEAM_CEF_FRAME_LIMIT": "60",
+        })
+        section.acceleration.setChecked(False)
+        self.assertEqual(section.values()["WINSTEAM_CEF_MODE"], "software")
+
+    def test_an_unavailable_section_gives_back_what_it_was_built_with(self):
+        # Nothing in it could be changed, so nothing in it is rewritten: not
+        # a GPU the picker cannot show, and not a frame limit written as off.
+        section = GpuAccelerationSection(GPU_DEVICES, enabled=True,
+                                         selected="card7", frame_limit="off",
+                                         unavailable="no payload")
+        section.frame_limit.setCurrentIndex(section.frame_limit.findData("120"))
+        self.assertEqual(section.values(), {
+            "WINSTEAM_CEF_MODE": "gpu",
+            "WINSTEAM_CEF_GPU": "card7",
+            "WINSTEAM_CEF_FRAME_LIMIT": "off",
+        })
+        off = GpuAccelerationSection(GPU_DEVICES, enabled=False, selected="",
+                                     unavailable="no payload")
+        self.assertEqual(off.values()["WINSTEAM_CEF_MODE"], "software")
+
+
 class HidSectionTests(QtSectionTestCase):
     def test_nothing_plugged_in_and_nothing_stored_selects_nothing(self):
         section = HidSection([], set())
         self.assertEqual(section.list.count(), 0)
         self.assertFalse(section.every.isChecked())
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_every_detected_device_is_listed_unchecked_by_default(self):
         section = HidSection(HID_DEVICES, set())
@@ -694,24 +791,24 @@ class HidSectionTests(QtSectionTestCase):
             self.assertEqual(
                 section.list.item(index).checkState(), Qt.CheckState.Unchecked
             )
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_stored_devices_round_trip(self):
         stored = {"0x28DE/0x1205"}
         section = HidSection(HID_DEVICES, stored)
-        self.assertEqual(section.value(), "0x28DE/0x1205")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0x28DE/0x1205")
         self.assertEqual(section.manual.text(), "")
 
     def test_all_stored_devices_round_trip(self):
         stored = {"0x28DE/0x1205", "0x054C/0x0CE6"}
         section = HidSection(HID_DEVICES, stored)
-        self.assertEqual(set(section.value().split(",")), stored)
+        self.assertEqual(set(section.values()["WINSTEAM_HIDRAW"].split(",")), stored)
 
     def test_the_catch_all_marker_round_trips_on_its_own(self):
         section = HidSection(HID_DEVICES, {"1"})
         self.assertTrue(section.every.isChecked())
         self.assertEqual(section.manual.text(), "")
-        self.assertEqual(section.value(), "1")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "1")
 
     def test_devices_that_are_not_plugged_in_are_kept_as_free_text(self):
         # An unplugged controller is still a stored preference; losing it
@@ -719,30 +816,30 @@ class HidSectionTests(QtSectionTestCase):
         # downgrade.
         section = HidSection(HID_DEVICES, {"0xAAAA/0xBBBB"})
         self.assertEqual(section.manual.text(), "0xAAAA/0xBBBB")
-        self.assertEqual(section.value(), "0xAAAA/0xBBBB")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0xAAAA/0xBBBB")
 
     def test_free_text_survives_when_nothing_is_detected_at_all(self):
         section = HidSection([], {"0xAAAA/0xBBBB", "0xCCCC/0xDDDD"})
         self.assertEqual(
-            set(section.value().split(",")), {"0xAAAA/0xBBBB", "0xCCCC/0xDDDD"}
+            set(section.values()["WINSTEAM_HIDRAW"].split(",")), {"0xAAAA/0xBBBB", "0xCCCC/0xDDDD"}
         )
 
     def test_checked_devices_and_free_text_are_combined_without_duplicates(self):
         section = HidSection(HID_DEVICES, {"0x28DE/0x1205"})
         section.manual.setText("0x28DE/0x1205, 0xAAAA/0xBBBB ,")
-        self.assertEqual(section.value(), "0x28DE/0x1205,0xAAAA/0xBBBB")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0x28DE/0x1205,0xAAAA/0xBBBB")
 
     def test_the_catch_all_replaces_individual_choices(self):
         section = HidSection(HID_DEVICES, {"0x28DE/0x1205"})
         section.every.setChecked(True)
-        self.assertEqual(section.value(), "1")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "1")
 
     def test_checking_and_clearing_a_device_changes_what_is_reported(self):
         section = HidSection(HID_DEVICES, set())
         section.list.item(1).setCheckState(Qt.CheckState.Checked)
-        self.assertEqual(section.value(), "0x054C/0x0CE6")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0x054C/0x0CE6")
         section.list.item(1).setCheckState(Qt.CheckState.Unchecked)
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_rows_describe_the_device_and_pluralise_its_interfaces(self):
         section = HidSection(HID_DEVICES, set())
@@ -799,7 +896,7 @@ class HidSectionTests(QtSectionTestCase):
             self.assertIn(HidSection.AUTO_HINT, section.list.item(index).text())
         # What a save writes is still the user's own ticks only.
         section.list.item(2).setCheckState(Qt.CheckState.Checked)
-        self.assertEqual(section.value(), "0x1234/0x0000")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0x1234/0x0000")
 
     # A made-up device: the mark comes from winsteam.hid saying the Steam
     # driver handles it, and a test with a real controller's ids would pass
@@ -813,10 +910,10 @@ class HidSectionTests(QtSectionTestCase):
     def test_automatic_is_on_unless_the_config_says_otherwise(self):
         on = HidSection([], set())
         self.assertTrue(on.auto.isChecked())
-        self.assertEqual(on.auto_value(), "1")
+        self.assertEqual(on.values()["WINSTEAM_HIDRAW_AUTO"], "1")
         off = HidSection([], set(), auto=False)
         self.assertFalse(off.auto.isChecked())
-        self.assertEqual(off.auto_value(), "0")
+        self.assertEqual(off.values()["WINSTEAM_HIDRAW_AUTO"], "0")
 
     def test_a_steam_input_row_is_shown_ticked_and_locked(self):
         section = HidSection([self.PAD] + HID_DEVICES, set())
@@ -828,7 +925,7 @@ class HidSectionTests(QtSectionTestCase):
         self.assertFalse(row.flags() & Qt.ItemFlag.ItemIsUserCheckable)
         self.assertEqual(row.data(Qt.ItemDataRole.UserRole), "0xABCD/0x1001")
         # Shown ticked, and still not written into the user's own list.
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_only_what_the_driver_handles_carries_the_mark(self):
         # 0x28DE/0x1205 in HID_DEVICES is a Valve product, and without the
@@ -849,10 +946,10 @@ class HidSectionTests(QtSectionTestCase):
         self.assertEqual(row.checkState(), Qt.CheckState.Unchecked)
         self.assertTrue(row.flags() & Qt.ItemFlag.ItemIsEnabled)
         self.assertTrue(row.flags() & Qt.ItemFlag.ItemIsUserCheckable)
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
         row.setCheckState(Qt.CheckState.Checked)
-        self.assertEqual(section.value(), "0xABCD/0x1001")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0xABCD/0x1001")
 
     def test_toggling_the_switch_relabels_and_relocks_the_row(self):
         section = HidSection([self.PAD], set())
@@ -866,11 +963,11 @@ class HidSectionTests(QtSectionTestCase):
         self.assertIn(HidSection.AUTO_HINT, row.text())
         self.assertEqual(row.checkState(), Qt.CheckState.Checked)
         self.assertFalse(row.flags() & Qt.ItemFlag.ItemIsEnabled)
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_the_users_own_tick_survives_under_the_automatic_one(self):
         section = HidSection([self.PAD], {"0xABCD/0x1001"})
-        self.assertEqual(section.value(), "0xABCD/0x1001")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0xABCD/0x1001")
 
         section.auto.setChecked(False)
         row = self.steam_row(section)
@@ -879,12 +976,12 @@ class HidSectionTests(QtSectionTestCase):
         row.setCheckState(Qt.CheckState.Unchecked)
         section.auto.setChecked(True)
         self.assertEqual(row.checkState(), Qt.CheckState.Checked)
-        self.assertEqual(section.value(), "")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_every_device_still_wins_over_everything(self):
         section = HidSection([self.PAD], set())
         section.every.setChecked(True)
-        self.assertEqual(section.value(), "1")
+        self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "1")
 
     def test_rows_carry_the_device_id_rather_than_their_label(self):
         section = HidSection(HID_DEVICES, set())
@@ -935,8 +1032,8 @@ class SectionSurfaceTests(QtSectionTestCase):
             ProtonSection(),
             LibrarySection(),
             EnvironmentSection([], []),
-            DisplaySection(True),
-            GameEditorSection(),
+            DisplaySection({}),
+            GameEditorSection({}),
             GpuAccelerationSection([], enabled=False, selected=""),
             HidSection([], set()),
             MaintenanceSection(),

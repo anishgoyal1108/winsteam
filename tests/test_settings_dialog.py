@@ -271,19 +271,19 @@ class DialogCompositionTests(SettingsDialogTestCase):
 
     def test_defaults_are_applied_when_no_config_exists(self):
         dialog = self.build()
-        self.assertTrue(dialog.wayland.isChecked())
+        self.assertTrue(dialog.display_section.wayland.isChecked())
         self.assertTrue(dialog.game_editor_section.show_banner.isChecked())
         self.assertFalse(
             dialog.game_editor_section.show_other_renderers.isChecked())
-        self.assertFalse(dialog.allow_custom_env.isChecked())
-        self.assertFalse(dialog.show_unsupported_env.isChecked())
+        self.assertFalse(dialog.environment_section.allow_custom.isChecked())
+        self.assertFalse(dialog.environment_section.show_unsupported.isChecked())
         self.assertFalse(dialog.gpu_section.acceleration.isChecked())
         self.assertEqual(dialog.theme_section.values(), dict(THEME_DEFAULTS))
 
     def test_a_config_with_every_key_missing_reads_the_same_as_none_at_all(self):
         self.write_config("# nothing here yet\n")
         dialog = self.build()
-        self.assertTrue(dialog.wayland.isChecked())
+        self.assertTrue(dialog.display_section.wayland.isChecked())
         self.assertEqual(dialog.theme_section.values(), dict(THEME_DEFAULTS))
         self.assertEqual(dialog.prefix_edit.text(), str(self.prefix_root))
 
@@ -329,6 +329,52 @@ class SaveRoundTripTests(SettingsDialogTestCase):
             key, _, value = line.partition("=")
             with self.subTest(key=key):
                 self.assertEqual(stored[key], value)
+
+    def test_an_unchanged_config_is_written_back_key_for_key(self):
+        # Every key a save writes, set to something other than its default.
+        self.devices = GPU_DEVICES
+        self.display = GPU_DEVICES[1]
+        self.hid = HID_DEVICES
+        library = self.root / "disk2" / "SteamLibrary"
+        fixture = {
+            "WINSTEAM_LIBRARIES": str(library),
+            "WINSTEAM_GLOBAL_ENV": "MANGOHUD=1 MY_VAR=7",
+            "WINSTEAM_ALLOW_CUSTOM_ENV": "1",
+            "WINSTEAM_SHOW_UNSUPPORTED_ENV": "1",
+            "WINSTEAM_SHOW_GAME_BANNER": "0",
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": "1",
+            "WINSTEAM_WAYLAND": "0",
+            "WINSTEAM_HIDRAW": "0x28DE/0x1205",
+            "WINSTEAM_HIDRAW_AUTO": "0",
+            "WINSTEAM_CEF_MODE": "gpu",
+            "WINSTEAM_CEF_GPU": "0000:02:00.0",
+            "WINSTEAM_CEF_FRAME_LIMIT": "60",
+            "WINSTEAM_THEME_MODE": "dark",
+            "WINSTEAM_THEME_PALETTE": "catppuccin",
+            "WINSTEAM_THEME_ACCENT": "teal",
+            "WINSTEAM_HIGH_CONTRAST": "1",
+            "WINSTEAM_PREFIX_ROOT": str(self.root / "elsewhere-9999990"),
+        }
+        self.write_config("".join(f"{k}={v}\n" for k, v in fixture.items()))
+
+        self.build().save()
+
+        self.assertEqual(self.stored_config(), fixture)
+
+    def test_a_first_save_writes_its_keys_in_one_order(self):
+        self.build().save()
+
+        keys = [line.partition("=")[0]
+                for line in self.config_path.read_text().splitlines()
+                if line.startswith("WINSTEAM_")]
+        self.assertEqual(keys, [
+            "WINSTEAM_LIBRARIES", "WINSTEAM_GLOBAL_ENV",
+            "WINSTEAM_ALLOW_CUSTOM_ENV", "WINSTEAM_SHOW_UNSUPPORTED_ENV",
+            "WINSTEAM_SHOW_GAME_BANNER", "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS",
+            "WINSTEAM_WAYLAND", "WINSTEAM_HIDRAW", "WINSTEAM_HIDRAW_AUTO",
+            "WINSTEAM_CEF_MODE", "WINSTEAM_CEF_GPU", "WINSTEAM_CEF_FRAME_LIMIT",
+            *THEME_DEFAULTS, "WINSTEAM_PREFIX_ROOT",
+        ])
 
     def test_settings_that_cannot_be_written_keep_the_dialog_open(self):
         self.write_config("WINSTEAM_WAYLAND=1\n")
@@ -443,7 +489,7 @@ class SaveRoundTripTests(SettingsDialogTestCase):
     def test_a_key_is_rewritten_in_place_rather_than_appended_twice(self):
         self.write_config("WINSTEAM_WAYLAND=1\n")
         dialog = self.build()
-        dialog.wayland.setChecked(False)
+        dialog.display_section.wayland.setChecked(False)
         dialog.save()
         lines = [
             line for line in self.config_path.read_text().splitlines()
@@ -454,10 +500,10 @@ class SaveRoundTripTests(SettingsDialogTestCase):
     def test_toggles_round_trip_through_the_widgets(self):
         self.write_config("WINSTEAM_WAYLAND=1\nWINSTEAM_SHOW_GAME_BANNER=1\n")
         dialog = self.build()
-        dialog.wayland.setChecked(False)
+        dialog.display_section.wayland.setChecked(False)
         dialog.game_editor_section.show_banner.setChecked(False)
         dialog.game_editor_section.show_other_renderers.setChecked(True)
-        dialog.show_unsupported_env.setChecked(True)
+        dialog.environment_section.show_unsupported.setChecked(True)
         dialog.save()
         stored = self.stored_config()
         self.assertEqual(stored["WINSTEAM_WAYLAND"], "0")
@@ -469,7 +515,7 @@ class SaveRoundTripTests(SettingsDialogTestCase):
 class EnvironmentSaveTests(SettingsDialogTestCase):
     def checkbox(self, dialog, pair):
         return next(
-            box for box in dialog.env_boxes if box.property("pair") == pair
+            box for box in dialog.environment_section.boxes if box.property("pair") == pair
         )
 
     def test_checked_options_are_written_as_a_space_separated_list(self):
@@ -499,7 +545,7 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
         dialog = self.build()
         # The dialog has to switch custom entries on by itself, otherwise
         # simply opening settings and saving would delete them.
-        self.assertTrue(dialog.allow_custom_env.isChecked())
+        self.assertTrue(dialog.environment_section.allow_custom.isChecked())
         dialog.save()
         stored = self.stored_config()
         self.assertEqual(
@@ -514,7 +560,7 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
             "WINSTEAM_ALLOW_CUSTOM_ENV=1\n"
         )
         dialog = self.build()
-        dialog.env_extra.setPlainText("MANGOHUD=1\nMY_VAR=7")
+        dialog.environment_section.extra.setPlainText("MANGOHUD=1\nMY_VAR=7")
         dialog.save()
         self.assertEqual(
             self.stored_config()["WINSTEAM_GLOBAL_ENV"].split(),
@@ -523,8 +569,8 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
 
     def test_a_line_that_cannot_be_saved_is_reported_before_it_is_dropped(self):
         dialog = self.build()
-        dialog.allow_custom_env.setChecked(True)
-        dialog.env_extra.setPlainText("MY_VAR=7\njust a note")
+        dialog.environment_section.allow_custom.setChecked(True)
+        dialog.environment_section.extra.setPlainText("MY_VAR=7\njust a note")
 
         dialog.save()
 
@@ -535,17 +581,30 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
 
     def test_nothing_is_said_when_every_line_is_an_assignment(self):
         dialog = self.build()
-        dialog.allow_custom_env.setChecked(True)
-        dialog.env_extra.setPlainText("MY_VAR=7\nOTHER=x")
+        dialog.environment_section.allow_custom.setChecked(True)
+        dialog.environment_section.extra.setPlainText("MY_VAR=7\nOTHER=x")
 
         dialog.save()
 
         self.assertFalse(self.warned.called)
 
+    def test_a_line_with_a_space_in_its_value_is_named_and_not_written(self):
+        # Stored as one pair it would read back as two tokens, FOO=a and b.
+        dialog = self.build()
+        dialog.environment_section.allow_custom.setChecked(True)
+        dialog.environment_section.extra.setPlainText("MY_VAR=7\nFOO=a b")
+
+        dialog.save()
+
+        self.assertEqual(self.warned.call_count, 1)
+        self.assertIn("FOO=a b", self.warned.call_args.args[2])
+        self.assertEqual(
+            self.stored_config()["WINSTEAM_GLOBAL_ENV"].split(), ["MY_VAR=7"])
+
     def test_free_text_that_is_not_an_assignment_is_not_written(self):
         dialog = self.build()
-        dialog.allow_custom_env.setChecked(True)
-        dialog.env_extra.setPlainText("MY_VAR=7\njust a note\n\n  OTHER=x  ")
+        dialog.environment_section.allow_custom.setChecked(True)
+        dialog.environment_section.extra.setPlainText("MY_VAR=7\njust a note\n\n  OTHER=x  ")
         dialog.save()
         self.assertEqual(
             self.stored_config()["WINSTEAM_GLOBAL_ENV"].split(),
@@ -592,7 +651,7 @@ class AppearanceTests(SettingsDialogTestCase):
         self.write_config("WINSTEAM_WAYLAND=1\n")
         before = self.config_path.read_text()
         dialog = self.build()
-        dialog.wayland.setChecked(False)
+        dialog.display_section.wayland.setChecked(False)
         dialog.theme_section.high_contrast.setChecked(True)
         dialog.reject()
         self.assertEqual(self.config_path.read_text(), before)
@@ -754,6 +813,22 @@ class GpuUnavailableTests(SettingsDialogTestCase):
         dialog.save()
         self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "45")
 
+    def test_an_accelerated_preference_without_a_gpu_is_kept_without_asking(self):
+        # The refusal is for a choice made here; nothing here can be chosen.
+        self.write_config("WINSTEAM_CEF_MODE=gpu\n")
+        dialog = self.build()
+        dialog.save()
+        self.warned.assert_not_called()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_MODE"], "gpu")
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_GPU"], "")
+
+    def test_a_save_keeps_a_frame_limit_written_as_off(self):
+        self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n"
+                          "WINSTEAM_CEF_FRAME_LIMIT=off\n")
+        dialog = self.build()
+        dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "off")
+
     def test_a_save_keeps_a_gpu_the_picker_could_not_show(self):
         # Not rewritten to a "stable selector", not dropped: nothing in this
         # section was editable, so nothing in it is rewritten.
@@ -797,13 +872,13 @@ class HidSaveTests(SettingsDialogTestCase):
     def test_the_catch_all_round_trips(self):
         self.write_config("WINSTEAM_HIDRAW=1\n")
         dialog = self.build()
-        self.assertTrue(dialog.hid_every.isChecked())
+        self.assertTrue(dialog.hid_section.every.isChecked())
         dialog.save()
         self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW"], "1")
 
     def test_checking_a_controller_records_it(self):
         dialog = self.build()
-        dialog.hid_list.item(0).setCheckState(Qt.CheckState.Checked)
+        dialog.hid_section.list.item(0).setCheckState(Qt.CheckState.Checked)
         dialog.save()
         self.assertEqual(
             self.stored_config()["WINSTEAM_HIDRAW"], "0x28DE/0x1205")
@@ -811,7 +886,7 @@ class HidSaveTests(SettingsDialogTestCase):
     def test_no_controllers_selected_records_nothing(self):
         self.write_config("WINSTEAM_HIDRAW=0x28DE/0x1205\n")
         dialog = self.build()
-        dialog.hid_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        dialog.hid_section.list.item(0).setCheckState(Qt.CheckState.Unchecked)
         dialog.save()
         self.assertEqual(self.stored_config()["WINSTEAM_HIDRAW"], "")
 

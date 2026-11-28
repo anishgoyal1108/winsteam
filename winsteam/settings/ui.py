@@ -16,6 +16,7 @@ from winsteam.game_env.options import (
     ENV_CATEGORY_ORDER, OPTION_BY_PAIR, VALUED_KEYS,
 )
 from winsteam.game_env.ui import EnvironmentTextEdit
+from winsteam.game_env.validation import parse_environment
 from winsteam.ui.icons import set_themed_icon
 from winsteam.ui.widgets import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
@@ -270,9 +271,9 @@ class EnvironmentSection(SettingsSection):
     def _valued_row(self, box, option, chosen_values):
         """A checkbox plus the field that carries the option's own value.
 
-        The dialog reads each box's "pair" property when it saves, so editing
-        the field rewrites that property rather than adding a second source of
-        truth the save path would have to know about.
+        values() reads each box's "pair" property, so editing the field
+        rewrites that property rather than adding a second source of truth
+        the save path would have to know about.
         """
         row = QWidget()
         layout = QHBoxLayout(row)
@@ -295,6 +296,36 @@ class EnvironmentSection(SettingsSection):
         layout.addWidget(field)
         self.value_fields[option.pair] = field
         return row
+
+    def _custom_lines(self):
+        if not self.allow_custom.isChecked():
+            return []
+        return [line.strip() for line in self.extra.toPlainText().splitlines()
+                if line.strip()]
+
+    def rejected_lines(self) -> list[str]:
+        """The custom lines a save drops: each holds something that is not a
+        KEY=VALUE assignment, such as FOO=a b, which would read back as two
+        tokens."""
+        return [line for line in self._custom_lines()
+                if parse_environment(line, "global").issues]
+
+    def values(self) -> dict[str, str]:
+        """The checked switches, then the assignments of every custom line
+        that holds nothing else, each pair once."""
+        pairs = [box.property("pair") for box in self.boxes if box.isChecked()]
+        for line in self._custom_lines():
+            parsed = parse_environment(line, "global")
+            if not parsed.issues:
+                pairs.extend(f"{entry.key}={entry.value}"
+                             for entry in parsed.entries)
+        return {
+            "WINSTEAM_GLOBAL_ENV": " ".join(dict.fromkeys(pairs)),
+            "WINSTEAM_ALLOW_CUSTOM_ENV": (
+                "1" if self.allow_custom.isChecked() else "0"),
+            "WINSTEAM_SHOW_UNSUPPORTED_ENV": (
+                "1" if self.show_unsupported.isChecked() else "0"),
+        }
 
     def _warn_about_sarek(self, enabled):
         if enabled:
@@ -326,35 +357,43 @@ class EnvironmentSection(SettingsSection):
 
 
 class DisplaySection(SettingsSection):
-    def __init__(self, wayland_enabled, parent=None):
+    def __init__(self, config, parent=None):
         super().__init__("Display backend", parent)
         self.wayland = WrappingCheckBox("Use native Wayland (winewayland.drv)")
-        self.wayland.setChecked(wayland_enabled)
+        self.wayland.setChecked(config.get("WINSTEAM_WAYLAND", "1") == "1")
         self.body.addWidget(self.wayland)
         self.add_description(
             "Turn this off to run the session under XWayland instead.",
             secondary=True,
         )
 
+    def values(self) -> dict[str, str]:
+        return {"WINSTEAM_WAYLAND": "1" if self.wayland.isChecked() else "0"}
+
 
 class GameEditorSection(SettingsSection):
-    def __init__(
-        self,
-        show_banner=True,
-        show_other_renderers=False,
-        parent=None,
-    ):
+    def __init__(self, config, parent=None):
         super().__init__("Game editor", parent)
         self.show_banner = WrappingCheckBox(
             "Show game artwork above the title"
         )
-        self.show_banner.setChecked(show_banner)
+        self.show_banner.setChecked(
+            config.get("WINSTEAM_SHOW_GAME_BANNER", "1") == "1")
         self.body.addWidget(self.show_banner)
         self.show_other_renderers = WrappingCheckBox(
             "Show advanced options for other game renderers"
         )
-        self.show_other_renderers.setChecked(show_other_renderers)
+        self.show_other_renderers.setChecked(
+            config.get("WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS", "0") == "1")
         self.body.addWidget(self.show_other_renderers)
+
+    def values(self) -> dict[str, str]:
+        return {
+            "WINSTEAM_SHOW_GAME_BANNER": (
+                "1" if self.show_banner.isChecked() else "0"),
+            "WINSTEAM_SHOW_OTHER_RENDERER_OPTIONS": (
+                "1" if self.show_other_renderers.isChecked() else "0"),
+        }
 
 
 class GpuAccelerationSection(SettingsSection):
@@ -375,6 +414,14 @@ class GpuAccelerationSection(SettingsSection):
         happen while such a card is selected."""
         super().__init__("Steam interface rendering", parent)
         self.unavailable = unavailable
+        # What values() gives back while nothing here can be changed: the
+        # preference as stored, including a GPU the picker cannot show and a
+        # frame limit written as "off".
+        self._stored = {
+            "WINSTEAM_CEF_MODE": "gpu" if enabled else "software",
+            "WINSTEAM_CEF_GPU": selected,
+            "WINSTEAM_CEF_FRAME_LIMIT": frame_limit,
+        }
         self._cross_gpu = cross_gpu
         self.acceleration = WrappingCheckBox("GPU acceleration")
         self.acceleration.setChecked(enabled)
@@ -448,6 +495,16 @@ class GpuAccelerationSection(SettingsSection):
         self.acceleration.toggled.connect(self._sync_enabled)
         self.gpu.currentIndexChanged.connect(self._sync_cross_note)
         self._sync_enabled(self.acceleration.isChecked())
+
+    def values(self) -> dict[str, str]:
+        if self.unavailable:
+            return dict(self._stored)
+        return {
+            "WINSTEAM_CEF_MODE": (
+                "gpu" if self.acceleration.isChecked() else "software"),
+            "WINSTEAM_CEF_GPU": self.stored_selector(),
+            "WINSTEAM_CEF_FRAME_LIMIT": self.frame_limit.currentData(),
+        }
 
     def _sync_enabled(self, enabled):
         self.gpu.setEnabled(enabled and not self.unavailable)
@@ -637,11 +694,13 @@ class HidSection(SettingsSection):
                 )
         self._locked = locked
 
-    def auto_value(self):
-        """WINSTEAM_HIDRAW_AUTO as the config file holds it."""
-        return "1" if self.auto.isChecked() else "0"
+    def values(self) -> dict[str, str]:
+        return {
+            "WINSTEAM_HIDRAW": self._hidraw(),
+            "WINSTEAM_HIDRAW_AUTO": "1" if self.auto.isChecked() else "0",
+        }
 
-    def value(self) -> str:
+    def _hidraw(self) -> str:
         if self.every.isChecked():
             return "1"
         selected = []

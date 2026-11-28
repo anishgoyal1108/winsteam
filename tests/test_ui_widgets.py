@@ -31,7 +31,6 @@ from winsteam.game_env.ui import (
     confirm_launch_issues,
 )
 from winsteam.ui.widgets import (
-    SettingsScrollDialog,
     SettingsSection,
     WarningConfirmationDialog,
     WrappingCheckBox,
@@ -481,32 +480,6 @@ class SettingsWindowShellTests(WidgetTestCase):
         dialog.resize(500, 400)
         apply_screen_aware_size(dialog)
         self.assertEqual((dialog.width(), dialog.height()), (500, 400))
-
-    def test_the_scroll_dialog_installs_the_same_shell(self):
-        dialog = SettingsScrollDialog()
-        self.addCleanup(dialog.deleteLater)
-        self.assertIsNotNone(dialog.scroll)
-        self.assertEqual(dialog.content.objectName(), "pane")
-        self.assertFalse(dialog._initial_size_applied)
-
-    def test_showing_the_scroll_dialog_wraps_its_content_and_sizes_it(self):
-        dialog = SettingsScrollDialog()
-        self.addCleanup(dialog.deleteLater)
-        label = QLabel(LONG_TEXT, dialog.content)
-        label.setWordWrap(False)
-        dialog.content_layout.addWidget(label)
-        dialog.show()
-        self.addCleanup(dialog.hide)
-        self.assertTrue(label.wordWrap())
-        self.assertTrue(dialog._initial_size_applied)
-
-    def test_finalising_the_ui_can_be_requested_without_showing(self):
-        dialog = SettingsScrollDialog()
-        self.addCleanup(dialog.deleteLater)
-        label = QLabel("Explanation", dialog.content)
-        label.setWordWrap(False)
-        dialog.finalize_settings_ui()
-        self.assertTrue(label.wordWrap())
 
 
 class WarningConfirmationDialogTests(WidgetTestCase):
