@@ -31,9 +31,11 @@ from winsteam.env import (
     steam_dir_of, windows_path_for, winsteam_session_running, write_config,
 )
 import winsteam.compat as compat_mod
+from winsteam import hid, linux_mapping, logs, review, tools_library
 from winsteam.atomicfile import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.logs import Runner
+from winsteam.settings import backup as backup_mod
 from winsteam.ui.theme import set_tone
 
 # Application-wide environment offered as checkboxes. Anything not listed can
@@ -47,8 +49,7 @@ def hid_devices():
     """The HID devices plugged in. Never fatal: an empty list just means the
     picker falls back to free text."""
     try:
-        from winsteam.hid import devices
-        return devices()
+        return hid.devices()
     except OSError:
         return []
 
@@ -291,8 +292,6 @@ def mappings_kept_text() -> str:
     Linux client, when it wrote any: they are in the Linux client's config,
     which a reset does not touch, and their record in the state folder stays
     with them, so Settings can still take them back."""
-    from winsteam import linux_mapping
-
     rows = linux_mapping.read_record(env.state / linux_mapping.RECORD_NAME)
     if not rows:
         return ""
@@ -329,8 +328,6 @@ def restore_backup_interactively(parent) -> bool:
     Used by Settings and by the setup gate, which cannot reach Settings.
     True when the backup was restored.
     """
-    from winsteam.settings import backup as backup_mod
-
     path, _ = QFileDialog.getOpenFileName(
         parent, "Restore WinSteam from backup", str(Path.home()),
         "WinSteam backup (*.bak);;All files (*)")
@@ -487,16 +484,11 @@ class SettingsActions(QDialog):
 
     # ---- maintenance ------------------------------------------------------
     def open_logs(self):
-        from winsteam.logs import LogViewer
-
-        LogViewer(self).exec()
+        logs.LogViewer(self).exec()
 
     def remove_linux_mappings(self) -> None:
         """Take back the Proton mappings WinSteam wrote for the games it
         started (winsteam/linux_mapping.py)."""
-        from winsteam import linux_mapping
-        from winsteam.tools_library import linux_steam_running
-
         record = env.state / linux_mapping.RECORD_NAME
         written = linux_mapping.read_record(record)
         if not written or not env.steam_root:
@@ -505,7 +497,7 @@ class SettingsActions(QDialog):
                 "WinSteam has written no Proton mapping into the Linux Steam "
                 "client.")
             return
-        if linux_steam_running():
+        if tools_library.linux_steam_running():
             QMessageBox.warning(
                 self, "Linux Steam is running",
                 "Quit the Linux Steam client first: it writes its settings "
@@ -700,8 +692,6 @@ class SettingsActions(QDialog):
         Returns True only when a file was actually written, so the reset flow
         can tell a real backup from a cancelled dialog.
         """
-        from winsteam.settings import backup as backup_mod
-
         default = str(Path.home() / _default_backup_name())
         chosen, _ = QFileDialog.getSaveFileName(
             self, "Back up WinSteam", default,
@@ -1034,8 +1024,6 @@ class SettingsActions(QDialog):
     def _critical_changes(self, updates):
         """Gather the (label, old, new) rows and their notes for a save, and
         the environment as it would be after it."""
-        from winsteam.review import proton_change_note, vet_library, vet_prefix
-
         old_prefix = str(env.prefix_root or "")
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
         old_libs = [str(p) for p in (env.extra_libraries or [])]
@@ -1046,7 +1034,7 @@ class SettingsActions(QDialog):
         changes, notes = [], []
         if new_prefix and new_prefix != old_prefix:
             changes.append(("Wine prefix", old_prefix, new_prefix))
-            notes.append(vet_prefix(new_prefix))
+            notes.append(review.vet_prefix(new_prefix))
             notes.append(
                 (
                     "caution",
@@ -1058,7 +1046,7 @@ class SettingsActions(QDialog):
             )
         if new_tag and new_tag != old_tag:
             changes.append(("Proton build", old_tag, new_tag))
-            n = proton_change_note(
+            n = review.proton_change_note(
                 old_tag, new_tag, compat_mod.wineland_releases())
             if n:
                 notes.append(n)
@@ -1073,7 +1061,7 @@ class SettingsActions(QDialog):
                 )
             )
             for lib in added:
-                notes.append(vet_library(lib))
+                notes.append(review.vet_library(lib))
             if removed:
                 notes.append(
                     (
@@ -1093,8 +1081,6 @@ class SettingsActions(QDialog):
         describes the settings as they WOULD be, because verifying the ones
         already on disk would answer a question nobody asked.
         """
-        from winsteam.review import ChangeReview
-
         changes, notes, after = self._critical_changes(updates)
         if not changes:
             return True
@@ -1108,7 +1094,8 @@ class SettingsActions(QDialog):
             )
             return False
 
-        dlg = ChangeReview(self, changes, notes, after, bool(env.flatpak))
+        dlg = review.ChangeReview(self, changes, notes, after,
+                                  bool(env.flatpak))
         return dlg.exec() == QDialog.DialogCode.Accepted
 
     def apply_proton_choice(self) -> str | None:

@@ -75,6 +75,7 @@ import zipfile
 from pathlib import Path
 
 from winsteam.env import env
+import winsteam.renderer.config as renderer_config
 from winsteam.renderer.dxwrapper import (
     DxvkSelection,
     cleanup as cleanup_dxwrapper,
@@ -376,10 +377,9 @@ def prepare_dxwrapper_renderer(appid, apply=True) -> dict[str, str]:
         log(f"  WARNING: dxwrapper could not be prepared: {NO_BUILD}")
         return {}
     try:
-        from winsteam.renderer.config import read_renderer_config
-
         overrides = prepare_dxwrapper(
-            target, read_renderer_config(appid, "dxwrapper"), mode=mode,
+            target, renderer_config.read_renderer_config(appid, "dxwrapper"),
+            mode=mode,
         )
     except (OSError, ValueError) as error:
         log(f"  WARNING: dxwrapper could not be prepared: {error}")
@@ -482,22 +482,19 @@ def prepare_renderer_config(appid, engine, apply=True) -> dict[str, str]:
     if engine not in set(ENGINES):
         return {}
     try:
-        from winsteam.renderer.config import (ConfigRoots,
-                                              write_active_renderer_config)
-
         root = install_dir(appid)
         if not apply:
             # Verification must not write an active file. The saved source
             # file can still be inspected separately by the launcher.
             return {}
-        environment = write_active_renderer_config(
+        environment = renderer_config.write_active_renderer_config(
             appid,
             engine,
-            ConfigRoots(game=root),
+            renderer_config.ConfigRoots(game=root),
             sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
             selected_environment=effective_environment_options(),
         )
-    except (ImportError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         log(f"  renderer config: could not activate settings: {error}")
         return {}
     if environment:

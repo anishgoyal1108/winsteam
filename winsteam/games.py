@@ -11,6 +11,7 @@ import shutil
 from pathlib import Path
 from typing import Final, Literal
 
+import winsteam.appinfo as appinfo_module
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
 from winsteam.env import env, steam_client_running
@@ -205,9 +206,8 @@ def steam_game_metadata() -> MetadataMap:
     """Cached names and release dates from every available Steam client."""
     merged: MetadataMap = {}
     try:
-        from winsteam.appinfo import load_appinfo
         for root in steam_client_roots():
-            appinfo = load_appinfo(root)
+            appinfo = appinfo_module.load_appinfo(root)
             if not appinfo:
                 continue
             # Every type, not just "game": the installed-library scan needs to

@@ -27,9 +27,12 @@ publishes. The Flatpak extension is the only place a 32-bit vkSumi exists, so a
 That is upstream's packaging, not a choice made here.
 """
 
+import json
 import os
 import subprocess
 import sys
+import tarfile
+from io import BytesIO
 from pathlib import Path
 
 from winsteam.env import env
@@ -150,9 +153,6 @@ def extract_layer(package: bytes) -> bytes:
     parsing the twenty bytes of header that lead to it avoids depending on
     dpkg, ar or a distribution's own tooling being present.
     """
-    import tarfile
-    from io import BytesIO
-
     if not package.startswith(b"!<arch>\n"):
         raise ValueError("vkSumi package is not an ar archive")
     offset = 8
@@ -186,8 +186,6 @@ def layer_manifest(library: Path) -> str:
     The loader resolves a bare name through the linker's search path, which
     would not find a layer that lives in WinSteam's own directory.
     """
-    import json
-
     return json.dumps({
         "file_format_version": "1.0.0",
         "layer": {

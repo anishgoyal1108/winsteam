@@ -1,8 +1,8 @@
 """Where the modules that were tidied take their imports from.
 
-The standard library and winsteam.env are imported at the top of a module.
-A function-level import is kept only where it has a reason the module says:
-perms.main reads the shared environment when it runs.
+Imports sit at the top of a module. A function-level import is kept only
+where KEPT gives its reason, which the module says beside it: an import
+cycle, Qt kept off a headless path, or an optional dependency.
 """
 import ast
 import os
@@ -21,13 +21,44 @@ MODULES = (
     "winsteam/vulkan_layers.py",
 )
 
+_QT_FOR_ONE_VERB = ("Qt for the one GUI verb (confirm); every other verb "
+                    "of the GPU command line runs headless")
+_QT_FALLBACK = ("Qt is the fallback renderer behind rsvg-convert and "
+                "Inkscape, so a machine without PyQt6 still installs the icon")
+
 # (module, function, imported module): the deferrals that stay, each with
-# its reason beside it in the code.
-KEPT = {("winsteam/perms.py", "main", "winsteam.env")}
+# its reason. The module says the same beside the import.
+KEPT = {
+    ("winsteam/perms.py", "main", "winsteam.env"):
+        "a caller replaces winsteam.env.env before main runs",
+    ("winsteam/gpu.py", "compositor_gpus", "winsteam.display"):
+        "cycle: winsteam/display.py imports drm_root from gpu at its top",
+    ("winsteam/gpu.py", "main", "winsteam.compat"):
+        "cycle: winsteam/compat.py imports gpu at its top",
+    ("winsteam/gpu.py", "confirm_alignment", "PyQt6.QtWidgets"):
+        _QT_FOR_ONE_VERB,
+    ("winsteam/gpu.py", "confirm_alignment", "winsteam.ui.theme"):
+        _QT_FOR_ONE_VERB,
+    ("winsteam/gpu.py", "confirm_alignment", "winsteam.ui.widgets"):
+        _QT_FOR_ONE_VERB,
+    ("winsteam_compat.py", "syscall_table", "pefile"):
+        "winsteam/env.py imports winsteam_compat at its top, and only the "
+        "win32u.dll reader needs pefile",
+    ("winsteam_icon.py", "_qt_application", "PyQt6.QtGui"):
+        _QT_FALLBACK + "; it runs only from _render_qt, after that "
+        "function's guarded imports succeeded",
+    ("winsteam_icon.py", "_qt_application", "PyQt6.QtWidgets"): _QT_FALLBACK,
+    ("winsteam_icon.py", "_render_qt", "PyQt6.QtCore"): _QT_FALLBACK,
+    ("winsteam_icon.py", "_render_qt", "PyQt6.QtGui"): _QT_FALLBACK,
+    ("winsteam_icon.py", "_render_qt", "PyQt6.QtSvg"): _QT_FALLBACK,
+    ("winsteam_icon.py", "install", "winsteam.ui.icons"): _QT_FALLBACK,
+}
 
 
 def function_imports(path):
-    """(function, imported module) for every import inside a function."""
+    """(function, imported module) for every import inside a function. A
+    `from winsteam import X` is winsteam.X, one entry per name, so the
+    package imports of one function are told apart."""
     tree = ast.parse((ROOT / path).read_text())
     found = []
     for function in ast.walk(tree):
@@ -37,7 +68,11 @@ def function_imports(path):
             if isinstance(node, ast.Import):
                 found += [(function.name, alias.name) for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                found.append((function.name, node.module))
+                if node.module == "winsteam":
+                    found += [(function.name, f"winsteam.{alias.name}")
+                              for alias in node.names]
+                else:
+                    found.append((function.name, node.module))
     return found
 
 
@@ -86,7 +121,9 @@ class ModuleImportTests(unittest.TestCase):
         names = [p[:-3].replace("/", ".") for p in MODULES]
         orders = [[name] for name in names]
         orders += [["winsteam.compat", "winsteam.gpu"],
-                   ["winsteam.gpu", "winsteam.compat"]]
+                   ["winsteam.gpu", "winsteam.compat"],
+                   ["winsteam.display", "winsteam.gpu"],
+                   ["winsteam.gpu", "winsteam.display"]]
         environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         for order in orders:
             with self.subTest(order=order):
@@ -97,6 +134,17 @@ class ModuleImportTests(unittest.TestCase):
                     env=environment,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_every_import_inside_a_function_has_a_stated_reason(self):
+        """A shipped module imports at its top; a deferral is a KEPT entry,
+        and every KEPT entry is still an import where it says."""
+        found = set()
+        for path in shipped_files():
+            relative = path.relative_to(ROOT).as_posix()
+            found |= {(relative, function, name)
+                      for function, name in function_imports(relative)}
+        self.assertEqual(sorted(found - set(KEPT)), [])
+        self.assertEqual(sorted(set(KEPT) - found), [])
 
     def test_the_display_module_loads_no_environment_validator(self):
         """winsteam_hdr runs on every start and needs only the layer probe,

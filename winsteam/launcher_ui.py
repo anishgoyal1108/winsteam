@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel
 
+import winsteam.ui.art as art_module
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import set_tone
 
@@ -17,8 +18,7 @@ def art_icon(appid: str | int, w: int = 88, h: int = 41, dim: bool = False,
     """List thumbnail, or None. Read straight from the Steam client's own
     image cache on disk, so it is instant and works offline."""
     try:
-        from winsteam.ui.art import art_path
-        p = art_path(appid, "header")
+        p = art_module.art_path(appid, "header")
         if not p:
             return None
         pm = QPixmap(str(p))

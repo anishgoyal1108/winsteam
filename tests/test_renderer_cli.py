@@ -1543,6 +1543,31 @@ class PrepareEngineTests(RendererTestCase):
         self.assertEqual(staged.call_args.kwargs["mode"], "ddraw")
         self.assertIn("ddraw conversion", err.getvalue())
 
+    def test_a_staged_dxwrapper_takes_the_games_saved_dxwrapper_settings(self):
+        target = self.root / "Game"
+        target.mkdir()
+        saved = {"EnableD3d9Wrapper": "1"}
+
+        with patch.object(renderer, "detect", return_value=("d7vk", None)), \
+                patch.object(renderer, "_wineland",
+                             return_value=self.root / "wineland"), \
+                patch.object(renderer, "install_dir", return_value=target), \
+                patch.object(renderer, "prepare_renderer_config",
+                             return_value={}), \
+                patch.object(renderer, "dxwrapper_target",
+                             return_value=target), \
+                patch.object(winsteam.renderer.config, "read_renderer_config",
+                             return_value=saved) as read, \
+                patch.object(renderer, "prepare_dxwrapper",
+                             return_value="ddraw=n,b;d3d9=n,b") as staged, \
+                patch.object(renderer, "detected_game_executable",
+                             return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            renderer.prepare("1", "dxwrapper")
+
+        read.assert_called_once_with("1", "dxwrapper")
+        self.assertEqual(staged.call_args.args, (target, saved))
+
     def test_the_d7vk_preparer_returns_only_its_own_variables(self):
         overlay = {"WINEDLLOVERRIDES": "vulkan-1=n,b",
                    "ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"}

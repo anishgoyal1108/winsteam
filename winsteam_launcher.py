@@ -23,6 +23,7 @@ import re
 import shutil
 import sys
 import threading
+import traceback
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QProcess, QSize, QTimer, pyqtSignal
@@ -42,6 +43,7 @@ from winsteam.env import (
 )
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
+import winsteam.ui.art as art_module
 import winsteam.flatpak
 import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
@@ -789,8 +791,7 @@ class Launcher(QMainWindow):
             self.banner.clear()
             return
         try:
-            from winsteam.ui.art import art_path
-            p = art_path(appid, "header")
+            p = art_module.art_path(appid, "header")
             if p:
                 pm = QPixmap(str(p))
                 if not pm.isNull():
@@ -2192,7 +2193,6 @@ def main(argv: list[str]) -> int:
     # loses whatever was typed. Installing any custom hook suppresses the abort,
     # so a bug shows up as a message instead of a coredump.
     def hook(exc_type, exc, tb):
-        import traceback
         traceback.print_exception(exc_type, exc, tb)
     sys.excepthook = hook
 

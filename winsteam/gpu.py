@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from winsteam import flatpak, perms
 from winsteam.env import env
 
 DRM = Path("/sys/class/drm")
@@ -164,8 +165,10 @@ def compositor_gpus() -> list[Gpu]:
     for the HDR list and the launch alike; of those, the ones whose
     connector has something connected count here.
     """
-    # Imported here, not at the top: the other verbs of the GPU command line
-    # do not need display's imports. A failed import is an error to see.
+    # Imported here, not at the top: winsteam/display.py imports drm_root
+    # from this module at its top, and drm_root is defined below this
+    # module's imports, so a top-level import of display would fail whenever
+    # this module is imported first.
     from winsteam import display
 
     try:
@@ -418,7 +421,6 @@ def sandbox_pins() -> dict[str, str]:
     try:
         if not env.flatpak:
             return {}
-        from winsteam import flatpak
         assigned = flatpak.sandbox_environment(env.flatpak_app).assigned
     except Exception:       # unreadable overrides pin nothing we can name
         return {}
@@ -518,7 +520,6 @@ def current_profile() -> str:
     Only meaningful under Flatpak; a native install has no persistent override
     to read back, so it reports "auto".
     """
-    from winsteam import perms
     app = env.flatpak_app if perms.is_flatpak_backend(env) else ""
     if not app:
         return "auto"
@@ -545,6 +546,8 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     if interface_gpu is None or game_gpu is None:
         return 2
 
+    # Qt only here: confirm is the one verb with a window, and every other
+    # verb of this command line runs headless.
     from PyQt6.QtWidgets import QApplication
     from winsteam.ui.theme import apply_app_theme
     from winsteam.ui.widgets import choose_gpu_alignment
