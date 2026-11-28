@@ -18,6 +18,7 @@ MODULES = (
     "winsteam/ui/wizard.py", "winsteam/logs.py", "winsteam/flatpak.py",
     "winsteam/ui/theme.py", "winsteam/ui/art.py", "winsteam/hid.py",
     "winsteam/gpu.py", "winsteam/perms.py", "winsteam/renderer/config.py",
+    "winsteam/vulkan_layers.py",
 )
 
 # (module, function, imported module): the deferrals that stay, each with
@@ -82,6 +83,19 @@ class ModuleImportTests(unittest.TestCase):
                     env=environment,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_display_module_loads_no_environment_validator(self):
+        """winsteam_hdr runs on every start and needs only the layer probe,
+        not the environment validator and its catalogues."""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys, winsteam.display; "
+             "print('winsteam.game_env.validation' in sys.modules)"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "False")
 
 
 class SharedRecordImportTests(unittest.TestCase):

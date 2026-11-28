@@ -9,8 +9,8 @@ from winsteam.renderer.options import ALL_RENDERERS
 # The NVIDIA driver release that presents HDR on Wayland by itself; older ones
 # need vk-hdr-layer and ENABLE_HDR_WSI=1. winsteam.display compares the
 # installed driver with it and the two option texts below say it, so the
-# number is written here once: display imports from this module and this one
-# cannot import display (display -> validation -> options).
+# number is written here once: display imports from this module, so this one
+# cannot import display.
 NVIDIA_HDR_NATIVE = (595, 58, 3)
 _NVIDIA_HDR_NATIVE_TEXT = ".".join(str(part) for part in NVIDIA_HDR_NATIVE)
 

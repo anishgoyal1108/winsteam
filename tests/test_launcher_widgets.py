@@ -1630,6 +1630,20 @@ class CollectAndSaveTests(LauncherWidgetTest):
         self.assertEqual(window.toast.messages, [])
 
 
+class InstalledLayersTests(LauncherWidgetTest):
+    def test_the_layer_switches_are_probed_once_and_kept(self):
+        window = launcher_stand_in()
+
+        with patch.object(launcher, "installed_layers",
+                          return_value={"ENABLE_VKBASALT"}) as probe:
+            first = launcher.Launcher._installed_layers(window)
+            second = launcher.Launcher._installed_layers(window)
+
+        self.assertEqual(first, frozenset({"ENABLE_VKBASALT"}))
+        self.assertIs(second, first)
+        probe.assert_called_once_with(launcher.LAYER_SWITCHES)
+
+
 class LaunchGuardTests(LauncherWidgetTest):
     def make_window(self, **overrides):
         renderer = renderer_combo()

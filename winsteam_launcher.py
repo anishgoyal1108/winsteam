@@ -79,6 +79,7 @@ from winsteam.logs import (LogViewer, OutputDialog, Runner,
 from winsteam.ui.theme import apply_app_theme, color, set_tone
 from winsteam.severity import CONFLICT
 from winsteam.game_env.validation import (
+    LAYER_SWITCHES,
     EnvIssue,
     FALSE_VALUES as ENV_FALSE_VALUES,
     GameGpu,
@@ -89,6 +90,7 @@ from winsteam.game_env.validation import (
     validate_environment,
 )
 import winsteam.display as display
+from winsteam.vulkan_layers import installed_layers
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
@@ -1544,9 +1546,6 @@ class Launcher(QMainWindow):
         """
         cached = self._layers
         if cached is None:
-            from winsteam.game_env.validation import (
-                LAYER_SWITCHES, installed_layers)
-
             cached = frozenset(installed_layers(LAYER_SWITCHES))
             self._layers = cached
         return cached

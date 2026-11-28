@@ -927,15 +927,15 @@ class LayerDetectionTests(unittest.TestCase):
     runtime trees (which stalled the game panel for seconds)."""
 
     def setUp(self):
-        import winsteam.game_env.validation as validation
-        self.V = validation
+        import winsteam.vulkan_layers as layers
+        self.V = layers
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.tmp = Path(directory.name)
         # No real system, Flatpak or Proton layers reached during the test.
-        self.enter(patch.object(validation, "LAYER_DIRS", ()))
-        self.enter(patch.object(validation, "FLATPAK_RUNTIME_ROOTS", ()))
-        self.enter(patch.object(validation, "_tool_layer_roots", lambda: ()))
+        self.enter(patch.object(layers, "LAYER_DIRS", ()))
+        self.enter(patch.object(layers, "FLATPAK_RUNTIME_ROOTS", ()))
+        self.enter(patch.object(layers, "_tool_layer_roots", lambda: ()))
 
     def enter(self, ctx):
         ctx.start()
@@ -961,6 +961,19 @@ class LayerDetectionTests(unittest.TestCase):
         found = self.V.installed_layers(
             ("ENABLE_VKBASALT", "PYROVEIL", "ENABLE_VKSUMI"))
         self.assertEqual(found, {"ENABLE_VKBASALT", "PYROVEIL"})
+
+    def test_one_manifest_can_declare_several_layers(self):
+        """The manifest format allows a "layers" list in one file."""
+        layers = self.tmp / "implicit_layer.d"
+        layers.mkdir()
+        (layers / "wsi.json").write_text(
+            '{"layers": ['
+            '{"enable_environment": {"ENABLE_HDR_WSI": "1"}}, '
+            '{"enable_environment": {"ENABLE_GAMESCOPE_WSI": "1"}}]}')
+        self.enter(patch.object(self.V, "LAYER_DIRS", (layers,)))
+        found = self.V.installed_layers(
+            ("ENABLE_HDR_WSI", "ENABLE_GAMESCOPE_WSI", "ENABLE_VKSUMI"))
+        self.assertEqual(found, {"ENABLE_HDR_WSI", "ENABLE_GAMESCOPE_WSI"})
 
     def test_a_flatpak_runtime_layer_is_found_at_its_active_deploy(self):
         runtime = self.tmp / "runtime"

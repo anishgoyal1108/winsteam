@@ -1599,9 +1599,9 @@ class AbsentToolDirReaderTests(unittest.TestCase):
             self.assertFalse(compat.cef_gpu_usable())
 
     def test_no_build_carries_no_layers(self):
-        import winsteam.game_env.validation as validation
-        with self.absent(validation):
-            self.assertEqual(validation._tool_layer_roots(), ())
+        import winsteam.vulkan_layers as layers
+        with self.absent(layers):
+            self.assertEqual(layers._tool_layer_roots(), ())
 
 
 class ConfigFileWithoutQtTests(unittest.TestCase):

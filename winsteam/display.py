@@ -45,7 +45,7 @@ import subprocess
 from pathlib import Path
 
 from winsteam.game_env.options import NVIDIA_HDR_NATIVE
-from winsteam.game_env.validation import layer_installed
+from winsteam.vulkan_layers import layer_installed
 # The DRM tree, and its WINSTEAM_SYS_DRM override, have one owner: the cards
 # and the connectors are read from the same tree.
 from winsteam.gpu import drm_root
