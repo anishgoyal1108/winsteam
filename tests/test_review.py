@@ -672,6 +672,69 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertFalse(dialog._verified)
         self.assertFalse(dialog.ok.isEnabled())
 
+    def test_a_denied_folder_still_shows_when_only_the_capability_probe_failed(self):
+        denied = FakeRequirement(False, label="Steam library", target="/games/lib",
+                                 mode="read")
+        with (
+            patch.object(perms, "check", return_value=[denied]),
+            patch.object(perms, "missing_capabilities",
+                         side_effect=perms.ProbeUnavailable("no flatpak")),
+            patch.object(perms, "override_commands",
+                         return_value=["flatpak override x"]) as commands,
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+            dialog.ack.setChecked(True)
+
+        shown = [self.rendered(w) for w in self.perm_widgets(dialog)
+                 if isinstance(w, QLabel)]
+        self.assertTrue(any("/games/lib" in text for text in shown), shown)
+        self.assertEqual(commands.call_args.args[0], [denied])
+        self.assertEqual(len(self.command_rows(dialog)), 1)
+        self.assertEqual(dialog._failed, [denied])
+        self.assertIn("Capabilities could not be checked: no flatpak",
+                      dialog.status.text())
+        self.assertFalse(dialog._verified)
+        self.assertFalse(dialog.ok.isEnabled())
+
+    def test_a_capability_probe_that_could_not_run_names_its_reason(self):
+        with (
+            patch.object(perms, "check", return_value=[]),
+            patch.object(perms, "missing_capabilities",
+                         side_effect=perms.ProbeUnavailable("no flatpak")),
+        ):
+            dialog = self.build(flatpak=True)
+            dialog.run_check()
+
+        self.assertIn("Capabilities could not be checked: no flatpak",
+                      dialog.status.text())
+        self.assertNotIn("Could not check the sandbox", dialog.status.text())
+
+    def test_a_broken_capability_probe_is_not_taken_for_an_unreachable_sandbox(self):
+        # Only ProbeUnavailable means "no answer"; any other exception is a
+        # bug and is not dressed up as one.
+        dialog = self.build(flatpak=True)
+        with (
+            patch.object(perms, "check", return_value=[]),
+            patch.object(perms, "missing_capabilities", return_value=[]),
+        ):
+            dialog.run_check()
+        self.assertTrue(dialog._verified)
+
+        # run_check processes pending events, and a deferred check of any
+        # dialog this class keeps alive may be among them: raising in that
+        # slot would abort the whole run.
+        with (
+            patch.object(perms, "check", return_value=[]),
+            patch.object(perms, "missing_capabilities",
+                         side_effect=AttributeError("renamed")),
+            patch.object(review.QGuiApplication, "processEvents"),
+        ):
+            with self.assertRaises(AttributeError):
+                dialog.run_check()
+
+        self.assertFalse(dialog._verified)
+
     def test_a_sandbox_that_cannot_be_asked_at_all_blocks_the_save(self):
         with patch.object(perms, "check", side_effect=OSError("no flatpak here")):
             dialog = self.build(flatpak=True)

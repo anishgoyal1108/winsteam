@@ -256,27 +256,37 @@ class ChangeReview(QDialog):
         self.status.setText("Checking what the Steam sandbox can reach...")
         set_tone(self.status, "muted")
         QGuiApplication.processEvents()
+        self._verified = False
         try:
             reqs = perms.check(self.env_after)
-            caps = perms.missing_capabilities(env=self.env_after)
         except Exception as e:
             self.status.setText(f"Could not check the sandbox: {e}")
-            self._verified = False
             self._sync()
             return
+        # The folders check() found stay listed when only the capability
+        # probe could not be asked.
+        try:
+            caps = perms.missing_capabilities(env=self.env_after)
+            caps_unknown = ""
+        except perms.ProbeUnavailable as e:
+            caps, caps_unknown = [], f"Capabilities could not be checked: {e}"
         failed = [r for r in reqs if r.ok is False]
         unknown = [r for r in reqs if r.ok is None]
         self._failed = failed
+        unanswered = []
+        if unknown:
+            unanswered.append(
+                f"{len(unknown)} check(s) could not be run: "
+                + (unknown[0].detail or "no answer from the sandbox"))
+        if caps_unknown:
+            unanswered.append(caps_unknown)
 
-        if not failed and not caps and unknown:
+        if not failed and not caps and unanswered:
             # Nothing came back denied, but nothing came back confirmed
             # either. Calling that verified is how an unanswerable check ends
             # up looking like a check that passed.
-            self._verified = False
             self.status.setText(
-                f"{len(unknown)} check(s) could not be run, so these settings "
-                "are not verified: "
-                + (unknown[0].detail or "no answer from the sandbox"))
+                "These settings are not verified.\n" + "\n".join(unanswered))
             set_tone(self.status, "warning")
             lab = QLabel("Press Re-check to try again.")
             set_tone(lab, "muted")
@@ -291,19 +301,13 @@ class ChangeReview(QDialog):
             set_tone(lab, "muted")
             self.perm_layout.addWidget(lab)
         else:
-            self._verified = False
-            note = (
+            # What could not be asked is said beside the failures: held back
+            # until they were cleared, a re-check would reveal a second class
+            # of problem after the first was fixed.
+            self.status.setText("\n".join([
                 f"{len(failed) + len(caps)} thing(s) the sandbox cannot "
                 "reach. Run the commands below in a terminal, then press "
-                "Re-check.")
-            if unknown:
-                # Surfaced alongside the failures. Held back until they were
-                # cleared, a re-check would reveal a second class of problem
-                # after the first was fixed.
-                note += (
-                    f"\n{len(unknown)} check(s) could not be run: "
-                    + (unknown[0].detail or "no answer from the sandbox"))
-            self.status.setText(note)
+                "Re-check.", *unanswered]))
             set_tone(self.status, "warning")
             for r in failed:
                 lab = QLabel(f"<b>{escape(str(r.label))}</b><br>"

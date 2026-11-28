@@ -1020,6 +1020,20 @@ class CapabilityTests(unittest.TestCase):
                 self.assertIn("{app}", fix)
 
 
+class KeywordOnlyTests(unittest.TestCase):
+    """The application id and the environment are named at every call: their
+    order differs between the two functions, and a positional call would pass
+    one for the other."""
+
+    def test_the_capability_probe_takes_no_positional_argument(self):
+        with self.assertRaises(TypeError):
+            perms.missing_capabilities("org.example.Steam")
+
+    def test_the_override_commands_take_the_failures_only_by_position(self):
+        with self.assertRaises(TypeError):
+            perms.override_commands([], "org.example.Steam")
+
+
 class CapabilityProbeFailureTests(unittest.TestCase):
     """A probe that never ran must not read as a probe that found nothing."""
 
@@ -1050,7 +1064,7 @@ class CapabilityProbeFailureTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     def test_an_empty_configuration_reports_nothing(self):
         with native_env():
-            text, failed = perms.report(make_env())
+            text, failed, _unknown = perms.report(make_env())
 
         self.assertEqual(text, "")
         self.assertEqual(failed, [])
@@ -1059,7 +1073,7 @@ class ReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = make_steam_root(d)
             with native_env():
-                text, failed = perms.report(make_env(steam_root=root))
+                text, failed, _unknown = perms.report(make_env(steam_root=root))
 
         self.assertIn("ok", text)
         self.assertIn("Steam installation", text)
@@ -1072,7 +1086,7 @@ class ReportTests(unittest.TestCase):
             tool = make_tool_dir(d)
             (tool / "proton").chmod(0o644)
             with native_env():
-                text, failed = perms.report(make_env(tool_dir=tool))
+                text, failed, _unknown = perms.report(make_env(tool_dir=tool))
 
         self.assertIn("DENIED", text)
         self.assertIn("the sandbox executes this script", text)
@@ -1084,7 +1098,7 @@ class ReportTests(unittest.TestCase):
             prefix = Path(d) / "prefix"
             stub = SandboxStub(raises=FileNotFoundError(2, "flatpak"))
             with flatpak_env(), patch.object(perms.subprocess, "run", stub):
-                text, failed = perms.report(make_env(prefix_root=prefix))
+                text, failed, _unknown = perms.report(make_env(prefix_root=prefix))
 
         self.assertIn("unknown", text)
         self.assertNotIn("DENIED", text)
@@ -1096,11 +1110,131 @@ class ReportTests(unittest.TestCase):
             prefix = Path(d) / "prefix"
             env = make_env(steam_root=root, prefix_root=prefix)
             with native_env():
-                text, _failed = perms.report(env)
+                text, _failed, _unknown = perms.report(env)
                 labels = [r.label for r in perms.requirements(env)]
 
         positions = [text.index(label) for label in labels]
         self.assertEqual(positions, sorted(positions))
+
+    def test_an_unanswered_requirement_is_returned_apart_from_the_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            (lib / "steamapps" / "appmanifest_1.acf").write_text("body")
+            stub = SandboxStub(replies={1: "N"})
+            with flatpak_env(), patch.object(perms.subprocess, "run", stub):
+                _text, failed, unknown = perms.report(
+                    make_env(library_roots=[lib]))
+
+        self.assertEqual([r.ok for r in failed], [False])
+        self.assertEqual([r.ok for r in unknown], [None])
+        self.assertEqual(len(stub.calls), 1)
+
+
+class TwoSandboxQuestions:
+    """The sandbox as perms.main asks it: the requirement script first, then
+    the capability probe, which this answers with CAPS."""
+
+    def __init__(self, check_stub, caps="Y\nY\nY\n"):
+        self.check_stub = check_stub
+        self.caps = caps
+        self.calls = 0
+
+    def __call__(self, cmd, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            return self.check_stub(cmd, **kwargs)
+        return SimpleNamespace(stdout=self.caps, stderr="", returncode=0)
+
+
+class MainTests(unittest.TestCase):
+    """What `python3 winsteam_perms.py` prints and returns; winsteam-setup.sh
+    reads its exit status."""
+
+    def run_main(self, env, sandbox):
+        import contextlib
+        import io
+        import winsteam.env as env_module
+        out = io.StringIO()
+        with flatpak_env(), patch.object(perms.subprocess, "run", sandbox), \
+                patch.object(env_module, "env", env), \
+                contextlib.redirect_stdout(out):
+            rc = perms.main([])
+        return rc, out.getvalue()
+
+    def prefix_and_library(self, d):
+        prefix = Path(d) / "prefix"
+        lib = Path(d) / "Games"
+        (lib / "steamapps").mkdir(parents=True)
+        (lib / "steamapps" / "appmanifest_1.acf").write_text("body")
+        env = make_env(prefix_root=prefix, library_roots=[lib], flatpak=True,
+                       flatpak_app="org.example.Steam")
+        index = next(i for i, r in enumerate(perms.requirements(env))
+                     if r.target == prefix or prefix in Path(r.target).parents)
+        return env, prefix, index
+
+    def test_a_check_the_sandbox_never_answered_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, _prefix, _i = self.prefix_and_library(d)
+            check = SandboxStub(raises=subprocess.TimeoutExpired("flatpak", 30))
+            sandbox = TwoSandboxQuestions(check)
+            rc, out = self.run_main(env, sandbox)
+            total = len(perms.requirements(env))
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(sandbox.calls, 2)
+        self.assertIn(f"{total} check(s) could not be run: "
+                      "could not ask the sandbox", out)
+        self.assertNotIn("reachable", out)
+
+    def test_one_unanswered_question_among_answered_ones_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, prefix, i = self.prefix_and_library(d)
+            check = SandboxStub(replies={i: "W"}, targets={i: prefix}, land=[i])
+            rc, out = self.run_main(env, TwoSandboxQuestions(check))
+            total = len(perms.requirements(env))
+
+        self.assertEqual(rc, 1)
+        self.assertIn(f"{total - 1} check(s) could not be run", out)
+        self.assertNotIn("reachable", out)
+
+    def test_a_denied_folder_and_an_unanswered_one_are_both_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d) / "Games"
+            (lib / "steamapps").mkdir(parents=True)
+            (lib / "steamapps" / "appmanifest_1.acf").write_text("body")
+            env = make_env(library_roots=[lib], flatpak=True,
+                           flatpak_app="org.example.Steam")
+            rc, out = self.run_main(env, TwoSandboxQuestions(
+                SandboxStub(replies={1: "N"})))
+
+        self.assertEqual(rc, 1)
+        self.assertIn("flatpak override --user --filesystem=", out)
+        self.assertIn("1 check(s) could not be run", out)
+
+    def test_everything_answered_and_present_is_reachable(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            env = make_env(prefix_root=prefix, flatpak=True,
+                           flatpak_app="org.example.Steam")
+            check = SandboxStub(replies={0: "W"}, targets={0: prefix}, land=[0])
+            rc, out = self.run_main(env, TwoSandboxQuestions(check))
+
+        self.assertEqual(rc, 0)
+        self.assertIn("Everything WinSteam needs is reachable.", out)
+        self.assertNotIn("could not be run", out)
+
+    def test_a_revoked_capability_with_every_folder_answered_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "prefix"
+            env = make_env(prefix_root=prefix, flatpak=True,
+                           flatpak_app="org.example.Steam")
+            check = SandboxStub(replies={0: "W"}, targets={0: prefix}, land=[0])
+            rc, out = self.run_main(env, TwoSandboxQuestions(check, "N\nY\nY\n"))
+
+        self.assertEqual(rc, 1)
+        self.assertIn("Controllers (raw HID) is unavailable", out)
+        self.assertNotIn("could not be run", out)
 
 
 _REAL_RUN = subprocess.run

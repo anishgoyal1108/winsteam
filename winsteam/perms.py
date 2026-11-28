@@ -250,7 +250,7 @@ def _host_digest(path) -> str:
     import hashlib
     try:
         with open(path, "rb") as f:
-            return hashlib.md5(f.read(SAMPLE_BYTES)).hexdigest()
+            return hashlib.md5(f.read(SAMPLE_BYTES), usedforsecurity=False).hexdigest()
     except OSError:
         return ""
 
@@ -279,7 +279,7 @@ def _host_listing(path) -> str:
     if not names or any("\n" in n for n in names):
         return ""
     blob = "".join(n + "\n" for n in names).encode("utf-8", "surrogateescape")
-    return hashlib.md5(blob).hexdigest()
+    return hashlib.md5(blob, usedforsecurity=False).hexdigest()
 
 
 def _build_script(reqs, token: str) -> str:
@@ -518,7 +518,7 @@ def failures(env, app=None) -> list["Requirement"]:
     return [r for r in check(env, app) if r.ok is False]
 
 
-def override_commands(failed, app=None, env=None) -> list[str]:
+def override_commands(failed, *, app=None, env=None) -> list[str]:
     """One command per distinct folder that needs sharing.
 
     Deduplicated on the grant path: several requirements can live under one
@@ -564,7 +564,7 @@ class ProbeUnavailable(RuntimeError):
     """
 
 
-def missing_capabilities(app=None, env=None) -> list[tuple[str, str]]:
+def missing_capabilities(*, app=None, env=None) -> list[tuple[str, str]]:
     """Capabilities the sandbox is missing. Empty on a native install, where
     there is no sandbox for them to describe.
 
@@ -593,7 +593,9 @@ def missing_capabilities(app=None, env=None) -> list[tuple[str, str]]:
             if verdict == "N"]
 
 
-def report(env, app=None) -> tuple[str, list["Requirement"]]:
+def report(env, app=None) -> tuple[str, list["Requirement"], list["Requirement"]]:
+    """The text of the check, then the requirements denied and the ones the
+    sandbox gave no answer for."""
     reqs = check(env, app)
     lines = []
     for r in reqs:
@@ -602,7 +604,8 @@ def report(env, app=None) -> tuple[str, list["Requirement"]]:
         lines.append(f"           {r.target}")
         if r.ok is False:
             lines.append(f"           {r.why}")
-    return "\n".join(lines), [r for r in reqs if r.ok is False]
+    return ("\n".join(lines), [r for r in reqs if r.ok is False],
+            [r for r in reqs if r.ok is None])
 
 
 def main(argv: list[str]) -> int:
@@ -610,14 +613,14 @@ def main(argv: list[str]) -> int:
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")
         return 0
-    text, failed = report(env)
+    text, failed, unknown = report(env)
     print(text)
     try:
         caps = missing_capabilities(env=env)
     except ProbeUnavailable as e:
         print(f"\nCapabilities could not be checked: {e}")
         return 1
-    if not failed and not caps:
+    if not failed and not caps and not unknown:
         print("\nEverything WinSteam needs is reachable.")
         return 0
     if failed:
@@ -626,6 +629,9 @@ def main(argv: list[str]) -> int:
             print("  " + c)
     for label, fix in caps:
         print(f"\n{label} is unavailable:\n  {fix}")
+    if unknown:
+        print(f"\n{len(unknown)} check(s) could not be run: "
+              + (unknown[0].detail or "no answer from the sandbox"))
     return 1
 
 

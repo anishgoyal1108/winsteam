@@ -807,34 +807,37 @@ class SetupWizard(QDialog):
         proposed = env.proposed(prefix_root=self.prefix_choice(),
                                 extra_libraries=self.extra_libraries(),
                                 steam_root=self.adopted_steam_root())
-        # No blanket try/except around the check itself. An earlier version
-        # wrapped this and set missing=[] on any exception, so when the module
-        # API changed underneath it the AttributeError was swallowed and the
-        # step reported "everything is reachable" for every configuration. A
-        # check that cannot run must never look like a check that passed.
-        failed, caps, err = [], [], ""
+        # A check that cannot run must never look like a check that passed:
+        # whatever stops it blocks the step and is named. Only a capability
+        # probe the sandbox could not answer is "no answer"; any other
+        # exception from it is a bug and is not dressed up as one.
+        self._perm_ok = False
+        self._refresh_nav()
+        missing, caps, reqs, notes = [], [], [], []
         try:
             reqs = perms.check(proposed)
-            failed = [r for r in reqs if r.ok is False]
-            unknown = [r for r in reqs if r.ok is None]
-            caps = perms.missing_capabilities(env=proposed)
+        except Exception as e:
+            notes.append(f"{type(e).__name__}: {e}")
+        else:
+            missing = [r for r in reqs if r.ok is False]
+            try:
+                caps = perms.missing_capabilities(env=proposed)
+            except perms.ProbeUnavailable as e:
+                notes.append(f"Capabilities could not be checked: {e}")
             # Reported whether or not something else also failed. Held back
             # until the failures were cleared, it made the user grant the
             # named folders, press Re-check, and only then find out there
             # were questions nobody had answered.
+            unknown = [r for r in reqs if r.ok is None]
             if unknown:
-                err = (f"{len(unknown)} check(s) could not be run: "
-                       + (unknown[0].detail or "no answer from the sandbox"))
-        except Exception as e:
-            err = f"{type(e).__name__}: {e}"
-        missing = failed
+                notes.insert(0, f"{len(unknown)} check(s) could not be run: "
+                             + (unknown[0].detail or "no answer from the sandbox"))
+        err = "\n".join(notes)
         self._perm_missing = missing
-        self._say_perm_outcome(
-            "unknown" if err and not missing and not caps
-            else "missing" if missing
-            else "capabilities" if caps
-            else "ok", bool(caps))
-        if err and not missing and not caps:
+        outcome = ("missing" if missing else "capabilities" if caps
+                   else "unknown" if err else "ok")
+        self._say_perm_outcome(outcome, bool(caps))
+        if outcome == "unknown":
             # Cannot verify: block, and say why, rather than waving it through.
             self._perm_ok = False
             self.perm_status.setText(
@@ -845,7 +848,7 @@ class SetupWizard(QDialog):
                 "Press Re-check to try again. If this keeps happening, run "
                 "'python3 winsteam_perms.py' in a terminal for the details.",
                 ui.DIM))
-        elif not missing and not caps:
+        elif outcome == "ok":
             self._perm_ok = True
             self.perm_status.setText("The sandbox can reach everything it needs.")
             ui.set_tone(self.perm_status, "success")

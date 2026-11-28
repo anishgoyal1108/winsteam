@@ -1006,6 +1006,71 @@ class PermissionPageTests(WizardCase):
         self.assertFalse(self.wiz._perm_ok)
         self.assertIn("no flatpak", self.wiz.perm_status.text())
 
+    def test_a_denied_folder_still_shows_when_only_the_capability_probe_failed(self):
+        denied = requirement("Steam library (Games)", self.root / "Games",
+                             "read", ok=False)
+        with patch.object(wizard.perms, "check", return_value=[denied]), \
+                patch.object(
+                    wizard.perms, "missing_capabilities",
+                    side_effect=wizard.perms.ProbeUnavailable("no flatpak")):
+            self.wiz.refresh_perms()
+
+        self.assertFalse(self.wiz._perm_ok)
+        self.assertEqual(self.wiz._perm_missing, [denied])
+        self.assertIn("1 folder(s) still unreachable",
+                      self.wiz.perm_status.text())
+        self.assertIn("no flatpak", self.wiz.perm_status.text())
+        commands = self.command_rows()
+        self.assertEqual(len(commands), 1)
+        self.assertIn(str(self.root / "Games"), commands[0])
+        self.assertEqual(self.wiz.perm_heading.text(),
+                         wizard.PERM_TEXTS["missing"][0])
+
+    def test_a_denied_folder_outranks_a_missing_capability_in_the_heading(self):
+        denied = requirement("Steam library (Games)", self.root / "Games",
+                             "read", ok=False)
+        with patch.object(wizard.perms, "check", return_value=[denied]), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             return_value=[("Controllers (raw HID)",
+                                            "flatpak override --device=all")]):
+            self.wiz.refresh_perms()
+
+        self.assertEqual(self.wiz.perm_heading.text(),
+                         wizard.PERM_TEXTS["missing"][0])
+        self.assertIn("1 folder(s) still unreachable, 1 capability issue(s).",
+                      self.wiz.perm_status.text())
+
+    def test_only_an_unanswered_capability_probe_reads_as_unknown(self):
+        with patch.object(wizard.perms, "check", return_value=[]), \
+                patch.object(
+                    wizard.perms, "missing_capabilities",
+                    side_effect=wizard.perms.ProbeUnavailable("no flatpak")):
+            self.wiz.refresh_perms()
+
+        self.assertFalse(self.wiz._perm_ok)
+        self.assertEqual(self.wiz.perm_heading.text(),
+                         wizard.PERM_TEXTS["unknown"][0])
+        self.assertIn("Could not verify sandbox access",
+                      self.wiz.perm_status.text())
+        self.assertEqual(self.command_rows(), [])
+
+    def test_a_broken_capability_probe_is_not_taken_for_an_unreachable_sandbox(self):
+        ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
+        with patch.object(wizard.perms, "check", return_value=[ok]), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             return_value=[]):
+            self.goto(wizard.SetupWizard.PAGE_PERMS)
+        self.assertTrue(self.wiz.next_btn.isEnabled())
+
+        with patch.object(wizard.perms, "check", return_value=[]), \
+                patch.object(wizard.perms, "missing_capabilities",
+                             side_effect=AttributeError("renamed")):
+            with self.assertRaises(AttributeError):
+                self.wiz.refresh_perms()
+
+        self.assertFalse(self.wiz._perm_ok)
+        self.assertFalse(self.wiz.next_btn.isEnabled())
+
     def test_everything_reachable_unlocks_the_next_step(self):
         ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
         with patch.object(wizard.perms, "check", return_value=[ok]), \
