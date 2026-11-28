@@ -243,8 +243,11 @@ nap() { { sleep "$1"; } 2>/dev/null; }
 cleanup() {
     if i_own_session; then
         if [ -n "${GPU_PREV:-}" ] && [ -x "${WINSTEAM_GPU_TOOL:-/nonexistent}" ]; then
-            "$WINSTEAM_GPU_TOOL" "$GPU_PREV" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1 \
-                && log "gpu restored -> $GPU_PREV" || log "gpu restore FAILED"
+            if "$WINSTEAM_GPU_TOOL" "$GPU_PREV" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1; then
+                log "gpu restored -> $GPU_PREV"
+            else
+                log "gpu restore FAILED"
+            fi
         fi
         hdr disable "$(paste -sd, "$HDR_FILE" 2>/dev/null)"
         rm -f "$HDR_FILE" "$OWNER"
@@ -489,12 +492,12 @@ if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
         if [ "$GPU_PREV" = "$GAME_GPU" ]; then
             echo "  gpu: already on $GAME_GPU"; log "gpu: already $GAME_GPU"
             GPU_PREV=""
+        elif "$WINSTEAM_GPU_TOOL" "$GAME_GPU" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1; then
+            echo "  gpu: $GPU_PREV -> $GAME_GPU (restored on exit)"
+            log "gpu switched $GPU_PREV -> $GAME_GPU"
         else
-            "$WINSTEAM_GPU_TOOL" "$GAME_GPU" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1 \
-                && { echo "  gpu: $GPU_PREV -> $GAME_GPU (restored on exit)"
-                     log "gpu switched $GPU_PREV -> $GAME_GPU"; } \
-                || { echo "  WARNING: GPU switch to $GAME_GPU failed" >&2
-                     log "gpu switch FAILED"; GPU_PREV=""; }
+            echo "  WARNING: GPU switch to $GAME_GPU failed" >&2
+            log "gpu switch FAILED"; GPU_PREV=""
         fi
     else
         # Native, or Flatpak with no profile script: put the variables in the

@@ -416,6 +416,55 @@ class HdrListTests(Case):
         self.assertEqual(self.calls.read_text(), "disable DP-1,HDMI-A-1\n")
 
 
+class GpuReportTests(Case):
+    """The GPU profile a launch switches is put back at its teardown, and
+    what each step reports does not decide what happens. Written as
+    `switch && report || warn`, a report that failed after the switch
+    went through ran the warning too: it said the switch failed and
+    forgot the profile to restore, and the restore said FAILED after
+    restoring."""
+
+    def launch(self):
+        """Take the session, switch from pci-old to pci-new as the script
+        does, then end (the EXIT trap tears down). Every report about the
+        switch and its restore fails, as a log that cannot be written
+        does; the tool writes down each call."""
+        start = SOURCE.index('        if [ "$GPU_PREV" = "$GAME_GPU" ]; then\n')
+        end = SOURCE.index("\n    else\n        # Native, or Flatpak", start)
+        tool = self.dir / "gpu-tool"
+        tool.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir / "gpu-calls"}"\n')
+        tool.chmod(0o755)
+        script = (
+            self.preamble()
+            + 'log() { case "$*" in "gpu switched"*|"gpu restored"*) return 1 ;; esac; '
+              'echo "LOG $*"; }\n'
+            + f'WINSTEAM_GPU_TOOL="{tool}"\n'
+            + 'WINSTEAM_FLATPAK_APP=an.app\n'
+            + f'LOG="{self.dir / "log"}"\n'
+            + "take_session\n"
+            + "GAME_GPU=pci-new\nGPU_PREV=pci-old\n"
+            + SOURCE[start:end] + "\n"
+            + 'echo "PREV=$GPU_PREV"\n')
+        result = subprocess.run(["sh", "-c", script], capture_output=True,
+                                text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.dir / "gpu-calls"
+        return result, (calls.read_text().splitlines() if calls.exists() else [])
+
+    def test_the_switched_profile_is_restored(self):
+        result, calls = self.launch()
+
+        self.assertEqual(calls, ["pci-new", "pci-old"])
+        self.assertIn("PREV=pci-old\n", result.stdout)
+
+    def test_a_switch_that_went_through_is_not_reported_as_failed(self):
+        result, _calls = self.launch()
+
+        self.assertNotIn("GPU switch to pci-new failed", result.stderr)
+        self.assertNotIn("gpu switch FAILED", result.stdout)
+        self.assertNotIn("gpu restore FAILED", result.stdout)
+
+
 class PrimaryFromAlreadyOnTests(unittest.TestCase):
     """The session's primary monitor is the first ticked output in HDR: one
     that was already on counts as much as one switched now."""
