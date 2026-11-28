@@ -16,10 +16,6 @@ class ArtTestCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.tmp = Path(directory.name)
-        # The lookup remembers appid/kind pairs it found nothing for, so each
-        # test starts from an empty one.
-        winsteam.ui.art._MISS.clear()
-        self.addCleanup(winsteam.ui.art._MISS.clear)
         self.home = self.tmp / "home"
         self.home.mkdir()
         home = patch("pathlib.Path.home", return_value=self.home)

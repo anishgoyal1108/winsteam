@@ -52,10 +52,18 @@ def _isolated_process_state():
     os.environ.clear()
     os.environ.update(saved_environ)
 
+    import winsteam.env
+    import winsteam.games
+    import winsteam.ui.art
     import winsteam.ui.icons
     import winsteam.ui.theme
-    import winsteam.games
 
-    winsteam.games._RENDERER_CACHE.clear()
-    winsteam.games._GAME_BITNESS_CACHE.clear()
+    # After os.environ is back, so the next read of env resolves it from
+    # the suite's environment. A test that patched env and saved (which
+    # reloads env) otherwise left it half restored for the next one.
+    winsteam.env.env.reload()
+    winsteam.games.clear_detection_caches()
+    winsteam.ui.art.clear_cache()
+    winsteam.ui.theme.reset_theme()
     winsteam.ui.icons._ICON_CACHE.clear()
+    winsteam.ui.icons._SYSTEM_ICON_CACHE.clear()
