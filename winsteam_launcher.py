@@ -86,7 +86,8 @@ import winsteam.ui.display as display
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
-    clear_needs_setup, needs_first_time_setup, normalize_prefix_root,
+    clear_needs_setup, config_not_saved, needs_first_time_setup,
+    normalize_prefix_root,
     prefix_registered, read_config, register_prefix, reset_kept_client,
     restore_backup_interactively, write_config,
 )
@@ -325,6 +326,10 @@ class Launcher(QMainWindow):
         self.refill()
         self._update_tag = ""
         self.update_status()
+        if self.conf.unreadable:
+            self.toast.show_message(
+                f"Could not read {self.conf.path}: {self.conf.unreadable}. "
+                "No game shows its saved settings.", 10000, "warn")
         QTimer.singleShot(1500, self.check_for_update)
         self._session_timer = QTimer(self)
         self._session_timer.timeout.connect(self.refresh_force_stop_button)
@@ -1180,12 +1185,20 @@ class Launcher(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         ) != QMessageBox.StandardButton.Yes:
             return
-        register_prefix(root)
+        try:
+            register_prefix(root)
+        except (OSError, ValueError) as error:
+            config_not_saved(self, error)
+            return
         self.reload_env(f"Registered prefix: {root}")
 
     def use_prefix_as_is(self):
         """Leave the gate for the client a reset left in the prefix."""
-        register_prefix(env.prefix_root)
+        try:
+            register_prefix(env.prefix_root)
+        except (OSError, ValueError) as error:
+            config_not_saved(self, error)
+            return
         self.reload_env(f"Using the prefix at {env.prefix_root}")
 
     def restore_backup(self):
@@ -1892,7 +1905,11 @@ class Launcher(QMainWindow):
             devices = gpumod.gpus()
             if devices:
                 interface_selector = gpumod.device_key(devices[0])
-                write_config({"WINSTEAM_CEF_GPU": interface_selector})
+                try:
+                    write_config({"WINSTEAM_CEF_GPU": interface_selector})
+                except (OSError, ValueError) as error:
+                    config_not_saved(self, error)
+                    return False
         interface_gpu = gpumod.resolve(interface_selector)
         if interface_gpu is None:
             QMessageBox.warning(
@@ -1917,7 +1934,11 @@ class Launcher(QMainWindow):
             self, interface_label, game_label,
             gpumod.pinned_elsewhere(game_selector))
         if alignment == "use_game_for_interface":
-            write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
+            try:
+                write_config({"WINSTEAM_CEF_GPU": gpumod.device_key(game_gpu)})
+            except (OSError, ValueError) as error:
+                config_not_saved(self, error)
+                return False
             self._restart_for_gpu_alignment = steam_client_running()
             return True
         if alignment != "use_interface_for_game":

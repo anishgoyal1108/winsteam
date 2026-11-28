@@ -105,6 +105,13 @@ def write_config(updates: Mapping[str, str]) -> None:
     env.reload()
 
 
+def config_not_saved(parent, error: Exception) -> None:
+    """Say that write_config raised, for a window that then stops where it
+    is. The file is replaced in one step, so it holds what it held before."""
+    QMessageBox.warning(parent, "Could not save settings",
+                        f"{config_path()} was not changed:\n{error}")
+
+
 def hid_devices():
     """The HID devices plugged in. Never fatal: an empty list just means the
     picker falls back to free text."""
@@ -461,11 +468,15 @@ def restore_backup_interactively(parent) -> bool:
 
 def backup_payload() -> tuple[str, str]:
     """The two texts a backup preserves: the settings file and the per-game
-    config, each read verbatim so comments and hand edits survive."""
+    config, each read verbatim so comments and hand edits survive.
+
+    A file that is not there is backed up as empty. One that is there but
+    cannot be read raises OSError: a backup without it would not hold it.
+    """
     def read(path: Path) -> str:
         try:
             return path.read_text(encoding="utf-8", errors="surrogateescape")
-        except OSError:
+        except FileNotFoundError:
             return ""
 
     return read(config_path()), read(env.games_conf)
@@ -856,7 +867,12 @@ class SettingsActions(QDialog):
                 QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return False
-        settings, games = backup_payload()
+        try:
+            settings, games = backup_payload()
+        except OSError as error:
+            QMessageBox.warning(self, "Backup failed",
+                                f"Could not read the settings to back up:\n{error}")
+            return False
         try:
             backup_mod.write_backup(Path(path), settings, games,
                                     _backup_timestamp())

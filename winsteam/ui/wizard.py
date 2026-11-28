@@ -43,7 +43,7 @@ from PyQt6.QtWidgets import (
 from winsteam.env import assign_drive_letters, env, windows_path_for
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
-from winsteam.settings.services import write_config
+from winsteam.settings.services import config_not_saved, write_config
 from winsteam.ui import CommandRow
 import winsteam.detect as detect_module
 import winsteam.login as login_module
@@ -969,7 +969,9 @@ class SetupWizard(QDialog):
         """Write what was chosen where the Settings window reads it.
 
         Done before the install so that a run which fails halfway still leaves
-        the choices visible rather than silently discarding them.
+        the choices visible rather than silently discarding them. False, once
+        the user is told, when they could not be written: the install does
+        not start without them.
         """
         updates = {}
         chosen = self.prefix_edit.text().strip()
@@ -981,7 +983,12 @@ class SetupWizard(QDialog):
         if adopted is not None:
             updates["WINSTEAM_STEAM_ROOT"] = str(adopted)
         if updates:
-            write_config(updates)
+            try:
+                write_config(updates)
+            except (OSError, ValueError) as error:
+                config_not_saved(self, error)
+                return False
+        return True
 
     @property
     def proc(self):
@@ -991,7 +998,8 @@ class SetupWizard(QDialog):
     def start_install(self):
         if self.proc is not None:
             return
-        self.persist_choices()
+        if not self.persist_choices():
+            return
         args = self.build_args()
         self.log.clear()
         self.log.appendPlainText("$ winsteam-setup.sh " + " ".join(args))

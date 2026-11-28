@@ -2770,6 +2770,23 @@ class PrefixGateTests(LauncherWidgetTest):
         register.assert_called_once_with(root)
         self.assertIn(str(root), window.reload_env.call_args.args[0])
 
+    def test_a_prefix_that_cannot_be_registered_is_not_reloaded_as_used(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        root = self.dir / "prefix-9999998"
+
+        with (
+            patch.object(launcher, "env", SimpleNamespace(prefix_root=root)),
+            patch.object(launcher, "register_prefix",
+                         side_effect=OSError(30, "Read-only file system")),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.use_prefix_as_is(window)
+
+        window.reload_env.assert_not_called()
+        self.assertEqual(warned.call_args.args[1], "Could not save settings")
+        self.assertIn("Read-only", warned.call_args.args[2])
+
     def test_a_backup_restored_from_the_gate_reloads(self):
         window = self.make_window()
         window.reload_env = Mock()
@@ -2817,6 +2834,25 @@ class PrefixGateTests(LauncherWidgetTest):
             launcher.Launcher.locate_prefix(window)
 
         window.reload_env.assert_not_called()
+
+    def test_a_located_prefix_that_cannot_be_registered_is_not_reloaded(self):
+        window = self.make_window()
+        window.reload_env = Mock()
+        root = self.dir / "prefix-9999998"
+
+        with (
+            patch.object(launcher.QFileDialog, "getExistingDirectory",
+                         return_value=str(root)),
+            patch.object(launcher, "normalize_prefix_root",
+                         return_value=(root, None)),
+            patch.object(launcher, "register_prefix",
+                         side_effect=OSError(30, "Read-only file system")),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.locate_prefix(window)
+
+        window.reload_env.assert_not_called()
+        self.assertEqual(warned.call_args.args[1], "Could not save settings")
 
     def test_a_directory_that_is_not_a_prefix_is_refused_with_a_reason(self):
         window = self.make_window()
@@ -3733,9 +3769,12 @@ class LauncherConstructionTests(LauncherWidgetTest):
     """One real construction, so the builder methods and the stand-ins used
     everywhere else cannot drift apart silently."""
 
-    def construct(self):
+    def construct(self, unreadable=False):
         conf = self.dir / "games.conf"
-        conf.write_text("[220]\nNAME=Half-Life 2\n")
+        if unreadable:
+            conf.mkdir()
+        else:
+            conf.write_text("[220]\nNAME=Half-Life 2\n")
         with (
             patch.object(launcher, "_games_conf", lambda: conf),
             patch.object(games_module, "steam_game_metadata",
@@ -3756,6 +3795,19 @@ class LauncherConstructionTests(LauncherWidgetTest):
         self.addCleanup(window.deleteLater)
         window._session_timer.stop()
         return window
+
+    def test_a_games_file_that_cannot_be_read_is_said_when_the_window_opens(self):
+        window = self.construct(unreadable=True)
+
+        text = window.toast.label.text()
+        self.assertIn("Could not read", text)
+        self.assertIn(str(self.dir / "games.conf"), text)
+        self.assertIn("directory", text.lower())
+
+    def test_a_readable_games_file_opens_without_a_message(self):
+        window = self.construct()
+
+        self.assertNotIn("Could not read", window.toast.label.text())
 
     def test_a_launch_from_an_earlier_window_is_followed_from_its_end(self):
         """A stand-in winsteam-game.sh writing where a launch from the

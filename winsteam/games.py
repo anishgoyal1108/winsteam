@@ -36,9 +36,10 @@ class GamesConf:
         self.unreadable = ""
         if path.exists():
             try:
-                # errors="replace" for the same reason save() reports rather
-                # than raises: an unreadable config must not stop the window
-                # from opening, or there is no way to fix it from the UI.
+                # An unreadable config must not stop the window from
+                # opening, or there is no way to fix it from the UI: the
+                # launcher says what `unreadable` holds, and reports what
+                # save() raises.
                 self.lines = path.read_text(errors="replace").splitlines()
             except OSError as e:
                 self.unreadable = e.strerror or str(e)

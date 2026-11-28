@@ -357,6 +357,21 @@ class SaveRoundTripTests(SettingsDialogTestCase):
             with self.subTest(key=key):
                 self.assertEqual(stored[key], value)
 
+    def test_settings_that_cannot_be_written_keep_the_dialog_open(self):
+        self.write_config("WINSTEAM_WAYLAND=1\n")
+        before = self.config_path.read_bytes()
+        dialog = self.build()
+        with mock.patch.object(services, "atomic_write",
+                               side_effect=OSError(28, "No space left")):
+            dialog.save()
+        self.assertEqual(self.warned.call_args.args[1],
+                         "Could not save settings")
+        self.assertIn("No space left", self.warned.call_args.args[2])
+        self.informed.assert_not_called()
+        self.assertNotEqual(dialog.result(),
+                            QDialog.DialogCode.Accepted.value)
+        self.assertEqual(self.config_path.read_bytes(), before)
+
     def test_saving_reports_where_the_settings_went_and_closes_the_dialog(self):
         dialog = self.build()
         dialog.save()

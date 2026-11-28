@@ -1522,6 +1522,18 @@ class BackupPayloadTests(ServiceTestCase):
         self.env.games_conf.unlink()
         self.assertEqual(backup_payload(), ("", ""))
 
+    def test_a_file_that_is_there_but_cannot_be_read_raises(self):
+        # Read as "" it became a backup of nothing that said it was saved.
+        for broken in (self.config, self.env.games_conf):
+            with self.subTest(file=broken.name):
+                text = broken.read_text()
+                broken.unlink()
+                broken.mkdir()
+                with self.assertRaises(OSError):
+                    backup_payload()
+                broken.rmdir()
+                broken.write_text(text)
+
     def test_restoring_writes_both_files_back(self):
         self.config.unlink()
         self.env.games_conf.unlink()
@@ -1603,6 +1615,25 @@ class BackupDialogTests(ServiceTestCase):
         ):
             self.assertFalse(self.dialog.backup_winsteam())
         self.assertTrue(warned.called)
+        self.assertFalse(target.exists())
+
+    def test_a_config_that_cannot_be_read_is_a_failed_backup(self):
+        # reset deletes the original after a True: it must not get one for a
+        # backup that holds nothing.
+        target = self.tmp / "out.bak"
+        self.config.unlink()
+        self.config.mkdir()
+        with (
+            patch.object(services.QFileDialog, "getSaveFileName",
+                         return_value=(str(target), "")),
+            patch.object(services.QMessageBox, "warning") as warned,
+            patch.object(services.QMessageBox, "information") as told,
+        ):
+            self.assertFalse(self.dialog.backup_winsteam())
+        self.assertEqual(warned.call_args.args[1], "Backup failed")
+        self.assertIn("Could not read", warned.call_args.args[2])
+        self.assertIn(str(self.config), warned.call_args.args[2])
+        told.assert_not_called()
         self.assertFalse(target.exists())
 
     def test_restoring_replaces_the_settings_and_per_game_config(self):

@@ -332,6 +332,55 @@ class LaunchAdviceTests(unittest.TestCase):
         )
         self.assertTrue(window._restart_for_gpu_alignment)
 
+    def test_a_first_interface_gpu_that_cannot_be_saved_stops_the_launch(self):
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        choose = Mock()
+        with (
+            patch.object(launcher, "read_config", return_value={
+                "WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": ""}),
+            patch.object(launcher, "write_config",
+                         side_effect=OSError(28, "No space left")),
+            patch.object(launcher, "choose_gpu_alignment", choose),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            self.assertFalse(launcher.Launcher.ensure_gpu_alignment(window))
+
+        self.assertEqual(warned.call_args.args[1], "Could not save settings")
+        choose.assert_not_called()
+
+    def test_an_interface_gpu_that_cannot_be_saved_stops_the_launch(self):
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        with (
+            patch.object(launcher, "read_config", return_value={
+                "WINSTEAM_CEF_MODE": "gpu",
+                "WINSTEAM_CEF_GPU": "0000:01:00.0"}),
+            patch.object(launcher, "write_config",
+                         side_effect=OSError(28, "No space left")),
+            patch.object(launcher, "choose_gpu_alignment",
+                         return_value="use_game_for_interface"),
+            patch.object(launcher, "steam_client_running", return_value=True),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", return_value=False),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", return_value=False),
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            self.assertFalse(launcher.Launcher.ensure_gpu_alignment(window))
+
+        self.assertEqual(warned.call_args.args[1], "Could not save settings")
+        self.assertFalse(window._restart_for_gpu_alignment)
+
     def aligned_twice(self, first_answer_cancelled_later):
         """Play once (the game's GPU taken for the interface, the client
         up), then Play again. What the second Play is told to restart."""

@@ -12,7 +12,7 @@ from winsteam.env import config_path, env
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
-    hid_devices, read_config, write_config,
+    config_not_saved, hid_devices, read_config, write_config,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
@@ -327,7 +327,11 @@ class SettingsDialog(SettingsActionsBase):
 
         if not self.review_critical_changes(updates):
             return
-        write_config(updates)
+        try:
+            write_config(updates)
+        except (OSError, ValueError) as error:
+            config_not_saved(self, error)
+            return
         self._original_theme = theme_preferences(updates)
         kept = self.apply_proton_choice()
         QMessageBox.information(

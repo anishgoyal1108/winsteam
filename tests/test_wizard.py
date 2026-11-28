@@ -1251,6 +1251,14 @@ class InstallTests(WizardCase):
         self.assertFalse(self.write_config.called)
         self.assertFalse(self.process.called)
 
+    def test_choices_that_cannot_be_written_stop_the_run_before_it_starts(self):
+        self.write_config.side_effect = OSError(13, "Permission denied")
+        with patch.object(wizard.QMessageBox, "warning") as warned:
+            self.wiz.start_install()
+        self.assertIsNone(self.started())
+        self.assertEqual(warned.call_args.args[1], "Could not save settings")
+        self.assertIn("Permission denied", warned.call_args.args[2])
+
     def test_the_choices_are_written_down_before_the_run_starts(self):
         extra = self.root / "Games"
         (extra / "steamapps").mkdir(parents=True)
