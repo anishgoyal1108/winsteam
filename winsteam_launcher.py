@@ -107,7 +107,7 @@ from winsteam.game_env.ui import (
     confirm_environment_issues,
     confirm_renderer_issues,
 )
-from winsteam.ui import (
+from winsteam.ui.widgets import (
     choose_close_action,
     choose_gpu_alignment,
     confirm_hdr_outputs,

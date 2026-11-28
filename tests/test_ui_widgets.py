@@ -4,8 +4,12 @@ The settings surfaces compose these pieces and add no layout or confirmation
 policy of their own, so wrapping, keyboard reach, the scrolling shell, and the
 answer each confirmation dialog returns are all specified here.
 """
+import ast
 import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,7 +30,7 @@ from winsteam.game_env.ui import (
     confirm_environment_issues,
     confirm_renderer_issues,
 )
-from winsteam.ui import (
+from winsteam.ui.widgets import (
     SettingsScrollDialog,
     SettingsSection,
     WarningConfirmationDialog,
@@ -36,6 +40,41 @@ from winsteam.ui import (
     configure_text_wrapping,
     setup_settings_window,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class UiPackageTests(unittest.TestCase):
+    """winsteam/ui/ is a package of modules and not a facade: a widget is
+    imported from winsteam.ui.widgets, and importing the package itself
+    loads no Qt."""
+
+    def test_importing_the_package_loads_no_qt_and_names_nothing(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys\n"
+             "import winsteam.ui as package\n"
+             "print(sorted(m for m in sys.modules if m.startswith('PyQt6')))\n"
+             "print(sorted(n for n in vars(package) if not n.startswith('_')))\n"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["[]", "[]"])
+
+    def test_nothing_imports_a_name_from_the_package_itself(self):
+        submodules = {path.stem for path in (ROOT / "winsteam" / "ui").glob("*.py")}
+        files = [*(ROOT / "winsteam").rglob("*.py"), *ROOT.glob("winsteam_*.py"),
+                 *(ROOT / "tests").glob("*.py")]
+        offenders = []
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text(), str(path))):
+                if (isinstance(node, ast.ImportFrom) and node.level == 0
+                        and node.module == "winsteam.ui"):
+                    offenders += [f"{path.relative_to(ROOT)}:{node.lineno} {alias.name}"
+                                  for alias in node.names
+                                  if alias.name not in submodules]
+
+        self.assertEqual(offenders, [])
 
 
 LONG_TEXT = (

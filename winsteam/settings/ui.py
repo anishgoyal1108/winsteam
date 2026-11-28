@@ -17,7 +17,7 @@ from winsteam.game_env.options import (
 )
 from winsteam.game_env.ui import EnvironmentTextEdit
 from winsteam.ui.icons import set_themed_icon
-from winsteam.ui import (
+from winsteam.ui.widgets import (
     SettingsSection, WrappingCheckBox, WrappingLabel,
 )
 from winsteam.ui.theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,

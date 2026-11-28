@@ -148,7 +148,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
             patch.dict(sys.modules, {
                 "PyQt6.QtWidgets": _stub_module(QApplication=_App),
                 "winsteam.ui.theme": _stub_module(apply_app_theme=lambda app: None),
-                "winsteam.ui": _stub_module(choose_gpu_alignment=chooser),
+                "winsteam.ui.widgets": _stub_module(choose_gpu_alignment=chooser),
             }),
         ):
             code = cli.confirm_alignment("card0", "card1")

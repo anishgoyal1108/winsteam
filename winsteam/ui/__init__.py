@@ -1,11 +1,12 @@
-"""WinSteam's Qt toolkit and presentation layer.
+"""WinSteam's Qt toolkit, and display control.
 
-Groups the widget helpers, theme engine, icon set, wizard, and display control
-that together make up most of the GUI surface, so the flat winsteam/ package no
-longer mixes them with the Steam-data and system-integration modules.
+widgets, theme and icons are what the windows are built from, art finds the
+pictures they show, and wizard and wizard_ui are the first-time setup
+window. display enumerates outputs and switches HDR; it and art import no
+Qt. Each is imported by its own name (winsteam.ui.widgets,
+winsteam.ui.theme, ...); the package itself exports nothing.
 
-The toolkit widgets that used to live in winsteam/ui.py are re-exported here so
-`from winsteam.ui import CommandRow` keeps resolving after the move; the other
-members are reached through their submodules (winsteam.ui.theme, .icons, ...).
+logs.py, review.py and launcher_ui.py are Qt modules too. They stay in the
+flat winsteam/ package because every module that imports them is a Qt
+module as well.
 """
-from winsteam.ui.widgets import *  # noqa: F401,F403

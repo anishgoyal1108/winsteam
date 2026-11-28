@@ -45,7 +45,7 @@ from winsteam.game_env.validation import (
 from winsteam.game_env.issues import EnvIssueGroup, group_environment_issues
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color, set_tone
-from winsteam.ui import WrappingLabel
+from winsteam.ui.widgets import WrappingLabel
 
 
 class EnvironmentLineHighlighter(QSyntaxHighlighter):

@@ -7,7 +7,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam.settings.ui import GpuAccelerationSection
-from winsteam.ui import choose_gpu_alignment
+from winsteam.ui.widgets import choose_gpu_alignment
 from winsteam.gpu import Gpu
 
 

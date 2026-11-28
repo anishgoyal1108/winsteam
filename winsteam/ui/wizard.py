@@ -46,7 +46,7 @@ from winsteam.env import (
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import config_not_saved, wineland_releases
-from winsteam.ui import CommandRow
+from winsteam.ui.widgets import CommandRow
 import winsteam.detect as detect_module
 import winsteam.login as login_module
 import winsteam.perms as perms

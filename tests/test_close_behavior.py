@@ -14,7 +14,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from winsteam.ui.icons import system_icon
-from winsteam.ui import choose_close_action, confirm_hdr_outputs
+from winsteam.ui.widgets import choose_close_action, confirm_hdr_outputs
 
 
 import winsteam_launcher as launcher

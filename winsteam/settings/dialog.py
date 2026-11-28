@@ -19,7 +19,7 @@ from winsteam.settings.ui import (
     MaintenanceSection, PrefixSection, ProtonSection, ThemeSection,
 )
 from winsteam.ui.theme import apply_app_theme, theme_preferences
-from winsteam.ui import (
+from winsteam.ui.widgets import (
     WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
     setup_settings_window,
 )
