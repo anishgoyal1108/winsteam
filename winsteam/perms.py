@@ -43,24 +43,17 @@ from winsteam.env import Env
 TIMEOUT = 60
 
 
-def _flatpak_app(env: Env | None = None) -> str:
-    app = getattr(env, "flatpak_app", None)
-    if app:
-        return app
-    return os.environ.get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
+def _flatpak_app(env: Env) -> str:
+    return env.flatpak_app
 
 
-def is_flatpak_backend(env: Env | None = None) -> bool:
+def is_flatpak_backend(env: Env) -> bool:
     """Whether checks should go through the sandbox.
 
     Read off the env object the caller is asking about, so a checker handed a
-    Flatpak environment never degrades to a native check. The process
-    environment is only a fallback for callers with no env at hand.
+    Flatpak environment never degrades to a native check.
     """
-    flag = getattr(env, "flatpak", None)
-    if flag is not None:
-        return bool(flag)
-    return os.environ.get("WINSTEAM_FLATPAK", "0") == "1"
+    return env.flatpak
 
 
 class Requirement:
@@ -145,7 +138,7 @@ def requirements(env: Env) -> list["Requirement"]:
     # The wine prefix: written, not merely read. This is the one target the
     # check is allowed to create, because a first install has not made it yet
     # and the override the user is offered names that exact path.
-    if getattr(env, "prefix_root", None):
+    if env.prefix_root:
         reqs.append(Requirement(
             "Wine prefix", Path(env.prefix_root), "write", create=True,
             why="Proton creates and writes the prefix here"))
@@ -155,13 +148,13 @@ def requirements(env: Env) -> list["Requirement"]:
 
 def _runtime_requirements(env: Env) -> list["Requirement"]:
     """The Steam installation, for the runtime that launches Proton."""
-    steam_root = getattr(env, "steam_root", None)
+    steam_root = env.steam_root
     if not steam_root:
         return []
     eps = _runtime_entry_points(steam_root)
     # WinSteam's own runtime copy lives beside steamapps/, not in it, so the
     # library scan above cannot see it -- and it is the one a launch uses.
-    private = getattr(env, "runtime_dir", None)
+    private = env.runtime_dir
     if private:
         own = Path(private) / "_v2-entry-point"
         if own.is_file() and own not in eps:
@@ -182,11 +175,10 @@ def _proton_requirements(env: Env) -> list["Requirement"]:
     compatibilitytools.d is its own setting and need not live under the Steam
     install, so it is checked in its own right.
     """
-    tool_dir = getattr(env, "tool_dir", None)
-    if not tool_dir:
+    if not env.tool_dir:
         return []
-    tool_dir = Path(tool_dir)
-    grant = getattr(env, "compat_dir", None) or tool_dir
+    tool_dir = Path(env.tool_dir)
+    grant = env.compat_dir or tool_dir
     proton = tool_dir / "proton"
     if not proton.is_file():
         # Nothing to execute yet, so the question is about the folder the
@@ -215,7 +207,7 @@ def _proton_requirements(env: Env) -> list["Requirement"]:
 def _library_requirements(env: Env) -> list["Requirement"]:
     """Every library folder, each verified against a real file inside it."""
     reqs = []
-    for lib in getattr(env, "library_roots", None) or []:
+    for lib in env.library_roots:
         lib = Path(lib)
         apps = lib / "steamapps"
         probe = _sample_file(apps) if apps.is_dir() else None
@@ -366,7 +358,7 @@ def _check_native(reqs) -> list["Requirement"]:
     return reqs
 
 
-def check(env: Env, app=None) -> list["Requirement"]:
+def check(env: Env, app: str | None = None) -> list["Requirement"]:
     """Verify every requirement against the backend actually in use.
 
     A failure to ask at all leaves ok as None rather than False: an unreachable
@@ -515,13 +507,13 @@ def _apply_sandbox_answer(r, i: int, a, token: str, complaint: str) -> None:
         r.detail = "unrecognised answer from the sandbox"
 
 
-def failures(env: Env, app=None) -> list["Requirement"]:
+def failures(env: Env, app: str | None = None) -> list["Requirement"]:
     """Requirements that were asked and came back denied."""
     return [r for r in check(env, app) if r.ok is False]
 
 
-def override_commands(failed, *, app=None,
-                      env: Env | None = None) -> list[str]:
+def override_commands(failed, *, app: str | None = None,
+                      env: Env) -> list[str]:
     """One command per distinct folder that needs sharing.
 
     Deduplicated on the grant path: several requirements can live under one
@@ -567,8 +559,8 @@ class ProbeUnavailable(RuntimeError):
     """
 
 
-def missing_capabilities(*, app=None, env: Env | None = None,
-                         ) -> list[tuple[str, str]]:
+def missing_capabilities(*, app: str | None = None,
+                         env: Env) -> list[tuple[str, str]]:
     """Capabilities the sandbox is missing. Empty on a native install, where
     there is no sandbox for them to describe.
 
@@ -597,7 +589,7 @@ def missing_capabilities(*, app=None, env: Env | None = None,
             if verdict == "N"]
 
 
-def report(env: Env, app=None,
+def report(env: Env, app: str | None = None,
            ) -> tuple[str, list["Requirement"], list["Requirement"]]:
     """The text of the check, then the requirements denied and the ones the
     sandbox gave no answer for."""
