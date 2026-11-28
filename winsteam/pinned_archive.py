@@ -1,11 +1,14 @@
 """Download, verify and unpack pinned release archives.
 
 Shared by the dxwrapper and Vulkan runtime installers so the transport
-checks and the durability guarantee are written once.
+checks, the durability guarantee and their install|status command line are
+written once.
 """
 
+from collections.abc import Callable, Mapping
 import hashlib
 from dataclasses import dataclass, replace
+import sys
 import urllib.parse
 import urllib.request
 import zipfile
@@ -48,7 +51,7 @@ def fetch_pinned(source: PinnedSource) -> bytes:
 
 def install_pinned_archive(
     source: PinnedSource,
-    members: dict[str, str],
+    members: Mapping[str, str],
     base: Path,
 ) -> Path:
     """Fetch a pinned zip over HTTPS, verify its checksum, unpack members."""
@@ -64,3 +67,40 @@ def install_pinned_archive(
                     f"{source.label} archive has no {member}") from error
             atomic_write(base / destination, payload)
     return base
+
+
+def archive_unpacked(members: Mapping[str, str], base: Path) -> bool:
+    """Whether every member of an archive is already a file at its place
+    under base (members maps the archive's names to those places)."""
+    return all((base / name).is_file() for name in members.values())
+
+
+def ensure_pinned_archive(
+    source: PinnedSource,
+    members: Mapping[str, str],
+    base: Path,
+) -> Path:
+    """base, once the archive is unpacked there; fetched only when a member
+    is missing."""
+    if archive_unpacked(members, base):
+        return base
+    return install_pinned_archive(source, members, base)
+
+
+def runtime_command(
+    argv: list[str],
+    install: Callable[[], Path],
+    ready: Callable[[], bool],
+    usage: str,
+) -> int:
+    """The install|status command line of a pinned runtime module."""
+    command = argv[1] if len(argv) > 1 else "status"
+    if command == "install":
+        print(install())
+        return 0
+    if command == "status":
+        installed = ready()
+        print("ready" if installed else "not installed")
+        return 0 if installed else 1
+    print(usage, file=sys.stderr)
+    return 2

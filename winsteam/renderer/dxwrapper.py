@@ -11,7 +11,12 @@ import sys
 from winsteam.env import env
 from winsteam.severity import CONFLICT, UNKNOWN, ConfigIssue
 from winsteam.atomicfile import atomic_write
-from winsteam.pinned_archive import PinnedSource, install_pinned_archive
+from winsteam.pinned_archive import (
+    PinnedSource,
+    archive_unpacked,
+    ensure_pinned_archive,
+    runtime_command,
+)
 
 VERSION = "v1.7.8400.25"
 ARCHIVE_URL = (
@@ -56,20 +61,16 @@ def runtime_root(root: str | Path | None = None) -> Path:
 
 
 def runtime_ready(root: str | Path | None = None) -> bool:
-    base = runtime_root(root)
-    return all((base / name).is_file() for name in ARCHIVE_MEMBERS.values())
+    return archive_unpacked(ARCHIVE_MEMBERS, runtime_root(root))
 
 
 def install_runtime(root: str | Path | None = None) -> Path:
     """Download one pinned dxwrapper release and verify it before extraction."""
-    base = runtime_root(root)
-    if runtime_ready(root):
-        return base
     source = PinnedSource(
         ARCHIVE_URL, "github.com", ARCHIVE_SHA256, MAX_ARCHIVE_SIZE,
         "dxwrapper", "WinSteam dxwrapper installer",
     )
-    return install_pinned_archive(source, ARCHIVE_MEMBERS, base)
+    return ensure_pinned_archive(source, ARCHIVE_MEMBERS, runtime_root(root))
 
 
 def _config_key(section: str, name: str) -> str:
@@ -345,16 +346,9 @@ def cleanup(game_root: str | Path) -> tuple[Path, ...]:
 
 
 def main(argv: list[str]) -> int:
-    command = argv[1] if len(argv) > 1 else "status"
-    if command == "install":
-        print(install_runtime())
-        return 0
-    if command == "status":
-        print("ready" if runtime_ready() else "not installed")
-        return 0 if runtime_ready() else 1
-    print("usage: python3 -m winsteam.renderer.dxwrapper [install|status]",
-          file=sys.stderr)
-    return 2
+    return runtime_command(
+        argv, install_runtime, runtime_ready,
+        "usage: python3 -m winsteam.renderer.dxwrapper [install|status]")
 
 
 if __name__ == "__main__":

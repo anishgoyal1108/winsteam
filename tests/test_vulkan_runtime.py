@@ -322,6 +322,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("usage:", err)
 
+    def test_the_usage_names_the_command_that_runs_it(self):
+        _code, _out, err = self._run(["vulkan_runtime", "wibble"])
+
+        self.assertEqual(err.strip(), "usage: python3 -m winsteam."
+                                      "vulkan_runtime [install|status]")
+
 
 class ArchiveContentsTests(unittest.TestCase):
     def test_a_zip_without_the_expected_members_is_a_value_error(self):
