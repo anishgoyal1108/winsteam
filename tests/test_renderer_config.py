@@ -240,6 +240,23 @@ class RendererConfigTests(unittest.TestCase):
 
             self.assertIn("legacy text without equals", path.read_text())
 
+    def test_a_profile_that_cannot_be_read_is_neither_rewritten_nor_removed(self):
+        # Read as empty, its hand-kept lines would be lost in the rewrite, and
+        # a save with no values would delete the file.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "1" / "dxvk.conf"
+            path.parent.mkdir()
+            path.write_text("legacy text without equals\ndxvk.tearFree=True\n")
+            before = path.read_bytes()
+
+            for values in ({"dxvk.tearFree": "False"}, {}):
+                with self.subTest(values=values):
+                    with patch.object(Path, "read_text", side_effect=PermissionError(
+                            13, "Permission denied")):
+                        with self.assertRaises(PermissionError):
+                            write_renderer_config("1", "dxvk", values, directory)
+                    self.assertEqual(path.read_bytes(), before)
+
     def test_unknown_and_wrong_renderer_options_are_reported(self):
         issues = validate_renderer_config({
             "not.real": "1",

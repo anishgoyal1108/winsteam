@@ -692,6 +692,9 @@ def write_renderer_config(
     directory that says nothing for every game ever started. A profile
     that has just lost its last setting loses its file with it: left behind,
     the file would go on saying what the editor no longer shows.
+
+    A profile that is there but cannot be read raises OSError: rewritten
+    from nothing, it would lose the lines it keeps, or its file.
     """
     path = renderer_config_path(appid, renderer, root)
     if renderer == "dxwrapper":
@@ -717,7 +720,7 @@ def write_renderer_config(
         return path
     try:
         original_lines = path.read_text(errors="replace").splitlines()
-    except OSError:
+    except FileNotFoundError:
         original_lines = []
     unparsed = [
         line for line in original_lines

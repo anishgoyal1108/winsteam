@@ -1527,6 +1527,25 @@ class CollectAndSaveTests(LauncherWidgetTest):
         self.assertIn("read-only file system", warning.call_args.args[2])
         self.assertEqual(window.toast.messages, [])
 
+    def test_a_renderer_value_the_profile_cannot_hold_is_reported(self):
+        # render_ini refuses a dxwrapper value that would open a section of
+        # its own; that must stop Play like a failed write, not escape it.
+        path = self.dir / "games.conf"
+        window = self.make_window(conf=launcher.GamesConf(path))
+        window.compatibility.save.side_effect = ValueError(
+            "a dxwrapper value cannot start with [")
+
+        with (
+            patch.object(launcher, "_games_conf", lambda: path),
+            patch.object(launcher.QMessageBox, "warning") as warning,
+        ):
+            self.assertFalse(launcher.Launcher.save(window))
+
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[1], "Could not save")
+        self.assertIn("cannot start with [", warning.call_args.args[2])
+        self.assertEqual(window.toast.messages, [])
+
 
 class LaunchGuardTests(LauncherWidgetTest):
     def make_window(self, **overrides):

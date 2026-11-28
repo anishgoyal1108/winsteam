@@ -1648,7 +1648,7 @@ class Launcher(QMainWindow):
         try:
             self.conf.save()
             self.compatibility.save()
-        except OSError as error:
+        except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Could not save", str(error))
             return False
         self.toast.show_message("Settings saved", 3500, "good")
