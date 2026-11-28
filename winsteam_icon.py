@@ -137,7 +137,7 @@ def _render_qt(svg: Path, png: Path, size: int) -> bool:
         return False
 
 
-def install(verbose=True):
+def install(verbose=True) -> tuple[bool, int, list[str]]:
     """Returns (svg_installed, png_count, errors)."""
     svg = source_svg()
     errors = []
@@ -177,19 +177,20 @@ def install(verbose=True):
             atomic_write(artwork, themed.encode())
         else:
             artwork = None
-        for size in SIZES if artwork is not None else []:
-            d = theme / f"{size}x{size}" / "apps"
-            png = d / f"{ICON_NAME}.png"
-            try:
-                d.mkdir(parents=True, exist_ok=True)
-            except OSError as e:
-                errors.append(f"{d}: {e.strerror}")
-                continue
-            if (_render_external(artwork, png, size)
-                    or _render_qt(artwork, png, size)):
-                made += 1
-            else:
-                errors.append(f"could not render {size}x{size}")
+        if artwork is not None:
+            for size in SIZES:
+                d = theme / f"{size}x{size}" / "apps"
+                png = d / f"{ICON_NAME}.png"
+                try:
+                    d.mkdir(parents=True, exist_ok=True)
+                except OSError as e:
+                    errors.append(f"{d}: {e.strerror}")
+                    continue
+                if (_render_external(artwork, png, size)
+                        or _render_qt(artwork, png, size)):
+                    made += 1
+                else:
+                    errors.append(f"could not render {size}x{size}")
     if verbose and made:
         print(f"  rendered {made} PNG size(s) under {theme}")
 

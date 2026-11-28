@@ -52,7 +52,7 @@ def _vdf() -> Path:
 EMPTY = '"libraryfolders"\n{\n}\n'
 
 
-def win_to_host(winpath):
+def win_to_host(winpath) -> Path | None:
     """Resolve a Windows path inside the prefix back to a host directory, via
     the prefix's dosdevices links."""
     m = re.match(r"^([A-Za-z]):[\\/](.*)$", winpath.replace("\\\\", "\\"))
@@ -71,7 +71,7 @@ def win_to_host(winpath):
     # The rest is normalised here rather than handed to the filesystem: a
     # path such as D:\..\..\etc otherwise resolves outside the drive it
     # names.
-    parts = []
+    parts: list[str] = []
     for piece in m.group(2).replace("\\", "/").split("/"):
         if piece in ("", "."):
             continue
@@ -114,7 +114,7 @@ def _recorded_contentid(host_dir: Path):
     return None
 
 
-def ensure_marker_contentid(host_dir: Path, label=""):
+def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]:
     """The folder's contentid, and whether a marker had to be created.
 
     Order matters: an existing marker is authoritative and is never rewritten,
@@ -169,7 +169,7 @@ def read():
         return EMPTY
 
 
-def entries(text):
+def entries(text) -> list[tuple[str, str]]:
     """[(index, path)] for every library folder already listed."""
     out = []
     idx = None
@@ -202,7 +202,7 @@ def used_labels(text):
             if m.group(1)}
 
 
-def entry_label(host_dir: Path, text):
+def entry_label(host_dir: Path, text) -> str:
     """A name for this library that tells it apart from the others.
 
     Only this entry's label is set, never the marker inside the folder: that
@@ -228,7 +228,7 @@ def entry_label(host_dir: Path, text):
 
 
 
-def entry_block(index, win_path, cid, total, label=""):
+def entry_block(index, win_path, cid, total, label="") -> str:
     """One libraryfolders.vdf record. VDF escapes the path separators."""
     esc = vdf_escape(win_path)
     label = vdf_escape(label)
@@ -241,7 +241,7 @@ def entry_block(index, win_path, cid, total, label=""):
             f'\t}}\n')
 
 
-def add(path):
+def add(path) -> int:
     text = read()
     existing = entries(text)
     # VDF stores a Windows path with escaped separators; compare normalised.

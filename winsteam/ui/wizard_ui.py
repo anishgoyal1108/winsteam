@@ -78,7 +78,7 @@ class Sheen(QWidget):
         self._sync_sweep()
         self.update()
 
-    def paintEvent(self, _e):
+    def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect())
@@ -164,7 +164,7 @@ class StepRail(QWidget):
         v.addStretch(1)
         self.set_current(0)
 
-    def set_titles(self, titles):
+    def set_titles(self, titles) -> None:
         """Steps can disappear: the Flatpak page has no meaning on a native
         install, and a rail that lists it anyway is lying about the length."""
         for i, (dot, lab) in enumerate(self._labels):
@@ -175,7 +175,7 @@ class StepRail(QWidget):
         self.titles = list(titles)
         self.set_current(min(self.current, max(0, len(titles) - 1)))
 
-    def set_current(self, idx):
+    def set_current(self, idx) -> None:
         self.current = idx
         for i, (dot, lab) in enumerate(self._labels):
             if i >= len(self.titles):
@@ -191,7 +191,7 @@ class StepRail(QWidget):
                 set_tone(lab, "muted")
 
 
-def fade_in(widget, ms=260, dx=18):
+def fade_in(widget, ms=260, dx=18) -> QParallelAnimationGroup:
     """Slide-and-fade a page in. Returns the animation group so the caller can
     keep a reference; without one Qt garbage-collects it mid-flight and the
     widget is left at whatever opacity it had reached."""
@@ -230,7 +230,7 @@ def heading(text, size=21):
     return lab
 
 
-def body(text, colour=None, size=None):
+def body(text, colour=None, size=None) -> QLabel:
     lab = QLabel(text)
     lab.setWordWrap(True)
     semantic = next(
@@ -253,7 +253,7 @@ def body(text, colour=None, size=None):
     return lab
 
 
-def wizard_qss():
+def wizard_qss() -> str:
     """Wizard-specific geometry without a second, fixed colour palette."""
     return """
 QWidget#rail { background: palette(base); }

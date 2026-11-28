@@ -637,6 +637,29 @@ class IndentationTests(LaunchOptsCase):
         self.assertIn("70: -oldschool", stdout.getvalue())
 
 
+    def test_a_rewritten_option_keeps_the_indentation_of_its_line(self):
+        text = config_text([("620", [("LaunchOptions", "-novid")])])
+        path = self.write_config(text=re.sub(
+            r'^\t+"LaunchOptions"', '   "LaunchOptions"', text, flags=re.M))
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_launch_options("620", "-oldschool")
+
+        self.assertIn('   "LaunchOptions"\t\t"-oldschool"',
+                      path.read_text().split("\n"))
+
+    def test_an_added_option_takes_the_indentation_of_the_apps_first_line(self):
+        text = config_text([("620", [("cloud", "1")])])
+        path = self.write_config(text=re.sub(
+            r'^\t+"cloud"', '  "cloud"', text, flags=re.M))
+
+        with patch("sys.stdout", io.StringIO()):
+            launchopts.set_launch_options("620", "-oldschool")
+
+        self.assertIn('  "LaunchOptions"\t\t"-oldschool"',
+                      path.read_text().split("\n"))
+
+
 class UntouchedBytesTests(LaunchOptsCase):
     def test_carriage_returns_elsewhere_in_the_file_are_left_alone(self):
         path = self.write_config()

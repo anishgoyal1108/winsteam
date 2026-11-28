@@ -95,7 +95,7 @@ def _active_account_id():
     return str(value) if value else None
 
 
-def config_path():
+def config_path() -> Path:
     """The localconfig.vdf of the account the client will actually read.
 
     Picking the lexicographically first user id wrote a real edit into a real
@@ -124,7 +124,12 @@ def apps_block(lines):
     return b
 
 
-def app_indent(lines, open_brace, close_brace):
+def leading_space(line: str) -> str:
+    """The whitespace a line starts with."""
+    return line[:len(line) - len(line.lstrip())]
+
+
+def app_indent(lines, open_brace, close_brace) -> str:
     """The indentation this file uses for an app block inside "apps".
 
     Read from the file rather than assumed. A config indented any other way
@@ -138,7 +143,7 @@ def app_indent(lines, open_brace, close_brace):
     return "\t" * 5
 
 
-def launch_options(appid):
+def launch_options(appid) -> str | None:
     lines = _read_lines(config_path())
     _, o, c = apps_block(lines)
     app = find_block(lines, o, appid)
@@ -151,7 +156,7 @@ def launch_options(appid):
     return ""
 
 
-def set_launch_options(appid, value):
+def set_launch_options(appid, value) -> None:
     if steam_client_running():
         raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
                               "this edit would be lost. Stop the client first.")
@@ -176,11 +181,11 @@ def set_launch_options(appid, value):
     else:
         for i in range(app[1], app[2]):
             if re.match(r'^\s*"LaunchOptions"\s+".*"\s*$', lines[i]):
-                ind = re.match(r"^(\s*)", lines[i]).group(1)
+                ind = leading_space(lines[i])
                 lines[i] = f'{ind}"LaunchOptions"\t\t"{esc}"{eol}'
                 break
         else:
-            ind = re.match(r"^(\s*)", lines[app[1] + 1]).group(1) \
+            ind = leading_space(lines[app[1] + 1]) \
                 if app[1] + 1 < app[2] else "\t" * 6
             lines.insert(app[1] + 1,
                          f'{ind}"LaunchOptions"\t\t"{esc}"{eol}')
@@ -204,7 +209,7 @@ def _backup_once(path):
                   file=sys.stderr)
 
 
-def remove_launch_options(appid):
+def remove_launch_options(appid) -> bool:
     """Take an app's LaunchOptions line out, so that its block reads as one
     that never had the line. True if a line was removed.
 
@@ -320,7 +325,7 @@ def reconcile() -> list[str]:
     return said
 
 
-def list_all():
+def list_all() -> None:
     lines = _read_lines(config_path())
     _, o, c = apps_block(lines)
     indent = app_indent(lines, o, c)

@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QProcess, QSize, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
+from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
     QDialog, QFrame, QLabel, QLineEdit, QListWidget, QMenu,
@@ -78,6 +78,7 @@ from winsteam.logs import (LogViewer, OutputDialog, Runner,
 from winsteam.ui.theme import apply_app_theme, color, set_tone
 from winsteam.game_env.validation import (
     CONFLICT as ENV_CONFLICT,
+    EnvIssue,
     FALSE_VALUES as ENV_FALSE_VALUES,
     GameGpu,
     effective_environment_values,
@@ -253,7 +254,7 @@ GATE_TEXT_KEPT = ("WinSteam was reset, but the wine prefix below still holds "
 class Launcher(QMainWindow):
     # Carries the (rows, backend) the compositor query produced on a worker
     # thread back to the main thread, where the HDR list may be touched.
-    _outputs_ready = pyqtSignal(object)
+    _outputs_ready = pyqtSignal(object)  # type: ignore[call-arg]
 
     def __init__(self):
         super().__init__()
@@ -349,7 +350,7 @@ class Launcher(QMainWindow):
         self._follow_earlier_launch()
         self.show_gate()
 
-    def build_library_pane(self):
+    def build_library_pane(self) -> QWidget:
         """The left pane: brand, client controls, filter and game list."""
         left = QWidget()
         left.setObjectName("pane")
@@ -418,7 +419,8 @@ class Launcher(QMainWindow):
         frow.addWidget(self.refresh_btn)
         lv.addLayout(frow)
 
-        self.filter = QLineEdit(placeholderText="Filter games...")
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Filter games...")
         self.filter.textChanged.connect(self.refill)
         lv.addWidget(self.filter)
 
@@ -428,7 +430,8 @@ class Launcher(QMainWindow):
         self.sort_menu = QMenu(self.sort_btn)
         self.sort_actions = {}
         for mode, label in SORT_LABELS.items():
-            action = self.sort_menu.addAction(label)
+            action = QAction(label, self.sort_menu)
+            self.sort_menu.addAction(action)
             action.setCheckable(True)
             action.triggered.connect(
                 lambda _checked=False, selected=mode: self.set_sort_mode(selected)
@@ -461,7 +464,7 @@ class Launcher(QMainWindow):
         return left
 
 
-    def build_game_editor(self):
+    def build_game_editor(self) -> QWidget:
         """The right pane: the per-game editor stack of three sub-panes."""
         right = QWidget()
         right.setObjectName("pane")
@@ -665,7 +668,7 @@ class Launcher(QMainWindow):
         run_log_layout.addWidget(self.out)
         return run_log
 
-    def refresh_library(self):
+    def refresh_library(self) -> None:
         """Re-read the libraries and re-evaluate every game's state.
 
         Needed because a game's state changes outside this window: Steam
@@ -685,7 +688,7 @@ class Launcher(QMainWindow):
         self._restore_current_game(keep)
         self.toast.show_message(f"Re-scanned {len(self.games)} games", 4000, "good")
 
-    def reload_game_data(self):
+    def reload_game_data(self) -> None:
         self.game_metadata = steam_game_metadata()
         self.games = all_games(self.game_metadata)
         self.last_played = steam_last_played()
@@ -749,7 +752,7 @@ class Launcher(QMainWindow):
         self.right_stack.setCurrentIndex(1)
         self.load_current()
 
-    def build_empty_state(self):
+    def build_empty_state(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
         v.addStretch(1)
@@ -779,7 +782,7 @@ class Launcher(QMainWindow):
         if self.current:
             self.show_banner(self.current)
 
-    def show_banner(self, appid):
+    def show_banner(self, appid) -> None:
         enabled = read_config().get("WINSTEAM_SHOW_GAME_BANNER", "1") == "1"
         self.banner.setVisible(enabled)
         if not enabled:
@@ -888,7 +891,7 @@ class Launcher(QMainWindow):
         if self.current and not self._loading_game:
             self._check_hdr_outputs(self._hdr_want)
 
-    def refill(self, _text=None):
+    def refill(self, _text=None) -> None:
         """_text because this is also connected to filter.textChanged, which
         emits the new string. Without it the signal raises TypeError inside a
         slot, which PyQt escalates to qFatal()."""
@@ -1092,7 +1095,7 @@ class Launcher(QMainWindow):
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
 
     # ---- first-run gate ----------------------------------------------------
-    def build_welcome(self):
+    def build_welcome(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
         v.addStretch(1)
@@ -1168,7 +1171,7 @@ class Launcher(QMainWindow):
                                    int(Qt.TextFlag.TextWordWrap), lab.text())
             lab.setMinimumHeight(rect.height() + 6)
 
-    def show_gate(self):
+    def show_gate(self) -> bool:
         ready = not needs_first_time_setup()
         self.stack.setCurrentIndex(1 if ready else 0)
         if not ready:
@@ -1180,7 +1183,7 @@ class Launcher(QMainWindow):
             QTimer.singleShot(0, self._fit_gate_text)
         return ready
 
-    def locate_prefix(self):
+    def locate_prefix(self) -> None:
         d = QFileDialog.getExistingDirectory(
             self, "Locate an existing wine prefix",
             str(Path(env.prefix_root).parent if env.prefix_root else Path.home()))
@@ -1215,7 +1218,7 @@ class Launcher(QMainWindow):
         if restore_backup_interactively(self):
             self.reload_env()
 
-    def reload_env(self, note=""):
+    def reload_env(self, note="") -> None:
         keep = self.current
         env.reload()
         # Settings may have changed how the Steam interface is drawn, which
@@ -1232,7 +1235,7 @@ class Launcher(QMainWindow):
         elif note:
             QMessageBox.information(self, "Prefix registered", note)
 
-    def open_settings(self):
+    def open_settings(self) -> None:
         dialog = SettingsDialog(self)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         action = getattr(dialog, "post_action", None)
@@ -1246,7 +1249,7 @@ class Launcher(QMainWindow):
         if action == "open-wizard":
             self.open_setup()
 
-    def open_setup(self):
+    def open_setup(self) -> None:
         wizard = SetupWizard(self)
         wizard.exec()
         # A setup whose install finished, with a working client after it, is
@@ -1277,7 +1280,7 @@ class Launcher(QMainWindow):
         else:
             set_tone(self.renderer, "")
 
-    def renderer_changed(self, _index=None):
+    def renderer_changed(self, _index=None) -> None:
         if self._loading_renderer:
             self.renderer_hint()
             return
@@ -1308,7 +1311,7 @@ class Launcher(QMainWindow):
             self._loading_renderer = False
         self.renderer_hint()
 
-    def renderer_hint(self, _index=None):
+    def renderer_hint(self, _index=None) -> None:
         r = self.renderer.currentData() or ""
         auto = self._auto_renderer
         if self._no_windows_build:
@@ -1384,7 +1387,7 @@ class Launcher(QMainWindow):
         )
         self.validate_environment_rows()
 
-    def open_game_folder(self):
+    def open_game_folder(self) -> None:
         """Show the installed tree, so files can be edited by hand.
 
         The same tree WinSteam writes per-game files into, rather than the
@@ -1403,7 +1406,7 @@ class Launcher(QMainWindow):
         if not opened:
             QMessageBox.warning(self, "Cannot open the game folder", message)
 
-    def check_warnings(self, appid, installdir, hdr_output):
+    def check_warnings(self, appid, installdir, hdr_output) -> None:
         # One walk of the install tree, three questions asked of the answer.
         # With the client's own record of each depot's platform, where it
         # has one: the tree of a Linux build can hold an .exe.
@@ -1518,7 +1521,7 @@ class Launcher(QMainWindow):
         return GameGpu(exports, agrees,
                        scripted=bool(gpumod.profile_script()))
 
-    def environment_issues(self):
+    def environment_issues(self) -> list[EnvIssue]:
         renderer = self.renderer.currentData() or self._auto_renderer
         entries = self._environment_entries()
         effective = effective_environment_values(entries)
@@ -1605,7 +1608,7 @@ class Launcher(QMainWindow):
         self.env_tabs.setTabIcon(index, svg_icon("warning", 15, issue_color))
         self.env_tabs.tabBar().setTabTextColor(index, QColor(issue_color))
 
-    def validate_environment_rows(self, _item=None):
+    def validate_environment_rows(self, _item=None) -> list[EnvIssue]:
         """Refresh categorized issues and the custom editor warning state."""
         if self.env_panel is None:
             return []
@@ -1620,8 +1623,8 @@ class Launcher(QMainWindow):
         self._env_issues = issues
         return issues
 
-    def collect_game_values(self):
-        vals = {}
+    def collect_game_values(self) -> dict[str, str]:
+        vals: dict[str, str] = {}
         if self.name.text().strip():
             vals["NAME"] = self.name.text().strip()
         vals["ENV"] = serialize_environment_entries(self._game_environment_entries())
@@ -1638,7 +1641,7 @@ class Launcher(QMainWindow):
         vals["UIMODE"] = self.uimode.currentData() or "desktop"
         return vals
 
-    def save(self):
+    def save(self) -> bool:
         if not self.current:
             return False
         self.conf.put(self.current, self.collect_game_values())
@@ -1652,7 +1655,7 @@ class Launcher(QMainWindow):
         return True
 
     # ---- status ------------------------------------------------------------
-    def show_wineland_update_notice(self):
+    def show_wineland_update_notice(self) -> None:
         """The status bar carries results of things the user just did, and one
         actionable notice.
 
@@ -1668,7 +1671,7 @@ class Launcher(QMainWindow):
                 f"Wineland update available: {self._update_tag}. Settings "
                 f"\u2192 {SELECT_WINELAND} installs it.", 8000, "warn")
 
-    def refresh_force_stop_button(self):
+    def refresh_force_stop_button(self) -> None:
         stopping = self._force_stop_process is not None
         running = False if stopping else winsteam_session_running()
         self.force_stop_btn.setEnabled(running)
@@ -1686,7 +1689,7 @@ class Launcher(QMainWindow):
             tip = "No running WinSteam Wine prefix was detected."
         self.force_stop_btn.setToolTip(tip)
 
-    def force_stop_steam(self):
+    def force_stop_steam(self) -> None:
         if not winsteam_session_running():
             self.refresh_force_stop_button()
             return
@@ -1736,7 +1739,7 @@ class Launcher(QMainWindow):
         )
 
     # ---- launching ---------------------------------------------------------
-    def launch_client(self):
+    def launch_client(self) -> None:
         """Start the client exactly as the desktop entry does: the script, no
         arguments, no environment of ours. Anything added here would make this
         button quietly different from the menu entry it mirrors."""
@@ -1833,7 +1836,7 @@ class Launcher(QMainWindow):
                 envs["ENABLE_HDR_WSI"] = "1"
         return True
 
-    def confirm_hdr_launch(self):
+    def confirm_hdr_launch(self) -> bool:
         """Advise on the HDR combinations that cannot give an HDR picture.
 
         HDR is automatic on the builds WinSteam installs: under the native
@@ -1881,7 +1884,7 @@ class Launcher(QMainWindow):
     def _renderer_resolved(self):
         return bool(self.renderer.currentData() or self._auto_renderer)
 
-    def ensure_gpu_alignment(self):
+    def ensure_gpu_alignment(self) -> bool:
         """Keep the game and accelerated Steam UI on one physical GPU.
 
         Returns True to continue the launch and False to abort it. Aligning
@@ -1968,7 +1971,7 @@ class Launcher(QMainWindow):
         self.gpu.setCurrentIndex(index)
         return True
 
-    def launch(self):
+    def launch(self) -> None:
         if not self.current:
             return
         if self._not_installed:
@@ -2133,7 +2136,7 @@ class Launcher(QMainWindow):
             return getattr(self, "_proc_game", "") or "a game"
         return ""
 
-    def closeEvent(self, event):
+    def closeEvent(self, event) -> None:
         if getattr(self, "_stopped_for_close", False):
             event.accept()
             return

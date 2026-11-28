@@ -1437,9 +1437,9 @@ class WarningsPanelTests(TemporaryConfigTestCase):
         ])
 
         labels = [
-            panel.layout.itemAt(index).widget()
-            for index in range(panel.layout.count())
-            if panel.layout.itemAt(index).widget()
+            panel.box.itemAt(index).widget()
+            for index in range(panel.box.count())
+            if panel.box.itemAt(index).widget()
         ]
         self.assertEqual(labels[1].text(), "dxvk.framePace")
         self.assertIn("Use a supported mode.", labels[0].toolTip())
@@ -1454,12 +1454,29 @@ class WarningsPanelTests(TemporaryConfigTestCase):
         ])
 
         tones = [
-            panel.layout.itemAt(index).widget().property("tone")
-            for index in range(panel.layout.count())
-            if panel.layout.itemAt(index).widget()
+            panel.box.itemAt(index).widget().property("tone")
+            for index in range(panel.box.count())
+            if panel.box.itemAt(index).widget()
         ]
         self.assertEqual(tones[0], "warning")
         self.assertEqual(tones[2], "unknown")
+
+    def test_a_second_update_deletes_the_labels_of_the_first(self):
+        from PyQt6 import sip
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        panel = RendererWarningsPanel()
+        panel.set_issues([
+            ConfigIssue("conflict", "Renderer mismatch", "a", "One."),
+        ])
+        first = [panel.box.itemAt(index).widget()
+                 for index in range(panel.box.count())
+                 if panel.box.itemAt(index).widget()]
+
+        panel.set_issues([])
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+        self.assertEqual(len(first), 2)
+        self.assertTrue(all(sip.isdeleted(label) for label in first))
 
     def test_a_second_update_replaces_the_previous_warnings(self):
         panel = RendererWarningsPanel()
@@ -1470,8 +1487,8 @@ class WarningsPanelTests(TemporaryConfigTestCase):
         panel.set_issues([])
 
         widgets = [
-            panel.layout.itemAt(index).widget()
-            for index in range(panel.layout.count())
+            panel.box.itemAt(index).widget()
+            for index in range(panel.box.count())
         ]
         self.assertEqual([widget for widget in widgets if widget], [])
 

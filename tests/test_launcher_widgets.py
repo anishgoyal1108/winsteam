@@ -3809,6 +3809,23 @@ class LauncherConstructionTests(LauncherWidgetTest):
 
         self.assertNotIn("Could not read", window.toast.label.text())
 
+    def test_the_sort_menu_offers_each_order_and_choosing_one_sorts_by_it(self):
+        window = self.construct()
+        actions = window.sort_menu.actions()
+
+        self.assertEqual([action.text() for action in actions],
+                         list(games_module.SORT_LABELS.values()))
+        self.assertTrue(all(action.isCheckable() for action in actions))
+        actions[1].trigger()
+        self.assertEqual(window._sort_mode, list(games_module.SORT_LABELS)[1])
+        self.assertEqual([action.isChecked() for action in actions],
+                         [False, True, False])
+
+    def test_the_filter_field_says_what_it_filters(self):
+        window = self.construct()
+
+        self.assertEqual(window.filter.placeholderText(), "Filter games...")
+
     def test_the_state_set_by_later_steps_is_declared_on_construction(self):
         window = self.construct()
 

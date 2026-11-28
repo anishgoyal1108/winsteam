@@ -52,7 +52,7 @@ class RendererContext:
 class OverrideControl(QWidget):
     """Keep renderer defaults untouched until the user enables an override."""
 
-    changed = pyqtSignal()
+    changed = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, option: RendererOption, value: str | None, parent=None):
         super().__init__(parent)
@@ -113,7 +113,7 @@ class OverrideControl(QWidget):
 class RendererCompatibilityPanel(QWidget):
     """Renderer-aware controls backed by separate per-renderer files."""
 
-    changed = pyqtSignal()
+    changed = pyqtSignal()  # type: ignore[call-arg]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -506,14 +506,14 @@ class RendererWarningsPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(0, 0, 0, 0)
 
     def set_issues(
         self, issues: Sequence[ConfigIssue]
     ) -> dict[tuple[str, str], list[ConfigIssue]]:
-        while self.layout.count():
-            item = self.layout.takeAt(0)
+        while self.box.count():
+            item = self.box.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
         groups: dict[tuple[str, str], list[ConfigIssue]] = {}
@@ -523,10 +523,10 @@ class RendererWarningsPanel(QWidget):
             heading = QLabel(category)
             heading.setToolTip("\n\n".join(issue.reason for issue in grouped))
             set_tone(heading, "warning" if severity == CONFLICT else "unknown")
-            self.layout.addWidget(heading)
+            self.box.addWidget(heading)
             keys = QLabel("\n".join(dict.fromkeys(issue.key for issue in grouped)))
             keys.setWordWrap(True)
             keys.setToolTip(heading.toolTip())
-            self.layout.addWidget(keys)
-        self.layout.addStretch(1)
+            self.box.addWidget(keys)
+        self.box.addStretch(1)
         return groups

@@ -305,6 +305,19 @@ class InstallTests(unittest.TestCase):
             self.assertIn(str(absent), errors[0])
             self.assertFalse((home / "icons").exists())
 
+    def test_artwork_that_cannot_be_prepared_renders_nothing_and_says_so_once(self):
+        import winsteam.ui.icons as icons
+        with sandbox() as (home, runner), \
+                patch.object(icons, "themed_svg_text",
+                             side_effect=OSError("unreadable")):
+            svg_ok, made, errors = icon.install(verbose=False)
+
+            self.assertEqual((svg_ok, made), (False, 0))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("could not prepare the SVG", errors[0])
+            self.assertEqual(list(self._theme(home).rglob("*.png")), [])
+            runner.assert_not_called()
+
     def test_a_failing_converter_falls_back_to_the_builtin_renderer(self):
         with sandbox(
             which=_tools(**{"rsvg-convert": "/usr/bin/rsvg-convert"}),
