@@ -97,7 +97,7 @@ class ServiceTestCase(unittest.TestCase):
             extra_libraries=[],
             flatpak=False,
             flatpak_app="com.valvesoftware.Steam",
-            installed_tag=lambda: None,
+            installed_tag=lambda: "",
             reload=lambda: None,
             games_conf=self.tmp / "config" / "winsteam" / "games.conf",
         )
@@ -2221,6 +2221,8 @@ class ProtonInstalledTextTests(unittest.TestCase):
     was kept for rollback", and there is no rollback."""
 
     def test_the_replaced_build_is_named_with_where_it_stays(self):
+        self.assertIn("v1, stays in its own folder",
+                      services.proton_installed_text("v2", "v1", None))
         text = services.proton_installed_text("v2", "v1", "/x/compat")
 
         self.assertTrue(text.startswith("v2 is now in use."))
@@ -2402,6 +2404,11 @@ class LocalTagsTests(ServiceTestCase):
         return directory
 
     def test_a_missing_compatibility_directory_yields_no_tags(self):
+        self.assertEqual(self.dialog.local_tags(), set())
+
+    def test_no_compatibility_directory_at_all_yields_no_tags(self):
+        self.env.compat_dir = None
+
         self.assertEqual(self.dialog.local_tags(), set())
 
     def test_every_unpacked_build_is_reported_by_its_tag(self):

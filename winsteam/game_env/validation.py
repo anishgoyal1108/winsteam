@@ -1378,6 +1378,8 @@ def _tool_layer_roots():
     so a layer found here is available even though a plain layer listing inside
     the sandbox does not show it.
     """
+    if env.tool_dir is None:
+        return ()
     return (Path(env.tool_dir) / "files/share",)
 
 

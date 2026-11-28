@@ -110,10 +110,13 @@ def _pfx_steam() -> Path:
     return env.steam_dir
 
 
-def _wineland() -> Path:
+def _wineland() -> Path | None:
     """The compat tool directory, read live rather than snapshotted at
-    import."""
+    import; None when no build is configured."""
     return env.tool_dir
+
+
+NO_BUILD = "no Proton build is configured"
 
 
 def _steam_khronos_loader() -> dict[int, Path]:
@@ -201,7 +204,10 @@ def d7vk_components_present():
         if effective_option_enabled("PROTON_DXVK_SAREK")
         else "d7vk"
     )
-    ddraw = _wineland() / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
+    tool = _wineland()
+    if tool is None:
+        return False
+    ddraw = tool / f"files/lib/wine/{build}/i386-windows/ddraw.dll"
     layer = _pfx_steam() / "SteamOverlayVulkanLayer.dll"
     overlay = _pfx_steam() / "GameOverlayRenderer.dll"
     return ddraw.exists() and layer.exists() and overlay.exists()
@@ -383,6 +389,10 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
         return config_environment | {
             "WINEDLLOVERRIDES": f"{stub}=n,b;d3d9=n,b"
         }
+    tool = _wineland()
+    if tool is None:
+        log(f"  WARNING: dxwrapper could not be prepared: {NO_BUILD}")
+        return config_environment
     try:
         from winsteam.renderer.config import read_renderer_config
 
@@ -390,7 +400,7 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
             target,
             read_renderer_config(appid, "dxwrapper"),
             DxvkSelection(
-                _wineland(),
+                tool,
                 sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
                 low_latency=effective_option_enabled("PROTON_DXVK_LOWLATENCY"),
             ),
@@ -410,11 +420,14 @@ def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
 
 def _prepare_d3d8(apply):
     """Restore the DXVK D3D8 frontend and D3D9 backend, and switch it on."""
-    if apply:
+    tool = _wineland()
+    if apply and tool is None:
+        log(f"  WARNING: the DXVK D3D8 backend is incomplete: {NO_BUILD}")
+    elif apply:
         try:
             installed = ensure_d3d8_backend(
                 DxvkSelection(
-                    _wineland(),
+                    tool,
                     sarek=effective_option_enabled("PROTON_DXVK_SAREK"),
                     low_latency=effective_option_enabled(
                         "PROTON_DXVK_LOWLATENCY"

@@ -577,7 +577,8 @@ def proton_installed_text(new: str, old: str, compat_dir) -> str:
     safely (winsteam-update.sh refuses to move one there on its own)."""
     text = f"{new} is now in use."
     if old and old != new:
-        text += (f"\n\nThe build it replaces, {old}, stays in {compat_dir} "
+        text += (f"\n\nThe build it replaces, {old}, stays in "
+                 f"{compat_dir or 'its own folder'} "
                  "and is no longer used. It is not a way back: a wine prefix "
                  "does not go back to an older build safely.")
     return text
@@ -1169,7 +1170,7 @@ class SettingsActions(QDialog):
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
         old_libs = [str(p) for p in (env.extra_libraries or [])]
         new_libs = [x for x in updates.get("WINSTEAM_LIBRARIES", "").split(":") if x]
-        old_tag = env.installed_tag() or ""
+        old_tag = env.installed_tag()
         new_tag = self.proton_combo.currentData() or old_tag
 
         changes, notes = [], []
@@ -1304,7 +1305,9 @@ class SettingsActions(QDialog):
         A build can be on disk without being the one in use, so "installed" and
         "in use" are different labels and only the real one gets each.
         """
-        out = set()
+        out: set[str] = set()
+        if env.compat_dir is None:
+            return out
         try:
             for d in env.compat_dir.iterdir():
                 vf = d / "version"

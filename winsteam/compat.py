@@ -94,7 +94,11 @@ def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
     """
     import filecmp
 
-    tool = Path(tool_dir) if tool_dir is not None else Path(env.tool_dir)
+    if tool_dir is None:
+        tool_dir = env.tool_dir
+        if tool_dir is None:
+            return False
+    tool = Path(tool_dir)
     payload = Path(env.home) / "patches" / "data" / "wine-cross-gpu-cef"
     installed = tool / "files" / "lib" / "wine" / "x86_64-unix"
     try:
@@ -118,7 +122,9 @@ def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
         return True
     if cef_payload_active(tool_dir):
         return True
-    return native_cross_gpu(tool_dir if tool_dir is not None else env.tool_dir)
+    if tool_dir is None:
+        tool_dir = env.tool_dir
+    return tool_dir is not None and native_cross_gpu(tool_dir)
 
 
 def cef_interface_gpu(config) -> str:

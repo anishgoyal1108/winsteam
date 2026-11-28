@@ -839,6 +839,42 @@ class D7vkComponentTests(RendererTestCase):
             self.assertFalse(renderer.d7vk_components_present())
 
 
+class NoBuildTests(RendererTestCase):
+    """With no Proton build configured the renderer says so and goes on,
+    instead of handing Path(None) to the DXVK staging."""
+
+    def test_no_build_has_no_d7vk_components(self):
+        with patch.object(renderer, "_wineland", lambda: None):
+            self.assertFalse(renderer.d7vk_components_present())
+
+    def test_the_d3d8_backend_is_not_staged_from_no_build(self):
+        with patch.object(renderer, "_wineland", lambda: None), \
+                patch.object(renderer, "ensure_d3d8_backend",
+                             side_effect=AssertionError("staged")), \
+                patch.object(renderer, "log") as log:
+            environment = renderer._prepare_d3d8(True)
+
+        self.assertEqual(environment, {"PROTON_DXVK_D3D8": "1"})
+        self.assertTrue(any("no Proton build is configured" in c.args[0]
+                            for c in log.call_args_list))
+
+    def test_dxwrapper_is_not_prepared_from_no_build(self):
+        game = self.root / "game" / "game.exe"
+        game.parent.mkdir(parents=True)
+        game.write_bytes(b"MZ")
+        with patch.object(renderer, "_wineland", lambda: None), \
+                patch.object(renderer, "detect", return_value=("ddraw", game)), \
+                patch.object(renderer, "prepare_dxwrapper",
+                             side_effect=AssertionError("prepared")), \
+                patch.object(renderer, "log") as log:
+            environment = renderer.prepare_dxwrapper_renderer(
+                "220", {"KEPT": "1"}, apply=True)
+
+        self.assertEqual(environment, {"KEPT": "1"})
+        self.assertTrue(any("no Proton build is configured" in c.args[0]
+                            for c in log.call_args_list))
+
+
 class KhronosLoaderTests(RendererTestCase):
     def test_steams_own_loader_is_used_when_it_is_present(self):
         shipped = self.root / "cef" / "vulkan-1.dll"

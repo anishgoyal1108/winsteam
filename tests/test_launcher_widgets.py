@@ -2924,7 +2924,7 @@ class PrefixGateTests(LauncherWidgetTest):
         window = self.make_window()
 
         with (
-            patch.object(launcher.env, "__init__", return_value=None),
+            patch.object(launcher.env, "reload"),
             patch.object(launcher.QMessageBox, "information") as information,
         ):
             launcher.Launcher.reload_env(window, "Registered prefix: /tmp/x")
@@ -2940,7 +2940,7 @@ class PrefixGateTests(LauncherWidgetTest):
         window.show_gate = Mock(return_value=False)
 
         with (
-            patch.object(launcher.env, "__init__", return_value=None),
+            patch.object(launcher.env, "reload"),
             patch.object(launcher.QMessageBox, "information") as information,
         ):
             launcher.Launcher.reload_env(window, "Registered prefix: /tmp/x")

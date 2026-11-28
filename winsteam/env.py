@@ -16,6 +16,8 @@ import os
 import re
 from pathlib import Path
 
+import winsteam_compat
+
 # What patches/10-proton-native-steam.sh leaves in a proton script, and the
 # expression its own check greps for. winsteam-env.sh uses the same one.
 PATCHED_PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
@@ -134,13 +136,13 @@ def _pick_steam_root(home: Path) -> str | None:
 
 class Env:
     """The detected installation. Resolved lazily on first attribute access,
-    so importing this module costs no filesystem work. env.__init__() forgets
+    so importing this module costs no filesystem work. env.reload() forgets
     everything and the next access re-resolves, which is the reload protocol
-    the settings surfaces already use."""
+    the settings surfaces use."""
 
     # Resolved by _resolve() on first access. Declared so the 28 importers see
     # the shape, in particular that steam_root can be absent.
-    cfg: dict
+    cfg: dict[str, str]
     home: Path
     state: Path
     log_dir: Path
@@ -148,16 +150,16 @@ class Env:
     steam_root: Path | None
     flatpak_app: str
     flatpak: bool
-    compat_dir: Path
-    runtime_dir: Path
-    library_runtime_dir: Path
+    compat_dir: Path | None
+    runtime_dir: Path | None
+    library_runtime_dir: Path | None
     tools_library_dir: Path | None
     runtime_asked: str
     runtime_appid: str
     runtime_name: str
     runtime_source: str
     tool: str
-    tool_dir: Path
+    tool_dir: Path | None
     appid: str
     prefix_root: Path
     extra_libraries: list[Path]
@@ -168,12 +170,15 @@ class Env:
     steam_dir: Path
 
     def __init__(self):
+        self._reset()
+
+    def _reset(self) -> None:
         self.__dict__.clear()
         self.__dict__["_resolved"] = False
 
     def reload(self) -> None:
         """Forget the resolved environment; the next access re-resolves."""
-        self.__init__()  # type: ignore[misc]
+        self._reset()
 
     def __getattr__(self, name):
         if self.__dict__.get("_resolved") or name.startswith("__"):
@@ -219,13 +224,16 @@ class Env:
             fp = "1" if self.steam_root and "/.var/app/" in str(self.steam_root) else "0"
         self.flatpak = fp == "1"
 
-        self.compat_dir = Path(get(
-            "WINSTEAM_COMPAT_DIR",
-            str(self.steam_root / "compatibilitytools.d") if self.steam_root else ""))
+        # None without a setting or a Steam root: an empty Path would be the
+        # working directory, and a Proton build there would be taken for ours.
+        named_compat = get("WINSTEAM_COMPAT_DIR")
+        self.compat_dir = (Path(named_compat) if named_compat
+                           else self.steam_root / "compatibilitytools.d"
+                           if self.steam_root else None)
 
         # Compat tool: named, or the most recent thing that looks like one.
         tool = get("WINSTEAM_TOOL")
-        if not tool and self.compat_dir.is_dir():
+        if not tool and self.compat_dir is not None and self.compat_dir.is_dir():
             try:
                 cands = [d for d in self.compat_dir.iterdir()
                          if (d / "proton").is_file()]
@@ -246,13 +254,14 @@ class Env:
             tool = next((d.name for d in cands if patched(d)),
                         cands[0].name if cands else "")
         self.tool = tool or ""
-        self.tool_dir = self.compat_dir / self.tool
+        self.tool_dir = (self.compat_dir / self.tool
+                         if self.compat_dir is not None else None)
 
         # The Steam Linux Runtime Proton starts through. WinSteam keeps its
         # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls
         # back to the library's only until that copy exists. Which runtime
         # that is comes from the configured build, as in winsteam-env.sh.
-        self.runtime_asked = runtime_asked(self.tool_dir)
+        self.runtime_asked = runtime_asked(self.tool_dir) if self.tool_dir else ""
         (self.runtime_appid, self.runtime_name,
          self.runtime_source) = runtime_row(
             self.runtime_asked,
@@ -270,8 +279,9 @@ class Env:
             self.tools_library_dir = Path(asked)
         self.library_runtime_dir = (
             self.steam_root / "steamapps" / "common" / self.runtime_name
-            if self.steam_root else Path(""))
-        if self.tools_library_dir and not self.library_runtime_dir.is_dir():
+            if self.steam_root else None)
+        if self.tools_library_dir and (self.library_runtime_dir is None
+                                       or not self.library_runtime_dir.is_dir()):
             moved = (self.tools_library_dir / "steamapps" / "common"
                      / self.runtime_name)
             if moved.is_dir():
@@ -281,9 +291,9 @@ class Env:
         named = get("WINSTEAM_RUNTIME_DIR")
         if named and named == os.environ.get("WINSTEAM_RUNTIME_DIR_AUTO"):
             named = None
-        self.runtime_dir = Path(named or (
-            str(self.steam_root / "winsteam-runtime" / self.runtime_name)
-            if self.steam_root else ""))
+        self.runtime_dir = (Path(named) if named
+                            else self.steam_root / "winsteam-runtime" / self.runtime_name
+                            if self.steam_root else None)
 
         # The prefix directory name must contain digits or protonfixes raises
         # IndexError parsing an app id out of the path.
@@ -382,12 +392,10 @@ class Env:
             return legacy
         return xdg
 
-    def installed_tag(self) -> str | None:
-        """Tag of the installed compat tool, from <dist>/version."""
-        try:
-            return (self.tool_dir / "version").read_text().split()[1]
-        except (OSError, IndexError):
-            return None
+    def installed_tag(self) -> str:
+        """Tag of the installed compat tool, from <dist>/version; "" when
+        there is none."""
+        return winsteam_compat.build_tag(self.tool_dir) if self.tool_dir else ""
 
     @staticmethod
     def runtime_healthy(directory: str | Path) -> bool:
@@ -415,10 +423,11 @@ class Env:
         except OSError:
             return False
 
-    def active_runtime_dir(self) -> Path:
+    def active_runtime_dir(self) -> Path | None:
         """The runtime a launch goes through: WinSteam's own when it works,
-        the library's otherwise. Decided at call time, like the shell half."""
-        if self.runtime_healthy(self.runtime_dir):
+        the library's otherwise; None without a Steam root or a named
+        runtime. Decided at call time, like the shell half."""
+        if self.runtime_dir is not None and self.runtime_healthy(self.runtime_dir):
             return self.runtime_dir
         return self.library_runtime_dir
 

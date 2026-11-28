@@ -259,7 +259,7 @@ class SteamRootSelectionTests(unittest.TestCase):
             resolved = build_env(home)
 
             self.assertIsNone(resolved.steam_root)
-            self.assertEqual(resolved.compat_dir, Path(""))
+            self.assertIsNone(resolved.compat_dir)
             self.assertEqual(resolved.library_roots, [])
 
     def test_an_explicit_root_overrides_the_detected_one(self):
@@ -445,13 +445,13 @@ class CompatToolSelectionTests(unittest.TestCase):
             tool = make_compat_tool(compat, "wineland", patched=True)
             resolved = build_env(home)
 
-            self.assertIsNone(resolved.installed_tag())
+            self.assertEqual(resolved.installed_tag(), "")
 
             (tool / "version").write_text("1755000000 proton-cachyos-10.0\n")
             self.assertEqual(resolved.installed_tag(), "proton-cachyos-10.0")
 
             (tool / "version").write_text("1755000000\n")
-            self.assertIsNone(resolved.installed_tag())
+            self.assertEqual(resolved.installed_tag(), "")
 
 
 class LibraryAndConfTests(unittest.TestCase):
@@ -1402,3 +1402,98 @@ class PrefixProcessProbeTests(unittest.TestCase):
     def test_an_unlistable_proc_reads_as_a_running_client(self):
         with patch.object(winsteam.env, "PROC", self.proc / "gone"):
             self.assertTrue(winsteam.env.steam_client_running())
+
+
+class NoSteamRootPathTests(unittest.TestCase):
+    """Without a Steam root or a named setting the tool paths are None. An
+    empty Path is the working directory, and a Proton build there was taken
+    for the configured one."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name) / "home"
+        self.home.mkdir()
+        self.cwd = Path(directory.name) / "cwd"
+        make_compat_tool(self.cwd, "stray", patched=True)
+        (self.cwd / "stray" / "version").write_text("1700000000 stray-tag\n")
+        # What a reader of Path("") would find: the working directory read
+        # as a build.
+        (self.cwd / "version").write_text("1700000000 cwd-tag\n")
+        (self.cwd / "toolmanifest.vdf").write_text(
+            '"manifest"\n{\n  "require_tool_appid" "1628350"\n}\n')
+        (self.cwd / "_v2-entry-point").write_text("#!/bin/sh\n")
+        wrap = self.cwd / "pressure-vessel" / "bin" / "pressure-vessel-wrap"
+        wrap.parent.mkdir(parents=True)
+        wrap.write_text("#!/bin/sh\n")
+        wrap.chmod(0o755)
+        platform = self.cwd / "sniper_platform_0.1" / "files"
+        platform.mkdir(parents=True)
+        (platform.parent / "usr-mtree.txt.gz").write_bytes(b"")
+        (platform / "usr").mkdir()
+        self.enterContext(contextlib.chdir(self.cwd))
+
+    def test_a_proton_build_in_the_working_directory_is_not_the_tool(self):
+        import winsteam.perms as perms
+        resolved = build_env(self.home)
+
+        self.assertIsNone(resolved.compat_dir)
+        self.assertIsNone(resolved.tool_dir)
+        self.assertEqual(resolved.tool, "")
+        self.assertEqual(resolved.installed_tag(), "")
+        self.assertEqual(perms._proton_requirements(resolved), [])
+
+    def test_the_runtime_paths_are_unset_and_none_is_active(self):
+        resolved = build_env(self.home)
+
+        self.assertIsNone(resolved.runtime_dir)
+        self.assertIsNone(resolved.library_runtime_dir)
+        self.assertIsNone(resolved.active_runtime_dir())
+        self.assertEqual(resolved.runtime_asked, "")
+
+    def test_a_named_folder_for_builds_is_used_without_a_steam_root(self):
+        compat = self.home / "builds"
+        tool = make_compat_tool(compat, "wineland", patched=True)
+        resolved = build_env(self.home, WINSTEAM_COMPAT_DIR=str(compat))
+
+        self.assertEqual(resolved.compat_dir, compat)
+        self.assertEqual(resolved.tool_dir, tool)
+
+    def test_a_named_runtime_is_used_without_a_steam_root(self):
+        resolved = build_env(self.home, WINSTEAM_RUNTIME_DIR="/opt/runtime")
+
+        self.assertEqual(resolved.runtime_dir, Path("/opt/runtime"))
+
+    def test_reload_forgets_what_was_resolved(self):
+        compat = self.home / "builds"
+        make_compat_tool(compat, "first", patched=True, mtime=1)
+        with patch.dict(os.environ, {"HOME": str(self.home),
+                                     "WINSTEAM_COMPAT_DIR": str(compat)},
+                        clear=True):
+            resolved = winsteam.env.Env()
+            self.assertEqual(resolved.tool, "first")
+            os.environ["WINSTEAM_TOOL"] = "second"
+            self.assertEqual(resolved.tool, "first")
+            resolved.reload()
+            self.assertEqual(resolved.tool, "second")
+
+
+class AbsentToolDirReaderTests(unittest.TestCase):
+    """Every reader of env.tool_dir and env.compat_dir answers "nothing there"
+    when they are None, instead of raising TypeError on Path(None)."""
+
+    def absent(self, module):
+        return patch.object(module, "env", SimpleNamespace(
+            tool_dir=None, compat_dir=None, home=Path(winsteam.env.env.home)))
+
+    def test_no_cross_gpu_payload_is_active_in_no_build(self):
+        import winsteam.compat as compat
+        with self.absent(compat), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_CEF_FORCE_GPU", None)
+            self.assertFalse(compat.cef_payload_active())
+            self.assertFalse(compat.cef_gpu_usable())
+
+    def test_no_build_carries_no_layers(self):
+        import winsteam.game_env.validation as validation
+        with self.absent(validation):
+            self.assertEqual(validation._tool_layer_roots(), ())

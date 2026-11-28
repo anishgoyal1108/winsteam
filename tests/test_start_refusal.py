@@ -237,7 +237,9 @@ class LaunchScriptTests(unittest.TestCase):
     """The whole of winsteam-game.sh, with WINSTEAM_HOME a directory of
     stand-ins: the real winsteam-env.sh and winsteam_games.py, and helpers
     that only write down that they were called. A launch the gate lets
-    through reaches the stand-in wrapper, which ends it with rc 1."""
+    through reaches the stand-in wrapper, which ends it with rc 1.
+    winsteam_compat.py is there because winsteam.env reads build tags with
+    it."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -248,6 +250,7 @@ class LaunchScriptTests(unittest.TestCase):
         for name in ("winsteam-env.sh", "winsteam_games.py"):
             (self.home / name).write_bytes((ROOT / name).read_bytes())
         (self.home / "winsteam").symlink_to(ROOT / "winsteam")
+        (self.home / "winsteam_compat.py").symlink_to(ROOT / "winsteam_compat.py")
         self.called = self.base / "called"
         for name in ("run-winsteam-safe.sh", "winsteam_hdr.py",
                      "winsteam-url-handler.sh", "winsteam-stop.sh"):
