@@ -616,14 +616,12 @@ class InstallTreeTests(unittest.TestCase):
 
         with _patched_libraries([linux_lib, windows_lib]):
             self.assertEqual(launcher.install_state("Undertale"), "ready")
-            self.assertTrue(launcher.has_windows_exe("Undertale"))
 
     def test_an_installed_tree_with_no_windows_executable_needs_updating(self):
         make_tree(self.library, "Undertale", ["UNDERTALE", "data.win"])
 
         with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Undertale"), "needs-update")
-            self.assertFalse(launcher.has_windows_exe("Undertale"))
 
     def test_a_deeply_nested_tree_does_not_hide_the_executable_beside_it(self):
         make_tree(self.library, "Game", ["a/b/c/d/e/f/readme.txt",
@@ -643,12 +641,6 @@ class InstallTreeTests(unittest.TestCase):
 
         with _patched_libraries([self.library]):
             self.assertEqual(launcher.install_state("Game"), "ready")
-
-    def test_a_game_with_no_tree_anywhere_is_not_reported_as_native(self):
-        # Nothing on disk to inspect, so the caller must not be told the game
-        # lacks a Windows build.
-        with _patched_libraries([self.library]):
-            self.assertTrue(launcher.has_windows_exe("Absent"))
 
     def test_the_install_root_prefers_the_tree_holding_the_windows_build(self):
         linux_lib = self.dir / "a" / "steamapps"

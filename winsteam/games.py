@@ -570,22 +570,6 @@ def _another_platform_installed(manifest: Path,
     return REASON_LINUX_FILES
 
 
-def has_windows_exe(installdir: str) -> bool:
-    """True if ANY library holds a tree for this game containing an .exe.
-
-    Some installs are Linux-native ELF builds with no Windows executable, so
-    Windows Steam cannot run them from the adopted depot.
-    Rather than hardcoding app IDs, this checks the actual trees -- and it has to
-    check both libraries, because a game can be native in one and Windows in the
-    other.
-    """
-    roots = [lib / "common" / installdir for lib in env.libraries]
-    roots = [r for r in roots if r.is_dir()]
-    if not roots:
-        return True  # unknown -- do not cry wolf
-    return any(_tree_has_windows_exe(root) for root in roots)
-
-
 def game_install_root(installdir: str) -> Path | None:
     """Return the installed tree WinSteam will use for per-game files."""
     roots = [lib / "common" / installdir for lib in env.libraries]

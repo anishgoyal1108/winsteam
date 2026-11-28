@@ -807,7 +807,7 @@ class LibraryPageTests(WizardCase):
                 patch.object(wizard.QMessageBox, "warning") as warned:
             self.wiz._pick_source()
         self.assertEqual(self.wiz.migrate_from, "")
-        self.assertTrue(warned.called)
+        self.assertEqual(warned.call_args.args[2], "could not check that folder")
 
     def test_an_accepted_folder_becomes_the_source(self):
         found = self.make_library("Steam")
@@ -1824,10 +1824,11 @@ class FinishingTests(WizardCase):
             if arg.startswith("--"):
                 self.assertIn(arg.split("=")[0], ACCEPTED_FLAGS, arg)
 
-    def test_the_library_is_listed_once_it_has_been_re_attached(self):
+    def test_a_rescan_is_the_setup_run_alone(self):
         with self.shell([completed()]):
             self.assertEqual(self.wiz._rescan(), "done")
-        self.assertTrue(any("winsteam_library.py" in c for c in self.commands()))
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("winsteam-setup.sh", self.calls[0][1])
 
     def test_a_rescan_that_fails_says_why_and_does_not_list_anything(self):
         with self.shell([completed(returncode=2, stderr="no such library\n")]):

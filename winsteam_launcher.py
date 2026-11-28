@@ -61,7 +61,6 @@ from winsteam.games import (
     detect_game_bitness,
     detect_renderer,
     game_install_root,
-    has_windows_exe,
     install_state,
     session_appid,
     sorted_game_items,

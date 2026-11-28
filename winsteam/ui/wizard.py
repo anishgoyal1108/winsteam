@@ -594,19 +594,17 @@ class SetupWizard(QDialog):
             return
         try:
             ok, message, info = detect_module.check(d)
-            res = {"ok": ok, "message": message, "info": info}
         except OSError:
-            res = {"ok": False, "message": "could not check that folder"}
-        if not res.get("ok"):
-            QMessageBox.warning(self, "That doesn't look like Steam",
-                                res.get("message", ""))
+            ok, message, info = False, "could not check that folder", None
+        if not ok:
+            QMessageBox.warning(self, "That doesn't look like Steam", message)
             return
-        info = res.get("info") or {}
+        info = info or {}
         self.migrate_from = info.get("path", d)
         self.migrate_full = info.get("full_install") is True
         self.src_label.setText(
             f"Using:<br><b>{escape(str(self.migrate_from))}</b><br>"
-            f"{escape(str(res.get('message', '')))}")
+            f"{escape(str(message))}")
         self.src_btn.setText("Use a different folder...")
         self.refresh_library_list()
         self._refresh_nav()
@@ -1330,8 +1328,6 @@ class SetupWizard(QDialog):
             tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
             return StepProblem("could not re-attach libraries: "
                                + (tail[-1] if tail else "failed"))
-        subprocess.run(["python3", str(env.home / "winsteam_library.py"), "list"],
-                       capture_output=True, text=True, timeout=60)
         return "done"
 
     # ---- 10 done -----------------------------------------------------------
