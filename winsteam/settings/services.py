@@ -28,10 +28,9 @@ from PyQt6.QtWidgets import (
 from winsteam.env import (
     assign_drive_letters, config_path, env, library_folder_of,
     pending_prefix_root, prefix_root_of, read_config, steam_client_in,
-    steam_dir_of, windows_path_for, write_config,
+    steam_dir_of, windows_path_for, winsteam_session_running, write_config,
 )
 import winsteam.compat as compat_mod
-import winsteam.env as env_module
 from winsteam.atomicfile import atomic_write
 from winsteam.game_env.options import ENV_OPTIONS
 from winsteam.logs import Runner
@@ -181,13 +180,6 @@ def reset_kept_client() -> bool:
     a prefix that holds one.
     """
     return _setup_marker().exists() and windows_client_installed()
-
-
-def session_running() -> bool:
-    """Whether anything is running in the configured wine prefix, not
-    steam.exe alone: a game or a helper left in the prefix is as much in the
-    way of deleting it as the client is."""
-    return env_module.winsteam_session_running()
 
 
 def _safe_to_remove(path: Path) -> bool:
@@ -785,8 +777,10 @@ class SettingsActions(QDialog):
         # settings it was started with, and the wider one deletes the wine
         # prefix out from under the client (its processes go on running from
         # files that are gone, and setup then finds "Steam is running" in a
-        # prefix that does not exist).
-        if session_running():
+        # prefix that does not exist). Anything running in the prefix counts,
+        # not steam.exe alone: a game or a helper left there is as much in the
+        # way of deleting it as the client is.
+        if winsteam_session_running():
             QMessageBox.warning(
                 self, "Windows Steam is running",
                 "Close Windows Steam before resetting.\n\n"

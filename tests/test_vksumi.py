@@ -398,8 +398,18 @@ class MainDispatchTests(unittest.TestCase):
     def dispatch(self, *argv, flatpak=True):
         fake_env = SimpleNamespace(
             flatpak_app="com.valvesoftware.Steam", flatpak=flatpak)
-        with patch("winsteam.env.env", fake_env):
+        with patch.object(v, "env", fake_env):
             return v.main(["winsteam_vksumi.py", *argv])
+
+    def test_main_reads_the_module_env(self):
+        # The env this module bound at its top is the one main answers from:
+        # a stand-in put there decides the app and the install kind.
+        fake_env = SimpleNamespace(flatpak_app="org.example.Steam",
+                                   flatpak=False)
+        with patch.object(v, "env", fake_env), \
+                patch.object(v, "install", return_value=(True, "done")) as inst:
+            self.assertEqual(v.main(["winsteam_vksumi.py", "install"]), 0)
+        inst.assert_called_once_with("org.example.Steam", flatpak=False)
 
     def test_install_reports_the_message_and_maps_ok_to_zero(self):
         with patch.object(v, "install", return_value=(True, "done")):

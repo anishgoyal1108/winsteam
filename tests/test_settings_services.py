@@ -1263,7 +1263,7 @@ class ResetConfirmationTests(ServiceTestCase):
     def test_a_running_session_stops_the_reset_before_any_question(self):
         asked = []
         with (
-            patch.object(services, "session_running", return_value=True),
+            patch.object(services, "winsteam_session_running", return_value=True),
             patch.object(services.QMessageBox, "warning") as warned,
             patch.object(services.QMessageBox, "exec",
                          lambda box: asked.append("scope")),
@@ -1282,19 +1282,11 @@ class ResetConfirmationTests(ServiceTestCase):
 
     def test_with_nothing_running_the_reset_asks_its_questions(self):
         with (
-            patch.object(services, "session_running", return_value=False),
+            patch.object(services, "winsteam_session_running", return_value=False),
             patch.object(services.QMessageBox, "warning") as warned,
         ):
             self.choose("Cancel", [])
         self.assertFalse(warned.called)
-
-    def test_the_session_check_is_the_prefix_wide_one(self):
-        # Not steam.exe alone: a game or a helper left in the prefix is as
-        # much in the way of deleting it as the client is.
-        with patch("winsteam.env.winsteam_session_running",
-                   return_value=True) as wide:
-            self.assertTrue(services.session_running())
-        self.assertTrue(wide.called)
 
     def test_dismissing_the_first_box_destroys_nothing(self):
         self.choose(None, [])
@@ -1392,7 +1384,7 @@ class ResetMappingsTests(ServiceTestCase):
             return QMessageBox.StandardButton.No
 
         with (
-            patch.object(services, "session_running", return_value=False),
+            patch.object(services, "winsteam_session_running", return_value=False),
             patch.object(services.QMessageBox, "exec", lambda box: 0),
             patch.object(services.QMessageBox, "clickedButton", clicked),
             patch.object(services.QMessageBox, "question", question),
