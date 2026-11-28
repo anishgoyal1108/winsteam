@@ -744,6 +744,29 @@ class SyncPrimitiveTests(unittest.TestCase):
                     categories = {c for c, _k in _marks(_check(pairs))}
                     self.assertNotIn("Sync primitive conflict", categories)
 
+    def test_both_written_off_is_reported_as_well(self):
+        # PROTON_NO_ESYNC=0 asks for esync and WINEESYNC=0 asks for none:
+        # opposite intents, though neither value is on.
+        for disable_key, enable_key in self.PAIRS:
+            with self.subTest(pair=(disable_key, enable_key)):
+                issues = _check([(disable_key, "0"), (enable_key, "0")])
+
+                self.assertIn(("Sync primitive conflict", disable_key),
+                              _marks(issues))
+                self.assertIn(("Sync primitive conflict", enable_key),
+                              _marks(issues))
+
+    def test_values_that_agree_or_are_blank_are_not_reported(self):
+        for disable_key, enable_key in self.PAIRS:
+            for disable, enable in (("1", "0"), ("0", "1"), ("", "0"),
+                                    ("0", ""), ("", "")):
+                with self.subTest(pair=(disable_key, enable_key),
+                                  values=(disable, enable)):
+                    issues = _check([(disable_key, disable),
+                                     (enable_key, enable)])
+                    categories = {c for c, _k in _marks(issues)}
+                    self.assertNotIn("Sync primitive conflict", categories)
+
 
 class DuplicateRendererReportTests(unittest.TestCase):
     def test_the_d3d8_frontend_is_reported_once_per_wrong_renderer(self):

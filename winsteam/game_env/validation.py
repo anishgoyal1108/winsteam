@@ -1540,13 +1540,16 @@ def _validate_frame_limiter_conflict(
 
 
 def _validate_sync_conflicts(
-    active: dict[str, EnvEntry],
+    effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
     """The PROTON_NO_* switches and their wine aliases are one setting each.
 
     Written with opposite intent they do not both apply: Proton sets its own
-    value last, so the wine variable is discarded without a word.
+    value last, so the wine variable is discarded without a word. The intent
+    is read from the effective value of each, on or off: PROTON_NO_ESYNC on
+    with WINEESYNC on is opposite, and so is PROTON_NO_ESYNC off with
+    WINEESYNC off.
     """
     pairs = (
         ("PROTON_NO_ESYNC", "WINEESYNC", "esync"),
@@ -1554,12 +1557,14 @@ def _validate_sync_conflicts(
         ("PROTON_NO_NTSYNC", "WINENTSYNC", "ntsync"),
     )
     for disable_key, enable_key, name in pairs:
-        disable = active.get(disable_key)
-        enable = active.get(enable_key)
+        disable = effective.get(disable_key)
+        enable = effective.get(enable_key)
         if not disable or not enable:
             continue
-        # They agree when one turns the primitive off and the other does not
-        # ask for it, so only opposite intents are worth saying anything about.
+        if not disable.value.strip() or not enable.value.strip():
+            continue        # a blank value states no intent
+        # One on and the other off is the same intent: the primitive off, or
+        # the primitive on. Only the same switch position on both disagrees.
         if _is_enabled(disable.value) != _is_enabled(enable.value):
             continue
         reason = (
@@ -1765,7 +1770,7 @@ def _validate_active_conflicts(
     )
     for keys, category, reason in groups:
         collector.conflict_group(active, keys, category, reason)
-    _validate_sync_conflicts(active, collector)
+    _validate_sync_conflicts(effective, collector)
     _validate_nvapi_conflicts(active, collector, game_bitness)
     _validate_sarek_conflicts(active, effective, collector)
     _validate_prerequisites(active, collector)
