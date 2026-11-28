@@ -48,7 +48,7 @@ from winsteam.env import (
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
 from winsteam.settings.services import config_not_saved, wineland_releases
-from winsteam.ui.widgets import CommandRow
+from winsteam.ui.widgets import CommandRow, clear_layout
 import winsteam.detect as detect_module
 import winsteam.login as login_module
 import winsteam.perms as perms
@@ -793,15 +793,7 @@ class SetupWizard(QDialog):
         return w
 
     def refresh_perms(self) -> None:
-        for i in reversed(range(self.perm_layout.count())):
-            item = self.perm_layout.takeAt(i)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                # Unparented first: deleteLater only queues the deletion, so
-                # until the event loop runs again the old rows are still
-                # painted, over whatever has replaced them.
-                widget.setParent(None)  # type: ignore[call-overload]
-                widget.deleteLater()
+        clear_layout(self.perm_layout)
         # The choices from earlier steps decide which paths matter, so they are
         # applied to the environment before asking.
         # A copy, not the live environment. Assigning prefix_root to the

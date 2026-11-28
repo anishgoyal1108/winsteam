@@ -19,7 +19,7 @@ from PyQt6.QtGui import QColor, QMouseEvent, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QApplication, QDialog, QDialogButtonBox, QFrame,
-    QLabel, QMessageBox, QSizePolicy, QWidget,
+    QLabel, QMessageBox, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 import winsteam.ui.theme
@@ -145,6 +145,36 @@ class WidgetTestCase(unittest.TestCase):
 
         QTimer.singleShot(0, press)
         return call(), captured.get("dialog")
+
+
+class ClearLayoutTests(WidgetTestCase):
+    def fill(self):
+        holder = QWidget()
+        self.addCleanup(holder.deleteLater)
+        layout = QVBoxLayout(holder)
+        widgets = [QLabel("first"), QLabel("second")]
+        for widget in widgets:
+            layout.addWidget(widget)
+        layout.addStretch(1)
+        return layout, widgets
+
+    def test_every_item_goes_and_each_widget_is_unparented_at_once(self):
+        layout, widgets = self.fill()
+
+        ui.clear_layout(layout)
+
+        self.assertEqual(layout.count(), 0)
+        for widget in widgets:
+            self.assertIsNone(widget.parent())
+
+    def test_the_widgets_are_deleted_when_the_event_loop_runs(self):
+        from PyQt6 import sip
+        layout, widgets = self.fill()
+
+        ui.clear_layout(layout)
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+        self.assertTrue(all(sip.isdeleted(widget) for widget in widgets))
 
 
 class WrappingLabelTests(WidgetTestCase):

@@ -32,7 +32,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
 import winsteam.perms as perms
 from winsteam.env import steam_client_in, steam_dir_of
 from winsteam.ui.theme import color, set_tone
-from winsteam.ui.widgets import CommandRow
+from winsteam.ui.widgets import CommandRow, clear_layout
 
 
 # ---------------------------------------------------------------------------
@@ -237,20 +237,9 @@ class ChangeReview(QDialog):
             set_tone(self.status, "muted")
         self._sync()
 
-    def _clear_perms(self):
-        for i in reversed(range(self.perm_layout.count())):
-            item = self.perm_layout.takeAt(i)
-            widget = item.widget()
-            if widget is not None:
-                # Unparented first: deleteLater only queues the deletion, so
-                # until the event loop runs again the old labels are still
-                # painted, over whatever has replaced them.
-                widget.setParent(None)
-                widget.deleteLater()
-
     def run_check(self) -> None:
         """Verify the sandbox against the NEW settings, not the saved ones."""
-        self._clear_perms()
+        clear_layout(self.perm_layout)
         self.status.setText("Checking what the Steam sandbox can reach...")
         set_tone(self.status, "muted")
         QGuiApplication.processEvents()

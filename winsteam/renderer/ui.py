@@ -35,7 +35,7 @@ from winsteam.renderer.options import (
     options_for_renderer,
 )
 from winsteam.ui.theme import set_tone
-from winsteam.ui.widgets import WrappingLabel
+from winsteam.ui.widgets import WrappingLabel, clear_layout
 
 
 @dataclass(frozen=True)
@@ -513,10 +513,7 @@ class RendererWarningsPanel(QWidget):
     def set_issues(
         self, issues: Sequence[ConfigIssue]
     ) -> dict[tuple[str, str], list[ConfigIssue]]:
-        while self.box.count():
-            item = self.box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        clear_layout(self.box)
         groups: dict[tuple[str, str], list[ConfigIssue]] = dict(
             group_by_severity(issues))
         for (severity, category), grouped in groups.items():

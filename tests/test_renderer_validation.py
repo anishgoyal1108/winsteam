@@ -1503,6 +1503,24 @@ class WarningsPanelTests(TemporaryConfigTestCase):
         for label in labels:
             self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
 
+    def test_a_second_update_unparents_the_labels_of_the_first_at_once(self):
+        """Before the deletion runs, an old label that still has its parent
+        is painted over the new ones."""
+        panel = RendererWarningsPanel()
+        panel.set_issues([
+            ConfigIssue("conflict", "Renderer mismatch", "a", "One."),
+        ])
+        first = [panel.box.itemAt(index).widget()
+                 for index in range(panel.box.count())
+                 if panel.box.itemAt(index).widget()]
+
+        panel.set_issues([
+            ConfigIssue("unknown", "Unknown renderer option", "b", "Two."),
+        ])
+
+        self.assertEqual(len(first), 2)
+        self.assertEqual([label for label in first if label.parent() is not None], [])
+
     def test_a_second_update_replaces_the_previous_warnings(self):
         panel = RendererWarningsPanel()
         panel.set_issues([

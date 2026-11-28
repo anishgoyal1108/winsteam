@@ -221,6 +221,19 @@ class GameEnvironmentPanelTests(unittest.TestCase):
             )
         return panel
 
+    def test_a_second_load_unparents_the_rows_of_the_first_at_once(self):
+        """Before the deletion runs, an old row that still has its parent is
+        painted over the new ones."""
+        panel = self._panel("DXVK_HDR=1", "dxvk", "nvidia")
+        layout = panel.options_layout
+        first = [layout.itemAt(index).widget() for index in range(layout.count())
+                 if layout.itemAt(index).widget()]
+
+        panel.load(EnvironmentContext("vkd3d", "amd"), "PROTON_LOG=1")
+
+        self.assertTrue(first)
+        self.assertEqual([row for row in first if row.parent() is not None], [])
+
     def test_showing_unsupported_keeps_every_assignment_across_renderers(self):
         panel = self._panel(
             "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "",

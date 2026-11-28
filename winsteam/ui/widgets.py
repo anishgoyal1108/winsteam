@@ -10,13 +10,27 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
     QAbstractScrollArea, QCheckBox, QDialog, QDialogButtonBox, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget,
+    QListWidgetItem,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStyle, QVBoxLayout,
     QWidget,
 )
 
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color
+
+
+def clear_layout(layout: QLayout) -> None:
+    """Take every item out of the layout and delete its widget."""
+    while layout.count():
+        item = layout.takeAt(0)
+        widget = item.widget() if item is not None else None
+        if widget is not None:
+            # Unparented first: deleteLater only queues the deletion, so
+            # until the event loop runs again the old rows are still
+            # painted, over whatever has replaced them.
+            widget.setParent(None)  # type: ignore[call-overload]
+            widget.deleteLater()
 
 
 class WrappingLabel(QLabel):

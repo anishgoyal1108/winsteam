@@ -44,7 +44,7 @@ from winsteam.game_env.issues import EnvIssueGroup, group_environment_issues
 from winsteam.severity import ConfigIssue, conflicts_first, group_by_severity
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color, set_tone
-from winsteam.ui.widgets import WrappingLabel, confirm_launch_anyway
+from winsteam.ui.widgets import WrappingLabel, clear_layout, confirm_launch_anyway
 
 
 class EnvironmentLineHighlighter(QSyntaxHighlighter):
@@ -304,10 +304,7 @@ class GameEnvironmentPanel(QWidget):
         self._rebuild(entries, context)
 
     def _clear_options(self) -> None:
-        while self.options_layout.count():
-            item = self.options_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        clear_layout(self.options_layout)
         self._boxes.clear()
         self._value_fields.clear()
         self._option_rows.clear()
