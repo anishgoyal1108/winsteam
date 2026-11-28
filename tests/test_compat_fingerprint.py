@@ -281,6 +281,21 @@ class CheckTests(unittest.TestCase):
         self.assertIs(entry(native)["cef_gpu"], True)
         self.assertEqual(entry(sibling)["status"], "supported")
 
+    def test_the_index_entry_type_is_what_an_entry_holds(self):
+        # IndexEntry is the shape read_index hands out and index_entry
+        # writes: the same keys, each with the type written.
+        import typing
+
+        entry = compat.index_entry(self.patches, {"fingerprint": "f" * 64}, 7)
+        hints = typing.get_type_hints(compat.IndexEntry)
+
+        self.assertEqual(sorted(hints), sorted(entry))
+        for key, value in entry.items():
+            with self.subTest(key=key):
+                self.assertIsInstance(value, hints[key])
+        self.assertEqual(typing.get_type_hints(compat.read_index)["return"],
+                         dict[str, compat.IndexEntry])
+
     def test_the_patch_set_name_changes_with_the_release_beside_a_fingerprint(self):
         tool = make_tree(self.tmp / "a")
         for name in ("data/d7vk-steam-overlay", ):

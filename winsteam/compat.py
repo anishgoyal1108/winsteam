@@ -38,9 +38,10 @@ from winsteam.env import env
 # same directory in every layout -- the repo, and /usr/lib/winsteam -- so this
 # import works wherever the other one does.
 from winsteam_compat import (FOREIGN, INDEX_OK, MALFORMED, SCHEMA,
-                             UNREACHABLE, cef_gpu_of, index_address_off,
-                             merge_indexes, native_cross_gpu, refresh_index,
-                             status_of, whitelisted)
+                             UNREACHABLE, Index, cef_gpu_of,
+                             index_address_off, merge_indexes,
+                             native_cross_gpu, refresh_index, status_of,
+                             whitelisted)
 
 SUPPORTED = "supported"
 INCOMPATIBLE = "incompatible"
@@ -62,8 +63,9 @@ def index_files() -> list[Path]:
     return [Path(env.cache) / CACHE_NAME, shipped]
 
 
-def load_index() -> dict[str, dict[str, str]]:
-    """tag -> {status, fingerprint, reason}, empty when nothing is readable."""
+def load_index() -> Index:
+    """tag -> {status, fingerprint, reason, cef_gpu, epoch}, empty when
+    nothing is readable."""
     return merge_indexes(index_files())
 
 

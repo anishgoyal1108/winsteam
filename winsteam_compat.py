@@ -66,7 +66,7 @@ import subprocess
 import sys
 from pathlib import Path
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, TypedDict
 
 # Bumped when the component set changes, so an index written by an older
 # version is not silently compared against fingerprints that mean something
@@ -491,7 +491,25 @@ def read_document(path: str | Path) -> dict[str, Any]:
         return {}
 
 
-def read_index(path: str | Path) -> dict[str, dict[str, str]]:
+class IndexEntry(TypedDict, total=False):
+    """What the index records about one build: what index_entry writes.
+
+    Every key may be missing from an entry that arrived over the network or
+    from an older WinSteam, and a value may be of another type there: the
+    readers below check what they use.
+    """
+    fingerprint: str
+    status: str
+    reason: str
+    cef_gpu: bool
+    epoch: int
+
+
+# tag -> entry
+Index = dict[str, IndexEntry]
+
+
+def read_index(path: str | Path) -> Index:
     """tag -> entry, or {} for anything unreadable or of another schema."""
     return read_document(path).get("builds", {})
 
@@ -528,7 +546,7 @@ def index_patchset(path: str | Path) -> str:
     return value if isinstance(value, str) else ""
 
 
-def merge_indexes(paths: "Sequence[str | Path]") -> dict[str, dict[str, str]]:
+def merge_indexes(paths: "Sequence[str | Path]") -> Index:
     """Merge newest-first paths, earlier files winning per tag.
 
     Later files fill in tags the earlier ones do not mention rather than
@@ -545,7 +563,7 @@ def merge_indexes(paths: "Sequence[str | Path]") -> dict[str, dict[str, str]]:
     if not files:
         return {}
     ours = index_patchset(files[-1])
-    merged: dict[str, dict[str, str]] = {}
+    merged: Index = {}
     for path in reversed(files):
         if path is not files[-1] and index_patchset(path) != ours:
             continue
@@ -712,13 +730,13 @@ def index_info(url: str | None, cache: str | Path,
     return lines
 
 
-def status_of(index: dict[str, dict[str, str]], tag: str) -> str:
+def status_of(index: Index, tag: str) -> str:
     """'supported', 'incompatible' or 'unknown'."""
     value = (index.get(tag) or {}).get("status", "unknown")
     return value if value in ("supported", "incompatible") else "unknown"
 
 
-def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
+def cef_gpu_of(index: Index, tag: str) -> bool | None:
     """Whether GPU acceleration of the client UI was measured to be
     available (the payload fits, or the build does not need it), None if
     unsaid.
@@ -735,7 +753,7 @@ def cef_gpu_of(index: dict[str, dict[str, Any]], tag: str) -> bool | None:
     return None
 
 
-def whitelisted(index: dict[str, dict[str, str]]) -> list[str]:
+def whitelisted(index: Index) -> list[str]:
     """Tags WinSteam's required patches are measured to fit, newest first.
 
     This is the list the dropdowns offer: under the whitelist model a release
@@ -858,7 +876,7 @@ def payload_fits(tool_dir: str | Path, patches_dir: str | Path,
 
 def index_entry(patches_dir: str | Path, digests: dict[str, str],
                 epoch: int = 0, tool_dir: str | Path | None = None,
-                ) -> dict[str, str | int | bool]:
+                ) -> IndexEntry:
     """What the index records about one measured build.
 
     `status` is whether WinSteam works on it (see works()); `cef_gpu` is
