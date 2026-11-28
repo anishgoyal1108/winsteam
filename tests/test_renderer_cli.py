@@ -717,6 +717,31 @@ class EffectiveEnvironmentTests(RendererTestCase):
                     renderer.effective_option_enabled("PROTON_DXVK_SAREK")
                 )
 
+    def test_the_on_off_rule_is_the_renderer_packages_own(self):
+        # One spelling of "off" for the CLI and the renderer gating alike.
+        from winsteam.renderer import options
+
+        self.assertIs(renderer.environment_enabled, options.environment_enabled)
+        self.assertFalse(hasattr(options, "_environment_enabled"))
+        self.set_environment(WINSTEAM_GLOBAL_ENV="PROTON_DXVK_SAREK=1",
+                             WINSTEAM_GAME_ENV="PROTON_DXVK_SAREK=never")
+        with patch.object(renderer, "environment_enabled",
+                          return_value=False) as rule:
+            self.assertFalse(
+                renderer.effective_option_enabled("PROTON_DXVK_SAREK"))
+        rule.assert_called_once_with("never")
+
+    def test_the_rule_reads_a_value_as_a_person_wrote_it(self):
+        # Values from a game's settings reach it unsplit, spaces and all.
+        from winsteam.renderer.options import environment_enabled
+
+        for value in (None, "", " ", " Off ", "\tNONE\n", "Disabled"):
+            with self.subTest(value=value):
+                self.assertFalse(environment_enabled(value))
+        for value in (" 1 ", "never", "On"):
+            with self.subTest(value=value):
+                self.assertTrue(environment_enabled(value))
+
     def test_a_value_may_contain_further_equals_signs(self):
         self.set_environment(WINSTEAM_GAME_ENV="WINEDLLOVERRIDES=dsound=n,b")
 

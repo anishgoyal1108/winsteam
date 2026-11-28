@@ -20,7 +20,7 @@ from winsteam.renderer.options import (
     OPTION_BY_KEY,
     RENDERER_OPTIONS,
     RendererOption,
-    _environment_enabled,
+    environment_enabled,
     option_supported_by_sarek,
     option_supported_by_environment,
 )
@@ -650,7 +650,7 @@ def _validate_dxwrapper_environment(
     issues = []
     integer_key = "dxwrapper.Dd7to9.DdrawIntegerScalingClamp"
     if (
-        _environment_enabled(environment.get("WINE_FULLSCREEN_INTEGER_SCALING"))
+        environment_enabled(environment.get("WINE_FULLSCREEN_INTEGER_SCALING"))
         and _enabled(values.get(integer_key, ""))
     ):
         issues.append(ConfigIssue(
@@ -670,7 +670,7 @@ def _validate_dxwrapper_environment(
     }
     if _enabled(values.get(native, "")):
         wrapper_scaling.add(native)
-    fsr_enabled = _environment_enabled(environment.get("WINE_FULLSCREEN_FSR"))
+    fsr_enabled = environment_enabled(environment.get("WINE_FULLSCREEN_FSR"))
     if fsr_enabled and wrapper_scaling:
         issues.append(ConfigIssue(
             CONFLICT,

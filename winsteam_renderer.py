@@ -88,7 +88,7 @@ from winsteam.renderer.dxwrapper import (
 )
 from typing import get_args
 
-from winsteam.renderer.options import Renderer
+from winsteam.renderer.options import Renderer, environment_enabled
 from winsteam.renderer.detect import (
     NO_WINDOWS_BUILD,
     candidate_exes,
@@ -152,27 +152,13 @@ def log(*a):
 # preparation
 # ---------------------------------------------------------------------------
 def effective_option_enabled(key):
-    """Apply global-then-game ordering to one environment switch."""
-    value = None
-    for variable in ("WINSTEAM_GLOBAL_ENV", "WINSTEAM_GAME_ENV"):
-        for assignment in os.environ.get(variable, "").split():
-            name, separator, candidate = assignment.partition("=")
-            if separator and name == key:
-                value = candidate
-    return value is not None and value.strip().lower() not in {
-        "", "0", "false", "no", "off", "disable", "disabled", "none",
-    }
+    """Whether one environment switch is on, global then game."""
+    return environment_enabled(effective_option_value(key))
 
 
 def effective_option_value(key):
     """Return the last global or per-game value for one assignment."""
-    value = None
-    for variable in ("WINSTEAM_GLOBAL_ENV", "WINSTEAM_GAME_ENV"):
-        for assignment in os.environ.get(variable, "").split():
-            name, separator, candidate = assignment.partition("=")
-            if separator and name == key:
-                value = candidate
-    return value
+    return effective_environment_options().get(key)
 
 
 def effective_environment_options():

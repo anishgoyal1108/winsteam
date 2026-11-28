@@ -974,7 +974,7 @@ def option_supported_by_environment(
 ) -> bool:
     active = {
         key for key, value in (environment or {}).items()
-        if _environment_enabled(value)
+        if environment_enabled(value)
     }
     if sarek:
         active.add("PROTON_DXVK_SAREK")
@@ -986,7 +986,9 @@ def option_supported_by_environment(
     return not option.blocked_by_environment.intersection(active)
 
 
-def _environment_enabled(value: str | None) -> bool:
+def environment_enabled(value: str | None) -> bool:
+    """Whether an environment switch is on: set, and not one of the
+    spellings of off."""
     return value is not None and value.strip().lower() not in {
         "",
         "0", "false", "no", "off", "disable", "disabled", "none",
