@@ -51,6 +51,13 @@ os.environ["WINSTEAM_COMPAT_INDEX_URL"] = "off"
 # otherwise go into one on the machine running the tests (winsteam.logs).
 # A test that is about the scope takes the variable out.
 os.environ["WINSTEAM_SCOPE"] = "0"
+# Nor does it ask the desktop: a kscreen-doctor that reports no outputs is first on PATH.
+SUITE_BIN = os.path.join(SUITE_ROOTS, "bin")
+os.mkdir(SUITE_BIN)
+with open(os.path.join(SUITE_BIN, "kscreen-doctor"), "w") as _tool:
+    _tool.write('#!/bin/sh\necho \'{"outputs": []}\'\n')
+os.chmod(_tool.name, 0o755)
+os.environ["PATH"] = SUITE_BIN + os.pathsep + os.environ.get("PATH", "")
 
 
 @pytest.fixture(autouse=True)

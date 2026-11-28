@@ -177,10 +177,15 @@ def backend() -> str:
     return "none"
 
 
+def _tool_env() -> dict[str, str]:
+    """The environment for a desktop tool: ours without the Qt platform chosen for our windows."""
+    return {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+
+
 def _run(cmd, timeout=TIMEOUT):
     try:
         return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
+                              timeout=timeout, env=_tool_env())
     except (OSError, subprocess.SubprocessError):
         return None
 

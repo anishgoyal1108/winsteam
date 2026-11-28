@@ -6,8 +6,10 @@ WINSTEAM_ variables that name a location, so a developer's shell cannot
 steer the suite back to the real files or the installed builds.
 """
 
+import json
 import os
 import pwd
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -26,6 +28,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _inside_real_roots(path: Path) -> bool:
     return any(Path(path).is_relative_to(root) for root in REAL_ROOTS)
+
+
+class SuiteDesktopTests(unittest.TestCase):
+    def test_the_kscreen_doctor_a_test_finds_is_the_suites_own(self):
+        tool = shutil.which("kscreen-doctor")
+        self.assertEqual(tool, str(Path(conftest.SUITE_ROOTS) / "bin/kscreen-doctor"))
+        said = subprocess.run([tool, "-j"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(json.loads(said.stdout), {"outputs": []})
+
+    def test_a_shell_script_a_test_starts_finds_it_too(self):
+        said = subprocess.run(["sh", "-c", "command -v kscreen-doctor"],
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(said.stdout.strip(),
+                         str(Path(conftest.SUITE_ROOTS) / "bin/kscreen-doctor"))
 
 
 class SuiteRootsTests(unittest.TestCase):

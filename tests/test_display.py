@@ -1366,6 +1366,63 @@ class MalformedEdidTests(unittest.TestCase):
         self.assertTrue(names)
 
 
+class DesktopToolEnvironmentTests(unittest.TestCase):
+    """A Qt platform chosen for WinSteam's own windows must not reach kscreen-doctor, a Qt program."""
+
+    DESKTOP = {"XDG_CURRENT_DESKTOP": "KDE", "WAYLAND_DISPLAY": "wayland-7"}
+    ASKS = {
+        "outputs": lambda: display.outputs(),
+        "primary": lambda: display.primary_output(),
+        "switch": lambda: display.set_hdr(["DP-2"]),
+    }
+
+    def ask_all(self, platform):
+        reply = completed(plasma(("DP-2", 1, True, True)))
+        runner = Runner(always(reply)).install(self)
+        seen = {}
+        with session({**self.DESKTOP, "QT_QPA_PLATFORM": platform},
+                     tools=["kscreen-doctor"]):
+            for name, ask in self.ASKS.items():
+                before = len(runner.kwargs)
+                ask()
+                seen[name] = [kw.get("env") for kw in runner.kwargs[before:]]
+            seen["ours"] = os.environ.get("QT_QPA_PLATFORM")
+        return seen
+
+    def test_no_kscreen_doctor_call_inherits_the_qt_platform(self):
+        for platform in ("offscreen", "xcb"):
+            seen = self.ask_all(platform)
+            for name in self.ASKS:
+                with self.subTest(platform=platform, ask=name):
+                    self.assertTrue(seen[name])
+                    for given in seen[name]:
+                        self.assertIsNotNone(given)
+                        self.assertNotIn("QT_QPA_PLATFORM", given)
+
+    def test_the_rest_of_the_environment_reaches_the_tool(self):
+        seen = self.ask_all("offscreen")
+        for name in self.ASKS:
+            with self.subTest(ask=name):
+                for given in seen[name]:
+                    self.assertEqual(given, self.DESKTOP)
+
+    def test_winsteams_own_environment_keeps_its_qt_platform(self):
+        self.assertEqual(self.ask_all("offscreen")["ours"], "offscreen")
+
+    def test_a_real_tool_answers_while_the_qt_platform_is_set(self):
+        script = ("#!/bin/sh\n"
+                  "[ -z \"${QT_QPA_PLATFORM+set}\" ] || { echo '{\"outputs\": []}'; exit 0; }\n"
+                  "echo '" + plasma(("DP-9", 1, True, True)) + "'\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "kscreen-doctor"
+            tool.write_text(script)
+            tool.chmod(0o755)
+            env = {"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORM": "offscreen",
+                   "PATH": tmp + os.pathsep + "/usr/bin" + os.pathsep + "/bin"}
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(display.primary_output(), "DP-9")
+
+
 class CompositorShapeTests(unittest.TestCase):
     def reply(self, stdout):
         return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
