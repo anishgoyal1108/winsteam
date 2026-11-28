@@ -45,10 +45,9 @@ from winsteam.game_env.catalog import KNOWN_NAMES
 from winsteam.game_env.validation import parse_environment, validate_environment
 
 
-def _check(text, wayland=None):
+def _check(text):
     return validate_environment(
         parse_environment(text, "game").entries, "dxvk", "nvidia",
-        wayland=wayland,
     )
 
 
@@ -249,18 +248,10 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
     )
     RETIRED_CATEGORY = "Steam Input off by default on Wayland"
 
-    def test_the_steam_input_settings_are_accepted_under_wayland(self):
+    def test_the_steam_input_settings_are_accepted(self):
         for name, value in self.STEAM_INPUT_SETTINGS:
             with self.subTest(name=name):
-                self.assertEqual(_check(f"{name}={value}", wayland=True), [])
-
-    def test_the_display_backend_makes_no_difference_to_them(self):
-        for backend in (True, False, None):
-            for name, value in self.STEAM_INPUT_SETTINGS:
-                with self.subTest(backend=backend, name=name):
-                    self.assertEqual(
-                        _check(f"{name}={value}", wayland=backend), []
-                    )
+                self.assertEqual(_check(f"{name}={value}"), [])
 
     def test_the_retired_warning_is_never_raised(self):
         """Not for one setting, not for all of them, not with the old answer."""
@@ -277,7 +268,7 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotIn(
                     self.RETIRED_CATEGORY,
-                    _categories(_check(text, wayland=True)),
+                    _categories(_check(text)),
                 )
 
     def test_nothing_tells_the_user_to_add_the_old_escape_hatch(self):
@@ -285,7 +276,6 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
         issues = _check(
             "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1 "
             "SteamVirtualGamepadInfo=/tmp/pad",
-            wayland=True,
         )
 
         self.assertEqual(
@@ -294,7 +284,7 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
         )
 
     def test_emulate_on_its_own_is_not_reported(self):
-        self.assertEqual(_check("PROTON_EMULATE_STEAMINPUT=1", wayland=True), [])
+        self.assertEqual(_check("PROTON_EMULATE_STEAMINPUT=1"), [])
 
     def test_switching_steam_input_off_on_purpose_is_still_reported(self):
         """The dependency rule is what covers a deliberate off switch.
@@ -303,18 +293,14 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
         settings under Wayland, and it does not need a Wayland rule: the
         settings only configure the thing that was just turned off.
         """
-        for backend in (True, False, None):
-            with self.subTest(backend=backend):
-                issues = _check(
-                    "PROTON_NO_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad",
-                    wayland=backend,
-                )
+        issues = _check(
+            "PROTON_NO_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad"
+        )
 
-                self.assertIn(
-                    ("Steam Input conflict", "SteamVirtualGamepadInfo"),
-                    _marks(issues),
-                )
-                self.assertNotIn(self.RETIRED_CATEGORY, _categories(issues))
+        self.assertIn(
+            ("Steam Input conflict", "SteamVirtualGamepadInfo"), _marks(issues)
+        )
+        self.assertNotIn(self.RETIRED_CATEGORY, _categories(issues))
 
     def test_the_offered_switch_is_the_one_that_turns_steam_input_off(self):
         """0 is the default on both backends, so 1 is the setting worth a box."""
@@ -325,8 +311,14 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
         self.assertEqual(option.pair, "PROTON_NO_STEAMINPUT=1")
         self.assertNotIn("defaults this to 1", option.detail)
 
-    def test_wayland_alone_reports_nothing(self):
-        self.assertEqual(_check("MANGOHUD=1", wayland=True), [])
+    def test_the_display_backend_is_not_an_input_of_the_check(self):
+        import inspect
+
+        self.assertNotIn("wayland",
+                         inspect.signature(validate_environment).parameters)
+
+    def test_an_unrelated_setting_reports_nothing(self):
+        self.assertEqual(_check("MANGOHUD=1"), [])
 
 
 class HidrawScopeTests(unittest.TestCase):

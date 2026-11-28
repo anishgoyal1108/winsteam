@@ -754,6 +754,24 @@ class InstallStateNameTests(unittest.TestCase):
                                  games_module.REASON_NEW_BUILD if needs else "")
 
 
+class EnvironmentIssuesTests(unittest.TestCase):
+    def test_a_validation_pass_reads_no_config_file(self):
+        window = SimpleNamespace(
+            renderer=SimpleNamespace(currentData=lambda: "dxvk"),
+            _auto_renderer="", current="220",
+            _environment_entries=lambda: [],
+            _game_gpu_vendor=lambda: "nvidia",
+            _sandbox_environment=lambda: None,
+            _installed_layers=lambda: None,
+            _game_gpu_profile=lambda: None,
+            _game_environment_syntax_issues=lambda: [],
+        )
+        with patch.object(launcher, "read_config") as read:
+            self.assertEqual(launcher.Launcher.environment_issues(window), [])
+
+        read.assert_not_called()
+
+
 class LastPlayedTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

@@ -768,7 +768,10 @@ def confirm_renderer_issues(parent, issues) -> bool:
         "every option and reason. You can still launch the game."
     )
     details = []
-    for (_severity, category), grouped in groups.items():
+    # Conflicts first, as confirm_environment_issues lists them; the sort is
+    # stable, so each severity keeps the order its issues came in.
+    for (_severity, category), grouped in sorted(
+            groups.items(), key=lambda item: item[0][0] == UNKNOWN):
         keys = ", ".join(dict.fromkeys(issue.key for issue in grouped))
         reasons = "\n\n".join(dict.fromkeys(issue.reason for issue in grouped))
         details.append(f"{category}\n{keys}\n{reasons}")

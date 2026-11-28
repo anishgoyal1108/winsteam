@@ -1095,10 +1095,8 @@ class NativeSteamOverlayTests(unittest.TestCase):
 
     CATEGORY = "No effect with the Windows Steam client"
 
-    def _check(self, pairs, renderer="dxvk", wayland=None):
-        return validate_environment(
-            _entries(pairs), renderer, "nvidia", wayland=wayland
-        )
+    def _check(self, pairs, renderer="dxvk"):
+        return validate_environment(_entries(pairs), renderer, "nvidia")
 
     def test_the_overlay_switch_is_inert_whichever_way_it_is_set(self):
         for value in ("0", "1"):
@@ -1119,25 +1117,23 @@ class NativeSteamOverlayTests(unittest.TestCase):
         self.assertIn("no effect", reason)
         self.assertIn("Windows client draws its own overlay", reason)
 
-    def test_it_is_inert_under_either_display_backend_and_any_renderer(self):
+    def test_it_is_inert_under_any_renderer(self):
         """Under XWayland the bridge is not even looked at, so it is no less
-        inert there. The finding does not depend on what the caller knows."""
-        for backend in (True, False, None):
-            for renderer in ("dxvk", "vkd3d", "vulkan", "opengl", ""):
-                with self.subTest(backend=backend, renderer=renderer):
-                    issues = self._check(
-                        [("PROTON_WAYLAND_STEAM_OVERLAY", "1")],
-                        renderer, backend,
-                    )
+        inert there: the finding does not depend on the display backend."""
+        for renderer in ("dxvk", "vkd3d", "vulkan", "opengl", ""):
+            with self.subTest(renderer=renderer):
+                issues = self._check(
+                    [("PROTON_WAYLAND_STEAM_OVERLAY", "1")], renderer
+                )
 
-                    self.assertEqual(
-                        _marks(issues),
-                        {(self.CATEGORY, "PROTON_WAYLAND_STEAM_OVERLAY")},
-                    )
+                self.assertEqual(
+                    _marks(issues),
+                    {(self.CATEGORY, "PROTON_WAYLAND_STEAM_OVERLAY")},
+                )
 
     def test_the_opengl_half_of_the_bridge_is_inert_too(self):
         issues = self._check(
-            [("PROTON_WAYLAND_OPENGL_OVERLAY", "1")], "opengl", True
+            [("PROTON_WAYLAND_OPENGL_OVERLAY", "1")], "opengl"
         )
 
         self.assertEqual(
@@ -1173,7 +1169,7 @@ class NativeSteamOverlayTests(unittest.TestCase):
 
     def test_the_other_wayland_switches_are_not_caught_by_it(self):
         self.assertEqual(
-            self._check([("PROTON_WAYLAND_CURSOR_SCALE", "2")], wayland=True),
+            self._check([("PROTON_WAYLAND_CURSOR_SCALE", "2")]),
             [],
         )
 

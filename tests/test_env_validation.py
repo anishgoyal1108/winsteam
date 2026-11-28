@@ -902,6 +902,26 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertFalse(self.choose_dialog_button("Cancel", issues))
 
 
+class ValidationModuleShapeTests(unittest.TestCase):
+    def test_the_valid_sources_are_the_literal_type_s_values(self):
+        from typing import get_args
+
+        import winsteam.game_env.validation as validation
+
+        self.assertEqual(validation.VALID_SOURCES,
+                         frozenset(get_args(validation.EnvSource)))
+        self.assertEqual(validation.VALID_SOURCES,
+                         {"global", "game", "sandbox"})
+
+    def test_every_rule_helper_is_named_validate(self):
+        import winsteam.game_env.validation as validation
+
+        self.assertEqual(
+            [name for name in vars(validation) if name.startswith("_check_")],
+            [],
+        )
+
+
 class LayerDetectionTests(unittest.TestCase):
     """Finding installed implicit Vulkan layers without walking whole Flatpak
     runtime trees (which stalled the game panel for seconds)."""

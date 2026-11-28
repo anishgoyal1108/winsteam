@@ -10,7 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 import math
 import re
-from typing import Literal, Sequence
+from typing import Literal, Sequence, get_args
 from collections.abc import Callable, Container, Mapping
 
 from pathlib import Path
@@ -49,7 +49,7 @@ EnvSource = Literal["global", "game", "sandbox"]
 # vocabulary deliberately does not contain.
 Renderer = RendererName | Literal[""]
 VALID_RENDERERS = ALL_RENDERERS | {""}
-VALID_SOURCES = frozenset({"global", "game", "sandbox"})
+VALID_SOURCES = frozenset(get_args(EnvSource))
 SMOOTH_MOTION_KEYS = frozenset({
     "NVPRESENT_ENABLE_SMOOTH_MOTION", "NVPRESENT_QUEUE_FAMILY",
 })
@@ -1579,7 +1579,7 @@ def _report_all(primary, secondaries, title, reason, collector):
         collector.add(entry, CONFLICT, title, reason)
 
 
-def _check_wow64_nvidia_libs(active, collector):
+def _validate_wow64_nvidia_libs(active, collector):
     wow64 = active.get("PROTON_USE_WOW64")
     nvidia_libs = sorted(
         (
@@ -1598,7 +1598,7 @@ def _check_wow64_nvidia_libs(active, collector):
         _report_all(wow64, nvidia_libs, "NVIDIA library conflict", reason, collector)
 
 
-def _check_upscaler_info_watermarks(active, collector):
+def _validate_upscaler_info_watermarks(active, collector):
     indicator = active.get("PROTON_UPSCALER_INFO")
     watermarks = [
         active[key] for key in ("FSR_WATERMARK", "FSR_FG_WATERMARK")
@@ -1610,7 +1610,7 @@ def _check_upscaler_info_watermarks(active, collector):
         _report_all(indicator, watermarks, "Duplicate watermark setting", reason, collector)
 
 
-def _check_proton_hud(active, effective, collector):
+def _validate_proton_hud(active, effective, collector):
     """PROTON_HUD is a shorthand for DXVK_HUD, and loses to the real thing.
 
         if "DXVK_HUD" not in self.env and hud_level in hud_presets:
@@ -1626,7 +1626,7 @@ def _check_proton_hud(active, effective, collector):
         _report_all(preset, [hud], "HUD preset override", reason, collector)
 
 
-def _check_bundled_radv(active, effective, collector):
+def _validate_bundled_radv(active, effective, collector):
     """mesa.py:139: the bundled driver is not selected over an explicit one."""
     radv = active.get("PROTON_RADV")
     added = effective.get("VK_ADD_DRIVER_FILES")
@@ -1635,7 +1635,7 @@ def _check_bundled_radv(active, effective, collector):
         _report_all(radv, [added], "Bundled RADV conflict", reason, collector)
 
 
-def _check_proton_log_winedebug(active, effective, collector):
+def _validate_proton_log_winedebug(active, effective, collector):
     log = active.get("PROTON_LOG")
     debug = effective.get("WINEDEBUG")
     if log and debug and debug.value.strip() == "-all":
@@ -1643,7 +1643,7 @@ def _check_proton_log_winedebug(active, effective, collector):
         _report_all(log, [debug], "Logging conflict", reason, collector)
 
 
-def _check_local_shader_cache(active, effective, collector):
+def _validate_local_shader_cache(active, effective, collector):
     shader_cache = active.get("PROTON_LOCAL_SHADER_CACHE")
     overridden = sorted(
         (entry for key, entry in effective.items() if key in SHADER_CACHE_NAMES),
@@ -1665,14 +1665,14 @@ def _validate_feature_conflicts(
     Each of these is a pair that reads as fine on its own and quietly does
     nothing, or does something else, once the other half is present.
     """
-    _check_wow64_nvidia_libs(active, collector)
-    _check_upscaler_info_watermarks(active, collector)
-    _check_proton_hud(active, effective, collector)
-    _check_bundled_radv(active, effective, collector)
+    _validate_wow64_nvidia_libs(active, collector)
+    _validate_upscaler_info_watermarks(active, collector)
+    _validate_proton_hud(active, effective, collector)
+    _validate_bundled_radv(active, effective, collector)
     _validate_audio_driver_conflicts(effective, collector)
     _validate_default_values(effective, collector)
-    _check_proton_log_winedebug(active, effective, collector)
-    _check_local_shader_cache(active, effective, collector)
+    _validate_proton_log_winedebug(active, effective, collector)
+    _validate_local_shader_cache(active, effective, collector)
 
 
 def _validate_default_values(
@@ -2059,7 +2059,6 @@ def validate_environment(
     gpu_vendor: str = "",
     game_bitness: int | None = None,
     sandbox: "SandboxEnvironment | None" = None,
-    wayland: bool | None = None,
     installed_layers: Container[str] | None = None,
     game_gpu: "GameGpu | None" = None,
 ) -> list[EnvIssue]:
@@ -2068,11 +2067,6 @@ def validate_environment(
     `game_gpu` is what the GPU profile does for the selected game GPU. With
     it the sandbox check reports only the GPU overrides that beat that
     choice; without it, every one.
-
-
-    `wayland` is the Display backend the session will use. No rule depends on
-    it at the moment: the one that did described a Proton default salkim has
-    since reversed. It stays in the signature because the launcher passes it.
     """
     if renderer not in VALID_RENDERERS:
         raise ValueError(f"unsupported renderer: {renderer!r}")

@@ -825,6 +825,13 @@ class RendererConfirmationTests(WidgetTestCase):
         self.assertIn("WINSTEAM_MYSTERY", details)
         self.assertIn("WinSteam does not know this option.", details)
 
+    def test_conflicts_are_listed_before_unknowns(self):
+        unknown_first = [self.ISSUES[3], self.ISSUES[2]]
+        _result, dialog = self.ask("Cancel", issues=unknown_first)
+        details = dialog.detailedText()
+        self.assertLess(details.index("Overlay conflict"),
+                        details.index("Unrecognised option"))
+
     def test_the_two_severities_are_counted_separately(self):
         _result, dialog = self.ask("Cancel")
         informative = dialog.informativeText()
