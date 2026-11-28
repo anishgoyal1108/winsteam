@@ -494,7 +494,7 @@ run_setup() {
             # The client rewrites this file on exit, so an edit now is lost.
             say "  WARNING: steam.exe is running; not editing libraryfolders.vdf"
         else
-            "$WINSTEAM_HOME/winsteam_library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
+            python3 "$WINSTEAM_HOME/winsteam_library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
                 && say "  registered $_winpath" \
                 || say "  WARNING: could not register $_winpath (see $SETUP_LOG)"
         fi

@@ -67,7 +67,7 @@ class SetupStagesTestCase(unittest.TestCase):
                      self.home / "patches" / "steam-runtimes.tsv")
         for name in ("winsteam-update.sh", "reapply-wineland-patches.sh",
                      "winsteam-runtime.sh", "winsteam-run-in-prefix.sh",
-                     "install-prefix-graphics.sh", "winsteam_library.py"):
+                     "install-prefix-graphics.sh"):
             self.script(self.home / name, "exit 0")
         for name, body in (("winsteam_migrate.py",
                             "import sys; print('migrate', *sys.argv[1:])"),
@@ -75,6 +75,12 @@ class SetupStagesTestCase(unittest.TestCase):
                            ("winsteam_vksumi.py", "print('stand-in')"),
                            ("winsteam_icon.py", "print('icon stand-in')")):
             (self.home / name).write_text(body + "\n")
+        # Mode 644, as the other Python stand-ins: setup runs it with
+        # python3. It writes down what it was asked to register.
+        self.registered = self.base / "registered"
+        (self.home / "winsteam_library.py").write_text(
+            f"import sys\nopen({str(self.registered)!r}, 'a').write("
+            "' '.join(sys.argv[1:]) + '\\n')\n")
 
         # An install that is all there: every stage finds its work done.
         self.steam = self.base / "steam"
@@ -203,6 +209,21 @@ class ProgressLineTests(SetupStagesTestCase):
 
                 self.assertEqual(shown, sorted(shown))
                 self.assertEqual((shown[0], shown[-1]), (0, 100))
+
+
+class LibraryStageTests(SetupStagesTestCase):
+    def test_a_library_helper_without_its_exec_bit_still_registers(self):
+        # Run by its exec bit, a 644 copy failed with "permission denied"
+        # and the library was left out of the client's list.
+        self.assertFalse(os.access(self.home / "winsteam_library.py", os.X_OK))
+
+        result = self.setup("run", "--library",
+                            *[a for a in NO_STAGE if a != "--no-library"])
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("  registered D:\\steam\n", result.stdout)
+        self.assertNotIn("could not register", result.stdout)
+        self.assertEqual(self.registered.read_text(), "add D:\\steam\n")
 
 
 class VerificationTests(SetupStagesTestCase):

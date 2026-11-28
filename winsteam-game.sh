@@ -529,13 +529,13 @@ fi
 #                never loaded at all.
 # RENDERER= in the conf declares it; blank means auto-detect. The helper prints
 # VAR=VALUE lines on stdout and commentary on stderr.
-if [ -x "$DIR/winsteam_renderer.py" ]; then
+if [ -f "$DIR/winsteam_renderer.py" ]; then
     _rerr="${TMPDIR:-/tmp}/.winsteam-render.$$"
     # The helper gets the game's own ENV so it can MERGE WINEDLLOVERRIDES rather
     # than replace it -- Black Ops III sets dsound=n,b, and a native-Vulkan title
     # that also needed a dsound override would otherwise silently lose one.
     RENDER_OUT=$(WINSTEAM_GAME_ENV="$GAME_ENV" \
-                 "$DIR/winsteam_renderer.py" prepare "$APPID" \
+                 python3 "$DIR/winsteam_renderer.py" prepare "$APPID" \
                  "${GAME_RENDERER:-auto}" 2>"$_rerr")
     if [ -s "$_rerr" ]; then
         cat "$_rerr"
@@ -544,6 +544,9 @@ if [ -x "$DIR/winsteam_renderer.py" ]; then
     rm -f "$_rerr"
     # Appended, so the merged values win over the raw ENV= copies they subsume.
     [ -n "$RENDER_OUT" ] && GAME_ENV="$GAME_ENV $(printf '%s' "$RENDER_OUT" | tr '\n' ' ')"
+else
+    echo "  WARNING: winsteam_renderer.py is missing; the renderer is not prepared" >&2
+    log "renderer: winsteam_renderer.py missing, not prepared"
 fi
 
 hdr enable "$GAME_HDR"
@@ -640,9 +643,9 @@ fi
 # The tool notes what it wrote, and run-winsteam-safe.sh has it take back
 # the launch option of a game whose ARGS has since been emptied: Sekiro kept
 # a test's argument for good, because an empty ARGS wrote nothing at all.
-if [ -n "$GAME_ARGS" ] && [ -x "$DIR/winsteam_launchopts.py" ]; then
+if [ -n "$GAME_ARGS" ] && [ -f "$DIR/winsteam_launchopts.py" ]; then
     if [ "$running" = "0" ]; then
-        if "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
+        if python3 "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
             echo "  args: launch options set"
             log "args set: $GAME_ARGS"
         else
@@ -663,8 +666,8 @@ fi
 # while the Linux client is down, when it has none (winsteam/linux_mapping.py;
 # Settings takes back the ones written). Not for a start that only opens the
 # session (NO_LAUNCH=1): nothing is played then.
-if [ "${NO_LAUNCH:-0}" != 1 ] && [ -x "$DIR/winsteam_linux_mapping.py" ]; then
-    _lm=$("$DIR/winsteam_linux_mapping.py" add "$APPID" 2>>"$LOG")
+if [ "${NO_LAUNCH:-0}" != 1 ] && [ -f "$DIR/winsteam_linux_mapping.py" ]; then
+    _lm=$(python3 "$DIR/winsteam_linux_mapping.py" add "$APPID" 2>>"$LOG")
     if [ -n "$_lm" ]; then
         echo "  linux client: $_lm"
         log "linux client: $_lm"

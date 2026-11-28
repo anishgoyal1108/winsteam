@@ -1873,5 +1873,103 @@ class GamemodePreloadTests(unittest.TestCase):
             "LD_PRELOAD=/opt/thing.so:libgamemodeauto.so.0")
 
 
+class GameHelperCallTests(unittest.TestCase):
+    """winsteam-game.sh runs its Python helpers with python3, so a helper
+    that lost its exec bit (a copied tree, an unpacked archive) still runs.
+    Behind an -x guard such a helper was skipped without a word: the
+    renderer was never prepared, and the overlay never came up. The
+    stand-ins here are mode 644 and write down how they were called."""
+
+    SOURCE = (ROOT / "winsteam-game.sh").read_text()
+
+    def block(self, helper):
+        match = re.search(
+            rf'^if [^\n]*"\$DIR/{re.escape(helper)}" \]; then$.*?^fi$',
+            self.SOURCE, re.M | re.S)
+        assert match, f"the {helper} block moved or changed shape"
+        return match.group(0)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.calls = self.dir / "calls"
+        self.log = self.dir / "log"
+
+    def helper(self, name, body=""):
+        path = self.dir / name
+        path.write_text(
+            "import os, sys\n"
+            f"open({str(self.calls)!r}, 'a').write("
+            "' '.join(sys.argv[1:]) + '\\n')\n" + body)
+        path.chmod(0o644)
+
+    def run_block(self, helper, tail, **environment):
+        env = {"PATH": os.environ["PATH"], "DIR": str(self.dir),
+               "APPID": "105600", "LOG": str(self.log),
+               "TMPDIR": str(self.dir)}
+        env.update(environment)
+        script = ('log() { echo "LOG $*" >> "$LOG"; }\n'
+                  + self.block(helper) + "\n" + tail)
+        result = subprocess.run(["sh", "-uc", script], capture_output=True,
+                                text=True, timeout=30, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls.read_text() if self.calls.exists() else ""
+        log = self.log.read_text() if self.log.exists() else ""
+        return result, calls, log
+
+    def test_a_renderer_helper_without_its_exec_bit_still_prepares(self):
+        self.helper("winsteam_renderer.py",
+                    "print('helper said this', file=sys.stderr)\n"
+                    "print('DXVK_HUD=1')\n"
+                    "print('GAME_ENV_SEEN=' + "
+                    "os.environ['WINSTEAM_GAME_ENV'].replace(' ', '_'))\n")
+
+        result, calls, log = self.run_block(
+            "winsteam_renderer.py", 'printf "GAME_ENV=%s\\n" "$GAME_ENV"\n',
+            GAME_ENV="A=1 B=2", GAME_RENDERER="dxvk")
+
+        self.assertEqual(calls, "prepare 105600 dxvk\n")
+        self.assertIn("GAME_ENV=A=1 B=2 DXVK_HUD=1 GAME_ENV_SEEN=A=1_B=2\n",
+                      result.stdout)
+        self.assertIn("helper said this\n", result.stdout)
+        self.assertEqual(log, "helper said this\n")
+
+    def test_a_missing_renderer_helper_is_said_and_logged(self):
+        result, calls, log = self.run_block(
+            "winsteam_renderer.py", 'printf "GAME_ENV=%s\\n" "$GAME_ENV"\n',
+            GAME_ENV="A=1", GAME_RENDERER="")
+
+        self.assertEqual(calls, "")
+        self.assertEqual(result.stdout, "GAME_ENV=A=1\n")
+        self.assertEqual(log,
+                         "LOG renderer: winsteam_renderer.py missing, "
+                         "not prepared\n")
+        self.assertIn("winsteam_renderer.py is missing", result.stderr)
+
+    def test_a_launch_options_helper_without_its_exec_bit_still_sets_them(self):
+        self.helper("winsteam_launchopts.py")
+
+        result, calls, log = self.run_block(
+            "winsteam_launchopts.py", "", GAME_ARGS="-novid -high",
+            running="0")
+
+        self.assertEqual(calls, "args 105600 -novid -high\n")
+        self.assertEqual(result.stdout, "  args: launch options set\n")
+        self.assertIn("LOG args set: -novid -high\n", log)
+
+    def test_no_helper_is_run_through_its_exec_bit(self):
+        for helper in ("winsteam_renderer.py", "winsteam_launchopts.py",
+                       "winsteam_linux_mapping.py"):
+            with self.subTest(helper=helper):
+                block = self.block(helper)
+                self.assertNotIn(f'-x "$DIR/{helper}"', block)
+                calls = re.findall(rf'^\s*(.*)"\$DIR/{re.escape(helper)}" '
+                                   r'(?!\])', block, re.M)
+                self.assertTrue(calls, block)
+                for call in calls:
+                    self.assertTrue(call.endswith("python3 "), call)
+
+
 if __name__ == "__main__":
     unittest.main()

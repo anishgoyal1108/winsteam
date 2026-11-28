@@ -286,16 +286,20 @@ class GameStartTests(unittest.TestCase):
     """The block of winsteam-game.sh that asks for the mapping."""
 
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
-    BLOCK = re.search(r'^if \[ "\$\{NO_LAUNCH:-0\}" != 1 \] && \[ -x "\$DIR/winsteam_linux_mapping.py" \]; then$.*?^fi$',
+    BLOCK = re.search(r'^if \[ "\$\{NO_LAUNCH:-0\}" != 1 \] && \[ -f "\$DIR/winsteam_linux_mapping.py" \]; then$.*?^fi$',
                       SOURCE, re.M | re.S)
 
     def run_block(self, **environment):
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
+            # Mode 644: the block runs it with python3, not by its exec bit.
             tool = d / "winsteam_linux_mapping.py"
-            tool.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n'
-                            '[ -n "$SAY" ] && echo "$SAY"\nexit 0\n')
-            tool.chmod(0o755)
+            tool.write_text("import os, sys\n"
+                            "open(os.environ['CALLS'], 'a').write("
+                            "' '.join(sys.argv[1:]) + '\\n')\n"
+                            "if os.environ.get('SAY'):\n"
+                            "    print(os.environ['SAY'])\n")
+            tool.chmod(0o644)
             env = {"PATH": os.environ["PATH"], "CALLS": str(d / "calls"),
                    "DIR": str(d), "APPID": "105600", "LOG": str(d / "log")}
             env.update(environment)
