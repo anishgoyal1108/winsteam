@@ -209,6 +209,9 @@ class SetupWizard(QDialog):
         self._perm_missing = []
         self._perm_ok = False
         self.installed_ok = False
+        # (adopted Steam folder, whether it is a Flatpak): _flatpak_step_needed
+        # answers from here until the folder changes.
+        self._flatpak_for = None
         # Set by the later steps: whether the source is a whole Steam
         # install, the client the sign-in page starts and its stop, and the
         # finishing run with what it found.
@@ -591,6 +594,7 @@ class SetupWizard(QDialog):
             self.src_hint.setText(
                 "A Steam folder contains a 'steamapps' directory, and usually "
                 "'userdata' and 'config'.")
+        self._sync_rail()
         self.refresh_library_list()
         self._refresh_nav()
 
@@ -613,6 +617,7 @@ class SetupWizard(QDialog):
             f"Using:<br><b>{escape(str(self.migrate_from))}</b><br>"
             f"{escape(str(message))}")
         self.src_btn.setText("Use a different folder...")
+        self._sync_rail()
         self.refresh_library_list()
         self._refresh_nav()
 
@@ -1434,7 +1439,21 @@ class SetupWizard(QDialog):
     PAGE_DONE = 10
 
     def _flatpak_step_needed(self):
-        return bool(env.flatpak)
+        """Whether the Steam setup runs from is a Flatpak, so the sandbox
+        permission page is in the flow.
+
+        Asked of the env setup proposes, with the Steam folder it adopts,
+        which is the one refresh_perms checks; the prefix and the library
+        choices do not change the backend. Kept per adopted folder: the
+        navigation asks on every page change, and an env for another Steam
+        folder is resolved from disk again.
+        """
+        adopted = self.adopted_steam_root()
+        cached = self._flatpak_for
+        if cached is None or cached[0] != adopted:
+            needed = perms.is_flatpak_backend(env.proposed(steam_root=adopted))
+            cached = self._flatpak_for = (adopted, needed)
+        return cached[1]
 
     def _sync_rail(self):
         titles = list(STEP_TITLES)

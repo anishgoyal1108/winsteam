@@ -220,6 +220,7 @@ class WizardCase(unittest.TestCase):
         w._problems = []
         w._signed_in = True
         w._client_runner = None
+        w._flatpak_for = None
         w.accept = MagicMock()
 
         nav = QWidget()
@@ -387,6 +388,86 @@ class FlatpakNavigationTests(WizardCase):
     def test_arriving_on_the_permissions_page_runs_the_check(self):
         self.goto(wizard.SetupWizard.PAGE_PERMS)
         self.assertTrue(self.check.called)
+
+
+class FlatpakGateFollowsTheAdoptedSteamTests(WizardCase):
+    """The permission page is there when the Steam setup will run from is a
+    Flatpak, whatever the Steam WinSteam found by itself is."""
+
+    def setUp(self):
+        super().setUp()
+        self.check = self.enterContext(
+            patch.object(wizard.perms, "check", return_value=[]))
+        self.enterContext(
+            patch.object(wizard.perms, "missing_capabilities", return_value=[]))
+        # Without WINSTEAM_FLATPAK the backend follows the Steam folder, by
+        # the rule winsteam/env.py shares with winsteam-env.sh.
+        self.enterContext(patch.dict(os.environ))
+        del os.environ["WINSTEAM_FLATPAK"]
+        self.sandboxed = (self.home / ".var" / "app" / "com.valvesoftware.Steam"
+                          / ".local" / "share" / "Steam")
+        self.native = self.root / "native" / "Steam"
+        for root in (self.sandboxed, self.native):
+            (root / "steamapps").mkdir(parents=True)
+
+    def adopt(self, live, chosen):
+        os.environ["WINSTEAM_STEAM_ROOT"] = str(live)
+        wizard.env.reload()
+        found = [{"path": str(chosen), "full_install": True, "kind": "Steam"}]
+        with patch.object(wizard.detect_module, "detect", return_value=found):
+            self.wiz.detect_steam_install()
+        self.assertEqual(self.wiz.adopted_steam_root(), chosen)
+
+    def test_an_adopted_flatpak_steam_gets_the_permission_page(self):
+        self.adopt(live=self.native, chosen=self.sandboxed)
+        self.assertFalse(wizard.env.flatpak)
+
+        self.goto(5)
+        self.assertEqual(self.wiz.next_btn.text(), "Review permissions")
+        self.wiz.next_btn.click()
+
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_PERMS)
+        self.assertEqual(self.wiz.rail.titles, list(STEP_TITLES))
+        self.assertTrue(self.check.called)
+
+    def test_an_adopted_native_steam_skips_it(self):
+        self.adopt(live=self.sandboxed, chosen=self.native)
+        self.assertTrue(wizard.env.flatpak)
+
+        self.goto(5)
+        self.wiz.next_btn.click()
+
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_CONFIRM)
+        self.assertNotIn(STEP_TITLES[wizard.SetupWizard.PAGE_PERMS],
+                         self.wiz.rail.titles)
+        self.wiz.go_back()
+        self.assertEqual(self.wiz.index, 5)
+
+    def test_a_steam_folder_picked_by_hand_moves_the_rail_too(self):
+        os.environ["WINSTEAM_STEAM_ROOT"] = str(self.native)
+        wizard.env.reload()
+        self.wiz._sync_rail()
+        self.assertNotIn(STEP_TITLES[wizard.SetupWizard.PAGE_PERMS],
+                         self.wiz.rail.titles)
+        info = {"path": str(self.sandboxed), "full_install": True}
+        with patch.object(wizard.QFileDialog, "getExistingDirectory",
+                          return_value=str(self.sandboxed)), \
+                patch.object(wizard.detect_module, "check",
+                             return_value=(True, "a Steam install", info)):
+            self.wiz._pick_source()
+
+        self.assertEqual(self.wiz.rail.titles, list(STEP_TITLES))
+
+    def test_the_backend_is_asked_once_per_adopted_steam(self):
+        # The navigation asks on every page change, and an env for another
+        # Steam folder is resolved from disk.
+        with patch.object(wizard.perms, "is_flatpak_backend",
+                          wraps=wizard.perms.is_flatpak_backend) as asked:
+            self.adopt(live=self.native, chosen=self.sandboxed)
+            for page in (3, 4, 5, 4, 5):
+                self.goto(page)
+
+        self.assertEqual(asked.call_count, 1)
 
 
 class PrefixPageTests(WizardCase):
