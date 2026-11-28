@@ -705,6 +705,55 @@ class InstallTreeTests(unittest.TestCase):
             self.assertEqual(launcher.install_state("Half-Life 2"), "ready")
 
 
+class InstallStateNameTests(unittest.TestCase):
+    """The install states and the no-Windows-build sentinel cross module
+    boundaries by name, not as string literals each side spells."""
+
+    def test_the_states_are_the_values_of_their_type(self):
+        from typing import get_args
+
+        names = (games_module.READY, games_module.NEEDS_UPDATE,
+                 games_module.MISSING)
+        self.assertEqual(get_args(games_module.InstallState), names)
+        # The values winsteam-game.sh, the harness and the tests read.
+        self.assertEqual(names, ("ready", "needs-update", "missing"))
+
+    def test_no_state_is_compared_as_a_bare_string(self):
+        import ast
+
+        spelled = {"ready", "needs-update", "missing", "no-windows-build"}
+        root = Path(__file__).parents[1]
+        for name in ("winsteam/games.py", "winsteam_launcher.py",
+                     "overlay-harness.py"):
+            tree = ast.parse((root / name).read_text())
+            bare = [
+                (node.lineno, operand.value)
+                for node in ast.walk(tree) if isinstance(node, ast.Compare)
+                for operand in (node.left, *node.comparators)
+                if isinstance(operand, ast.Constant) and operand.value in spelled
+            ]
+            with self.subTest(file=name):
+                self.assertEqual(bare, [])
+
+    def test_the_warnings_follow_the_state_they_are_given(self):
+        for state, needs, gone in (
+            (games_module.READY, False, False),
+            (games_module.NEEDS_UPDATE, True, False),
+            (games_module.MISSING, False, True),
+        ):
+            window = SimpleNamespace(game_metadata={})
+            with self.subTest(state=state), \
+                    patch.object(launcher, "install_state", return_value=state), \
+                    patch.object(launcher, "update_reason",
+                                 return_value=games_module.REASON_NEW_BUILD), \
+                    patch.object(launcher.Launcher, "_show_warnings"):
+                launcher.Launcher.check_warnings(window, "220", "Half-Life 2", "")
+                self.assertEqual((window._needs_update, window._not_installed),
+                                 (needs, gone))
+                self.assertEqual(window._update_reason,
+                                 games_module.REASON_NEW_BUILD if needs else "")
+
+
 class LastPlayedTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

@@ -46,6 +46,8 @@ import winsteam.flatpak
 import winsteam.gpu as gpumod
 import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
+    MISSING,
+    NEEDS_UPDATE,
     REASON_LINUX_FILES,
     REASON_MAC_FILES,
     REASON_NEW_BUILD,
@@ -909,7 +911,7 @@ class Launcher(QMainWindow):
             # Only hides games that are not installed at all. A game that is
             # installed but still needs its update is exactly the one the user
             # has to act on, so hiding it would bury the problem.
-            if self.installed_only.isChecked() and state == "missing":
+            if self.installed_only.isChecked() and state == MISSING:
                 continue
             it = self._game_list_item(appid, name, state)
             self.list.addItem(it)
@@ -921,8 +923,8 @@ class Launcher(QMainWindow):
 
     def _game_list_item(self, appid, name, state):
         """One library row, coloured for its install state."""
-        needs = state == "needs-update"
-        gone = state == "missing"
+        needs = state == NEEDS_UPDATE
+        gone = state == MISSING
         # Three states, three looks. Needs-update stands out in orange because
         # the user has to act on it; not-installed recedes because there is
         # nothing wrong with it, it is simply not here yet.
@@ -983,7 +985,7 @@ class Launcher(QMainWindow):
         self._select_stored_gpu(vals.get("GPU", ""))
 
         det = detect_renderer(appid)
-        self._no_windows_build = (det == "no-windows-build")
+        self._no_windows_build = (det == renderer_detect.NO_WINDOWS_BUILD)
         self._auto_renderer = "" if self._no_windows_build else det
         stored_renderer = vals.get("RENDERER", "")
         show = stored_renderer or self._auto_renderer
@@ -1399,10 +1401,10 @@ class Launcher(QMainWindow):
         # With the client's own record of each depot's platform, where it
         # has one: the tree of a Linux build can hold an .exe.
         state = install_state(installdir, self.game_metadata)
-        self._needs_update = state == "needs-update"
+        self._needs_update = state == NEEDS_UPDATE
         self._update_reason = (update_reason(installdir, self.game_metadata)
                                if self._needs_update else "")
-        self._not_installed = state == "missing"
+        self._not_installed = state == MISSING
         Launcher._show_warnings(self, hdr_output)
 
     def _show_warnings(self, hdr_output):

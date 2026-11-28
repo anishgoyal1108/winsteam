@@ -81,8 +81,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from winsteam.env import env                              # noqa: E402
-from winsteam.games import GamesConf, install_state, installed_games, \
-    game_install_root, steam_game_metadata                # noqa: E402
+from winsteam.games import READY, GamesConf, install_state, \
+    installed_games, game_install_root, steam_game_metadata  # noqa: E402
 from winsteam.renderer.options import ALL_RENDERERS       # noqa: E402
 
 REPO = Path(__file__).resolve().parent
@@ -221,7 +221,7 @@ def check(appid: str, renderer: str) -> int:
         return 1
     name, installdir = entry
     state = install_state(installdir, metadata)
-    report(state == "ready", f"{name} ({appid}) install state", state)
+    report(state == READY, f"{name} ({appid}) install state", state)
 
     root = game_install_root(installdir)
     report(root is not None, "install tree located",
@@ -2418,7 +2418,7 @@ def install_one(appid: str, verb: str = "install") -> int:
     """
     metadata = steam_game_metadata()
     entry = installed_games(metadata).get(appid)
-    if verb == "install" and entry and install_state(entry[1], metadata) == "ready":
+    if verb == "install" and entry and install_state(entry[1], metadata) == READY:
         print(f"{appid} already installed: {entry[0]}")
         return 0
     # The runtime a launch actually goes through. Since WinSteam keeps its
@@ -2439,7 +2439,7 @@ def install_one(appid: str, verb: str = "install") -> int:
     while time.time() < deadline:
         entry = installed_games(metadata).get(appid)
         state = install_state(entry[1], metadata) if entry else "no manifest"
-        if state == "ready":
+        if state == READY:
             print(f"installed: {entry[0]} ({appid})")
             if had_runtime and not runtime.is_file():
                 print("WARNING: SteamLinuxRuntime entry point vanished "

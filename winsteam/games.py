@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import Final, Literal
 
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
@@ -325,7 +326,15 @@ def sorted_game_items(
     return [item for _value, item in known] + missing
 
 
-# Why install_state() says "needs-update". The launcher has one sentence for
+# What install_state() says of a game's files. The launcher and
+# overlay-harness.py compare against these names.
+READY: Final = "ready"                # Windows Steam can start it
+NEEDS_UPDATE: Final = "needs-update"  # installed, without files it can start
+MISSING: Final = "missing"            # no library holds it
+InstallState = Literal["ready", "needs-update", "missing"]
+
+
+# Why install_state() says NEEDS_UPDATE. The launcher has one sentence for
 # each, because "open Windows Steam and let it update" is only useful advice
 # when it says what Windows Steam is going to do.
 REASON_LINUX_FILES = "linux-files"   # the tree holds another platform's build
@@ -396,7 +405,7 @@ def start_refusal(appid: str) -> str:
     if not installdir:
         return ""
     metadata = steam_game_metadata()
-    if install_state(installdir, metadata) != "needs-update":
+    if install_state(installdir, metadata) != NEEDS_UPDATE:
         return ""
     return update_refusal(update_reason(installdir, metadata),
                           "then start the game again")
@@ -443,7 +452,8 @@ def main(argv: list[str]) -> int:
     return REFUSED
 
 
-def install_state(installdir: str, metadata: MetadataMap | None = None) -> str:
+def install_state(installdir: str,
+                  metadata: MetadataMap | None = None) -> InstallState:
     """'ready' | 'needs-update' | 'missing'.
 
     The interesting case is 'needs-update'. This library was adopted from a
@@ -467,10 +477,10 @@ def update_reason(installdir: str, metadata: MetadataMap | None = None) -> str:
     return _install_verdict(installdir, metadata)[1]
 
 
-def _install_verdict(installdir: str,
-                     metadata: MetadataMap | None = None) -> tuple[str, str]:
+def _install_verdict(installdir: str, metadata: MetadataMap | None = None,
+                     ) -> tuple[InstallState, str]:
     if not installdir:
-        return "missing", ""
+        return MISSING, ""
     found_install = False
     reason = ""
     for lib in env.libraries:
@@ -482,18 +492,18 @@ def _install_verdict(installdir: str,
                 # For a tree Steam calls ready, the reason is only what to
                 # say should the tree then turn out to hold nothing to run.
                 reason = reason or verdict[1]
-                if verdict[0] == "needs-update":
+                if verdict[0] == NEEDS_UPDATE:
                     continue
             if _tree_has_windows_exe(d):
-                return "ready", ""
+                return READY, ""
     if not found_install:
-        return "missing", ""
-    return "needs-update", reason or REASON_LINUX_FILES
+        return MISSING, ""
+    return NEEDS_UPDATE, reason or REASON_LINUX_FILES
 
 
 def _manifest_verdict(library: Path, installdir: str,
                       metadata: MetadataMap | None = None,
-                      ) -> tuple[str, str] | None:
+                      ) -> tuple[InstallState, str] | None:
     """Steam's explicit (state, reason) for one installed tree, when it has one.
 
     The library is shared with the Linux Steam client, and each client marks
@@ -515,7 +525,7 @@ def _manifest_verdict(library: Path, installdir: str,
 
     A manifest that calls the game installed with nothing on disk
     (SizeOnDisk 0) is what the Linux client leaves after removing a game it
-    has no build of. Steam's state is "ready"; the reason is for the caller,
+    has no build of. Steam's state is READY; the reason is for the caller,
     which will find no executable.
     """
     for manifest in library.glob("appmanifest_*.acf"):
@@ -526,15 +536,15 @@ def _manifest_verdict(library: Path, installdir: str,
             return None
         flags = int(fields["StateFlags"])
         if not flags & STATE_FULLY_INSTALLED:
-            return "needs-update", REASON_UNFINISHED
+            return NEEDS_UPDATE, REASON_UNFINISHED
         if (flags & STATE_UPDATE_REQUIRED
                 and fields["TargetBuildID"] not in ("", "0", fields["buildid"])):
-            return "needs-update", REASON_NEW_BUILD
+            return NEEDS_UPDATE, REASON_NEW_BUILD
         other = _another_platform_installed(manifest, metadata)
         if other:
-            return "needs-update", other
+            return NEEDS_UPDATE, other
         emptied = REASON_NO_FILES if fields["SizeOnDisk"] == "0" else ""
-        return "ready", emptied
+        return READY, emptied
     return None
 
 
@@ -608,7 +618,8 @@ _GAME_BITNESS_CACHE: dict[str, int | None] = {}
 
 
 def detect_renderer(appid: str) -> str:
-    """The detected engine for a game, or "".
+    """The detected engine for a game, renderer_detect.NO_WINDOWS_BUILD when
+    its files hold no Windows build, or "" when nothing was detected.
 
     Same detector the launch path uses (PE import tables, Source 2 rendersystem
     modules), so what the UI shows is what would actually be chosen -- a second
