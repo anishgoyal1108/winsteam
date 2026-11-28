@@ -479,10 +479,8 @@ def profile_script() -> str:
     # The environment, then the config file, as winsteam-env.sh has it: the
     # launch script reads the setting from either, and this answer has to
     # be the one the launch acts on.
-    p = os.environ.get("WINSTEAM_GPU_TOOL", "")
-    if not p:
-        from winsteam.env import load_config
-        p = load_config().get("WINSTEAM_GPU_TOOL", "")
+    from winsteam.env import env
+    p = env.gpu_tool
     if p and os.access(p, os.X_OK):
         return p
     return ""
@@ -512,8 +510,9 @@ def current_profile() -> str:
     to read back, so it reports "auto".
     """
     from winsteam import perms
-    app = os.environ.get("WINSTEAM_FLATPAK_APP", "")
-    if not app or not perms.is_flatpak_backend():
+    from winsteam.env import env
+    app = env.flatpak_app if perms.is_flatpak_backend(env) else ""
+    if not app:
         return "auto"
     try:
         r = subprocess.run(["flatpak", "override", "--user", "--show", app],

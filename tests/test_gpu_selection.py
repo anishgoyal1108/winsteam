@@ -155,7 +155,6 @@ class PinAgreesTests(unittest.TestCase):
         """The script rewrites the overrides for each game at launch,
         so the ones there now are the last game's. They pin another card
         here, and only the script makes the answer empty."""
-        import os
         import tempfile
         from pathlib import Path
 
@@ -171,12 +170,10 @@ class PinAgreesTests(unittest.TestCase):
             with (patch.object(flatpak, "sandbox_environment",
                                return_value=sandbox),
                   patch.object(env, "flatpak", True)):
-                with patch.dict(os.environ, {"WINSTEAM_GPU_TOOL": str(script)}):
+                with patch.object(env, "gpu_tool", str(script)):
                     self.assertEqual(gpu.sandbox_pins(), {})
                     self.assertFalse(gpu.pinned_elsewhere("card1"))
-                with patch.dict(os.environ, {
-                        "WINSTEAM_GPU_TOOL": "",
-                        "WINSTEAM_CONFIG": str(Path(directory) / "none")}):
+                with patch.object(env, "gpu_tool", ""):
                     self.assertEqual(sorted(gpu.sandbox_pins()),
                                      ["DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD"])
                     self.assertTrue(gpu.pinned_elsewhere("card1"))

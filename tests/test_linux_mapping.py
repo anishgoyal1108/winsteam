@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -232,6 +233,24 @@ class CommandTests(MappingCase):
         self.run_command("add", "6310", WINSTEAM_LINUX_MAPPING_TOOL="proton_10")
         found = linux_mapping.mappings(self.vdf.read_text())
         self.assertEqual((found["105600"], found["6310"]), ("proton_9", "proton_10"))
+
+    def resolved_add(self, tool):
+        import winsteam_linux_mapping as cli
+        fake = SimpleNamespace(steam_root=self.steam, state=self.base / "state",
+                               cfg={}, linux_mapping_tool=tool)
+        with patch.object(cli, "env", fake), \
+                patch.object(cli, "linux_steam_running", return_value=False), \
+                patch.object(cli.linux_mapping, "add", return_value="") as add, \
+                patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_LINUX_MAPPING_TOOL", None)
+            self.assertEqual(cli.main(["winsteam_linux_mapping.py", "add", "105600"]), 0)
+        return add.call_args.args[3]
+
+    def test_the_resolved_tool_setting_is_the_one_named(self):
+        self.assertEqual(self.resolved_add("proton_resolved"), "proton_resolved")
+
+    def test_no_tool_setting_names_the_default(self):
+        self.assertEqual(self.resolved_add(""), linux_mapping.DEFAULT_TOOL)
 
     def test_add_writes_nothing_while_the_linux_client_runs(self):
         result = self.run_command("add", "105600", running=True)

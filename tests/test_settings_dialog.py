@@ -118,6 +118,14 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        # Last of the clean-ups, after the patches below are undone. A save
+        # reloads env (write_config), which empties it; undoing the patches
+        # then puts back only the patched names, unresolved, and the next
+        # test's first read of any other name resolved this machine's own
+        # environment over that test's patches. Resolved before they are
+        # made, so that undoing each one puts its value back.
+        self.addCleanup(env.reload)
+        _ = env.home
 
         self.config_path = self.root / "winsteam" / "config"
         self.config_path.parent.mkdir(parents=True)

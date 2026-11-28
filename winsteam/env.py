@@ -154,6 +154,8 @@ class Env:
     runtime_dir: Path | None
     library_runtime_dir: Path | None
     tools_library_dir: Path | None
+    gpu_tool: str
+    linux_mapping_tool: str
     runtime_asked: str
     runtime_appid: str
     runtime_name: str
@@ -294,6 +296,11 @@ class Env:
         self.runtime_dir = (Path(named) if named
                             else self.steam_root / "winsteam-runtime" / self.runtime_name
                             if self.steam_root else None)
+
+        # External helpers the launch runs: a GPU profile script, and the
+        # tool a Linux client mapping names (winsteam/linux_mapping.py).
+        self.gpu_tool = get("WINSTEAM_GPU_TOOL", "")
+        self.linux_mapping_tool = get("WINSTEAM_LINUX_MAPPING_TOOL", "")
 
         # The prefix directory name must contain digits or protonfixes raises
         # IndexError parsing an app id out of the path.

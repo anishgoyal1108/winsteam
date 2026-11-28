@@ -460,18 +460,37 @@ class MainTests(unittest.TestCase):
 
 
 class SourceOverrideTests(unittest.TestCase):
+    def setUp(self):
+        import winsteam.env
+        self.env = winsteam.env.env
+        self.addCleanup(self.env.reload)
+
     def test_the_drawing_can_be_pointed_somewhere_else(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"WINSTEAM_HOME": directory}):
+                self.env.reload()
                 self.assertEqual(icon.source_svg(),
                                  Path(directory) / "winsteam-mark.svg")
 
     def test_without_an_override_it_sits_beside_the_script(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("WINSTEAM_HOME", None)
+            self.env.reload()
 
-            self.assertEqual(icon.source_svg().name, "winsteam-mark.svg")
-            self.assertTrue(icon.source_svg().is_absolute())
+            self.assertEqual(icon.source_svg(),
+                             Path(icon.__file__).resolve().parent
+                             / "winsteam-mark.svg")
+
+    def test_the_tree_the_environment_resolved_is_the_source(self):
+        # A WINSTEAM_HOME from the config file counts as one from the
+        # environment does; source_svg reads the resolved value.
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WINSTEAM_HOME", None)
+            self.env.reload()
+            with patch.object(self.env, "home", Path(directory), create=True):
+                self.assertEqual(icon.source_svg(),
+                                 Path(directory) / "winsteam-mark.svg")
 
 
 class RenderVerificationTests(unittest.TestCase):

@@ -18,6 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from winsteam.env import env
 from winsteam.pinned_archive import atomic_write
 
 # Sizes a desktop actually asks for: panel and menu at the small end, dock and
@@ -39,14 +40,9 @@ def data_home() -> Path:
 
 
 def source_svg() -> Path:
-    """The mark to install, from WINSTEAM_HOME when it is set.
-
-    The same seam data_home() has: without one, the source is wherever this
-    file happens to sit, which nothing outside a checkout can redirect.
-    """
-    base = os.environ.get("WINSTEAM_HOME")
-    root = Path(base) if base else Path(__file__).resolve().parent
-    return root / "winsteam-mark.svg"
+    """The mark to install, from the tree WinSteam resolved (WINSTEAM_HOME
+    when it is set, the tree this file sits in otherwise)."""
+    return env.home / "winsteam-mark.svg"
 
 
 def _looks_like_png(png: Path) -> bool:

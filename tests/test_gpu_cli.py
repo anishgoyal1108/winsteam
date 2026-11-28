@@ -110,8 +110,12 @@ class GpuCliTestCase(unittest.TestCase):
                 raise outcome
             return outcome
 
-        with patch.dict(os.environ, self.env, clear=True), \
+        import winsteam.env
+        self.addCleanup(winsteam.env.env.reload)
+        environ = {"HOME": str(self.base / "home"), **self.env}
+        with patch.dict(os.environ, environ, clear=True), \
                 patch.object(cli.subprocess, "run", side_effect=run):
+            winsteam.env.env.reload()
             return cli.current_profile()
 
 
@@ -372,10 +376,32 @@ class CurrentProfileTests(GpuCliTestCase):
         self.assertEqual(self.profile(), "auto")
         self.assertEqual(self.calls, [])
 
-    def test_the_flatpak_flag_alone_is_not_enough_either(self):
+    def test_the_flatpak_flag_alone_reads_the_default_apps_override(self):
+        # The application id defaults as it does everywhere else.
         self.env = {"WINSTEAM_FLATPAK": "1"}
-        self.assertEqual(self.profile(), "auto")
-        self.assertEqual(self.calls, [])
+        self.flatpak_result = completed(override_output("DRI_PRIME=0000:01:00.0"))
+        self.assertEqual(self.profile(), "amd")
+        self.assertEqual(self.calls[0][0][-1], FLATPAK_APP)
+
+    def test_a_steam_root_in_the_flatpak_data_is_read_as_flatpak(self):
+        # /usr/bin/winsteam-gpu sets only WINSTEAM_HOME: the backend is
+        # worked out from the Steam root, as winsteam-env.sh does.
+        root = (self.base / "home" / ".var/app/com.valvesoftware.Steam"
+                / ".local/share/Steam")
+        (root / "steamapps").mkdir(parents=True)
+        self.env = {"WINSTEAM_HOME": str(self.base)}
+        self.flatpak_result = completed(override_output("DRI_PRIME=8086:3333"))
+        self.assertEqual(self.profile(), "intel")
+        self.assertEqual(
+            self.calls[0][0],
+            ["flatpak", "override", "--user", "--show", FLATPAK_APP])
+
+    def test_the_application_named_in_the_config_file_is_asked_about(self):
+        config = self.base / "config"
+        config.write_text("WINSTEAM_FLATPAK=1\nWINSTEAM_FLATPAK_APP=org.example.Steam\n")
+        self.env = {"WINSTEAM_CONFIG": str(config)}
+        self.profile()
+        self.assertEqual(self.calls[0][0][-1], "org.example.Steam")
 
     def flatpak_session(self):
         self.env = {"WINSTEAM_FLATPAK_APP": FLATPAK_APP,

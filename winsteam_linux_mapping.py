@@ -19,7 +19,6 @@ Linux client runs, and a mapping the user chose is never touched.
 Exit: 0 done or nothing to do, 2 usage, 3 the Linux client is running
 (remove only).
 """
-import os
 import sys
 
 from winsteam import linux_mapping
@@ -38,9 +37,7 @@ def main(argv: list[str]) -> int:
     if command == "add" and len(argv) == 3:
         said = linux_mapping.add(
             env.steam_root, record_path(), argv[2],
-            os.environ.get("WINSTEAM_LINUX_MAPPING_TOOL")
-            or env.cfg.get("WINSTEAM_LINUX_MAPPING_TOOL")
-            or linux_mapping.DEFAULT_TOOL,
+            env.linux_mapping_tool or linux_mapping.DEFAULT_TOOL,
             linux_steam_running())
         if said:
             print(said)
