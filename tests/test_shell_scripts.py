@@ -2157,7 +2157,7 @@ class WrapperSessionStepsTests(unittest.TestCase):
     def reconcile(self, client_up):
         step = self.cut("if ! client_running; then\n    python3 "
                         '"$WINSTEAM_HOME/winsteam_launchopts.py" reconcile',
-                        "# A prefix set up before 2026-11-26")
+                        "\nwinsteam_own_appcache\n")
         return self.run_step(
             "client_running() { [ \"$CLIENT_UP\" = 1 ]; }\n" + step,
             "echo AFTER\n", CLIENT_UP="1" if client_up else "0")

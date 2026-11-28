@@ -5,11 +5,10 @@ client's localconfig.vdf.
 
 WHY
 ---
-`ARGS=` in winsteam-games.conf was parsed and then never used: the value went
-nowhere, so every trailing argument configured for a game was silently inert.
-There is no way to smuggle arguments through `steam://rungameid/<id>`, and
-Windows Steam has no %command%. What it does have is the ordinary per-app
-launch-options box, whose value lives in
+`ARGS=` in winsteam-games.conf names trailing arguments for a game, and this
+is what gets them to the game. There is no way to smuggle arguments through
+`steam://rungameid/<id>`, and Windows Steam has no %command%. What it does
+have is the ordinary per-app launch-options box, whose value lives in
 
     userdata/<steamid>/config/localconfig.vdf
         UserLocalConfigStore/Software/Valve/Steam/apps/<appid>/LaunchOptions
@@ -29,7 +28,7 @@ WHAT WINSTEAM WROTE
 `args` is `set` for a game's ARGS=: it also notes the value it wrote, in
 <state>/launch-options.json. Without that note there is no telling a launch
 option WinSteam put there from one the user typed into Steam, so emptying
-ARGS= for a game could take nothing back: the old option stayed for good.
+ARGS= for a game could take nothing back: the option would stay for good.
 `reconcile` goes through the notes and, for every game whose ARGS= is empty
 now, takes the LaunchOptions line out if Steam still holds the text that was
 written, and leaves it if the user has changed it in Steam since. Either way
@@ -208,9 +207,9 @@ def remove_launch_options(appid):
     """Take an app's LaunchOptions line out, so that its block reads as one
     that never had the line. True if a line was removed.
 
-    For reconcile, taking back what WinSteam wrote: an emptied line left
-    `"LaunchOptions" ""` in a block that had none before (Terraria's, seen
-    2026-11-27). Says nothing itself; reconcile says what it did.
+    For reconcile, taking back what WinSteam wrote: an emptied line would
+    leave `"LaunchOptions" ""` in a block that had none before (seen in
+    Terraria's). Says nothing itself; reconcile says what it did.
     """
     if steam_client_running():
         raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
@@ -247,9 +246,10 @@ def _configured_args() -> dict[str, str]:
 def _seed_record() -> dict[str, str]:
     """The notes for an install that has none yet.
 
-    Every game whose launch option in Steam is its ARGS= word for word was
-    written by an earlier version, which kept no note. Without this, the
-    arguments such an install already has could never be taken back.
+    Every game whose launch option in Steam is its ARGS= word for word
+    counts as written by WinSteam, since an install without notes cannot
+    tell. Without this, the arguments such an install already has could
+    never be taken back.
     """
     record = {}
     for appid, args in _configured_args().items():
@@ -331,9 +331,9 @@ def list_all():
         if m and m.group(1) == indent:
             cur = m.group(2)
             continue
-        # Only ever attributed to an app block that was actually recognised.
-        # An id line that did not match left cur on the app before it, so one
-        # game's launch options were printed under another game's id.
+        # Only ever attributed to an app block that was actually recognised:
+        # an id line that does not match would leave cur on the app before
+        # it and print one game's launch options under another game's id.
         m = re.match(r'^\s*"LaunchOptions"\s+"(.*)"\s*$', lines[i])
         if m and m.group(1) and cur is not None:
             print(f"  {cur}: {vdf_unescape(m.group(1))}")

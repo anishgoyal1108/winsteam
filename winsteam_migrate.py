@@ -170,7 +170,7 @@ def one_row_per_app(rows):
 
     The Windows client keeps one set of launch options per game, so several
     accounts carrying different ones for the same appid cannot all be written.
-    Handing every row to the writer meant the last account silently won.
+    Handing every row to the writer would let the last account silently win.
     """
     kept = {}
     disagreements = []
@@ -424,8 +424,8 @@ def _copy_save_plan(plan, dest_user):
                         skipped += 1
                     elif same_file(p, alt):
                         # Set aside by an earlier run already. Counting it
-                        # as kept aside again said "1 kept aside" at every
-                        # run, as if something new had been put there.
+                        # as kept aside again would say "1 kept aside" at
+                        # every run, as if something new had been put there.
                         already += 1
                     else:
                         blocked += 1
@@ -537,9 +537,9 @@ def migrate_nonsteam(apply_):
     copied = 0
     for s, d, _ in found:
         if d.is_file() and same_file(s, d):
-            # A copy an earlier run made. Backing it up made a .bak of
+            # A copy an earlier run made. Backing it up would make a .bak of
             # WinSteam's own copy, which is not the client's file the backup
-            # exists to keep (seen 2026-11-26, a second --apply).
+            # exists to keep (seen on a second --apply).
             print(f"shortcuts.vdf of account {s.parent.parent.name} was "
                   "copied already")
             continue

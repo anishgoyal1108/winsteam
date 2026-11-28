@@ -4,10 +4,10 @@
 #
 # CEF rendering is a user preference, resolved by winsteam-cef.sh: GPU
 # acceleration takes effect where the build can present across GPUs (by
-# itself, or with the optional cross-GPU CEF payload installed), the selected
-# GPU is one the desktop is shown on, and the client is not starting in Big
-# Picture. It falls back to software rendering everywhere else, and the line
-# this script prints as "cef:" says which rule decided.
+# itself, or with the optional cross-GPU CEF payload installed) and the
+# selected GPU is one the desktop is shown on, Big Picture included. It falls
+# back to software rendering everywhere else, and the line this script
+# prints as "cef:" says which rule decided.
 
 set -u
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
@@ -51,7 +51,7 @@ fi
 
 # The Steam Linux Runtime Proton starts through. WinSteam uses its own copy,
 # because the one in the Steam library does not survive the Windows client
-# (winsteam-runtime.sh has the story). Normally this is a no-op; the first
+# (winsteam-runtime.sh has the details). Normally this is a no-op; the first
 # launch after an upgrade copies the library's, or downloads Valve's build
 # when the library's is already gone.
 if ! "$WINSTEAM_HOME/winsteam-runtime.sh" ensure; then
@@ -84,14 +84,14 @@ fi
 # applied as defaults: set out here, it would be "a value already carried"
 # there and a DXVK_CONFIG of the user's would be dropped.
 export WINSTEAM_CEF_DXVK_CONFIG
-# Per-game client arguments, currently just -gamepadui for UIMODE=bigpicture
-# (set by winsteam-game.sh).
+# Per-game client arguments: -gamepadui for UIMODE=bigpicture (set by
+# winsteam-game.sh).
 CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 
 # --- session-conflict guard ---
 # Steam allows ONE session per account. If the native Linux client is running,
 # logging Windows Steam in kicks it offline mid-download/mid-game
-# ("RecvMsgClientLoggedOff('Session Replaced')", observed 2026-08-08 00:13:09).
+# (it logs "RecvMsgClientLoggedOff('Session Replaced')").
 # This script is wired to a desktop launcher, so refuse loudly instead of
 # silently stealing the session. Override with SAFE_FORCE=1.
 #
@@ -102,7 +102,7 @@ CLIENT_ARGS="$WINSTEAM_CEF_FLAG${WINSTEAM_CLIENT_ARGS:+ $WINSTEAM_CLIENT_ARGS}"
 # A Windows Steam from another Wine prefix is the same conflict: a second
 # client on the account, and it holds the controller's raw HID as well. A
 # plain-Wine install (~/.wine) puts a "Steam" of its own in the menu, and
-# that one started beside this client took the controller (2026-11-26).
+# that one, started beside this client, takes the controller.
 # Its prefix is read from its environment; no WINEPREFIX is Wine's default.
 # Proton's own steam.exe, from C:\windows\system32, starts every game of the
 # Linux client and is no client at all.
@@ -185,7 +185,7 @@ fi
 
 # --- launch options WinSteam wrote ----------------------------------------------
 # winsteam-game.sh writes a game's ARGS into Steam's launch options. A game
-# whose ARGS was emptied afterwards kept the old option for good. The tool
+# whose ARGS is emptied afterwards would keep the old option for good. The tool
 # remembers what it wrote and takes back exactly that, here, because every
 # start of the client comes through this script and the file can only be
 # edited while the client is down. An option the user typed into Steam is
@@ -208,10 +208,10 @@ if ! client_running && [ -n "${WINSTEAM_TOOLS_LIBRARY_DIR:-}" ]; then
         sed 's/^/tools library: /'
 fi
 
-# A prefix set up before 2026-11-26 can still hold Proton's link from
-# Steam/appcache to the Linux client's appcache, and one whose appcache is
-# missing would be given that link by Proton in a moment; the Windows client
-# must not keep its cache there (winsteam-env.sh).
+# A prefix can hold Proton's link from Steam/appcache to the Linux client's
+# appcache, and one whose appcache is missing would be given that link by
+# Proton in a moment; the Windows client must not keep its cache there
+# (winsteam-env.sh).
 winsteam_own_appcache
 
 # Whose environment this session carries (winsteam-env.sh). winsteam-game.sh
@@ -233,10 +233,10 @@ winsteam_run_shell '
   # Global env chosen in the settings panel (MANGOHUD, PROTON_LOG, ...).
   #
   # These are DEFAULTS: a variable that already carries a value from the
-  # per-game ENV is left alone. Exporting the list outright looked equivalent
-  # but did the exact opposite, because the per-game values are inherited into
-  # this script, so a plain export overwrote them and a global MANGOHUD=1
-  # silently beat a per-game MANGOHUD=0.
+  # per-game ENV is left alone. Exporting the list outright would do the exact
+  # opposite: the per-game values are inherited into this script, so a plain
+  # export would overwrite them and a global MANGOHUD=1 would silently beat a
+  # per-game MANGOHUD=0.
   # NOTE: no apostrophes in this block -- it lives inside a single-quoted
   # sh -c string, where one would end the quote early.
   if [ -n "$GENV" ]; then
@@ -251,7 +251,7 @@ winsteam_run_shell '
   # Raw HID: the list resolved above becomes PROTON_ENABLE_HIDRAW.
   #
   # For a Steam Controller on its puck this decides whether the Windows
-  # client gets Steam Input at all. Measured 2026-11-26 on
+  # client gets Steam Input at all. Measured on
   # wineland-11.0-20261124, host hid-steam bound to every puck interface,
   # controller out of its dock and on (Sekiro, appid 814380):
   #
@@ -287,10 +287,10 @@ winsteam_run_shell '
   # of them.
   #
   # A game or the global environment may carry its own PROTON_ENABLE_HIDRAW.
-  # The two are joined, not replaced: the list is no longer empty by default,
-  # so replacing would take a per-game controller away from everyone who has
-  # a Steam Input device plugged in. "1" on either side already means every
-  # device.
+  # The two are joined, not replaced: the list is not empty by default
+  # (WINSTEAM_HIDRAW_AUTO), so replacing would take a per-game controller
+  # away from everyone who has a Steam Input device plugged in. "1" on either
+  # side already means every device.
   # NOTE: no apostrophes in this block -- it lives inside a single-quoted
   # sh -c string, where one would end the quote early.
   if [ -n "$HIDRAW" ]; then

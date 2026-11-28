@@ -92,8 +92,8 @@ def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
 
     What `patches/30-wine-cross-gpu-cef.sh active` answers: the build's two
     installed libraries are byte-identical to the payload this tree carries.
-    A payload an earlier WinSteam installed is not active: nothing can vouch
-    for it any more. Defaults to the configured build.
+    A payload another WinSteam version installed is not active: nothing can
+    vouch for it. Defaults to the configured build.
     """
     import filecmp
 
@@ -180,9 +180,9 @@ def _cef_off_display(selector: str | None) -> str:
     """Whether the interface is known not to render on a display GPU:
     OFF_DISPLAY, PINNED_ELSEWHERE or "".
 
-    With the interface on one GPU and the display on another, the Steam window kept the
+    With the interface on one GPU and the display on another, the Steam window keeps the
     desktop compositor at about 26 of 32 cores from its first frame, in
-    desktop mode as much as in Big Picture (measured 2026-11-26 on
+    desktop mode as much as in Big Picture (measured on
     wineland-11.0-20261124, RTX 5090 and RX 9060 XT).
 
     OFF_DISPLAY: the selected GPU is known not to be one the desktop is shown

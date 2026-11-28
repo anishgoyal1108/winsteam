@@ -408,9 +408,9 @@ class GameEnvironmentPanel(QWidget):
         self.custom_label.setVisible(self._custom_enabled)
         self.custom.setVisible(self._custom_enabled)
         # The rows belong to the game that was just loaded. Left alone, the
-        # previous game's shading stayed on whatever now sits on those line
-        # numbers, and a valid line kept a stale tooltip explaining a problem
-        # it does not have.
+        # previous game's shading would stay on whatever now sits on those
+        # line numbers, and a valid line would keep a stale tooltip explaining
+        # a problem it does not have.
         self.set_custom_issues([])
 
     def _add_option_row(
@@ -486,7 +486,7 @@ class GameEnvironmentPanel(QWidget):
 
     def entries(self) -> list[EnvEntry]:
         # _hidden_entries stays as the seam for assignments that are curated
-        # and still supported but simply off screen. Anything unsupported was
+        # and still supported but simply off screen. Anything unsupported is
         # dropped in _rebuild rather than parked here.
         entries = list(self._hidden_entries)
         for pair, (box, inherited, _supported) in self._boxes.items():
@@ -595,8 +595,8 @@ def _environment_entry_label(group: EnvIssueGroup) -> str:
     return ", ".join(labels)
 
 
-# One wording for one state: the panel used to say one thing when it was built
-# and another when it was emptied, for the same empty list.
+# One wording for one state: the panel says the same when it is built with
+# an empty list and when its list is emptied.
 NO_WARNINGS_TEXT = "No environment warnings for this game."
 
 
@@ -634,8 +634,8 @@ class EnvironmentWarningsPanel(QWidget):
         self.details.setAccessibleName("Selected environment warning details")
         # The reason is a paragraph, and the panel shares a tab with the
         # editor, so it is routinely taller than the room it is given. Without
-        # this it was simply cut off at the bottom edge, which read as the
-        # later findings not being reported at all.
+        # this it is cut off at the bottom edge, which reads as the later
+        # findings not being reported at all.
         self.details_scroll = QScrollArea()
         self.details_scroll.setWidget(self.details)
         self.details_scroll.setWidgetResizable(True)

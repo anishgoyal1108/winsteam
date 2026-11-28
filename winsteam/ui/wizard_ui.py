@@ -44,9 +44,9 @@ class Sheen(QWidget):
     def _sweeping(self):
         """Whether there is anything for the sweep to say right now.
 
-        Started unconditionally in the constructor, it woke the process 60
-        times a second from the moment the dialog opened and carried on after
-        the install had finished.
+        Started unconditionally in the constructor, it would wake the process
+        60 times a second from the moment the dialog opens and carry on after
+        the install has finished.
         """
         return self.isVisible() and (self._busy or 0.0 < self._value < 1.0)
 
@@ -239,7 +239,7 @@ def body(text, colour=None, size=None):
         None,
     ) if colour else None
     # One stylesheet, built once: a second setStyleSheet call replaces the
-    # first, so setting a size used to throw the colour away.
+    # first, so a separate call for the size would throw the colour away.
     rules = []
     if semantic:
         set_tone(lab, semantic)

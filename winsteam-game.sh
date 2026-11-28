@@ -115,8 +115,8 @@ echo "launching: $GAME_NAME ($APPID)"
 # The launcher refuses Play for a game that is installed and cannot start yet:
 # the install is unfinished, Steam wants a newer build, or the files are
 # another platform's (a library shared with the Linux client) or gone. A
-# desktop entry and the command line come here without the launcher, and
-# used to start the session and hand the game to a client that could not run
+# desktop entry and the command line come here without the launcher, so the
+# same refusal is made here, or the game goes to a client that cannot run
 # it. Asked before anything is switched or started, and said as the launcher
 # says it: on stderr, in the log, and as a notification when nobody is at a
 # terminal (a desktop entry). A start that only opens the session for the
@@ -144,15 +144,14 @@ if [ "${FORCE_INSTALL_STATE:-0}" != 1 ] && [ "${NO_LAUNCH:-0}" != 1 ]; then
 fi
 
 # kscreen-doctor EXITS 0 FOR AN UNKNOWN OUTPUT. It prints "Output with name or
-# uuid X not found" and still returns success, so the old `rc=$?` log recorded
-# rc=0 for every one of the 11 games that pointed at DP-1 -- a connector that
-# exists on the 9060 XT but has nothing plugged into it. Those games ran in SDR
-# for months and the log claimed the toggle worked. Check the output exists
-# first, and say so loudly when it does not.
+# uuid X not found" and still returns success, so its `rc=$?` reads rc=0 for
+# a game that points at DP-1 -- a connector that exists on the 9060 XT but has
+# nothing plugged into it -- while the game runs in SDR. Check the output
+# exists first, and say so loudly when it does not.
 # HDR is applied through the display module, which knows how to do it on KDE,
-# Hyprland and Sway and says so honestly when it cannot. The old version called
-# kscreen-doctor directly, so on any other desktop the switch silently did
-# nothing and the game ran in SDR with no message.
+# Hyprland and Sway and says so honestly when it cannot. kscreen-doctor alone
+# does nothing on any other desktop, and the game would run in SDR with no
+# message.
 #
 # GAME_HDR may name several outputs, comma separated, so a multi-monitor setup
 # can switch together rather than one display at a time.
@@ -160,7 +159,7 @@ fi
 # `hdr enable|disable OUTPUTS`. The switch says "HDR already on NAME" for an
 # output that was in HDR before and leaves it alone, and the launch switches
 # off at the end only what it switched on (HDR_FILE): an output the user keeps
-# in HDR on the desktop used to be switched off after every game.
+# in HDR on the desktop stays in HDR after the game.
 hdr() {
     [ -n "$2" ] || return 0
     out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$2" 2>&1); rc=$?
@@ -180,22 +179,22 @@ hdr_switched() { printf '%s\n' "$1" | sed -n 's/^HDR enabled on \([^ ]*\) .*/\1/
 # by the desktop, no HDR in its EDID) or could not switch has no such line.
 hdr_accepted() { printf '%s\n' "$1" | sed -nE 's/^HDR (enabled|already) on ([^ ,]+).*/\2/p' | head -1; }
 
-# Ownership token. Overlapping invocations used to stomp each other: launching
+# Ownership token. Overlapping invocations would stomp each other: launching
 # game B restarts the client, game A's still-running instance sees steam.exe
-# vanish, decides "client exited" and runs ITS cleanup -- which disabled HDR one
-# second after B enabled it, and killed B's gamemode holder. Observed live:
+# vanish, decides "client exited" and runs ITS cleanup -- which disables HDR one
+# second after B enabled it. Observed live:
 #
 #   09:51:41 [Stellar Blade] hdr enable on DP-2 rc=0
 #   09:51:42 [Super Battle Golf] client exited
 #   09:51:42 [Super Battle Golf] hdr disable on DP-2 rc=0
 #
-# Whoever writes the token last owns the session; everyone else tears down only
-# their own holder and leaves shared state (HDR, the display) alone.
+# Whoever writes the token last owns the session; everyone else leaves shared
+# state (HDR, the display) alone.
 #
 # The token is taken where the launch starts to change something shared (see
 # take_session), not at the top: a launch refused further down (another
-# game's session, rc 3) used to write it and exit, and the launch that really
-# owned the session then saw itself displaced and left HDR on at its end.
+# game's session, rc 3) must not write it, or the launch that really owns the
+# session sees itself displaced and leaves HDR on at its end.
 OWNER="$WINSTEAM_STATE/session-owner"
 i_own_session() { [ "$(cat "$OWNER" 2>/dev/null)" = "$$" ]; }
 
@@ -216,9 +215,9 @@ HDR_FILE="$WINSTEAM_STATE/session-hdr"
 # the token: before this nothing is switched and an exit leaves nothing to
 # put back. cleanup runs on EXIT only, and a signal exits, so a TERM (the
 # desktop ending the launch, a stop) tears down once and the launch ends.
-# The handler used to be cleanup itself on INT, TERM and HUP: it put HDR
-# and the GPU profile back, and the launch then went on waiting for a
-# client that was still up, and ran cleanup again when it finally left.
+# A handler that ran cleanup itself on INT, TERM and HUP would put HDR and
+# the GPU profile back, go on waiting for a client that is still up, and run
+# cleanup again when it finally leaves.
 #
 # The outputs switched by a launch that is still alive (a FORCE_RESTART, or
 # the same game started again) stay on the list for this one to put back.
@@ -235,15 +234,13 @@ take_session() {
 
 # Every wait from here on goes through nap. winsteam-stop.sh ends the sleep of
 # the launch that owns the session so that it looks at the client at once, and
-# the shell reports a child that died of a signal: the Run Log showed
+# the shell reports a child that died of a signal: the Run Log would show
 # "Terminated  sleep 10" at every stop. The report goes to the shell's stderr
 # while the group runs, which is the one place it can be silenced; the sleep
 # stays a direct child named sleep, which is how the stop script finds it.
 nap() { { sleep "$1"; } 2>/dev/null; }
 
 cleanup() {
-    # If the game is already gone the daemon has released this itself; the call
-    # is idempotent, so an error here is expected and ignored.
     if i_own_session; then
         if [ -n "${GPU_PREV:-}" ] && [ -x "${WINSTEAM_GPU_TOOL:-/nonexistent}" ]; then
             "$WINSTEAM_GPU_TOOL" "$GPU_PREV" "$WINSTEAM_FLATPAK_APP" >>"$LOG" 2>&1 \
@@ -260,8 +257,8 @@ cleanup() {
 # --- is a session already up, and is it the right one? ---
 # Prefix-scoped, not a bare `pgrep steam.exe`: a Steam client running in a
 # different wine prefix (a plain ~/.wine install) is not ours, and matching it
-# refused every launch with no way out. winsteam-stop.sh --status only counts
-# processes whose environment names this prefix.
+# would refuse every launch with no way out. winsteam-stop.sh --status only
+# counts processes whose environment names this prefix.
 running=0
 client_running && running=1
 prev=$(cat "$STATE" 2>/dev/null || echo "")
@@ -313,32 +310,23 @@ fi
 # LD_PRELOAD=libgamemodeauto.so.0 -- the preloaded library registers its own
 # process with the GameMode daemon on startup and releases on exit.
 #
-# An earlier version of this file asserted that "gamemoderun cannot wrap the
-# game: the game is started by steam.exe inside the prefix, out of reach of
-# LD_PRELOAD from here", and worked around it with a `gamemoderun sleep` holder
-# plus a D-Bus RegisterGameByPID against the real game pid, found by polling the
-# client log. That assertion is wrong, and was re-measured: with the preload set
-# in the session environment, steam.exe carries libgamemodeauto in its environ,
-# `gamemoded -s` reports active, and steam.exe itself sits at nice -2 -- i.e.
-# the per-process tuning the old comment called "genuinely out of reach" is
-# applied. The preload is inherited by children, so the game registers itself
-# the same way.
+# The game is started by steam.exe inside the prefix, and the preload still
+# reaches it: with the preload set in the session environment, steam.exe
+# carries libgamemodeauto in its environ, `gamemoded -s` reports active, and
+# steam.exe itself sits at nice -2 -- the per-process tuning is applied. The
+# preload is inherited by children, so the game registers itself the same way.
 #
-# This is strictly better than the old pair: no 90-iteration poll of the client
-# log, no dependency on parsing "Game process updated" (which some launchers
-# never emit), no 24h holder left running if the pid was never resolved, and
-# the daemon releases when the processes exit rather than when this script
-# remembers to clean up.
+# So nothing polls the client log, parses "Game process updated" (which some
+# launchers never emit) or keeps a holder running, and the daemon releases
+# when the processes exit rather than when this script remembers to clean up.
 
 # GameMode, the way gamemoderun does it.
 #
-# The previous approach ran `gamemoderun sleep 86400` as a placeholder client.
-# That did switch on GameMode's SYSTEM-wide effects (CPU governor, GPU
-# performance level), because those apply as soon as any client registers --
-# but the game itself never registered, so it got none of the PER-PROCESS
-# work GameMode exists for: scheduling policy, nice level and I/O priority are
-# applied to the pid that asks, and that pid was a sleep. It also held GameMode
-# on for 24h regardless of when the game exited.
+# A placeholder client (`gamemoderun sleep`) would switch on GameMode's
+# SYSTEM-wide effects (CPU governor, GPU performance level), because those
+# apply as soon as any client registers -- but not the PER-PROCESS work
+# GameMode exists for: scheduling policy, nice level and I/O priority are
+# applied to the pid that asks, and that pid would be a sleep.
 #
 # gamemoderun is not magic: it sets LD_PRELOAD=libgamemodeauto.so.0 and execs.
 # The preload is inherited by every child, so putting it in the session
@@ -384,19 +372,18 @@ GPU_PREV=""
 # `flatpak run` lays the app's own [Environment] overrides over what it
 # inherits, so a GPU pinned there (DRI_PRIME=..., the __NV_PRIME set) beats the
 # variables chosen for the game, and the game starts on the pinned card while
-# the log claims the other one. Measured 2026-11-26: GPU=card1 (AMD) logged
+# the log claims the other one. Measured: GPU=card1 (AMD) logged
 # DRI_PRIME=pci-0000_07_00_0 and the game process had the override's
 # DRI_PRIME=10de:2b85. Say so.
 #
-# Only for a pin that steers somewhere else. Comparing the strings warned
-# twice on every launch of a game that had chosen the pinned card itself:
+# Only for a pin that steers somewhere else. Comparing the strings would warn
+# twice on every launch of a game that chose the pinned card itself:
 # DRI_PRIME=10de:2b85 names the same card the game selected by its PCI slot,
 # and VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp* switches off drivers an NVIDIA
 # game never uses. winsteam_gpu.py pin-agrees compares what they select.
 #
-# One warning for all of them: it is one fact (the overrides choose the GPU),
-# and it used to be one two-line warning per variable, five for one machine,
-# each with its own command. The command removes them all at once.
+# One warning for all of them, not one per variable: it is one fact (the
+# overrides choose the GPU), and its one command removes them all at once.
 flatpak_pin_warnings() {
     _ov=$(flatpak override --user --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null
           flatpak override --show "$WINSTEAM_FLATPAK_APP" 2>/dev/null)
@@ -423,7 +410,7 @@ flatpak_pin_warnings() {
 # environment. An unspecified game follows the interface GPU. A conflicting
 # explicit choice must be acknowledged, then the interface GPU is used for both
 # for this launch. The graphical launcher also saves that aligned choice.
-# Which arguments the client starts with for this game's UI mode (the story
+# Which arguments the client starts with for this game's UI mode (the reason
 # is under "client UI mode" below). Decided this early: the block after this
 # asks winsteam-cef.sh, which reads them.
 case "${GAME_UIMODE:-desktop}" in
@@ -568,17 +555,16 @@ unset _o
 
 # A game asks Windows whether HDR is on for the monitor it is on, and on this
 # build an HDR10 swapchain only comes up as HDR10 on Wine's primary monitor
-# (measured 2026-11-26 with a D3D11 test program: on the other monitor of two
+# (measured with a D3D11 test program: on the other monitor of two
 # the swapchain was sRGB although Windows reported HDR for it). So the first
 # ticked output that is in HDR, switched now or already on before, is made
 # Wine's primary monitor for this session, which is also where a fullscreen
 # game opens. An explicit WAYLANDDRV_PRIMARY_MONITOR, per game, global or from
 # the caller, wins.
 #
-# One the switch reports in HDR, not merely the first one ticked: this used
-# to name the first ticked output before the switch had looked at it, so with
-# an output the switch passes over (a capture device, an unplugged monitor)
-# the game was told to open on a monitor Wine may not have. With none in HDR
+# One the switch reports in HDR, not merely the first one ticked: the switch
+# passes over some outputs (a capture device, an unplugged monitor), and the
+# game must not be told to open on a monitor Wine may not have. With none in HDR
 # the choice is left to run-winsteam-safe.sh, which asks the desktop.
 if [ -n "$GAME_HDR" ] && [ -z "${WAYLANDDRV_PRIMARY_MONITOR+set}" ]; then
     case " $GAME_ENV ${WINSTEAM_GLOBAL_ENV:-} " in
@@ -602,20 +588,12 @@ fi
 #   UIMODE=desktop      (default) an ordinary window
 #   UIMODE=bigpicture             the fullscreen gamepad UI, via -gamepadui
 #
-# This used to poke HKCU\Software\Valve\Steam\StartupMode in user.reg. That
-# never once worked: it wrote to "$DIR/winelandsteam-9999998/pfx/user.reg",
-# which is both the wrong base (DIR is the script directory, not the state
-# directory) and a prefix name this tooling retired. The `[ -f "$reg" ]` guard
-# in front of it turned every launch into a silent no-op, and the live prefix
-# accordingly never had a StartupMode key at all -- so Steam started in desktop
-# mode no matter what UIMODE said.
-#
-# It was the wrong mechanism regardless of the path. user.reg may only be edited
-# while nothing holds the prefix open, because wineserver rewrites it from
-# memory on shutdown, so it had to skip whenever the client was up -- which is
-# the normal case. And Steam rewrites StartupMode from whatever mode it exited
-# in, so the value had to be reapplied on every launch and still raced the
-# client.
+# HKCU\Software\Valve\Steam\StartupMode in user.reg is the wrong mechanism.
+# user.reg may only be edited while nothing holds the prefix open, because
+# wineserver rewrites it from memory on shutdown, so an edit would be skipped
+# whenever the client is up -- which is the normal case. And Steam rewrites
+# StartupMode from whatever mode it exited in, so the value would have to be
+# reapplied on every launch and would still race the client.
 #
 # -gamepadui is the client's own switch (this build's steam.exe and SteamUI.dll
 # both carry it, alongside -bigpicture and -tenfoot). It is applied when the
@@ -626,8 +604,7 @@ fi
 
 # The UI mode is decided when the client starts, so a session that is already up
 # keeps the mode it was started with. Say that plainly rather than printing
-# something that implies the setting was applied -- the silent version of this
-# is what hid the broken registry code for so long.
+# something that implies the setting was applied.
 if [ -n "$WINSTEAM_CLIENT_ARGS" ]; then
     if [ "$running" = "1" ]; then
         echo "  uimode: bigpicture requested, but the client is already running" >&2
@@ -641,17 +618,16 @@ if [ -n "$WINSTEAM_CLIENT_ARGS" ]; then
 fi
 
 # --- ARGS -> the client's per-app launch options ------------------------------
-# ARGS= used to be parsed here and then never used, so every trailing argument
-# configured for a game was silently inert. There is no %command% and no way to
-# smuggle arguments through steam://rungameid, so they have to be written where
-# Windows Steam actually reads them: the per-app LaunchOptions key in
-# localconfig.vdf, which the client appends to the game's command line.
-# The client rewrites that file when it exits, so this only works while it is
-# down -- which is exactly the case on the path that starts it below.
+# There is no %command% and no way to smuggle arguments through
+# steam://rungameid, so they have to be written where Windows Steam actually
+# reads them: the per-app LaunchOptions key in localconfig.vdf, which the
+# client appends to the game's command line. The client rewrites that file
+# when it exits, so this only works while it is down -- which is exactly the
+# case on the path that starts it below.
 #
 # The tool notes what it wrote, and run-winsteam-safe.sh has it take back
-# the launch option of a game whose ARGS has since been emptied: Sekiro kept
-# a test's argument for good, because an empty ARGS wrote nothing at all.
+# the launch option of a game whose ARGS has since been emptied: an empty
+# ARGS writes nothing, so the old argument would otherwise stay for good.
 if [ -n "$GAME_ARGS" ] && [ -f "$DIR/winsteam_launchopts.py" ]; then
     if [ "$running" = "0" ]; then
         if python3 "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
@@ -670,7 +646,7 @@ fi
 # --- the Linux client leaves this game alone ---------------------------------
 # The Linux client changes a Windows game played in the last day or so as
 # soon as it logs on: one with a Linux build is switched to it, one without
-# loses its files, and Windows Steam downloads them again. It left every game
+# loses its files, and Windows Steam downloads them again. It leaves every game
 # with a Proton mapping of its own alone, so one is written for this game
 # while the Linux client is down, when it has none (winsteam/linux_mapping.py;
 # Settings takes back the ones written). Not for a start that only opens the
@@ -702,7 +678,7 @@ if [ "$running" = "0" ]; then
         client_running && break
         # If the launcher has already exited without bringing the client up,
         # stop waiting: it refused (missing patches, unresolved CEF mode, ...)
-        # and spinning the full timeout just turned that into a 4-minute hang.
+        # and spinning the full timeout would turn that into a 4-minute hang.
         if ! kill -0 "$safe_pid" 2>/dev/null; then
             nap 2                     # a moment for a just-forked client
             client_running && break
@@ -729,7 +705,7 @@ if [ "${NO_LAUNCH:-0}" = "1" ]; then
 fi
 # --- PRELAUNCH: anything that must already be running when the game starts ----
 # The client is up and the prefix is live at this point, but the game has not
-# been dispatched yet, so this is the window a %command% wrapper used to occupy.
+# been dispatched yet, so this is the window a %command% wrapper would occupy.
 # For a WINDOWS tool use the in-prefix runner, which joins this prefix's
 # wineserver so the tool is a sibling of the game:
 #   PRELAUNCH=./winsteam-run-in-prefix.sh 'C:\tools\thing.exe'
@@ -748,7 +724,7 @@ echo "  dispatching steam://rungameid/$APPID"
 "$DIR/winsteam-url-handler.sh" "steam://rungameid/$APPID" >>"$LOG" 2>&1
 log "dispatched rungameid/$APPID rc=$?"
 
-# --- resolve the real game pid and register it with gamemode ---
+# --- resolve the real game pid, for POSTLAUNCH ---
 # The client logs the launch as:
 #   Game process updated : AppID <id> ""C:\...\GAME.exe"", ProcID <winpid>
 # ProcID is a WINE pid and means nothing to the host, so the exe basename is
@@ -775,10 +751,10 @@ CLOG="$PREFIX_STEAM/logs/console_log.txt"
 resolve_game_pid() {
     exe="$1"; dir="$2"
     # Directory match FIRST. The exe name from the log is the launcher, so
-    # matching it registers SB.exe (which may exit early and release gamemode
-    # while the game is still up) instead of SB-Win64-Shipping.exe, which is the
-    # process that actually renders. Matching the install directory in the
-    # command line finds the renderer whatever it is called; newest wins.
+    # matching it finds SB.exe (which may exit early while the game is still
+    # up) instead of SB-Win64-Shipping.exe, which is the process that actually
+    # renders. Matching the install directory in the command line finds the
+    # renderer whatever it is called; newest wins.
     if [ -n "$dir" ]; then
         # Never a bare `pgrep -f` on a pattern this script's own command line
         # contains -- the invoking shell self-matches. Exclude our own pid.
@@ -788,10 +764,9 @@ resolve_game_pid() {
     [ -n "$exe" ] && pgrep -x "$(printf '%.15s' "$exe")" 2>/dev/null | head -1 && return 0
     [ -n "$exe" ] && pgrep -f "[\\\\/]$exe" 2>/dev/null | grep -vx "$$" | head -1
 }
-# The pid hunt now serves two consumers, so it runs when EITHER wants it:
-# gamemode registration, and POSTLAUNCH -- a command run once the game is up,
-# with $GAMEPID exported. POSTLAUNCH is how the Linux-side tools that used to
-# ride along with %command% are reproduced here: they attach to the running
+# The pid hunt runs for POSTLAUNCH: a command run once the game is up, with
+# $GAMEPID exported. POSTLAUNCH is how the Linux-side tools that ride along
+# with %command% on Linux Steam are reproduced here: they attach to the running
 # game rather than wrapping it, which is the only thing that can work when the
 # process is started by steam.exe inside the prefix and not by this script.
 # Example (Sekiro):  POSTLAUNCH=./sekirofpsunlock 25 set-fps 255

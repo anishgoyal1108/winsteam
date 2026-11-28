@@ -108,8 +108,7 @@ def read_config() -> dict[str, str]:
     """All settings from the config file, unprefixed hand-edited keys too.
 
     Retired WINSTEAM_CEF_MODE spellings are normalized here so no reader has
-    to know them: "unmanaged" was the opt-in accelerated mode and "auto" the
-    old default.
+    to know them: "unmanaged" reads as "gpu" and "auto" as "software".
     """
     values = load_config(config_path(), only_winsteam=False)
     mode = values.get("WINSTEAM_CEF_MODE")
@@ -164,13 +163,13 @@ def write_config(updates: Mapping[str, str]) -> None:
     out = _rewrite_config_lines(lines, updates)
     body = "\n".join(out).rstrip("\n") + "\n"
     atomic_write(path, body.encode("utf-8", "surrogateescape"))
-    # The refresh has one owner: whoever changed the config. Callers no longer
-    # re-construct the singleton by convention.
+    # The refresh has one owner: whoever changed the config reloads the
+    # singleton here, so no caller re-constructs it.
     env.reload()
 
 
 # Candidate Steam installations, in the order used to break ties. Flatpak
-# first only because something has to be first; it is no longer a preference.
+# first only because something has to be first; it is not a preference.
 STEAM_ROOT_CANDIDATES = (
     ".var/app/com.valvesoftware.Steam/.local/share/Steam",
     ".var/app/com.valvesoftware.Steam/data/Steam",
@@ -182,10 +181,11 @@ STEAM_ROOT_CANDIDATES = (
 def _pick_steam_root(home: Path) -> str | None:
     """Which Steam installation to use, chosen by installed-game count.
 
-    Preferring Flatpak outright was wrong for anyone whose Flatpak Steam is a
-    leftover. Game count is used rather than most-recently-used because the
-    latter would flip the whole configuration the first time the other client
-    was opened. Must stay equivalent to the same selection in winsteam-env.sh.
+    Preferring Flatpak outright would be wrong for anyone whose Flatpak Steam
+    is a leftover. Game count is used rather than most-recently-used because
+    the latter would flip the whole configuration the first time the other
+    client was opened. Must stay equivalent to the same selection in
+    winsteam-env.sh.
     """
     best, best_n = None, -1
     for rel in STEAM_ROOT_CANDIDATES:
@@ -313,7 +313,7 @@ class Env:
             # Windows client, so choosing one silently produces a broken setup.
             # Keyed on the marker patches/10-proton-native-steam.sh leaves,
             # not on the PROTON_NATIVE_STEAM string, which stock proton-salkim
-            # and proton-cachyos now contain too.
+            # and proton-cachyos contain too.
             def patched(d):
                 try:
                     return bool(PATCHED_PROTON_MARKER.search(
@@ -534,8 +534,8 @@ def _prefix_process_running(comm: str | None = None) -> bool:
     Scoped to env.prefix on purpose: a Steam client running in a different wine
     prefix -- a plain ~/.wine install, another tool's prefix -- is not WinSteam's
     and must not be mistaken for it. Matching only the process name (as a bare
-    `pgrep steam.exe` did) reported any such client as ours and then refused to
-    launch the client or a game, with no way out of the UI.
+    `pgrep steam.exe` does) would report any such client as ours and then
+    refuse to launch the client or a game, with no way out of the UI.
 
     Raises OSError when PROC cannot be listed; each caller decides what that
     means.
@@ -596,9 +596,8 @@ def assign_drive_letters(
     """[(path, letter)] for library folders, matching what setup.sh mounts.
 
     Shared deliberately. The wizard and the Settings window both show the user
-    which drive a library will appear as, and when each worked it out for
-    itself they disagreed: one of them handed two libraries on the same disk
-    separate letters, and promised drives that were never created.
+    which drive a library will appear as, and the two must agree with each
+    other and with the drives setup.sh creates.
 
     Two rules, both taken from the install:
 

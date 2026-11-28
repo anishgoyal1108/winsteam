@@ -42,12 +42,11 @@ MIGRATE_FROM=""
 # keeps the build that is in use, and with nothing installed the updater takes
 # the newest whitelisted one, which is what it does on its own.
 #
-# There was a default here until 2026-11-26, read from patches/supported-tag.
-# It made "a run that never mentioned a build" mean "that build": a re-run of
-# setup moved an install that had chosen another whitelisted build back onto
-# it, and with the network down that re-run failed at "could not install the
-# compat tool" with a working build installed. The whitelist decides what a
-# fresh install gets; nothing else names a build.
+# No default here: a default would make "a run that never mentioned a build"
+# mean "that build", so a re-run of setup would move an install that chose
+# another whitelisted build back onto it, and with the network down fail at
+# "could not install the compat tool" with a working build installed. The
+# whitelist decides what a fresh install gets; nothing else names a build.
 TOOL_TAG=""
 # An explicit --tool-tag names the build this run is about, and outranks both
 # the configured tool and whatever is newest on disk.
@@ -87,7 +86,7 @@ for a in "$@"; do
         --shortcuts) DO_SHORTCUTS=1 ;; --no-shortcuts) DO_SHORTCUTS=0 ;;
         # The subcommand itself is in "$@" too; it is dispatched separately.
         run|preflight|verify) ;;
-        # Refuse rather than ignore. A typo used to fall through this case and
+        # Refuse rather than ignore. A typo that fell through this case would
         # run every stage with defaults, which looks identical to a deliberate
         # full run right up until it has changed something the user meant to
         # decline.
@@ -107,8 +106,8 @@ done
 # Progress is scaled to what was actually selected, so the bar is honest.
 # One for every `step` below: the dependency check, the runtime and the
 # verification always run, the client branch and the steam:// handler when
-# the run said anything about them. The runtime and the branch were not
-# counted, and a first-time setup from the wizard read "Step 12 of 10".
+# the run said anything about them. A step left out of the count shows as
+# "Step 12 of 10" in the wizard.
 TOTAL=$((1 + DO_TOOL + DO_PATCHES + 1 + DO_PREFIX + DO_CLIENT + DO_LIBRARY \
          + DO_MIG_LAUNCHOPTS + DO_MIG_SAVES + DO_MIG_CONTROLLERS \
          + DO_MIG_NONSTEAM + BETA_SET + DO_GRAPHICS + DO_DESKTOP + DO_SHORTCUTS \
@@ -133,7 +132,7 @@ if [ -n "$MIGRATE_FROM" ]; then
         _old_root=${WINSTEAM_STEAM_ROOT:-}
         export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
         # Only the folder derived from the old root follows the new one: a
-        # WINSTEAM_COMPAT_DIR of the user's was replaced too.
+        # WINSTEAM_COMPAT_DIR the user set is kept.
         if [ "$WINSTEAM_COMPAT_DIR" = "$_old_root/compatibilitytools.d" ]; then
             WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
         fi
@@ -188,9 +187,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # 0. preflight, report everything missing at once rather than one per run
 # ---------------------------------------------------------------------------
 # What is missing, in words: these reach the wizard as they are, in its log
-# and in the line under its bar. They were the names of the checks
-# ("steam-library", "flatpak:com.valvesoftware.Steam"), and the line under
-# the bar said only "dependencies missing".
+# and in the line under its bar, so they are not the names of the checks
+# ("steam-library", "flatpak:com.valvesoftware.Steam").
 need() { MISSING="${MISSING:+$MISSING; }$1"; }
 
 preflight() {
@@ -203,8 +201,8 @@ preflight() {
     [ -n "$WINSTEAM_STEAM_ROOT" ] \
         || need "a Steam installation (none was found; WINSTEAM_STEAM_ROOT names one)"
     # Flatpak is only a dependency when Steam IS a Flatpak. Requiring it
-    # unconditionally made setup refuse to run on a native install, which is
-    # the one case that has no sandbox to talk to in the first place.
+    # unconditionally would make setup refuse to run on a native install,
+    # which is the one case that has no sandbox to talk to in the first place.
     if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
         have flatpak || need "the command flatpak"
         flatpak info "$WINSTEAM_FLATPAK_APP" >/dev/null 2>&1 \
@@ -249,9 +247,9 @@ run_setup() {
         # After a reset the config names no build, and every start would then
         # take whichever patched build is newest on disk: the build this run
         # verified today, another one the day a second build is unpacked
-        # (seen 2026-11-27: setup over a reset left a config without the
-        # line the first setup had written). Write down the build found,
-        # unless the config already names one.
+        # (seen: setup over a reset left a config without the line the
+        # first setup had written). Write down the build found, unless the
+        # config already names one.
         if ! grep -q '^WINSTEAM_TOOL=' "$WINSTEAM_CONFIG" 2>/dev/null; then
             winsteam_record_tool "$WINSTEAM_TOOL" \
                 && say "recorded WINSTEAM_TOOL=$WINSTEAM_TOOL (the config named no build)"
@@ -375,13 +373,13 @@ run_setup() {
             # is used without any download (above).
             _ss_url="${WINSTEAM_STEAMSETUP_URL:-https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe}"
             # Under another name until it is whole: a transfer that broke
-            # half way used to stay in the cache as SteamSetup.exe, and every
-            # later run then ran that half without asking the network again.
+            # half way must not stay in the cache as SteamSetup.exe, or every
+            # later run runs that half without asking the network again.
             rm -f "$_ss.part"
             curl -fL --retry 3 -o "$_ss.part" "$_ss_url" \
                 || { rm -f "$_ss.part"; die "could not download SteamSetup.exe from $_ss_url"; }
             # A network that answers every address with its own sign-in page
-            # sends a page, with success. Running that got two minutes of
+            # sends a page, with success. Running that gives two minutes of
             # waiting and "Steam did not install".
             is_windows_program "$_ss.part" || {
                 rm -f "$_ss.part"
@@ -391,7 +389,7 @@ run_setup() {
         fi
         # Run it from inside drive_c. $WINSTEAM_CACHE is on the host and is
         # not part of the sandbox's filesystem list, so passing that path
-        # produced an installer that started, found nothing, and exited 0.
+        # gives an installer that starts, finds nothing, and exits 0.
         cp "$_ss" "$WINSTEAM_PREFIX/drive_c/SteamSetup.exe" \
             || die "cannot stage the installer into the prefix"
         # Again here: this stage also runs on a prefix made some other way.
@@ -449,9 +447,9 @@ run_setup() {
     next_letter() {
         for _c in d e f g h i j k l m n o p q r u v w x y; do
             # Free means nothing is there at all. -e follows symlinks, so a
-            # dangling one needs -L as well. An earlier version treated any
-            # symlink as free, which handed the same letter to every library
-            # and silently unmounted the previous one.
+            # dangling one needs -L as well. A symlink is never free: that
+            # would hand the same letter to every library and silently
+            # unmount the previous one.
             if [ ! -e "$_dos/$_c:" ] && [ ! -L "$_dos/$_c:" ]; then
                 printf '%s' "$_c"; return 0
             fi
@@ -486,7 +484,7 @@ run_setup() {
         say "mapped $_let: -> $_libparent   ($_winpath)"
 
         # The file stores the path escaped ("D:\\Steam"), so search for that
-        # form; grepping the unescaped one never matches and made every run
+        # form; grepping the unescaped one never matches, and every run would
         # report "registered" even when it had changed nothing.
         if grep -qF "$_winpath_esc" "$_lf" 2>/dev/null; then
             say "  already registered as $_winpath"
@@ -637,9 +635,9 @@ run_setup() {
         # two sub-folders are two files to give back.
         _rel=${_f#"$_apps"/}
         _id=$(printf '%s' "$_rel" | tr / -)
-        # An entry an earlier run hid is hidden. Each run used to add the
-        # line again, count the entry as newly hidden, and put the already
-        # hidden file into the new backup as if it were the original.
+        # An entry an earlier run hid is left as it is: hiding it again would
+        # add the line again, count the entry as newly hidden, and put the
+        # already hidden file into the new backup as if it were the original.
         if [ "$(entry_key "$_f" Hidden)" = true ] || { keeps_links "$_id" \
              && [ "$(entry_key "$_f" NoDisplay)" = true ]; }; then
             _already=$((_already + 1))
@@ -660,11 +658,11 @@ run_setup() {
         [ "$_kind" = wine ] && _nw=$((_nw + 1))
     done < "$_list"
     # Entries outside the user's folder: a package's, a system-wide
-    # Flatpak's. The Linux client's own entry is normally one of these, and
-    # this stage looked at the user's folder only, so it stayed in the menu.
-    # Such a file is not ours to edit. A file of the same name in the user's
-    # folder decides for it, and one with Hidden=true takes it out of the
-    # menu: deleting that file is the undo.
+    # Flatpak's. The Linux client's own entry is normally one of these, so
+    # the user's folder alone would leave it in the menu. Such a file is not
+    # ours to edit. A file of the same name in the user's folder decides for
+    # it, and one with Hidden=true takes it out of the menu: deleting that
+    # file is the undo.
     _seen="$_bk/.seen"; : > "$_seen"
     _oifs=$IFS; IFS=:
     for _d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
@@ -759,9 +757,9 @@ run_setup() {
 }
 
 # The value of KEY in FILE's [Desktop Entry] group. Only that group: an
-# entry's actions have Exec lines of their own (the user's "Steam (Windows)"
-# entry was taken for Linux Steam by its "Native Linux Steam" action), and a
-# key in an action group says nothing about the entry.
+# entry's actions have Exec lines of their own (a "Native Linux Steam" action
+# would make a "Steam (Windows)" entry pass for Linux Steam), and a key in an
+# action group says nothing about the entry.
 entry_key() {
     awk -v k="$2" '
         /^\[/ { main = ($0 == "[Desktop Entry]"); next }
@@ -783,9 +781,9 @@ steam_entry_kind() {
     fi
 }
 
-# Hidden=true into FILE's [Desktop Entry] group. It was appended to the end
-# of the file, which is the last group: in an entry with actions (Linux
-# Steam's has eleven) that is an action, and the entry stayed in the menu.
+# Hidden=true into FILE's [Desktop Entry] group, not at the end of the file:
+# that is the last group, which in an entry with actions (Linux Steam's has
+# eleven) is an action, and the entry would stay in the menu.
 hide_entry() {
     # Written back into the same file, so that it keeps its mode and owner.
     _he=$(awk '{ print } $0 == "[Desktop Entry]" && !done { print "Hidden=true"; done = 1 }' "$1") \
@@ -794,9 +792,9 @@ hide_entry() {
 
 # NoDisplay=true in FILE's [Desktop Entry] group, in place of any NoDisplay
 # line there: out of the menu, and still an application that opens what it
-# is the default for. Hidden=true means the entry does not exist: when the
-# links were left with the Linux client's entry and the hide stage hid it,
-# KDE's xdg-mime still named it and gio sent the links to WinSteam.
+# is the default for. Hidden=true means the entry does not exist: with the
+# links left with the Linux client's entry and that entry hidden, KDE's
+# xdg-mime still names it and gio sends the links to WinSteam.
 menu_hidden_text() {
     awk '/^\[/ { main = ($0 == "[Desktop Entry]") }
          main && index($0, "NoDisplay=") == 1 { next }
@@ -826,8 +824,8 @@ handler_now() {
 # A run that was not asked to take SCHEME:// links over leaves them with the
 # handler that answered before it (BEFORE). WinSteam's entry can open them,
 # and where no default was ever chosen it is the one xdg-mime and gio answer
-# with once it is written: setup said "left with the existing handler" and
-# the links went to WinSteam (measured 2026-11-26 with a system-wide
+# with once it is written: setup would say "left with the existing handler"
+# and the links would go to WinSteam (measured with a system-wide
 # steam.desktop). So the handler from before is written down as the default.
 keep_handler() {
     _kh_s=$1; _kh_was=$2
@@ -854,9 +852,9 @@ install_desktop() {
     mkdir -p "$_apps"
     # The icon must be installed BEFORE the entries reference it, or the first
     # thing that reads them finds Icon=winsteam with nothing behind it and
-    # caches the miss. It was Icon=winsteam, which made WinSteam
-    # look exactly like Linux Steam in the application menu -- the one place
-    # the two most need telling apart.
+    # caches the miss. Without its own icon WinSteam would look exactly like
+    # Linux Steam in the application menu -- the one place the two most need
+    # telling apart.
     if [ -f "$WINSTEAM_HOME/winsteam_icon.py" ]; then
         python3 "$WINSTEAM_HOME/winsteam_icon.py" 2>&1 | while IFS= read -r _l; do
             say "$_l"
@@ -913,11 +911,9 @@ verify_install() {
     _vks=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" status 2>/dev/null)
     printf '  %-42s %s\n' "vkSumi colour grading layer" "${_vks:-not installed}"
     # Whose steam:// links are is the user's choice, and the wizard's default
-    # leaves them with the handler they had. This line failed the whole
-    # verification unless WinSteam was that handler, so a first-time setup
-    # that had done everything it was asked ended "verification failed"
-    # (seen 2026-11-26 from nothing; it had only ever been run on a machine
-    # where WinSteam was the handler already). It fails a run that was asked
+    # leaves them with the handler they had, so another handler does not
+    # fail the verification: a first-time setup that did everything it was
+    # asked would end "verification failed". It fails a run that was asked
     # to take the links over and did not. Anything else is reported.
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
     if [ "$_h" = "winsteam-url-handler.desktop" ]; then

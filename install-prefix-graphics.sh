@@ -2,15 +2,14 @@
 # install-prefix-graphics.sh: make DXVK / vkd3d-proton / NVAPI authoritative in
 # the Windows Steam prefix.
 #
-# FINDING (2026-08-08): the DLLs were ALREADY present. wineboot seeded this
-# prefix from wineland's share/default_pfx, which ships them pre-installed.
-# verified byte-identical to the dist copies:
+# The DLLs themselves are already in the prefix: wineboot seeds it from
+# wineland's share/default_pfx, which ships them byte-identical to the dist
+# copies:
 #   d3d9 d3d10core d3d11 dxgi  -> dxvk
 #   d3d12 d3d12core            -> vkd3d-proton
 #   nvapi64 nvofapi64          -> nvapi
-# So the prefix was never going to render everything through wined3d/OpenGL.
 #
-# What WAS genuinely missing: DllOverrides. Proton normally passes
+# What the prefix lacks is the DllOverrides. Proton normally passes
 # WINEDLLOVERRIDES in the environment at launch, but games started by Windows
 # Steam never go through the proton script, so nothing declares these DLLs
 # native. Absent an explicit override the load order is wine's default rather

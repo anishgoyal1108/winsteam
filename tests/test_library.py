@@ -15,9 +15,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.env
 
 
-# The script is hyphenated, so it is loaded by path. Its module-level VDF path
-# is taken from the shared environment object, which is replaced first so that
-# importing the script can never point at the machine's real Steam install.
+# winsteam_library.py binds the shared environment object when it is imported
+# (from winsteam.env import env), so that object is replaced while the script
+# is loaded and the module keeps the placeholder: nothing it does at import
+# can reach the machine's real Steam install. Its VDF path is read live
+# (_vdf), not at import.
 PLACEHOLDER_ENV = SimpleNamespace(
     prefix=Path("/nonexistent/winsteam/pfx"),
     steam_dir=Path("/nonexistent/winsteam/pfx/drive_c/Program Files (x86)/Steam"),

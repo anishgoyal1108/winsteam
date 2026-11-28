@@ -89,10 +89,10 @@ class GameGpu:
              the game on that GPU
 
     The sandbox check needs both to tell an override that beats the choice
-    from one that says the same thing. Without them it reported every GPU
+    from one that says the same thing. Without them it would report every GPU
     variable in the user's Flatpak overrides, so a game set to the very card
-    the overrides pin raised "Environment settings need attention" at every
-    Play (seen 2026-11-27 for five pins that all named the selected card).
+    the overrides pin would raise "Environment settings need attention" at
+    every Play (seen for five pins that all named the selected card).
     The launcher fills this in from winsteam.gpu; nothing here asks the
     machine.
     """
@@ -439,8 +439,8 @@ def _validate_offered_renderer(
     the editor greys a switch out and promises a launch warning when the
     selected renderer is not among them. Deriving the warning from that same
     set is what makes the promise true. Read off a second hand-written list, it
-    drifted: ENABLE_VKBASALT and ENABLE_HDR_WSI were greyed out and then
-    reported nothing at all.
+    drifts, and a greyed-out switch such as ENABLE_VKBASALT or ENABLE_HDR_WSI
+    then reports nothing at all.
     """
     option = OPTION_BY_KEY.get(entry.key)
     if option is None or option.renderers >= ALL_RENDERERS:
@@ -1781,8 +1781,8 @@ def _validate_active_conflicts(
         config_entry.value,
         re.IGNORECASE,
     )
-    # DXVK_ASYNC is not mentioned here any more: no installed DXVK build reads
-    # it, so it is reported once as a retired name instead of twice.
+    # DXVK_ASYNC is not checked here: no installed DXVK build reads it, so it
+    # is reported once, as a retired name, and not twice.
     if low_latency and config_entry is not None and config_enables_async:
         reason = "PROTON_DXVK_LOWLATENCY forces DXVK async compilation off. Remove the dxvk.enableAsync=True setting so the environment does not request both behaviors."
         collector.add(low_latency, CONFLICT, "DXVK compilation conflict", reason)
@@ -1967,7 +1967,7 @@ def _report_sandbox_overridden(effective, sandbox, collector):
 # appear in `effective`, so erasing one of them in the sandbox silently stops
 # the chosen game GPU from reaching the game. Which ones those are depends on
 # the GPU: told the game's (game_gpu), only a name WinSteam exports for it is
-# a finding. Not told, every GPU name is, as before.
+# a finding. Not told, every GPU name is.
 def _report_sandbox_managed_cleared(effective, sandbox, collector,
                                     game_gpu=None):
     if game_gpu is not None and game_gpu.scripted:

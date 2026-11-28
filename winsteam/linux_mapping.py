@@ -7,10 +7,10 @@ client logs on it looks at every game the account played in the last day or
 so (its own record, up to about 26 hours; not the manifest's LastPlayed), and
 changes the ones it would install differently, at once: a game with a Linux
 build is switched to it, and one without loses its files. Windows Steam
-downloads both again at its next start (1.19 GB and 0.56 GB here, measured
-2026-11-27). Games that had a Proton mapping of their own in the Linux
-client's config.vdf were left alone: the client then installs them as
-Windows games, which is what they are here.
+downloads both again at its next start (1.19 GB and 0.56 GB here,
+measured). Games with a Proton mapping of their own in the Linux client's
+config.vdf are left alone: the client installs them as Windows games, which
+is what they are here.
 
 HOW
 ---
@@ -240,7 +240,7 @@ def add(steam_root: Path, record: Path, appid: str, tool: str,
 def remove(steam_root: Path, record: Path) -> tuple[list[str], list[str]]:
     """Take back every recorded mapping still as written. Returns (removed
     app ids, app ids left because the user changed or removed them). The
-    record is emptied either way: what is left is no longer WinSteam's."""
+    record is emptied either way: what is left is the user's now."""
     rows = read_record(record)
     if not rows:
         return [], []

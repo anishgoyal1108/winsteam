@@ -5,8 +5,7 @@ WHY
 The Steam library WinSteam mounts is the Linux client's own, and the Linux
 client keeps its compatibility tools in it: every Proton it installs and the
 Steam Linux Runtimes. The Windows client treats each app in a library it scans
-as its own, and it damages these in one of two ways (both measured,
-2026-11-26 and 2026-11-27):
+as its own, and it damages these in one of two ways (both measured):
 
 * Tools whose depot is tagged for Linux (the runtimes, Proton 9.0, Proton
   Experimental). At every start it logs "config changed : removed depots" and
@@ -16,9 +15,9 @@ as its own, and it damages these in one of two ways (both measured,
   takes them for its own and updates them, and the commit fails half way on
   the symlinks a Proton tree is full of.
 
-Nothing in the manifest stops either: AutoUpdateBehavior and a platform
-override were both tried and both ignored. What does stop it is the client not
-seeing the manifest at all.
+Nothing in the manifest stops either: the client ignores AutoUpdateBehavior
+and a platform override alike. What does stop it is the client not seeing the
+manifest at all.
 
 HOW
 ---
@@ -38,7 +37,7 @@ Windows client, when the Linux client is known to be down.
 
 What the Windows client had staged for such an app before it lost sight of
 it stays behind in the shared library: steamapps/downloading/<appid> and
-steamapps/temp/<appid> (Proton 8.0's and 10.0's, measured 2026-11-27).
+steamapps/temp/<appid> (Proton 8.0's and 10.0's, measured).
 Nothing will finish or clear a download of an app the client cannot see, so
 the same run removes the staging of every app in the tools library.
 """
@@ -195,8 +194,8 @@ def tools_in(tools: Path) -> list[str]:
 def summary(tools: Path | None, libraries: list[Path]) -> str:
     """One line on where Linux Steam's tools are, for Settings.
 
-    Nothing in the launcher, the wizard or Settings said that they are moved
-    at all; `winsteam_tools_library.py status` has the details.
+    It is what tells the user the tools are moved at all;
+    `winsteam_tools_library.py status` has the details.
     """
     if tools is None:
         return ("left in the shared library (WINSTEAM_TOOLS_LIBRARY=off): "

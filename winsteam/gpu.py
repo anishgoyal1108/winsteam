@@ -3,10 +3,10 @@ machine's hardware.
 
 WHY THIS EXISTS
 ---------------
-The first version hardcoded one machine: a PCI id for "the compositor GPU", and
-a profile switch that offered exactly "amd" or "nvidia" as though every system
-has one of each. That is wrong even on the machine it was written for, which
-has three GPUs (a discrete AMD, an AMD integrated, and an NVIDIA).
+A hardcoded PCI id for "the compositor GPU", or a profile switch that offers
+exactly "amd" or "nvidia", assumes every system has one of each. That is wrong
+even on the machine this was written on, which has three GPUs (a discrete AMD,
+an AMD integrated, and an NVIDIA).
 
 So: enumerate what is actually present, and let a game pick a device by an
 index or a vendor rather than by a name that only meant something here.
@@ -114,9 +114,8 @@ def gpus() -> list[Gpu]:
             pass  # no pci slot resolved; the card is still listed without one
         vend = VENDORS.get(vendor.lower(), vendor.lower().replace("0x", ""))
         # boot_vga holds 0 or 1; it marks the GPU the firmware booted on, which
-        # is not the same as integrated. An earlier version tested whether the
-        # FILE existed, which is true for every PCI GPU, so the flag it produced
-        # was always False and told nobody anything. There is no portable way
+        # is not the same as integrated. The file exists for every PCI GPU, so
+        # its value is what counts, not its presence. There is no portable way
         # to identify an integrated part across vendors, so nothing is claimed.
         out.append(Gpu(
             card=card.name,
@@ -358,8 +357,8 @@ def pin_agrees(selector: str | int | None, key: str, value: str) -> bool:
     variable pinned there decides where the game renders. That only matters
     when it steers somewhere else: a pin that selects the same physical card,
     or disables only other vendors' drivers, changes nothing. Comparing the
-    strings instead said "DRI_PRIME=10de:2b85 wins over this game's GPU
-    choice" about a game that had chosen that very card by its PCI slot.
+    strings would say "DRI_PRIME=10de:2b85 wins over this game's GPU choice"
+    about a game that chose that very card by its PCI slot.
 
     False for anything that cannot be shown to agree, which keeps the warning.
     """
@@ -407,8 +406,8 @@ def sandbox_pins() -> dict[str, str]:
     Empty too with a GPU profile script (WINSTEAM_GPU_TOOL): the script
     rewrites the overrides for each game at launch, so what they hold now is
     the last game's card and not where the next game will render. Read as
-    they were, a game set to another card was told "the overrides win"
-    although the script would switch them. winsteam-game.sh does not warn
+    they stand, they would tell a game set to another card "the overrides
+    win" although the script switches them. winsteam-game.sh does not warn
     about pins either when it has a script to run.
     """
     if profile_script():
@@ -445,8 +444,8 @@ def offered_game_gpu(interface_selector: str | int | None = None,
     """The GPU a game with no saved choice is offered: the one it would
     start on if nothing were chosen for it, and what chose it: "interface",
     "overrides", "display", or "" when nothing can be told. The launcher
-    says the first two on the card's row: the display card's row says
-    so already.
+    says the first two on the card's row: the display card's row says so
+    already.
 
     interface_selector is the GPU an accelerated Steam interface is drawn
     on, empty when the interface is not accelerated. A game inherits the
@@ -456,10 +455,10 @@ def offered_game_gpu(interface_selector: str | int | None = None,
     the GPU they leave a game on is the answer. Only then the display GPU,
     which avoids a cross-GPU copy of every frame.
 
-    The display GPU used to be offered whatever the other two said. Where
-    they point at another card, that made the first Play of every game ask
-    "GPU settings do not match", and the answer was the choice the overrides
-    beat (measured 2026-11-27).
+    The display GPU comes only after the other two. Where they point at
+    another card, offering it instead makes the first Play of every game ask
+    "GPU settings do not match", and the answer is the choice the overrides
+    beat (measured).
     """
     interface = resolve(interface_selector)
     if interface is not None:
@@ -554,8 +553,8 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     app.setApplicationName("WinSteam")
     apply_app_theme(app)
     # The shell caller can only force the interface GPU onto the game, so
-    # the other answer is not offered (it was, and did what Cancel
-    # does), and anything but that one means "do not proceed".
+    # the other answer is not offered (it would do what Cancel does), and
+    # anything but that one means "do not proceed".
     choice = choose_gpu_alignment(
         None,
         device_label(interface_gpu),

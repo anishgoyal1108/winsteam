@@ -21,7 +21,7 @@ entry the Windows client sees only the receiver's control interface, keeps
 the controller "disconnected", and games get a plain XInput pad with no Steam
 Input: no per-game layout, no trackpads, no Steam button. With it the client
 reads the controller itself (measured on a Steam Controller on its wireless
-puck, 2026-11-26; the comment in run-winsteam-safe.sh has the details).
+puck; the comment in run-winsteam-safe.sh has the details).
 
 Why not simply every device: PROTON_ENABLE_HIDRAW=1 turns *every* HID device
 into raw HID, and a game that enumerates HID at startup then has to walk all

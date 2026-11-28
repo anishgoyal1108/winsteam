@@ -29,9 +29,11 @@
 #           prints nothing on success.
 #   usable  exit 0 when GPU acceleration can take effect in this build at
 #           all: the payload is installed, or the build draws the UI from
-#           any GPU by itself. winsteam-cef.sh asks this on every client
-#           start, and then `active` to decide whether a GPU the desktop is
-#           not shown on may be used; it prints nothing.
+#           any GPU by itself; it prints nothing.
+#
+# winsteam/compat.py answers the same two questions from the same files
+# (cef_payload_active, cef_gpu_usable) when a client starts; `active` and
+# `usable` are here for checking a build by hand.
 #
 # What never changes: a payload is never installed into a build it was not
 # measured to fit, and a build that cannot be measured at all is an error.
@@ -125,10 +127,10 @@ fi
 # syscall numbering, win32u.so's exports, what the untouched drivers demand of
 # it, and ntdll.so's exports -- and the tree has to be the release whose Wine
 # source the payload was built from (patches/compat-fingerprint lists both).
-# The measurement alone was the rule until 2026-11-26: wineland-11.0-20261119
-# measures exactly what 20261124 does and is 33 Wine commits older, and with
-# this payload in it the Steam client took 12 GB of memory a second and never
-# drew a window.
+# The measurement alone is not enough: wineland-11.0-20261119 measures
+# exactly what 20261124 does and is 33 Wine commits older, and with this
+# payload in it the Steam client took 12 GB of memory a second and never drew
+# a window.
 actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
 # No reader, no verdict, no patch. Swapping the libraries in on the assumption
 # that a build is fine is the one outcome worse than refusing a good one.

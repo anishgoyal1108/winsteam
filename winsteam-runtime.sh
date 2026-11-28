@@ -7,10 +7,10 @@
 #   winsteam-runtime.sh path     print the runtime directory a launch would use
 #
 # WHY WINSTEAM KEEPS ITS OWN
-# Proton is started through the Steam Linux Runtime's _v2-entry-point, and the
-# only copy used to be the one in the Steam library:
+# Proton is started through the Steam Linux Runtime's _v2-entry-point, and
+# Steam installs that in the Steam library:
 #
-#   <Steam>/steamapps/common/<runtime>     (SteamLinuxRuntime_4 today)
+#   <Steam>/steamapps/common/<runtime>     (e.g. SteamLinuxRuntime_4)
 #
 # That library is shared with the Windows Steam client WinSteam runs, and the
 # Windows client treats every app in it as its own. The runtime has no Windows
@@ -20,10 +20,10 @@
 #   AppID 4183110 starting commit ... to "D:\Steam\steamapps\common\
 #   SteamLinuxRuntime_4" : 0 updated, 0 moved, 8003 deleted files
 #
-# (measured 2026-11-26, and before that on 2026-08-21). _v2-entry-point is
-# among the deleted files, so the session that did it was the last one that
-# could start: WinSteam deleted what WinSteam launches through, and stayed
-# broken until the Linux client was started and told to validate the runtime.
+# (measured twice). _v2-entry-point is among the deleted files, so with only
+# the library's copy the session that does it is the last one that can
+# start: WinSteam deletes what WinSteam launches through, and stays broken
+# until the Linux client is started and told to validate the runtime.
 #
 # The private copy lives outside steamapps/, where neither client's content
 # system looks, so nothing either of them does to the library reaches it.
@@ -76,8 +76,7 @@ describe() {
 # An install is staged beside the destination, and the stage is a whole
 # runtime (700 MB): whatever ends this script, a failure, Ctrl-C or the
 # launcher being closed, takes the stage away again. Without this each
-# interrupted install left one behind for good, under a name with its process
-# id in it that no later run looked for.
+# interrupted install would leave one behind.
 STAGE=
 cleanup() {
     # Only a run that began an install has anything to take back; `status`
@@ -92,7 +91,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # install_tree moves the working copy aside for the instant between its two
-# renames. A run that ended exactly there left no runtime under the real name
+# renames. A run that ends exactly there leaves no runtime under the real name
 # and a complete one under the other: that one is the runtime.
 restore_previous() {
     if [ ! -e "$WINSTEAM_RUNTIME_DIR" ] && [ -e "$WINSTEAM_RUNTIME_DIR.previous" ]; then
@@ -101,9 +100,9 @@ restore_previous() {
 }
 
 # Stages a run left that could not clean up after itself (killed outright, a
-# power cut, or a version of this script from before it did). The name ends
-# in the process id of the run that made it; one whose process is still
-# there is another install in progress and is left alone.
+# power cut). The name ends in the process id of the run that made it; one
+# whose process is still there is another install in progress and is left
+# alone.
 sweep_stale_stages() {
     for _old in "$WINSTEAM_RUNTIME_DIR".new.*; do
         [ -e "$_old" ] || continue
@@ -163,8 +162,8 @@ download() {
     mkdir -p "$_cache" || die "cannot create $_cache"
     # Fetched beside the list kept from the last time, which it replaces only
     # once it has arrived. When it cannot be fetched (no network), the kept
-    # list still verifies an archive already in the cache: `ensure` used to
-    # fail then, with a verified archive sitting right there.
+    # list still verifies an archive already in the cache, so `ensure` does
+    # not fail with a verified archive sitting right there.
     _offline=0
     if curl -fsSL --retry 3 -o "$_cache/SHA256SUMS.part" "$_base/SHA256SUMS"; then
         mv -f "$_cache/SHA256SUMS.part" "$_cache/SHA256SUMS" \

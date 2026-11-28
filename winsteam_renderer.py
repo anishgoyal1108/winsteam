@@ -6,9 +6,9 @@ Steam overlay needs for it.
 WHY THIS EXISTS
 ---------------
 The overlay reaches a game through a different door for each engine, and each
-door needed a different fix:
+door needs a different fix:
 
-  d3d9   32-bit D3D9/D3D9Ex. Never touches DXGI. Always worked; nothing to do.
+  d3d9   32-bit D3D9/D3D9Ex. Never touches DXGI. Works as it is; nothing to do.
 
   d3d8   DXVK's D3D8 frontend feeds its D3D9 backend. Both DLLs are required,
          and the Steam overlay hooks the resulting D3D9 presentation path.
@@ -33,27 +33,25 @@ door needed a different fix:
   vkd3d  D3D12 via vkd3d-proton.
          Both are hooked by GameOverlayRenderer64.dll inline-patching
          IDXGIFactory2::CreateSwapChainForHwnd in dxgi.dll. Valve's hot-patcher
-         could not length-decode the prologue DXVK's compiler emitted there, so
-         the hook silently failed and nothing rendered. DXVK 3.1 fixed that at
-         the source (doitsujin/dxvk#5832, reworked to ms_hook_prologue in
-         #5846): its DXGI entry points are built hot-patchable. Every build
-         WinSteam offers ships DXVK 3.1 or later, so these two need nothing.
-         WinSteam 0.1 patched the shipped dxgi.dll in place instead
-         (patches/20-dxvk-overlay-hookfix.sh, retired in 0.2.0).
+         cannot length-decode the prologue DXVK's compiler emits there before
+         3.1, so the hook silently fails and nothing renders. From DXVK 3.1
+         (doitsujin/dxvk#5832, reworked to ms_hook_prologue in #5846) its DXGI
+         entry points are built hot-patchable. Every build WinSteam offers
+         ships DXVK 3.1 or later, so these two need nothing.
 
   vulkan Native Vulkan. Completely different mechanism: the overlay does not
          hook Vulkan at all, it only *exports* VulkanSteamOverlayPresent() for
          Steam's implicit layer VK_LAYER_VALVE_steam_overlay to call. That layer
          is a Windows PE registered under HKLM\\Software\\Khronos\\Vulkan\\
          ImplicitLayers -- and wine's builtin vulkan-1.dll is a minimal loader
-         that never reads that key, so the layer was never loaded.
+         that never reads that key, so the layer is never loaded.
 
          winevulkan.dll already exports the full ICD interface
          (vk_icdGetInstanceProcAddr, vk_icdNegotiateLoaderICDInterfaceVersion)
          and ships winevulkan.json, i.e. it is built to sit *under* a real
          loader. Steam ships a genuine 64-bit Khronos loader with CEF. WinSteam
          uses that when possible and downloads a pinned, verified LunarG runtime
-         for the 32-bit loader that current Steam builds no longer ship.
+         for the 32-bit loader, which current Steam builds do not ship.
          Dropping the matching loader next to the game's executable and setting
          WINEDLLOVERRIDES=vulkan-1=n,b makes wine prefer it. The real loader then
          reads the registry and loads the overlay layer, which is gated behind
@@ -137,10 +135,10 @@ ENGINES = get_args(Renderer)
 # Marker so revert only ever removes a file we put there.
 MARKER = ".winsteam-overlay-loader"
 
-# Filenames revert must clean up next to a marker. Only vulkan-1.dll is staged
-# today; winevulkan.dll is listed because an earlier revision of the D7VK seam
-# staged the loader under that name, which deadlocked wined3d (it loads
-# winevulkan.dll by name in-process) and was withdrawn.
+# Filenames revert must clean up next to a marker. Only vulkan-1.dll is
+# staged. winevulkan.dll is listed too: a loader under that name deadlocks
+# wined3d (it loads winevulkan.dll by name in-process), so one left beside a
+# marker must go.
 LOADER_NAMES = ("vulkan-1.dll", "winevulkan.dll")
 
 

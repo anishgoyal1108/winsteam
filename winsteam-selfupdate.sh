@@ -77,8 +77,8 @@ version_gt() {
 }
 
 latest_release() {
-    # No repository configured means no feed to ask, which is the current
-    # state: report nothing rather than guessing at a URL that does not exist.
+    # No repository configured means no feed to ask: report nothing rather
+    # than guessing at a URL that does not exist.
     [ -n "$WINSTEAM_SELF_REPO" ] || return 1
     have curl || return 1
     curl -fsSL -m 25 "$WINSTEAM_GITHUB_API/repos/$WINSTEAM_SELF_REPO/releases/latest" \
@@ -88,8 +88,8 @@ latest_release() {
 cmd_check() {
     _cur=$(installed_version)
     _new=$(latest_release || true)
-    # Not "up to date": nothing is known about what is published. It had
-    # exit 0, and the settings window then put this under "Up to date".
+    # Not "up to date": nothing is known about what is published, and exit 0
+    # would put this under "Up to date" in the settings window.
     if [ -z "$_new" ]; then
         echo "WinSteam $_cur is installed."
         echo "Could not reach the release feed at $RELEASES_URL"
@@ -99,8 +99,7 @@ cmd_check() {
         echo "Installed: $_cur"
         echo "Available: $_new"
         # A copy `install` refuses has its own code, so that whoever asks
-        # does not offer an install that can only end in that refusal (the
-        # settings window did: "Install?", and Yes showed the refusal).
+        # does not offer an install that can only end in that refusal.
         if package_managed; then
             echo
             echo "This copy was installed as a package, so update it with pacman"
@@ -142,7 +141,7 @@ cmd_install() {
 
     # Forward only. The feed's newest release is not always newer than what
     # is installed (a copy made from the development branch is ahead of it),
-    # and this used to install it all the same and call that "updated".
+    # and installing it then would be a step back called "updated".
     _cur=$(installed_version)
     if [ "${WINSTEAM_FORCE:-0}" != 1 ] && ! version_gt "${_new#v}" "$_cur"; then
         echo "WinSteam $_cur is installed and the newest release is $_new: nothing to install."
@@ -181,8 +180,8 @@ cmd_install() {
     rm -rf "$_src/.git"
 
     # Keep the previous tree so a bad release can be rolled back by hand.
-    # Nothing is replaced unless that copy is complete: a copy that failed
-    # used to go unnoticed, and the update went ahead without one.
+    # Nothing is replaced unless that copy is complete: a copy that fails
+    # stops the update here.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk" || die "cannot create $_bk"
     cp -a "$WINSTEAM_HOME"/. "$_bk"/ || {
@@ -201,8 +200,8 @@ cmd_install() {
     # them. One the new release does not have is removed, and said: a
     # dropped script could otherwise still be run, and a dropped module
     # could shadow a package of the same name. A file it did not note is
-    # not ours to remove (a copy installed before the list existed has
-    # none, so nothing is removed the first time).
+    # not ours to remove (a copy with no list noted nothing, so nothing is
+    # removed).
     _list="$WINSTEAM_HOME/$RELEASE_FILES"
     : > "$TMP/files"
     for _e in "$_src"/* "$_src"/.[!.]*; do

@@ -311,7 +311,7 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
     the game's GPU (winsteam-game.sh, through `winsteam_gpu.py confirm`: the
     session it starts keeps the interface GPU of the settings). The answer
     is not offered then either, and the text says where that is changed:
-    the button used to be there and did what Cancel does.
+    a button there could only do what Cancel does.
     """
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("GPU settings do not match")
@@ -387,8 +387,8 @@ def choose_close_action(parent, starting=None) -> str:
 
     starting: None while Windows Steam runs. For a launch of this window
     still coming up, with no process of the prefix there yet, the name of
-    the game it starts, or "" for the client on its own. The question said
-    "still running under Proton" then, with no client anywhere. And
+    the game it starts, or "" for the client on its own: "still running
+    under Proton" would be untrue then, with no client anywhere. And
     Force Kill is not offered then: winsteam-stop.sh stops the wrapper and
     the prefix, and a launch that has not started the wrapper yet goes on
     and starts the client after it (tests/test_stop_scope.py).

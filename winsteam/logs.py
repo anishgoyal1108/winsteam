@@ -2,13 +2,13 @@
 
 WHY THIS EXISTS
 ---------------
-Every entry point that starts the Windows Steam client used to spawn it with
-stdout and stderr sent to /dev/null. When it failed there was nothing to see:
-the launcher said "Starting the Windows Steam client..." and then sat there. The
-real message -- a missing Proton script, a file owned by root, a sandbox that
-cannot write the prefix -- was printed and thrown away.
+A client started with stdout and stderr sent to /dev/null fails with nothing
+to see: the launcher says "Starting the Windows Steam client..." and sits
+there, while the real message -- a missing Proton script, a file owned by
+root, a sandbox that cannot write the prefix -- is printed and thrown away.
 
-So nothing is discarded any more. Two pieces:
+So every entry point that starts the Windows Steam client keeps its output.
+Two pieces:
 
   Runner     starts a command, streams its output somewhere it can be read,
              and reports a failure rather than swallowing it. It also notices
@@ -192,11 +192,10 @@ class Runner:
     A session is not the window's to end. winsteam-game.sh waits for as long
     as the client runs, and its exit trap is what turns HDR off, puts the
     Flatpak GPU profile back and gives up the session; run-winsteam-safe.sh
-    is what starts the client again when Steam asks to be restarted. Both
-    used to be children on a pipe: closing the window with "Close WinSteam
-    Anyway" had Qt kill them on the way out, with no trap run, so the
-    session went on with HDR switched on and nobody left to switch it off
-    (seen 2026-11-27).
+    is what starts the client again when Steam asks to be restarted. As
+    children on a pipe, closing the window with "Close WinSteam Anyway"
+    would have Qt kill them on the way out with no trap run, and the session
+    would go on with HDR switched on and nobody left to switch it off.
 
     With log_path the command is started in a session of its own, writing to
     that file, and this follows the file; in a user scope of its own as
@@ -223,8 +222,8 @@ class Runner:
         self.proc: QProcess | subprocess.Popen[bytes] | _Adopted | None = None
         self.buffer: list[str] = []
         # Whatever arrived after the last newline. A read returns whatever the
-        # pipe had, not whole lines, so a line longer than the buffer used to
-        # be delivered as two.
+        # pipe had, not whole lines, so without it a line longer than the
+        # buffer would be delivered as two.
         self._partial = ""
         self._label = ""
         self._elapsed = None
@@ -484,10 +483,9 @@ class Runner:
     def _error(self, err):
         if err == _CRASHED:
             # Ended by a signal, long after it started. finished() follows
-            # and says which. This used to print "[could not start: ...]"
-            # too, under a client that had been running and was then stopped
-            # (seen 2026-11-27 in the wizard's log and in the launcher's Run
-            # Log).
+            # and says which; printing "[could not start: ...]" as well would
+            # claim that a client which ran and was then stopped never
+            # started.
             return
         if err == _FAILED_TO_START:
             # A process that cannot even be started reports no exit code, so
@@ -641,7 +639,7 @@ class OutputDialog(QDialog):
 
 def size_text(size: int) -> str:
     """A log's size for the Logs window's list. Below 1 KB in bytes: a file
-    of 380 bytes read "(0 KB)", as if it were empty."""
+    of 380 bytes in KB reads "(0 KB)", as if it were empty."""
     if size < 1024:
         return "1 byte" if size == 1 else f"{size} bytes"
     return f"{size / 1024:.0f} KB"

@@ -765,6 +765,15 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("usage:", err)
 
+    def test_the_usage_names_the_command_that_runs_it(self):
+        """There is no winsteam_dxwrapper.py: the module runs with -m."""
+        _code, _out, err = self._run(["dxwrapper", "frobnicate"])
+
+        self.assertEqual(err.strip(), "usage: python3 -m winsteam.renderer."
+                                      "dxwrapper [install|status]")
+        self.assertFalse(
+            (Path(__file__).parents[1] / "winsteam_dxwrapper.py").exists())
+
 
 class ManagedSwitchTests(unittest.TestCase):
     """The conversion switch belongs to the mode, not to a stored setting."""

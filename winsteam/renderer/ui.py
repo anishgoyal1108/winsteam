@@ -276,8 +276,8 @@ class RendererCompatibilityPanel(QWidget):
         # Settings this panel cannot show are only carried forward when the
         # user has asked to see the wider set. Otherwise they are dropped on
         # the next save: a setting nobody can see is a setting nobody can
-        # check, and it was still being written into the renderer's file and
-        # coming back the moment its prerequisite was satisfied again.
+        # check, and kept in the renderer's file it would come back the
+        # moment its prerequisite is satisfied again.
         self._preserved = {
             key: value for key, value in values.items()
             if key not in visible_keys
@@ -345,7 +345,7 @@ class RendererCompatibilityPanel(QWidget):
 
     # An option's heading follows what reads it, not the first word of its key.
     # dxvk.hud.* share a prefix with the rest of DXVK but are a separate
-    # overlay with its own output, and under one "DXVK" heading there was no
+    # overlay with its own output, and under one "DXVK" heading there is no
     # way to tell the two apart.
     ADAPTER_GROUPS = {
         "dxvk_hud": "DXVK HUD",
@@ -450,9 +450,8 @@ class RendererCompatibilityPanel(QWidget):
     def _dropped_issues(self) -> list[ConfigIssue]:
         """Name what saving will remove, rather than removing it quietly.
 
-        These used to be written back into the renderer's file unseen. They
-        are dropped now, so the one thing that must not also disappear is the
-        fact that they were ever there.
+        Saving drops these, so the one thing that must not also disappear is
+        the fact that they were there.
         """
         return [
             ConfigIssue(

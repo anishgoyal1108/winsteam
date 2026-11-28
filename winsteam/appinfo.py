@@ -34,10 +34,10 @@ key strings with u32 indices into it, which is why scanning for a literal
 
 THE FORMAT: ONE FILE PER SHARD, appcache/appinfo/appinfo_XX.vdf
 ---------------------------------------------------------------
-The client of 2026-11-26 replaced the single file with a directory of 256
-files, magic 0x0756442A, and removed appinfo.vdf. Nothing is published about
-the layout; this is what both clients' caches hold (508 shards, 2064 apps
-read on 2026-11-27). Each shard is whole in itself:
+Newer clients keep a directory of 256 files, magic 0x0756442A, instead of
+the single file, and have no appinfo.vdf. Nothing is published about the
+layout; this is what both clients' caches hold (508 shards, 2064 apps
+read). Each shard is whole in itself:
 
   header        eleven u32: magic, universe, this shard's number, the number
                 of shards, app count, directory size, string count, string
@@ -128,8 +128,8 @@ class AppInfo:
         """Text up to the next NUL, which must arrive before `end`.
 
         Bounded because these strings sit inside a record whose length the
-        container declares: a final node with no terminator of its own used to
-        run on into the next app's section and hand back its value.
+        container declares: unbounded, a final node with no terminator of its
+        own would run on into the next app's section and hand back its value.
         """
         limit = len(b) if end is None else min(end, len(b))
         j = b.find(b"\x00", i, limit)
@@ -157,7 +157,7 @@ class AppInfo:
 
         appinfo/common/name and appinfo/extended/common/name have the same
         tail; the canonical one is the one nearer the root, and taking
-        whichever came last let a deeper table shadow it.
+        whichever comes last would let a deeper table shadow it.
         """
         best = found.get(tail)
         if best is None or depth < best[0]:

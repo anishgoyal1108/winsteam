@@ -193,8 +193,8 @@ def needs_first_time_setup() -> bool:
 def reset_kept_client() -> bool:
     """Whether the gate is up after a reset that left the client in place.
 
-    The gate then said "No Windows Steam client was found yet" above a prefix
-    that held one.
+    The gate must not then say "No Windows Steam client was found yet" above
+    a prefix that holds one.
     """
     return _setup_marker().exists() and windows_client_installed()
 
@@ -248,7 +248,7 @@ def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
         env.home / "winsteam-games.conf",   # legacy location
         env.state / "session-appid",
         env.state / "session-owner",
-        # Per-game data too, once left behind: each game's
+        # Per-game data too: each game's
         # renderer settings (winsteam.renderer.config.config_root, spelled
         # out so it follows the config_path this module is given), and the
         # copies of them a running game reads, which live in the prefix
@@ -276,8 +276,8 @@ def prefix_library_games() -> list[tuple[str, int]]:
     """The games installed in the prefix's own library, as (name, bytes).
 
     A first install lands there, on C:, under WinSteam's state directory, and
-    "Reset everything" deletes it with the prefix. The reset said "Either
-    choice keeps your installed games".
+    "Reset everything" deletes it with the prefix, so the reset names them
+    rather than saying "Either choice keeps your installed games".
     """
     steamapps = Path(env.steam_dir) / "steamapps"
     games = []
@@ -322,9 +322,9 @@ RESET_KEEPS = ("Menu entries WinSteam added, their icons and the backups of "
 
 def mappings_kept_text() -> str:
     """What the reset says about the Proton mappings WinSteam wrote into the
-    Linux client, when it wrote any: they are in the Linux client's
-    config, which a reset does not touch, and their record in the state
-    folder stays with them, so Settings can still take them back."""
+    Linux client, when it wrote any: they are in the Linux client's config,
+    which a reset does not touch, and their record in the state folder stays
+    with them, so Settings can still take them back."""
     from winsteam import linux_mapping
 
     rows = linux_mapping.read_record(env.state / linux_mapping.RECORD_NAME)
@@ -361,8 +361,8 @@ def restored_prefix_note(settings: str) -> str:
 def restore_backup_interactively(parent) -> bool:
     """Ask for a .bak, confirm, and write its settings and per-game config.
 
-    Used by Settings and by the setup gate, which could not reach Settings
-    once. True when the backup was restored.
+    Used by Settings and by the setup gate, which cannot reach Settings.
+    True when the backup was restored.
     """
     from winsteam.settings import backup as backup_mod
 
@@ -453,11 +453,11 @@ def _restored_file(payload: str) -> bytes:
 
     A backup carries each payload without its outer line breaks (the fence
     above it counts lines), so the last line arrives unterminated. Written
-    back that way, the settings file lost its last setting on the shell side:
-    winsteam-env.sh reads it a line at a time, and `read` reports a line with
-    no line break after it as the end of the file. Seen on 2026-11-27, where
-    the last line was WINSTEAM_TOOL: the launcher showed the restored build
-    and the session scripts fell back to whichever build was newest on disk.
+    back that way, the settings file loses its last setting on the shell
+    side: winsteam-env.sh reads it a line at a time, and `read` reports a
+    line with no line break after it as the end of the file. With
+    WINSTEAM_TOOL last, the launcher would show the restored build while the
+    session scripts fall back to whichever build is newest on disk.
     """
     text = payload.rstrip("\n")
     return (text + "\n" if text else "").encode("utf-8", "surrogateescape")
@@ -638,8 +638,8 @@ class SettingsActions(QDialog):
             )
             return
         # Put the one worth installing in front of the user rather than
-        # making them find it, and say that it is there: the text asked to
-        # replace the Proton version after this had selected it.
+        # making them find it, and say that it is there: the text must not
+        # ask to replace a Proton version this has already selected.
         idx = self.proton_combo.findData(newest)
         if idx >= 0:
             self.proton_combo.setCurrentIndex(idx)
@@ -663,10 +663,10 @@ class SettingsActions(QDialog):
 
         Its exit codes: 0 up to date, 10 a newer release it can install here,
         11 a newer release this copy takes from pacman or git (its own text
-        says which), 12 the feed was not read. Every answer used to be either
-        "Install?" or "Up to date": a package or a checkout was asked
-        "WinSteam has updates! Install?" and Yes could only show the refusal,
-        and a feed that could not be reached was titled "Up to date".
+        says which), 12 the feed was not read. Each has its own answer: a
+        package or a checkout asked "WinSteam has updates! Install?" could
+        only show the refusal on Yes, and a feed that could not be reached is
+        not "Up to date".
         """
         script = env.home / "winsteam-selfupdate.sh"
         if not script.is_file():
@@ -797,7 +797,7 @@ class SettingsActions(QDialog):
         # settings it was started with, and the wider one deletes the wine
         # prefix out from under the client (its processes go on running from
         # files that are gone, and setup then finds "Steam is running" in a
-        # prefix that does not exist). Until 2026-11-27 nothing here looked.
+        # prefix that does not exist).
         if session_running():
             QMessageBox.warning(
                 self, "Windows Steam is running",
@@ -1169,9 +1169,9 @@ class SettingsActions(QDialog):
         even if the download fails.
 
         Returns what to add to "Settings Saved" when the selected build was
-        not installed (declined, or the install failed), else "". The saved
-        message said only that the settings apply to the next session, which
-        read as the new build too.
+        not installed (declined, or the install failed), else "". Without
+        it, the saved message says only that the settings apply to the next
+        session, which reads as the new build too.
         """
         want = self.proton_combo.currentData() or ""
         if not want or want == self._proton_start:

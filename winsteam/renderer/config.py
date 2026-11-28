@@ -182,10 +182,10 @@ def read_renderer_config(
     return _migrate_hud_string(values)
 
 
-# The HUD used to be one free-text dxvk.hud box. It is a checkbox per element
-# now, and both wrote the same config key, so the two would have produced two
-# dxvk.hud lines in one file where DXVK keeps only the last. A saved string is
-# expanded into the new keys instead of being dropped or fought over.
+# A saved dxvk.hud string is the free-text form of the HUD; the editor has a
+# checkbox per element. Both use the same config key, and DXVK keeps only the
+# last dxvk.hud line in a file, so a saved string is expanded into the
+# per-element keys instead of being dropped or fought over.
 HUD_SETTING_KEYS = frozenset({"scale", "opacity"})
 
 
@@ -613,7 +613,7 @@ def _adapter_environment_issues(
     environment: Mapping[str, str],
 ) -> list[ConfigIssue]:
     issues = []
-    # Every option here now writes a configuration file or a config string of
+    # Every option here writes a configuration file or a config string of
     # its own, so the overlap that matters is with the variable that carries
     # that configuration, not with a same-named environment switch.
     family_variables = {
@@ -690,8 +690,8 @@ def write_renderer_config(
     """Save a game's settings for one renderer, and return where they go.
 
     A profile with nothing in it has no file. Every Play saves, so writing
-    the two header lines regardless left a renderers/<appid>/ directory for
-    each game that was ever started, none of which said anything. A profile
+    the two header lines regardless would leave a renderers/<appid>/
+    directory that says nothing for every game ever started. A profile
     that has just lost its last setting loses its file with it: left behind,
     the file would go on saying what the editor no longer shows.
     """
@@ -914,8 +914,8 @@ def write_active_renderer_config(
             (out.hud_elements or ["1"]) + out.hud_settings
         )
 
-    # Earlier versions wrote these beside the saved settings, where the game
-    # could not read them. Those files are stale by definition, so they go.
+    # An active file beside the saved settings is out of the game's reach
+    # and stale by definition, so it goes.
     for name in ("active-dxvk", "active-vkbasalt", "active-vksumi"):
         legacy = renderer_config_path(appid, name, root)
         if legacy != active_config_path(appid, name, active_root):

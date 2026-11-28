@@ -33,8 +33,8 @@ if [ -r "$WINSTEAM_CONFIG" ]; then
     # so a later line can replace those and only those.
     # "|| [ -n "$_line" ]": a last line with no line break after it is still
     # a line. `read` returns non-zero for it, having filled the variable, and
-    # without this the loop ended one setting early (a file written by hand,
-    # or by a restore before 2026-11-27). The whole line is read and split
+    # without this the loop would end one setting early (a file written by
+    # hand, or restored from elsewhere). The whole line is read and split
     # here because `read` with IFS="=" drops a "=" the value ends with.
     _bom=$(printf '\357\273\277')
     _file_keys=" "
@@ -93,7 +93,7 @@ export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
 
 # --- the Steam library root --------------------------------------------------
 # Chosen by installed-game count, not by preferring one packaging over the
-# other: a leftover Flatpak used to win over a real native install. An explicit
+# other: a leftover Flatpak must not win over a real native install. An explicit
 # WINSTEAM_STEAM_ROOT always wins; the fixed order only breaks ties. Kept
 # equivalent to _pick_steam_root() in winsteam/env.py, because the shell and
 # Python disagreeing here would make every derived path disagree too.
@@ -144,8 +144,8 @@ export WINSTEAM_COMPAT_DIR
 #
 # "Patched" is the marker patches/10-proton-native-steam.sh leaves, the same
 # expression its own check uses. The string PROTON_NATIVE_STEAM is not one:
-# stock proton-salkim and proton-cachyos have shipped that variable since
-# late 2026, so every unpatched build contains it.
+# stock proton-salkim and proton-cachyos ship that variable, so every
+# unpatched build contains it.
 if [ -z "${WINSTEAM_TOOL:-}" ]; then
     WINSTEAM_TOOL=$(ls -1t "$WINSTEAM_COMPAT_DIR" 2>/dev/null \
         | while read -r _d; do
@@ -284,14 +284,14 @@ export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
 # The pid of the run-winsteam-safe.sh that serves this prefix, beside the
 # prefix rather than in it (the prefix may not exist yet when the wrapper
 # starts). winsteam-stop.sh stops the wrapper this names, and not the wrappers
-# of other prefixes, which it used to stop as well.
+# of other prefixes.
 WINSTEAM_WRAPPER_PID_FILE="${WINSTEAM_PREFIX_ROOT%/}.wrapper-pid"
 export WINSTEAM_WRAPPER_PID_FILE
 
-# Whether a Windows Steam client is running in OUR wine prefix. Every caller
-# that used a bare `pgrep steam.exe` also matched a Steam in a different prefix
-# (a plain ~/.wine install), which refused launches, dropped forwarded URLs,
-# skipped library registration, and made a wait-for-exit loop spin forever on a
+# Whether a Windows Steam client is running in OUR wine prefix. A bare
+# `pgrep steam.exe` also matches a Steam in a different prefix (a plain
+# ~/.wine install), which would refuse launches, drop forwarded URLs, skip
+# library registration, and make a wait-for-exit loop spin forever on a
 # foreign client that never exits. Membership is read from the process
 # environment so only our own client counts.
 client_running() {
@@ -311,12 +311,12 @@ client_running() {
 # A game inherits the environment of the client that starts it, so a session
 # belongs to the game it was started for. $WINSTEAM_STATE/session-appid says
 # which, and the launcher and winsteam-game.sh read it before a launch into a
-# running client. It used to be written by winsteam-game.sh only and never
-# taken back: after a game's session, a client started on its own (the
-# launcher's button, the menu entry, a steam:// link, the wizard) still read
-# as that game's, and the same game would be launched into it without its
-# settings. Every client start goes through run-winsteam-safe.sh, which calls
-# this with the game's appid, or with nothing for the client on its own.
+# running client. Every client start goes through run-winsteam-safe.sh,
+# which calls this with the game's appid, or with nothing for the client on
+# its own: otherwise, after a game's session, a client started on its own
+# (the launcher's button, the menu entry, a steam:// link, the wizard) would
+# still read as that game's, and the same game would be launched into it
+# without its settings.
 winsteam_note_session() {
     mkdir -p "$WINSTEAM_STATE" 2>/dev/null
     if [ -n "${1:-}" ]; then
@@ -333,7 +333,7 @@ winsteam_note_session() {
 # the Linux client's cache. WinSteam puts a real Windows client in that
 # directory, and everything that then touches appcache goes through the link
 # into the LINUX client's files. Valve's installer removes the appcache it
-# finds: measured 2026-11-26, the Linux client's whole appcache directory was
+# finds: measured, the Linux client's whole appcache directory was
 # gone after `SteamSetup.exe /S` in a new prefix, the link left dangling. And a
 # Windows client that starts with the link in place keeps its cache in the
 # Linux client's.
@@ -345,10 +345,10 @@ winsteam_note_session() {
 # And a client folder with no appcache at all gets an empty one. Proton does
 # not only link when it creates a prefix: at every start it makes the link
 # wherever nothing is in the way (create_symlink in its proton script). The
-# installer removes the directory this function had made, so the first start
-# after a first-time setup found nothing there, Proton linked, and the
-# Windows client moved into the Linux client's appcache after all (seen
-# 2026-11-26 in the first setup run from nothing, in a sandbox: appinfo.vdf,
+# installer removes the directory this function made, so without a new one
+# the first start after a first-time setup finds nothing there, Proton
+# links, and the Windows client moves into the Linux client's appcache after
+# all (seen in a first setup run from nothing, in a sandbox: appinfo.vdf,
 # packageinfo.vdf, httpcache and librarycache written through the link).
 #
 # Nothing is made before the client's folder exists: a directory here would
@@ -364,9 +364,8 @@ winsteam_own_appcache() {
 }
 
 # --- user-settable global behaviour ------------------------------------------
-# These used to be hardcoded in run-winsteam-safe.sh, which made them true for
-# exactly one machine. They now come from the same config chain as everything
-# else, so another user can set their own without editing a script.
+# These come from the same config chain as everything else, so another user
+# can set their own without editing a script.
 #
 #   WINSTEAM_HIDRAW      devices the user wants passed to Windows as raw HID
 #                        (PROTON_ENABLE_HIDRAW), on top of the automatic ones
@@ -426,20 +425,20 @@ export WINSTEAM_CEF_MODE WINSTEAM_CEF_GPU
 # WHY: `flatpak run` propagates the caller's environment, and that includes its
 # OWN host-side helpers -- the bwrap that supervises the sandbox and the
 # xdg-dbus-proxy it starts. With gamemode enabled the session carries
-# LD_PRELOAD=libgamemodeauto.so.0, so those helpers preloaded it too, registered
-# themselves with GameMode, and then died on the way out:
+# LD_PRELOAD=libgamemodeauto.so.0, so those helpers would preload it too,
+# register themselves with GameMode, and then die on the way out:
 #
 #   gamemode_request_end -> libgamemode -> dbus_pending_call_block(NULL)
 #   -> _dbus_warn_check_failed -> abort()
 #
-# The pending call is NULL because the earlier RegisterGame failed ("Portal
+# The pending call is NULL because the earlier RegisterGame fails ("Portal
 # operation not allowed: Could not parse .../bwrapinfo.json: empty file"), and
 # libdbus treats a failed check as fatal by default. Result: a SIGABRT core
 # dump from bwrap on every single launch, and a desktop crash notification with
-# it. Eight of them on 2026-08-09 alone.
+# it.
 #
 # --env= sets the variable inside the sandbox only, which is the only place it
-# was ever wanted: steam.exe and the game are in there, flatpak's plumbing is
+# is wanted: steam.exe and the game are in there, flatpak's plumbing is
 # not. Measured: sandbox processes still load the library, bwrap and
 # xdg-dbus-proxy come up with an empty LD_PRELOAD and map nothing.
 #

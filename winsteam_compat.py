@@ -29,11 +29,11 @@ is rebuilt as one unit per release and is guaranteed nowhere:
   * everything talks to `wineserver` over wire structures shared with the
     `ntdll.so` that is also not replaced.
 
-The module used to answer "does it fit?" by comparing the release tag against
-one string. That is a proxy for "this is the combination that was tested", and
-a bad one: it rejects a sibling build whose crossings are byte-for-byte the
-ones the payload was built against, so a first-time setup on any other release
-failed at the last patch with nothing the user could do about it.
+Answering "does it fit?" by comparing the release tag against one string would
+be a proxy for "this is the combination that was tested", and a bad one: it
+rejects a sibling build whose crossings are byte-for-byte the ones the payload
+was built against, so a first-time setup on any other release would fail at
+the last patch with nothing the user could do about it.
 
 What is compared instead is the surface the payload actually crosses:
 
@@ -88,10 +88,10 @@ UNIX_DIR = "files/lib/wine/x86_64-unix"
 WIN_DIR = "files/lib/wine/x86_64-windows"
 
 # A string from upstream wine-salkim 915c504286 ("winewayland.drv: Identify
-# the compositor GPU", 2026-09-01). A winewayland.so that carries it is from a
+# the compositor GPU"). A winewayland.so that carries it is from a
 # Wine that looks up which GPU the compositor runs on, and such a build was
 # measured to present the client UI from another GPU with no payload at all
-# (wineland-11.0-20261124, 2026-11-26: UI rendered on an RTX 5090, display on
+# (wineland-11.0-20261124: UI rendered on an RTX 5090, display on
 # an RX 9060 XT). The nine older builds on hand and the payload itself do not
 # carry it. That the commit is the cause was not isolated; it is the marker
 # for "this Wine generation", and patches/30-wine-cross-gpu-cef.sh greps for
@@ -348,7 +348,7 @@ def fitted_builds(patches_dir: str | Path) -> list[tuple[str, str]]:
     from that source too. wineland-11.0-20261119 measures exactly the
     fingerprint of 20261124, 33 Wine commits apart; with the payload of the
     one in the other, the Steam client took 12 GB of memory a second and
-    never drew a window (2026-11-26). So a build gets the payload when it
+    never drew a window. So a build gets the payload when it
     measures a recorded fingerprint *and* is the release that fingerprint was
     recorded for.
     """
@@ -811,10 +811,8 @@ def works(tool_dir: str | Path, patches_dir: str | Path) -> tuple[bool, str]:
     The cross-GPU CEF payload is deliberately not part of it; see cef_gpu.
 
     The reason names everything that does not fit, in module order, joined
-    with "; ". It used to stop at the first: the three August builds were
-    recorded with their D7VK alone, and whoever rebuilt the overlay payload
-    for them would have found afterwards that module 10 does not go in
-    either.
+    with "; ", so whoever rebuilds a payload for a build learns at once of
+    every module that does not go in, not only the first.
     """
     found = unfit(tool_dir, patches_dir)
     return not found, "; ".join(found)
@@ -991,7 +989,7 @@ def main(argv: list[str]) -> int:
                                 argv[4])
             document.setdefault("builds", {})[entry_tag] = entry
             # Which build the *CEF* payload came from; it is what cef_gpu is
-            # measured against, and no longer the build WinSteam targets.
+            # measured against, which need not be the build WinSteam targets.
             document["payload_built_against"] = (
                 (payload / "built-against").read_text().strip())
             # Which patches every entry was measured against. An entry

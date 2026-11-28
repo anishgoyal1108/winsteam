@@ -49,8 +49,8 @@ class GamesConf:
         """appid -> (start_index, end_index_exclusive)
 
         The first block wins when an appid appears twice, which is the one
-        winsteam-game.sh reads. Taking the last meant the window edited one
-        block and the launch script obeyed another.
+        winsteam-game.sh reads. Taking the last would have the window edit one
+        block and the launch script obey another.
         """
         out: dict[str, tuple[int, int]] = {}
         cur: str | None = None
@@ -178,9 +178,8 @@ def installed_games(metadata: MetadataMap | None = None) -> GameMap:
             if cached is not None and cached.get("type", "") in NON_LAUNCHABLE_TYPES:
                 continue
             # Compat tools and runtimes carry appmanifests exactly like games,
-            # so they showed up in the list as launchable titles -- the six
-            # Proton builds even came back "detected: d3d9". Steam marks them
-            # with a toolmanifest.vdf, which is the signal it uses itself.
+            # but are not launchable titles. Steam marks them with a
+            # toolmanifest.vdf, which is the signal it uses itself.
             if installdir and (lib / "common" / installdir / "toolmanifest.vdf").is_file():
                 continue
             # Shared redistributables (VC++ runtimes, DirectX) ship as an app
@@ -396,9 +395,9 @@ def start_refusal(appid: str) -> str:
 
     The launcher refuses Play for a game that is installed and cannot start
     yet (unfinished, a newer build pending, another platform's files, files
-    removed). Nothing else asked: a desktop entry or `winsteam-game.sh APPID`
-    started the session and handed the game to a client that could not run
-    it. A game no library has, or one with no files at all, is not refused
+    removed). This asks the same for any other start, so a desktop entry or
+    `winsteam-game.sh APPID` does not hand the game to a client that cannot
+    run it. A game no library has, or one with no files at all, is not refused
     here: Windows Steam offers to install it.
     """
     installdir = installdir_of(appid)
@@ -420,8 +419,9 @@ def game_name(appid: str) -> str:
     installed; "" when neither knows it.
 
     For winsteam-game.sh, for a game with no NAME= in the games file (one
-    started from a desktop entry or the command line), which it called
-    "appid N" in every message, the refusal and its notification included.
+    started from a desktop entry or the command line), which it would
+    otherwise call "appid N" in every message, the refusal and its
+    notification included.
     """
     metadata = steam_game_metadata()
     name = installed_games(metadata).get(appid, ("", ""))[0]
@@ -511,7 +511,7 @@ def _manifest_verdict(library: Path, installdir: str,
     platform's depots there. Such a mark says nothing about the files, and it
     stays: the Windows client rewrites the manifest and keeps the flag until
     the game is next started or the other client's schedule comes up (measured
-    2026-11-27: ten games, days each). So the flag refuses a game only when
+    on ten games, days each). So the flag refuses a game only when
     the file also names a build newer than the installed one.
 
     The file names the depots that are installed and not the platform each
@@ -520,7 +520,7 @@ def _manifest_verdict(library: Path, installdir: str,
     build, whatever its tree looks like: the Linux build of a game can ship
     an .exe. Windows Steam fetches its own build before it starts such a
     game, so it is not ready here. Without the cache, or for a depot the
-    cache does not tie to a platform, the tree decides as before: the caller
+    cache does not tie to a platform, the tree decides: the caller
     looks for a Windows executable.
 
     A manifest that calls the game installed with nothing on disk

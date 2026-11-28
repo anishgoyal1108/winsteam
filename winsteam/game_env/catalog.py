@@ -314,7 +314,7 @@ RETIRED = {
     "MANGOHUD_DLSYM": "The installed MangoHud does not read this name. It reads MANGOHUD_DEBUG_DLSYM instead.",
     # salkim wineland-11.0-20261117: one upgrade switch and one indicator
     # switch in place of the per-vendor ones. None of these names appears in
-    # the build's Python or binaries any more.
+    # the build's Python or binaries.
     "PROTON_DLSS_UPGRADE": _UPSCALER_UPGRADE + " WINE_DLSS_PROVIDER can name a directory of DLSS libraries of your own instead.",
     "PROTON_XESS_UPGRADE": _UPSCALER_UPGRADE + " WINE_XESS_PROVIDER can name a directory of XeSS libraries of your own instead.",
     "PROTON_FSR4_UPGRADE": _UPSCALER_UPGRADE + " WINE_FSR4_PROVIDER can name an amdxcffx64.dll of your own instead.",
@@ -448,16 +448,16 @@ RENDERER_MANAGED_NAMES = {
 
 # Machine-learning frame generation needs an RDNA4 driver, which is a narrower
 # requirement than the rest of the AMD names: those only need the Mesa driver
-# stack. The FSR 4 upscaler itself is no longer in this set: salkim fetches
-# its provider for older Radeons as well, with a Lite model for the weakest.
+# stack. The FSR 4 upscaler itself is not in this set: salkim fetches its
+# provider for older Radeons as well, with a Lite model for the weakest.
 RDNA4_ONLY = frozenset("""
 PROTON_MLFG_UPGRADE
 """.split())
 
 # Options whose value is either a switch or the version of the library to
 # download. protonfixes reads them with get_version(), which treats anything
-# other than 0 or 1 as the wanted version string. OptiScaler is the only one
-# left: the upscaler libraries themselves are pinned by the build now and
+# other than 0 or 1 as the wanted version string. OptiScaler is the only one:
+# the build pins the upscaler libraries themselves, and
 # PROTON_UPSCALER_UPGRADE takes no version.
 VERSIONED_UPGRADES = frozenset("""
 PROTON_USE_OPTISCALER

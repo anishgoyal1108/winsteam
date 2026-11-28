@@ -67,9 +67,8 @@ pids_matching() {
     done
 }
 
-# Signal a pid and say what happened. The previous version wrote its log line
-# only when kill succeeded, so a kill that failed left no trace at all -- which
-# is exactly how a surviving process went unexplained.
+# Signal a pid and say what happened, whether or not kill succeeds: a kill
+# that fails must leave a trace, or a surviving process goes unexplained.
 signal() {
     _sig=$1; _p=$2; _what=$3
     if kill "-$_sig" "$_p" 2>/dev/null; then
@@ -123,8 +122,8 @@ descendants() {
 # A wrapper serves this prefix when the file beside the prefix names it
 # (run-winsteam-safe.sh writes it), or, for a wrapper started before that
 # file existed, when something it started carries the prefix. The wrappers
-# of other prefixes are left alone: every one on the machine used to be
-# stopped, a sandbox's together with the user's own.
+# of other prefixes are left alone: a sandbox's wrapper is not the user's,
+# and stopping one must not stop the other.
 wrapper_pids() {
     _own=$(cat "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null)
     for _p in $(pids_matching "run-winsteam-safe\.sh"); do
@@ -317,10 +316,11 @@ rm -f "$WINSTEAM_STATE/session-appid"
 # 6. Let the launch that owns the session finish its own teardown.
 #    winsteam-game.sh switches things for the game -- HDR on the monitor, the
 #    Flatpak GPU profile -- and puts them back when it sees the client gone.
-#    It looks every ten seconds, so this script used to report "stopped" up to
-#    ten seconds before the display left HDR, and anything that checked the
-#    display straight afterwards saw the game's state. Its sleep is ended so
-#    it looks now, and its token going away is the sign that it has finished.
+#    It looks every ten seconds, so this script could report "stopped" up to
+#    ten seconds before the display leaves HDR, and anything that checked
+#    the display straight afterwards would see the game's state. Its sleep is
+#    ended so it looks now, and its token going away is the sign that it has
+#    finished.
 #    Bounded: a launch that does not finish in time is reported, not waited
 #    on, and the session is stopped either way.
 OWNER_FILE="$WINSTEAM_STATE/session-owner"

@@ -1,10 +1,9 @@
 #!/bin/sh
 # winsteam-url-handler.sh: route steam:// URLs to Windows Steam.
 #
-# WHY THIS EXISTS: the native Linux Steam desktop entry used to own
-# x-scheme-handler/steam, and two wine-protocol .desktop files also claimed it
-# while pointing at the abandoned ~/.wine prefix. All were disarmed during the
-# migration, which left browser "Play"/"Install" buttons with no handler at all.
+# WHY THIS EXISTS: without it, x-scheme-handler/steam belongs to the native
+# Linux Steam desktop entry or to a wine-protocol .desktop file pointing at
+# another prefix, and browser "Play"/"Install" buttons start the wrong client.
 #
 # Behaviour:
 #   * Windows Steam already running -> hand the URL to it. steam.exe forwards

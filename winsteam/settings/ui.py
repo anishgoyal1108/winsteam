@@ -280,8 +280,8 @@ class EnvironmentSection(SettingsSection):
         layout.addWidget(box, 1)
         field = QLineEdit(chosen_values.get(option.key, option.value))
         # The stored value is put on the box straight away. Waiting for
-        # textChanged meant a pin that was only ever loaded, never edited, was
-        # saved back as the plain switch.
+        # textChanged would save a pin that was only loaded, never edited,
+        # back as the plain switch.
         box.setProperty("pair", f"{option.key}={field.text().strip() or option.value}")
         field.setPlaceholderText(option.value_label)
         field.setToolTip(option.detail)
@@ -302,9 +302,8 @@ class EnvironmentSection(SettingsSection):
 
     def _sync_custom(self, enabled):
         if not enabled and self.extra.toPlainText().strip():
-            # Asked while the entries are still on screen. Hiding the editor
-            # first and dropping its contents on save meant the user could
-            # not see what the tick box was about to throw away.
+            # Asked while the entries are still on screen, so the user can
+            # see what the tick box is about to throw away.
             if not self._confirm_dropping_custom():
                 self.allow_custom.setChecked(True)
                 return
@@ -419,7 +418,8 @@ class GpuAccelerationSection(SettingsSection):
             index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
-        # Applied while the interface crosses GPUs (winsteam-cef.sh).
+        # The frame limit applied while the interface crosses GPUs
+        # (winsteam-cef.sh).
         self.frame_limit = QComboBox()
         self.frame_limit.setAccessibleName(
             "Steam interface frame limit while it crosses GPUs")
@@ -570,9 +570,8 @@ class HidSection(SettingsSection):
         self.list.setAccessibleName("Raw HID controllers")
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         # Steam Input rows first: they are what this section is about, and
-        # a list taller than its box showed the puck's row only after a
-        # scroll (seven rows of eight, 2026-11-27). The rest keep their
-        # order.
+        # a list taller than its box shows its last rows only after a
+        # scroll (seven rows of eight). The rest keep their order.
         self.devices = sorted(devices, key=lambda dev: not dev.get("steam_input"))
         self._labels = {}
         self._ticked = {}

@@ -28,9 +28,8 @@
 # So there is nothing to compile for Proton itself -- `proton` is a Python
 # script, and the patch that completes PROTON_NATIVE_STEAM is a text edit.
 #
-# DXVK is NOT rebuilt or patched here. Since DXVK 3.1 its DXGI entry points
-# are hot-patchable as shipped, which is what the Steam overlay needs; the
-# in-place dxgi.dll hookfix WinSteam 0.1 carried is gone.
+# DXVK is NOT rebuilt or patched here. DXVK 3.1 and later ship hot-patchable
+# DXGI entry points, which is what the Steam overlay needs.
 set -u
 
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -68,7 +67,7 @@ installed_tag() {
 
 # Which variant a tree was installed as. The release's own files do not say,
 # and a tag compares equal whatever the variant, so a v3 tree copied to a CPU
-# without AVX2 was "up to date" and crashed at launch. `update` writes this
+# without AVX2 would read "up to date" and crash at launch. `update` writes this
 # file into every tree it installs; a tree with none says nothing.
 VARIANT_FILE=.winsteam-variant
 tree_variant() { cat "$1/$VARIANT_FILE" 2>/dev/null; }
@@ -143,9 +142,9 @@ whitelist_epoch() {
 # installed while a fetched index offered it and that copy is not read now
 # (fetching turned off, or WinSteam upgraded to other patches), it was
 # installed past the whitelist on purpose, or a published index took it off.
-# `check` called the older build "newer release available" then, the launcher
-# offered it as an update, and `update` moved the install back onto it. A
-# wine prefix does not go back to an older build safely.
+# Without this, `check` would call the older build "newer release available",
+# the launcher would offer it as an update, and `update` would move the
+# install back onto it. A wine prefix does not go back to an older build safely.
 installed_is_newer_than() {
     _in_cur=$(installed_tag)
     [ -n "$_in_cur" ] || return 1
@@ -187,15 +186,15 @@ cmd_index() {
 #
 # The API is asked first, and when it cannot be asked at all the file itself
 # is. Unauthenticated callers get 60 API requests an hour per address, shared
-# with everything else on the machine, and running out used to surface as
-# "no asset in release" for a release that was sitting right there. The
+# with everything else on the machine, and running out must not read as
+# "no asset in release" for a release that is sitting right there. The
 # download URL is as mechanical as the asset name, so a HEAD request for it
 # answers the same question without the API.
 #
 # Prints the URL and returns 0. Returns 1 when the release was looked at and
-# has no such asset, and 2 when nothing answered at all: with the network
-# down both used to read "no asset in release", which sent people looking for
-# a fault in a release that was fine.
+# has no such asset, and 2 when nothing answered at all: reading both as "no
+# asset in release" would send people with the network down looking for a
+# fault in a release that is fine.
 asset_url() {
     _tag=$1; _var=$2; _want="proton-$_tag-$_var.tar.xz"
     if _json=$(api_get "$API/releases/tags/$_tag" 2>/dev/null) && [ -n "$_json" ]; then
@@ -223,7 +222,7 @@ curl_said_no() { [ "$1" = 22 ] || [ "$1" = 37 ]; }
 
 # The default listing is the whitelist: what the dropdowns offer and what
 # `update` will install. --plain prints bare tags for the wizard's dropdown;
-# the indented form stays the default so the human output is unchanged.
+# the default is the indented form, for people.
 # --remote lists what upstream has published, whitelisted or not -- that is
 # triage input for whitelisting a new release, never something to install.
 cmd_list() {
@@ -345,8 +344,8 @@ cmd_update() {
     fi
 
     # The build may be on disk already: installed before and then replaced
-    # by another one in Settings, which lists it as "(installed)". That used
-    # to be downloaded again, 360 MB, to unpack the same tree over itself.
+    # by another one in Settings, which lists it as "(installed)". Fetching it
+    # again would be 360 MB to unpack the same tree over itself.
     # The copy on disk is used when its version file names the tag and it
     # was not recorded as another variant; the patch step then decides as
     # it does for a download. A reinstall (WINSTEAM_FORCE=1) unpacks anew.
@@ -377,19 +376,18 @@ cmd_update() {
     _tb="$WINSTEAM_CACHE/$(basename "$_url")"
     # Downloaded and unpacked under names of their own, and removed however
     # this ends. The archive takes its real name in the cache only once it has
-    # passed its checksum and unpacked: a download that failed either used to
-    # stay there under the name of the good one it had just overwritten, and a
-    # failed extraction left a few hundred MB of stage.<pid> behind each time.
+    # passed its checksum and unpacked: a download that fails must not stay
+    # there under the name of the good one it overwrote, and a failed
+    # extraction must not leave a few hundred MB of stage.<pid> behind.
     _part="$_tb.part"
     _stage="$WINSTEAM_CACHE/stage.$$"
     trap 'rm -rf "$_stage" "$_part" "$_part.sha512sum"' EXIT
     trap 'exit 1' HUP INT TERM
     # The published checksum first (the out-of-band assets have none). It is
-    # what tells an archive already in the cache from one to download: the
-    # runtime's downloader reused its archive, this one fetched 360 MB again
-    # at every reinstall. Not being able to ask is not the same answer as
-    # there being none: a network blip used to read "no published checksum,
-    # not verified" and the install went on unverified.
+    # what tells an archive already in the cache from one to download, so a
+    # reinstall does not fetch 360 MB again. Not being able to ask is not the
+    # same answer as there being none: a network blip must not read "no
+    # published checksum, not verified" and let the install go on unverified.
     _sum=$(printf '%s' "$_url" | sed 's/\.tar\.xz$/.sha512sum/')
     _verified=0; _want=""
     if curl -fsSL -o "$_part.sha512sum" "$_sum" 2>/dev/null; then
@@ -451,9 +449,9 @@ cmd_update() {
 
     # Install beside the existing tool, then swap, so a failure never leaves a
     # half-written toolchain in place.
-    # Named after the release, not a fixed "wineland-local". A constant name
-    # meant a second build overwrote the first, and the config still pointed at
-    # a directory whose contents were now something else entirely. With the tag
+    # Named after the release, not a fixed "wineland-local". Under a constant
+    # name a second build would overwrite the first, and the config would point
+    # at a directory whose contents are something else entirely. With the tag
     # as the name several builds coexist and the directory says what it holds.
     _had_previous=0
     if [ -e "$_dest" ]; then
@@ -474,10 +472,10 @@ cmd_update() {
     # wipes their work and must auto-apply the whole patches/ directory again.
     #
     # A build the patches do not go into cannot start the Windows client, so
-    # it does not stay and it is not recorded. This used to be the other way
-    # round: the config was pointed at the new build first, the patch step
-    # then refused it, and what was left was a WinSteam configured for a build
-    # its own launch check rejects, with the working one a setting away.
+    # it does not stay and it is not recorded. The config is pointed at the
+    # new build only after the patch step accepts it: otherwise a refusal
+    # would leave WinSteam configured for a build its own launch check
+    # rejects, with the working one a setting away.
     echo "  applying patches"
     if [ ! -x "$REAPPLY" ]; then
         echo "ERROR: $REAPPLY not found" >&2

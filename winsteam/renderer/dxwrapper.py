@@ -357,7 +357,8 @@ def main(argv: list[str]) -> int:
     if command == "status":
         print("ready" if runtime_ready() else "not installed")
         return 0 if runtime_ready() else 1
-    print("usage: winsteam_dxwrapper.py [install|status]", file=sys.stderr)
+    print("usage: python3 -m winsteam.renderer.dxwrapper [install|status]",
+          file=sys.stderr)
     return 2
 
 
