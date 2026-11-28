@@ -297,6 +297,39 @@ class LaunchAdviceTests(unittest.TestCase):
         write_config.assert_not_called()
         chooser.assert_not_called()
 
+    def test_a_default_interface_gpu_off_the_display_ties_nothing_either(self):
+        # No interface GPU saved: the launcher picks the first one. The
+        # cross-GPU guard used to run on the empty selector before that, so
+        # it never fired, and a game on another GPU was asked about although
+        # the interface would render in software. The default is still
+        # saved: winsteam-game.sh refuses gpu mode without one (exit 4).
+        window = SimpleNamespace(
+            _restart_for_gpu_alignment=False,
+            gpu=FakeGpuCombo("card1"),
+            uimode=FakeGpuCombo("desktop"),
+        )
+        write_config = Mock()
+        chooser = Mock(return_value="cancel")
+        crossed = Mock(side_effect=lambda selector: selector == "0000:01:00.0")
+        with (
+            patch.object(launcher, "read_config", return_value={
+                "WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": ""}),
+            patch.object(launcher, "write_config", write_config),
+            patch.object(launcher, "choose_gpu_alignment", chooser),
+            patch.object(gpu, "gpus", return_value=DEVICES),
+            patch.object(gpu, "pinned_elsewhere", return_value=False),
+            patch.object(launcher, "cef_gpu_usable", return_value=True),
+            patch.object(launcher, "cef_cross_gpu", crossed),
+        ):
+            self.assertTrue(launcher.Launcher.ensure_gpu_alignment(window))
+
+        crossed.assert_called_once_with("0000:01:00.0")
+        write_config.assert_called_once_with(
+            {"WINSTEAM_CEF_GPU": "0000:01:00.0"})
+        chooser.assert_not_called()
+        self.assertIsNone(window.gpu.changed_to)
+        self.assertFalse(window._restart_for_gpu_alignment)
+
     def test_game_gpu_can_replace_interface_gpu_and_request_restart(self):
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,

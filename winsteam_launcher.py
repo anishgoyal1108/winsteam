@@ -1896,9 +1896,11 @@ class Launcher(QMainWindow):
         # rules. Same rules as winsteam-cef.sh and winsteam-game.sh.
         if not cef_gpu_usable():
             return True
-        if cef_cross_gpu(cfg.get("WINSTEAM_CEF_GPU", "").strip()):
-            return True
 
+        # No interface GPU saved: this launcher picks the first one and
+        # saves it, whatever happens below. winsteam-game.sh, the other half
+        # of this rule, refuses gpu mode without one (exit 4) and sends the
+        # user to Settings, because a game launch must not write the config.
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()
         if not interface_selector:
             devices = gpumod.gpus()
@@ -1909,6 +1911,10 @@ class Launcher(QMainWindow):
                 except (OSError, ValueError) as error:
                     config_not_saved(self, error)
                     return False
+        # Asked about the GPU the interface will be drawn on, the default
+        # included: asked about an empty selector it never drops anything.
+        if cef_cross_gpu(interface_selector):
+            return True
         interface_gpu = gpumod.resolve(interface_selector)
         if interface_gpu is None:
             QMessageBox.warning(

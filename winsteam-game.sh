@@ -457,6 +457,10 @@ if [ "$CEF_EFFECTIVE" = gpu ]; then
 fi
 case "$CEF_EFFECTIVE" in
     gpu)
+        # No interface GPU saved: refused, and the user is sent to Settings.
+        # A game launch does not write the config. The launcher's Play is
+        # the other half of this rule (Launcher.ensure_gpu_alignment): it
+        # picks the first GPU and saves it before it runs this script.
         if [ -z "$WINSTEAM_CEF_GPU" ] ||
            ! python3 "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
             echo "ERROR: GPU acceleration for the Steam interface needs a valid GPU selection." >&2
