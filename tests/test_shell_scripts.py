@@ -1170,12 +1170,11 @@ class ConfigReaderParityTests(unittest.TestCase):
     def python(self, text):
         from unittest.mock import patch
         import winsteam.env
-        import winsteam.settings.services as services
 
         self.config.write_text(text)
         with patch.dict(os.environ, {"WINSTEAM_CONFIG": str(self.config)}):
             raw = winsteam.env.load_config()
-            values = services.read_config()
+            values = winsteam.env.read_config()
         return raw, values
 
     def test_one_config_reads_the_same_in_both_readers(self):

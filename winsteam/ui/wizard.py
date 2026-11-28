@@ -40,11 +40,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from winsteam.env import assign_drive_letters, env, windows_path_for
+from winsteam.env import (
+    assign_drive_letters, env, windows_path_for, write_config,
+)
 from winsteam.ui.icons import set_themed_svg, svg_icon
 from winsteam.logs import LogViewer, OutputDialog, Runner, failure_message
-from winsteam.settings.services import (config_not_saved, wineland_releases,
-                                        write_config)
+from winsteam.settings.services import config_not_saved, wineland_releases
 from winsteam.ui import CommandRow
 import winsteam.detect as detect_module
 import winsteam.login as login_module

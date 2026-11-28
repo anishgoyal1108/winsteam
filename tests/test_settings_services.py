@@ -34,12 +34,11 @@ from winsteam.settings.services import (
     needs_first_time_setup,
     normalize_prefix_root,
     prefix_registered,
-    read_config,
     register_prefix,
     restore_from_backup,
     winsteam_data_paths,
-    write_config,
 )
+from winsteam.env import read_config, write_config
 
 
 def completed(stdout="", stderr="", returncode=0):
@@ -63,9 +62,12 @@ class ServiceTestCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.tmp = Path(directory.name)
         self.config = self.tmp / "config" / "winsteam" / "config"
-        patcher = patch.object(services, "config_path", lambda: self.config)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # Both: read_config and write_config resolve it in winsteam.env, and
+        # the backup and restore code here calls its own imported name.
+        for module in (services, winsteam.env):
+            patcher = patch.object(module, "config_path", lambda: self.config)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         # No test may put a modal box on screen; one that does would wait for a
         # click that never comes. Individual tests re-patch what they assert on.
         self.boxes = {}
@@ -127,6 +129,64 @@ class ServiceTestCase(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # config file
 # ---------------------------------------------------------------------------
+class ConfigFileCharacterizationTests(ServiceTestCase):
+    """The exact file write_config leaves behind, and what read_config makes
+    of the retired WINSTEAM_CEF_MODE spellings: pinned before the two moved
+    out of this Qt module into winsteam.env, and unchanged by the move."""
+
+    def test_the_exact_bytes_an_update_leaves(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(
+            b"# my settings\n"
+            b"WINSTEAM_TOOL=old\n"
+            b"  # WINSTEAM_TOOL=in-a-comment\n"
+            b"OTHER = keep me \n"
+            b"WINSTEAM_TOOL=older-duplicate\n"
+            b"\n"
+            b"  WINSTEAM_WAYLAND = 1\n"
+            b"caf\xe9=not utf-8\n")
+
+        write_config({"WINSTEAM_TOOL": "new", "WINSTEAM_WAYLAND": "0",
+                      "WINSTEAM_CEF_GPU": "0000:01:00.0"})
+
+        self.assertEqual(self.config.read_bytes(),
+                         b"# my settings\n"
+                         b"WINSTEAM_TOOL=new\n"
+                         b"  # WINSTEAM_TOOL=in-a-comment\n"
+                         b"OTHER = keep me \n"
+                         b"\n"
+                         b"WINSTEAM_WAYLAND=0\n"
+                         b"caf\xe9=not utf-8\n"
+                         b"WINSTEAM_CEF_GPU=0000:01:00.0\n")
+
+    def test_a_new_file_starts_with_its_header(self):
+        write_config({"WINSTEAM_TOOL": "new"})
+
+        self.assertEqual(self.config.read_bytes(),
+                         b"# winsteam config, written by the settings panel.\n"
+                         b"WINSTEAM_TOOL=new\n")
+
+    def test_a_save_has_env_resolve_again(self):
+        from winsteam.env import env
+
+        env.tool
+        write_config({"WINSTEAM_TOOL": "new"})
+
+        self.assertEqual(env.__dict__, {"_resolved": False})
+
+    def test_read_config_decodes_the_retired_cef_spellings(self):
+        self.config.parent.mkdir(parents=True)
+        for written, meant in (("auto", "software"), ("unmanaged", "gpu"),
+                               ("gpu", "gpu"), ("software", "software"),
+                               ("bogus", "bogus")):
+            with self.subTest(written=written):
+                self.config.write_text(
+                    f"WINSTEAM_CEF_MODE={written}\nHAND=edited\n")
+
+                self.assertEqual(read_config(), {"WINSTEAM_CEF_MODE": meant,
+                                                 "HAND": "edited"})
+
+
 class ReadConfigTests(ServiceTestCase):
     def write(self, text):
         self.config.parent.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QMessageBox, QPushButton,
 )
 
+import winsteam.env
 import winsteam.review
 import winsteam.settings.dialog as dialog_module
 import winsteam.settings.services as services
@@ -107,7 +108,7 @@ class SettingsDialogTestCase(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.root / "cache"),
         }))
         self.enter(mock.patch.object(
-            services, "config_path", lambda: self.config_path))
+            winsteam.env, "config_path", lambda: self.config_path))
         self.enter(mock.patch.object(
             dialog_module, "config_path", lambda: self.config_path))
 
@@ -333,7 +334,7 @@ class SaveRoundTripTests(SettingsDialogTestCase):
         self.write_config("WINSTEAM_WAYLAND=1\n")
         before = self.config_path.read_bytes()
         dialog = self.build()
-        with mock.patch.object(services, "atomic_write",
+        with mock.patch.object(winsteam.env, "atomic_write",
                                side_effect=OSError(28, "No space left")):
             dialog.save()
         self.assertEqual(self.warned.call_args.args[1],

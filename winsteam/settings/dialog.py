@@ -7,12 +7,11 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 import winsteam.compat as compat_mod
 from winsteam import tools_library
-from winsteam.env import config_path, env
+from winsteam.env import config_path, env, read_config, write_config
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
-    config_not_saved, hid_devices, read_config, wineland_releases,
-    write_config,
+    config_not_saved, hid_devices, wineland_releases,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,

@@ -36,7 +36,10 @@ from PyQt6.QtWidgets import (
 )
 
 from winsteam.compat import cef_cross_gpu, cef_gpu_usable, cef_interface_gpu
-from winsteam.env import env, steam_client_running, winsteam_session_running
+from winsteam.env import (
+    env, read_config, steam_client_running, winsteam_session_running,
+    write_config,
+)
 from winsteam.files import open_directory
 from winsteam.launcher_ui import Toast, art_icon
 import winsteam.flatpak
@@ -87,8 +90,8 @@ from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
     clear_needs_setup, config_not_saved, needs_first_time_setup,
     normalize_prefix_root,
-    prefix_registered, read_config, register_prefix, reset_kept_client,
-    restore_backup_interactively, write_config,
+    prefix_registered, register_prefix, reset_kept_client,
+    restore_backup_interactively,
 )
 from winsteam.ui.wizard import SetupWizard
 from winsteam.renderer.ui import (

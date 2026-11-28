@@ -2,6 +2,8 @@ import io
 import contextlib
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1497,3 +1499,20 @@ class AbsentToolDirReaderTests(unittest.TestCase):
         import winsteam.game_env.validation as validation
         with self.absent(validation):
             self.assertEqual(validation._tool_layer_roots(), ())
+
+
+class ConfigFileWithoutQtTests(unittest.TestCase):
+    def test_the_config_reader_and_writer_come_without_qt(self):
+        # They lived in the Qt settings module, so a command-line tool that
+        # saved a setting loaded PyQt6 to do it. Asked in a process of its
+        # own: this one has loaded PyQt6 already.
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys\n"
+             "from winsteam.env import read_config, write_config\n"
+             "qt = sorted(m for m in sys.modules if m.startswith('PyQt6'))\n"
+             "assert not qt, qt\n"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True,
+            text=True, timeout=30)
+
+        self.assertEqual(result.returncode, 0, result.stderr)

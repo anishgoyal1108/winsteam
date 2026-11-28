@@ -6,7 +6,6 @@ operations shared by the composed settings dialog.
 """
 
 import json
-from collections.abc import Mapping
 from datetime import datetime
 import os
 import re
@@ -23,7 +22,8 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from winsteam.env import (
-    assign_drive_letters, config_path, env, load_config, windows_path_for,
+    assign_drive_letters, config_path, env, read_config, windows_path_for,
+    write_config,
 )
 import winsteam.compat as compat_mod
 import winsteam.env as env_module
@@ -39,73 +39,8 @@ GLOBAL_ENV_CHOICES = [
 
 
 # ---------------------------------------------------------------------------
-# config file read/write, preserving comments and unknown keys
+# config file: read_config and write_config live in winsteam.env
 # ---------------------------------------------------------------------------
-def read_config() -> dict[str, str]:
-    """All settings from the config file, unprefixed hand-edited keys too.
-
-    Retired WINSTEAM_CEF_MODE spellings are normalized here so no reader has
-    to know them: "unmanaged" was the opt-in accelerated mode and "auto" the
-    old default.
-    """
-    values = load_config(config_path(), only_winsteam=False)
-    mode = values.get("WINSTEAM_CEF_MODE")
-    if mode == "unmanaged":
-        values["WINSTEAM_CEF_MODE"] = "gpu"
-    elif mode == "auto":
-        values["WINSTEAM_CEF_MODE"] = "software"
-    return values
-
-
-def _rewrite_config_lines(lines, updates):
-    """Replace updated keys in place, appending any the file did not have."""
-    seen = set()
-    out = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            k = stripped.split("=", 1)[0].strip()
-            if k in updates:
-                if k in seen:
-                    # read_config takes the last assignment, so a duplicate
-                    # left behind would win over the value just written.
-                    continue
-                seen.add(k)
-                out.append(f"{k}={updates[k]}")
-                continue
-        out.append(line)
-    for k, v in updates.items():
-        if k not in seen:
-            out.append(f"{k}={v}")
-    return out
-
-
-def write_config(updates: Mapping[str, str]) -> None:
-    """Rewrite only the keys given; every comment and unrelated key survives.
-
-    Raises ValueError for a value the file cannot represent and OSError when
-    the existing config cannot be read, rather than writing a config that
-    silently loses what was already there.
-    """
-    for key, value in updates.items():
-        if "\n" in str(value) or "\r" in str(value):
-            raise ValueError(f"{key} cannot hold a line break")
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        # surrogateescape so unrelated lines survive a round trip byte for
-        # byte, whatever encoding they happen to be in.
-        lines = path.read_text(errors="surrogateescape").splitlines()
-    else:
-        lines = ["# winsteam config, written by the settings panel."]
-    out = _rewrite_config_lines(lines, updates)
-    body = "\n".join(out).rstrip("\n") + "\n"
-    atomic_write(path, body.encode("utf-8", "surrogateescape"))
-    # The refresh has one owner: whoever changed the config. Callers no longer
-    # re-construct the singleton by convention.
-    env.reload()
-
-
 def config_not_saved(parent, error: Exception) -> None:
     """Say that write_config raised, for a window that then stops where it
     is. The file is replaced in one step, so it holds what it held before."""
