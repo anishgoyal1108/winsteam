@@ -40,6 +40,12 @@ def function_imports(path):
     return found
 
 
+def python_files():
+    """The winsteam package, the top-level winsteam_ modules and the tests."""
+    return sorted([*ROOT.glob("winsteam/**/*.py"), *ROOT.glob("winsteam_*.py"),
+                   *ROOT.glob("tests/*.py")])
+
+
 class ModuleImportTests(unittest.TestCase):
     def test_the_standard_library_is_imported_at_the_top(self):
         for path in MODULES:
@@ -76,6 +82,24 @@ class ModuleImportTests(unittest.TestCase):
                     env=environment,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class SharedRecordImportTests(unittest.TestCase):
+    def test_the_issue_record_is_imported_only_from_severity(self):
+        """Renderer configs and dxwrapper INI files report through one
+        ConfigIssue, defined in winsteam.severity; no module passes it on."""
+        found = []
+        for path in python_files():
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (isinstance(node, ast.ImportFrom)
+                        and any(a.name == "ConfigIssue" for a in node.names)):
+                    found.append((path.relative_to(ROOT).as_posix(), node.module))
+        self.assertTrue(found)
+        self.assertEqual(
+            [(path, module) for path, module in found
+             if module != "winsteam.severity"],
+            [],
+        )
 
 
 if __name__ == "__main__":

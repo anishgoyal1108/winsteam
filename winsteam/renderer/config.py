@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 
 from winsteam.env import config_path, env
-from winsteam.severity import CONFLICT, UNKNOWN, Severity
+from winsteam.severity import CONFLICT, UNKNOWN, ConfigIssue
 from winsteam.atomicfile import atomic_write
 from winsteam.renderer.dxwrapper import (
     FALSE_VALUES,
@@ -25,14 +25,6 @@ from winsteam.renderer.options import (
     option_supported_by_sarek,
     option_supported_by_environment,
 )
-
-
-@dataclass(frozen=True)
-class ConfigIssue:
-    severity: Severity
-    category: str
-    key: str
-    reason: str
 
 
 LINE_PATTERN = re.compile(r"^\s*([^#;][^=]*?)\s*=\s*(.*?)\s*$")
@@ -150,11 +142,7 @@ def renderer_file_issues(
     except OSError:
         return []
     if renderer == "dxwrapper":
-        issues = [
-            ConfigIssue(issue.severity, issue.category, issue.key,
-                        issue.reason)
-            for issue in parse_ini_issues(text)
-        ]
+        issues = parse_ini_issues(text)
         issues.extend(parse_config_issues(
             read_config_text(dxwrapper_backend_path(appid, root))
         ))

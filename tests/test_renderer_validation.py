@@ -9,8 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication, QComboBox, QLineEdit
 
 import winsteam.renderer.config
+from winsteam.severity import ConfigIssue
 from winsteam.renderer.config import (
-    ConfigIssue,
     ConfigRoots,
     write_active_renderer_config,
     dxwrapper_backend_path,

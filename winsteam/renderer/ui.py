@@ -17,9 +17,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from winsteam.severity import CONFLICT
+from winsteam.severity import CONFLICT, ConfigIssue
 from winsteam.renderer.config import (
-    ConfigIssue,
     read_renderer_config,
     parse_config,
     parse_config_issues,

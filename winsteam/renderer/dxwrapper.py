@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 from winsteam.env import env
-from winsteam.severity import CONFLICT, UNKNOWN, Severity
+from winsteam.severity import CONFLICT, UNKNOWN, ConfigIssue
 from winsteam.pinned_archive import PinnedSource, atomic_write, install_pinned_archive
 
 VERSION = "v1.7.8400.25"
@@ -38,14 +38,6 @@ MANAGED_NAMES = frozenset({
 })
 FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-
-
-@dataclass(frozen=True)
-class IniIssue:
-    severity: Severity
-    category: str
-    key: str
-    reason: str
 
 
 @dataclass(frozen=True)
@@ -118,12 +110,12 @@ def parse_ini(text: str) -> dict[str, str]:
     return values
 
 
-def parse_ini_issues(text: str) -> list[IniIssue]:
+def parse_ini_issues(text: str) -> list[ConfigIssue]:
     seen: dict[str, tuple[str, int]] = {}
-    issues: list[IniIssue] = []
+    issues: list[ConfigIssue] = []
     for line_number, section, name, value in _ini_lines(text):
         if name is None:
-            issues.append(IniIssue(
+            issues.append(ConfigIssue(
                 UNKNOWN,
                 "Unrecognized dxwrapper line",
                 f"line {line_number}",
@@ -133,7 +125,7 @@ def parse_ini_issues(text: str) -> list[IniIssue]:
         key = _config_key(section, name)
         if key in seen:
             previous_value, previous_line = seen[key]
-            issues.append(IniIssue(
+            issues.append(ConfigIssue(
                 CONFLICT,
                 "Repeated dxwrapper setting",
                 key,

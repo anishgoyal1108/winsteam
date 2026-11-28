@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 import winsteam.renderer.dxwrapper as dxwrapper
 from winsteam.env import env
+from winsteam.severity import ConfigIssue
 from winsteam.renderer.dxwrapper import (
     MARKER_NAME,
     VERSION,
@@ -199,7 +200,14 @@ class InstallRuntimeTests(unittest.TestCase):
             self.assertFalse(dxwrapper.runtime_root(directory).exists())
 
 
-class IniIssueTests(unittest.TestCase):
+class ParseIniIssuesTests(unittest.TestCase):
+    def test_it_returns_the_shared_issue_record(self):
+        issues = dxwrapper.parse_ini_issues("Orphan=1\n[A]\nB=1\nB=2\n")
+
+        self.assertEqual(len(issues), 2)
+        for issue in issues:
+            self.assertIs(type(issue), ConfigIssue)
+
     def test_a_well_formed_file_reports_nothing(self):
         text = (
             "; a comment\n"
