@@ -213,7 +213,7 @@ class WizardCase(unittest.TestCase):
         w._extra_paths = []
         w._perm_missing = []
         w._perm_ok = False
-        w._installed_ok = False
+        w.installed_ok = False
         w.accept = MagicMock()
 
         nav = QWidget()
@@ -1378,7 +1378,7 @@ class InstallTests(WizardCase):
         self.wiz._finished(0)
 
         self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_INSTALL)
-        self.assertTrue(self.wiz._installed_ok)
+        self.assertTrue(self.wiz.installed_ok)
         self.assertAlmostEqual(self.wiz.bar.value(), 100)
         self.assertTrue(self.wiz.next_btn.isEnabled())
         self.assertEqual(self.wiz.next_btn.text(), "Continue")
@@ -1398,7 +1398,7 @@ class InstallTests(WizardCase):
         self.wiz.start_install()
         self.wiz._finished(1)
 
-        self.assertFalse(self.wiz._installed_ok)
+        self.assertFalse(self.wiz.installed_ok)
         self.assertEqual(self.wiz.next_btn.text(), "Retry")
         self.assertTrue(self.wiz.next_btn.isEnabled())
 
@@ -1418,7 +1418,7 @@ class InstallTests(WizardCase):
         self.run_queued()
         self.wiz._finished(1)
 
-        self.assertFalse(self.wiz._installed_ok)
+        self.assertFalse(self.wiz.installed_ok)
         self.wiz.next_btn.click()
 
         self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_INSTALL)

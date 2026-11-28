@@ -1233,7 +1233,7 @@ class Launcher(QMainWindow):
     def open_settings(self) -> None:
         dialog = SettingsDialog(self)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        action = getattr(dialog, "post_action", None)
+        action = dialog.post_action
         if accepted:
             self.reload_env()
             if self.current:
@@ -1251,8 +1251,7 @@ class Launcher(QMainWindow):
         # what ends the gate after a reset. A client alone is not: it is
         # there after a reset that kept the prefix, so closing the wizard at
         # once would clear the gate; "Use this prefix as it is" says so.
-        if (getattr(wizard, "_installed_ok", False)
-                and windows_client_installed()):
+        if wizard.installed_ok and windows_client_installed():
             clear_needs_setup()
         self.reload_env()
 

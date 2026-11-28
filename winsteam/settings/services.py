@@ -525,6 +525,9 @@ class SettingsActions(QDialog):
     prefix_edit: QLineEdit = None  # type: ignore[assignment]
     prefix_note: QLabel = None  # type: ignore[assignment]
     proton_combo: QComboBox = None  # type: ignore[assignment]
+    # What the launcher does once this dialog has closed: "open-wizard"
+    # after run_first_time_setup, None otherwise.
+    post_action: str | None = None
     _proton_start = ""
     # The Proton install Save started, while it runs and after it ended.
     _proton_runner: Runner | None = None
@@ -915,8 +918,6 @@ class SettingsActions(QDialog):
         # Written after the wipe so it survives it: the launcher reads this to
         # show the setup gate even though a kept prefix still has steam.exe.
         mark_needs_setup()
-        # The launcher checks this after the dialog closes and opens setup.
-        self.post_action = "first-time-setup"
         msg = f"Removed {len(removed)} item(s)."
         if failed:
             msg += "\n\nCould not remove:\n" + "\n".join(failed[:6])

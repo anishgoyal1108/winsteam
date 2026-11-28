@@ -1705,11 +1705,18 @@ class FirstTimeSetupHandoffTests(ServiceTestCase):
         self.assertEqual(self.dialog.post_action, "open-wizard")
         self.assertEqual(results, [QDialog.DialogCode.Accepted.value])
 
-    def test_a_reset_asks_the_launcher_for_first_time_setup(self):
+    def test_a_dialog_closed_any_other_way_hands_nothing_back(self):
+        # The launcher reads the attribute as declared, without a default.
+        self.assertIsNone(self.dialog.post_action)
+
+    def test_a_reset_hands_back_only_the_setup_marker(self):
+        # The marker is the reset's handoff: the launcher's reload finds it
+        # and shows the setup gate. No second value says the same thing.
         self.env.state.mkdir(parents=True, exist_ok=True)
+        self.assertFalse(services._setup_marker().exists())
         with patch.object(services.QMessageBox, "information"):
             self.dialog._perform_reset(False)
-        self.assertEqual(self.dialog.post_action, "first-time-setup")
+        self.assertIsNone(self.dialog.post_action)
         self.assertTrue(services._setup_marker().exists())
 
 

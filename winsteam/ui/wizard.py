@@ -208,7 +208,7 @@ class SetupWizard(QDialog):
         self._extra_paths = []
         self._perm_missing = []
         self._perm_ok = False
-        self._installed_ok = False
+        self.installed_ok = False
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -993,7 +993,7 @@ class SetupWizard(QDialog):
             return
         # What an earlier run achieved says nothing about this one: Next on
         # the install page retries until this run has finished well.
-        self._installed_ok = False
+        self.installed_ok = False
         if not self.persist_choices():
             return
         args = self.build_args()
@@ -1080,7 +1080,7 @@ class SetupWizard(QDialog):
         if code == 0:
             self.bar.setValue(100)
             self.stage_label.setText("Installed.")
-            self._installed_ok = True
+            self.installed_ok = True
             # No auto-advance. The log is the only record of what happened, and
             # skipping past it means a warning that scrolled by is never seen.
             self.substep.setText(
@@ -1497,7 +1497,7 @@ class SetupWizard(QDialog):
         elif idx == self.PAGE_PERMS:
             ok = self._perm_ok
         elif idx == self.PAGE_INSTALL:
-            ok = self._installed_ok and not installing
+            ok = self.installed_ok and not installing
         self.next_btn.setEnabled(ok)
 
     def go_next(self) -> None:
@@ -1515,7 +1515,7 @@ class SetupWizard(QDialog):
             QTimer.singleShot(250, self.start_install)
             return
         if idx == self.PAGE_INSTALL:
-            if not self._installed_ok:
+            if not self.installed_ok:
                 self.start_install()
                 return
             self.show_page(self.PAGE_LOGIN)

@@ -2866,7 +2866,7 @@ class PrefixGateTests(LauncherWidgetTest):
         window = self.make_window()
         window.reload_env = Mock()
         wizard = Mock()
-        wizard._installed_ok = installed
+        wizard.installed_ok = installed
         with (
             patch.object(launcher, "SetupWizard", return_value=wizard),
             patch.object(launcher, "windows_client_installed", return_value=registered),
@@ -3487,16 +3487,13 @@ class SettingsHandoffTests(LauncherWidgetTest):
             launcher.Launcher.open_settings(window)
         return window
 
-    def test_a_reset_reloads_which_drops_the_window_onto_the_gate(self):
-        window = self.open_with("first-time-setup")
-        window.reload_env.assert_called_once_with()
-        window.open_setup.assert_not_called()
-
     def test_asking_to_run_setup_opens_the_wizard(self):
         window = self.open_with("open-wizard")
         window.open_setup.assert_called_once_with()
 
-    def test_an_ordinary_save_neither_resets_nor_opens_the_wizard(self):
+    def test_a_save_or_a_reset_reloads_and_opens_no_wizard(self):
+        # A reset hands back nothing but the setup marker it wrote: the
+        # reload finds it and drops the window onto the gate.
         window = self.open_with(None)
         window.reload_env.assert_called_once_with()
         window.open_setup.assert_not_called()
