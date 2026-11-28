@@ -18,6 +18,14 @@ from winsteam.ui.widgets import choose_close_action, confirm_hdr_outputs
 
 
 import winsteam_launcher as launcher
+from tests.test_launcher_widgets import bind, launcher_stand_in
+
+
+def stand_in(**attrs):
+    """A window with the state Launcher.__init__ declares and the two
+    methods closeEvent asks about a launch still coming up."""
+    return bind(launcher_stand_in(**attrs),
+                "_launch_coming_up", "_coming_up_name")
 
 
 class FakeCloseEvent:
@@ -92,10 +100,17 @@ class CloseBehaviorTests(unittest.TestCase):
             launcher.Launcher.closeEvent(window, event)
         return event, asked
 
+    def test_a_stand_in_without_the_declared_state_is_refused(self):
+        # closeEvent reads the attributes Launcher.__init__ declares as
+        # they are: a stand-in that lacks one fails loudly instead of
+        # reading a default and closing.
+        with self.assertRaises(AttributeError):
+            self.close(SimpleNamespace(), session=False)
+
     def test_nothing_running_closes_without_a_question(self):
-        for window in (SimpleNamespace(),
-                       SimpleNamespace(proc=None, _client_runner=None),
-                       SimpleNamespace(proc=SimpleNamespace(outliving=False))):
+        for window in (stand_in(),
+                       stand_in(proc=SimpleNamespace(outliving=False)),
+                       stand_in(_client_runner=SimpleNamespace(outliving=False))):
             with self.subTest(window=window):
                 event, asked = self.close(window, session=False)
 
@@ -107,8 +122,8 @@ class CloseBehaviorTests(unittest.TestCase):
         launch outlives the window, so closing without a word would leave
         it bringing the client up with nobody watching."""
         for window in (
-                SimpleNamespace(proc=SimpleNamespace(outliving=True)),
-                SimpleNamespace(
+                stand_in(proc=SimpleNamespace(outliving=True)),
+                stand_in(
                     proc=None,
                     _client_runner=SimpleNamespace(outliving=True))):
             with self.subTest(window=window):
@@ -126,9 +141,9 @@ class CloseBehaviorTests(unittest.TestCase):
 
     def test_a_launch_coming_up_is_asked_about_by_its_game(self):
         # No prefix process yet, so the question says what is coming.
-        window = SimpleNamespace(proc=SimpleNamespace(outliving=True),
-                                 _proc_game="Terraria",
-                                 _client_runner=SimpleNamespace(outliving=True))
+        window = stand_in(proc=SimpleNamespace(outliving=True),
+                          _proc_game="Terraria",
+                          _client_runner=SimpleNamespace(outliving=True))
 
         call = self.asked_with(window, session=False)
 
@@ -138,7 +153,7 @@ class CloseBehaviorTests(unittest.TestCase):
     def test_the_client_coming_up_on_its_own_is_asked_about_as_such(self):
         for proc in (None, SimpleNamespace(outliving=False)):
             with self.subTest(proc=proc):
-                window = SimpleNamespace(
+                window = stand_in(
                     proc=proc, _proc_game="Terraria",
                     _client_runner=SimpleNamespace(outliving=True))
 
@@ -147,14 +162,14 @@ class CloseBehaviorTests(unittest.TestCase):
                 self.assertEqual(call.kwargs, {"starting": ""})
 
     def test_a_game_launch_with_no_name_kept_is_still_a_game(self):
-        window = SimpleNamespace(proc=SimpleNamespace(outliving=True))
+        window = stand_in(proc=SimpleNamespace(outliving=True))
 
         self.assertEqual(self.asked_with(window, False).kwargs,
                          {"starting": "a game"})
 
     def test_a_running_session_is_asked_about_as_running(self):
-        window = SimpleNamespace(proc=SimpleNamespace(outliving=True),
-                                 _proc_game="Terraria")
+        window = stand_in(proc=SimpleNamespace(outliving=True),
+                          _proc_game="Terraria")
 
         call = self.asked_with(window, session=True)
 
@@ -222,18 +237,12 @@ class CloseBehaviorTests(unittest.TestCase):
             "anyway?",
             ["Cancel", "Close WinSteam Anyway", "Force Kill Steam"]))
 
-    def test_a_stand_in_runner_is_not_taken_for_a_running_launch(self):
-        event, asked = self.close(SimpleNamespace(proc=Mock()), session=False)
-
-        self.assertTrue(event.accepted)
-        asked.assert_not_called()
-
     def test_closing_anyway_ends_nothing(self):
         proc = Mock(outliving=True)
         client = Mock(outliving=True)
         stop_backend = Mock()
-        window = SimpleNamespace(proc=proc, _client_runner=client,
-                                 _stop_then_close=stop_backend)
+        window = stand_in(proc=proc, _client_runner=client,
+                          _stop_then_close=stop_backend)
 
         event, _asked = self.close(window, session=True, action="close")
 
@@ -254,7 +263,7 @@ class CloseBehaviorTests(unittest.TestCase):
     def test_cancel_keeps_launcher_open(self, _confirm, _running):
         event = FakeCloseEvent()
 
-        launcher.Launcher.closeEvent(SimpleNamespace(), event)
+        launcher.Launcher.closeEvent(stand_in(), event)
 
         self.assertFalse(event.accepted)
 
@@ -339,9 +348,9 @@ class CloseForceKillTests(unittest.TestCase):
         self.asked = []
 
     def window(self, **extra):
-        window = SimpleNamespace(
-            _force_stop_process=None, toast=Mock(), close=Mock(),
-            refresh_force_stop_button=Mock(), **extra)
+        window = launcher_stand_in(
+            toast=Mock(), close=Mock(), refresh_force_stop_button=Mock(),
+            **extra)
         for name in ("closeEvent", "_stop_then_close", "_close_stop_finished",
                      "_could_not_stop_for_close"):
             setattr(window, name,

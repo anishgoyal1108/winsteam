@@ -214,6 +214,12 @@ class WizardCase(unittest.TestCase):
         w._perm_missing = []
         w._perm_ok = False
         w.installed_ok = False
+        w.migrate_full = False
+        w._stopping_client = False
+        w._finishing = False
+        w._problems = []
+        w._signed_in = True
+        w._client_runner = None
         w.accept = MagicMock()
 
         nav = QWidget()
@@ -1638,6 +1644,9 @@ class SignInTests(WizardCase):
         self.script = self.tools / "run-winsteam-safe.sh"
         self.script.write_text("#!/bin/sh\n")
         self.runner = self.enterContext(patch.object(wizard, "Runner"))
+        # What a real Runner says of a client nobody stopped; a Mock's own
+        # attribute would be a truthy answer.
+        self.runner.return_value.ended_by_stop = False
         self.output = self.enterContext(patch.object(wizard, "OutputDialog"))
 
     def status(self, payload):
@@ -1976,6 +1985,23 @@ class ConstructionTests(WizardCase):
         for builder in (dialog.page_welcome, dialog.page_done):
             page, _layout = builder(), None
             self.assertIsNotNone(page)
+
+    def test_the_state_later_steps_read_is_declared_on_construction(self):
+        dialog = wizard.SetupWizard()
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(
+            (dialog.migrate_full, dialog._stopping_client, dialog._finishing,
+             dialog._problems, dialog._signed_in, dialog._client_runner),
+            (False, False, False, [], True, None))
+
+    def test_every_field_the_stand_in_seeds_is_on_a_real_wizard(self):
+        # make_wizard seeds by hand what __init__ declares; a field it
+        # seeds that the wizard no longer has is a stand-in gone stale.
+        dialog = wizard.SetupWizard()
+        self.addCleanup(dialog.deleteLater)
+        for name in vars(self.wiz):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(dialog, name))
 
     def test_no_page_builder_reaches_for_a_helper_that_is_gone(self):
         dialog = wizard.SetupWizard()

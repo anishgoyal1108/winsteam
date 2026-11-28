@@ -209,6 +209,15 @@ class SetupWizard(QDialog):
         self._perm_missing = []
         self._perm_ok = False
         self.installed_ok = False
+        # Set by the later steps: whether the source is a whole Steam
+        # install, the client the sign-in page starts and its stop, and the
+        # finishing run with what it found.
+        self.migrate_full = False
+        self._client_runner = None
+        self._stopping_client = False
+        self._finishing = False
+        self._problems = []
+        self._signed_in = True
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -538,7 +547,7 @@ class SetupWizard(QDialog):
         config (persist_choices) and checked by the permissions page, so a
         Steam outside the places WinSteam looks (a snap) is found after setup.
         """
-        if not self.migrate_from or not getattr(self, "migrate_full", False):
+        if not self.migrate_from or not self.migrate_full:
             return None
         chosen = Path(self.migrate_from)
         found = env.steam_root
@@ -623,7 +632,7 @@ class SetupWizard(QDialog):
         will have, means the screen describes the whole outcome: on a normal
         install the user adds no folder, and a library is still mounted.
         """
-        extras = getattr(self, "_extra_paths", [])
+        extras = self._extra_paths
         self.extra_list.clear()
         rows = []
         if self.migrate_from:
@@ -663,7 +672,7 @@ class SetupWizard(QDialog):
         keep = []
         selected = {it.data(Qt.ItemDataRole.UserRole)
                     for it in self.extra_list.selectedItems()}
-        for x in getattr(self, "_extra_paths", []):
+        for x in self._extra_paths:
             if x not in selected:
                 keep.append(x)
         self._extra_paths = keep
@@ -682,7 +691,7 @@ class SetupWizard(QDialog):
                 self, "Not a Steam library",
                 f"{p} has no steamapps folder in it.")
             return
-        have = getattr(self, "_extra_paths", [])
+        have = self._extra_paths
         if str(p) in have or str(p) == self.migrate_from:
             QMessageBox.information(self, "Already added", f"{p} is in the list.")
             return
@@ -695,7 +704,7 @@ class SetupWizard(QDialog):
         The detected install is mounted regardless and is recorded separately,
         so including it would make it appear twice in the config.
         """
-        return [x for x in getattr(self, "_extra_paths", [])
+        return [x for x in self._extra_paths
                 if x != self.migrate_from]
 
     # ---- 6 stages ----------------------------------------------------------
@@ -1169,14 +1178,14 @@ class SetupWizard(QDialog):
     def _client_launch_finished(self, ok, code, ran_for, output):
         if ok:
             return
-        if getattr(self, "_stopping_client", False):
+        if self._stopping_client:
             # The wizard closed this client itself, after "I've signed in".
             # A wrapper that was told to stop ends with the stop's code, and
             # reporting that as "Windows Steam did not start" would put an
             # error in front of everyone who follows the wizard to this point.
             return
-        if getattr(getattr(self, "_client_runner", None),
-                   "ended_by_stop", False) is True:
+        runner = self._client_runner
+        if runner is not None and runner.ended_by_stop:
             # Stopped by somebody else, on purpose: a client this wizard
             # started and that was closed later with Force Kill or
             # winsteam-stop.sh did start.
@@ -1222,7 +1231,7 @@ class SetupWizard(QDialog):
         self.run_finishing(signed_in=False)
 
     def run_finishing(self, signed_in: bool = True) -> None:
-        if getattr(self, "_finishing", False):
+        if self._finishing:
             return
         self._finishing = True
         self._signed_in = signed_in
@@ -1361,10 +1370,10 @@ class SetupWizard(QDialog):
 
     def _done_text(self):
         parts = []
-        problems = getattr(self, "_problems", [])
+        problems = self._problems
         if problems:
             parts.append(" ".join(problems + [FINISH_RETRY_NOTE]))
-        if not getattr(self, "_signed_in", True):
+        if not self._signed_in:
             if self.boxes["migrate-launchopts"].isChecked():
                 parts.append(NOT_SIGNED_IN_NOTE + " " + LAUNCHOPTS_LATER_NOTE)
             else:
@@ -1462,7 +1471,7 @@ class SetupWizard(QDialog):
             self.done_note.setText(self._done_text())
             # Dim, as the page made it, unless a step did not work.
             ui.set_tone(self.done_note,
-                        "warning" if getattr(self, "_problems", []) else "muted")
+                        "warning" if self._problems else "muted")
         elif idx == self.PAGE_STAGES:
             self._sync_beta_box()
         elif idx == self.PAGE_PERMS:

@@ -733,12 +733,11 @@ class InstallStateNameTests(unittest.TestCase):
             (games_module.NEEDS_UPDATE, True, False),
             (games_module.MISSING, False, True),
         ):
-            window = SimpleNamespace(game_metadata={})
+            window = SimpleNamespace(game_metadata={}, _show_warnings=Mock())
             with self.subTest(state=state), \
                     patch.object(launcher, "install_state", return_value=state), \
                     patch.object(launcher, "update_reason",
-                                 return_value=games_module.REASON_NEW_BUILD), \
-                    patch.object(launcher.Launcher, "_show_warnings"):
+                                 return_value=games_module.REASON_NEW_BUILD):
                 launcher.Launcher.check_warnings(window, "220", "Half-Life 2", "")
                 self.assertEqual((window._needs_update, window._not_installed),
                                  (needs, gone))

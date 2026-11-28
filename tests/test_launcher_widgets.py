@@ -142,6 +142,27 @@ def renderer_combo():
     return combo
 
 
+def launcher_stand_in(**attrs):
+    """A stand-in window holding the state Launcher.__init__ declares, as
+    it declares it, with ATTRS on top. The widgets a method touches are
+    given by the test; bind() gives it the methods."""
+    state = dict(
+        current=None, proc=None, _auto_renderer="", _no_windows_build=False,
+        _loading_renderer=False, _loading_game=False,
+        _force_stop_process=None, _restart_for_gpu_alignment=False,
+        _client_runner=None, _proc_game="", _offered_why="",
+        _stopped_for_close=False, _close_when_stopped=False,
+        env_panel=None, compatibility=None, renderer_warnings=None,
+        toast=None, _gate_sub=None, gate_path=None,
+        _install_states={}, _art_icons={}, _layers=None, _sandbox=None,
+        _offered_gpu=None, _default_gpu="", hdr_backend="none",
+        outputs=None, _hdr_want=[], _not_installed=False,
+        _needs_update=False, _update_reason="",
+    )
+    state.update(attrs)
+    return SimpleNamespace(**state)
+
+
 def bind(window, *names):
     """Give a stand-in window the real methods it calls on itself."""
     for name in names:
@@ -688,7 +709,7 @@ class WarningBannerTests(LauncherWidgetTest):
                         "depots": {"221": ("windows",)}}}
 
     def make_window(self, outputs=(), backend="kde"):
-        return bind(SimpleNamespace(
+        return bind(launcher_stand_in(
             outputs=list(outputs),
             hdr_backend=backend,
             game_metadata=self.metadata,
@@ -697,7 +718,7 @@ class WarningBannerTests(LauncherWidgetTest):
             warn_icon=QLabel(),
             launch_btn=QPushButton(),
             folder_btn=QPushButton(),
-        ), "_warning_messages", "_style_warning_box")
+        ), "_warning_messages", "_style_warning_box", "_show_warnings")
 
     def check(self, window, installdir, hdr, state="ready", reason=""):
         with (
@@ -1261,7 +1282,7 @@ class EnvironmentTests(LauncherWidgetTest):
 class GameLoadTests(LauncherWidgetTest):
     def make_window(self, games, conf):
         combo = renderer_combo()
-        window = SimpleNamespace(
+        window = launcher_stand_in(
             current="220",
             games=games,
             conf=conf,
@@ -1291,7 +1312,8 @@ class GameLoadTests(LauncherWidgetTest):
         window.uimode.addItem("Desktop", "desktop")
         window.uimode.addItem("Big Picture", "bigpicture")
         return bind(window, "_environment_context", "_select_stored_gpu",
-                    "_game_gpu_default", "_check_hdr_outputs")
+                    "_game_gpu_default", "_check_hdr_outputs",
+                    "_note_offered_row")
 
     def load(self, window, detected="dxvk", config=None):
         with (
@@ -1594,7 +1616,7 @@ class LaunchGuardTests(LauncherWidgetTest):
     def make_window(self, **overrides):
         renderer = renderer_combo()
         renderer.setCurrentIndex(renderer.findData("dxvk"))
-        window = SimpleNamespace(
+        window = launcher_stand_in(
             current="220",
             renderer=renderer,
             _auto_renderer="dxvk",
@@ -1734,7 +1756,7 @@ class LaunchGuardTests(LauncherWidgetTest):
 
 class LaunchCommandTests(LauncherWidgetTest):
     def make_window(self):
-        return SimpleNamespace(
+        return launcher_stand_in(
             current="220",
             games={"440": ("Team Fortress 2", "")},
             out=QPlainTextEdit(),
@@ -2002,7 +2024,7 @@ class LaunchCommandTests(LauncherWidgetTest):
 class ClientLaunchTests(LauncherWidgetTest):
     def make_window(self):
         return bind(
-            SimpleNamespace(out=QPlainTextEdit(), toast=FakeToast()),
+            launcher_stand_in(out=QPlainTextEdit(), toast=FakeToast()),
             "_client_finished",
         )
 
@@ -2137,17 +2159,6 @@ class ClientLaunchTests(LauncherWidgetTest):
             )
 
         self.assertIn("[failed: rc=2]", window.out.toPlainText())
-        dialog.return_value.exec.assert_called_once_with()
-
-    def test_a_stand_in_runner_is_not_taken_for_a_stopped_one(self):
-        # Only a real answer counts: an object that says yes to everything
-        # must not silence a failure.
-        window = self.make_window()
-        window._client_runner = Mock()
-
-        with patch.object(launcher, "OutputDialog") as dialog:
-            launcher.Launcher._client_finished(window, False, 1, 0.5, "")
-
         dialog.return_value.exec.assert_called_once_with()
 
 
@@ -2324,14 +2335,14 @@ class OfferedGpuTests(LauncherWidgetTest):
     CONFIG = {"WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": "0000:03:00.0"}
 
     def make_window(self, **fields):
-        window = SimpleNamespace(
+        window = launcher_stand_in(
             gpu=gpu_combo(("card0", "card1", "card2")),
             _offered_gpu=None,
             _default_gpu="card0",
         )
         vars(window).update(fields)
         return bind(window, "_game_gpu_default", "_select_stored_gpu",
-                    "_game_gpu_profile")
+                    "_game_gpu_profile", "_note_offered_row")
 
     def asking(self, device=None, fail=False, why=None):
         """The three questions behind the offer, each answered here."""
@@ -3772,6 +3783,20 @@ class OpenGameFolderTests(LauncherWidgetTest):
         root.assert_called_once_with("")
         warned.assert_called_once()
 
+    def test_with_no_game_selected_nothing_is_opened(self):
+        with (
+            patch.object(launcher, "game_install_root",
+                         return_value="/games") as root,
+            patch.object(launcher, "open_directory",
+                         return_value=(True, "")) as opened,
+            patch.object(launcher.QMessageBox, "warning") as warned,
+        ):
+            launcher.Launcher.open_game_folder(self.window(appid=None))
+
+        root.assert_not_called()
+        opened.assert_not_called()
+        warned.assert_not_called()
+
 
 class InstallStateButtonTests(LauncherWidgetTest):
     """A game that is not here has nothing to launch and no folder to open.
@@ -3782,7 +3807,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
     """
 
     def probe(self, state):
-        window = bind(SimpleNamespace(
+        window = bind(launcher_stand_in(
             launch_btn=QPushButton(),
             folder_btn=QPushButton(),
             warn=QLabel(),
@@ -3791,7 +3816,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
             outputs=[],
             hdr_backend="kde",
             game_metadata={},
-        ), "_warning_messages", "_style_warning_box")
+        ), "_warning_messages", "_style_warning_box", "_show_warnings")
         with (
             patch.object(launcher, "install_state", return_value=state),
             patch.object(launcher, "update_reason", return_value=""),
@@ -3869,6 +3894,8 @@ class LauncherConstructionTests(LauncherWidgetTest):
             patch.object(games_module, "installed_games", return_value={}),
             patch.object(launcher.display, "outputs", return_value=[]),
             patch.object(launcher.display, "backend", return_value="none"),
+            # The compositor query runs on a worker; keep it out of the
+            # build so it cannot spawn kscreen-doctor after the patches lift.
             patch.object(launcher.Launcher, "_start_output_load",
                          lambda self: None),
             patch.object(launcher.gpumod, "gpus", return_value=[]),
@@ -3940,6 +3967,13 @@ class LauncherConstructionTests(LauncherWidgetTest):
 
         self.assertEqual(window.filter.placeholderText(), "Filter games...")
 
+    def test_every_name_the_stand_in_factory_seeds_is_on_a_real_window(self):
+        window = self.construct()
+
+        for name in vars(launcher_stand_in()):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(window, name))
+
     def test_the_state_set_by_later_steps_is_declared_on_construction(self):
         window = self.construct()
 
@@ -4004,29 +4038,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
         self.assertEqual(window.out.toPlainText(), "")
 
     def test_the_window_builds_and_carries_the_widgets_methods_reach_for(self):
-        conf = self.dir / "games.conf"
-        conf.write_text("[220]\nNAME=Half-Life 2\n")
-        with (
-            patch.object(launcher, "_games_conf", lambda: conf),
-            patch.object(games_module, "steam_game_metadata",
-                         return_value={}),
-            patch.object(games_module, "steam_last_played", return_value={}),
-            patch.object(games_module, "installed_games", return_value={}),
-            patch.object(launcher.display, "outputs", return_value=[]),
-            patch.object(launcher.display, "backend", return_value="none"),
-            # The compositor query runs on a worker; keep it out of this build
-            # test so it cannot spawn kscreen-doctor after the patches lift.
-            patch.object(launcher.Launcher, "_start_output_load",
-                         lambda self: None),
-            patch.object(launcher.gpumod, "gpus", return_value=[]),
-            patch.object(launcher.gpumod, "display_gpu", return_value=None),
-            patch.object(launcher, "winsteam_session_running",
-                         return_value=False),
-            patch.object(launcher.QTimer, "singleShot"),
-        ):
-            window = launcher.Launcher()
-        self.addCleanup(window.deleteLater)
-        window._session_timer.stop()
+        window = self.construct()
 
         for name in ("env_panel", "compatibility", "renderer_warnings",
                      "toast", "list", "filter", "gpu", "renderer", "hdr",

@@ -48,6 +48,7 @@ import winsteam.renderer.detect as renderer_detect
 from winsteam.games import (
     MISSING,
     NEEDS_UPDATE,
+    InstallState,
     REASON_LINUX_FILES,
     REASON_MAC_FILES,
     REASON_NEW_BUILD,
@@ -81,6 +82,7 @@ from winsteam.game_env.validation import (
     EnvIssue,
     FALSE_VALUES as ENV_FALSE_VALUES,
     GameGpu,
+    Renderer,
     effective_environment_values,
     parse_environment,
     serialize_environment_entries,
@@ -252,7 +254,7 @@ class Launcher(QMainWindow):
     # thread back to the main thread, where the HDR list may be touched.
     _outputs_ready = pyqtSignal(object)  # type: ignore[call-arg]
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("WinSteam Launcher")
         self.resize(1180, 780)
@@ -262,41 +264,43 @@ class Launcher(QMainWindow):
         self.last_played = steam_last_played()
         self._sort_mode = "alphabetical"
         self._sort_descending = False
-        self.current = None
-        self.proc = None
-        self._auto_renderer = ""
+        self.current: str | None = None
+        self.proc: Runner | None = None
+        self._auto_renderer: Renderer = ""
         self._no_windows_build = False
         self._loading_renderer = False
         self._loading_game = False
-        self._force_stop_process = None
+        self._force_stop_process: Runner | None = None
         self._restart_for_gpu_alignment = False
         # Set by the steps that need them: the client this window started,
         # the game a launch starts, why the GPU question was offered, and
         # the close that waits for a stop.
-        self._client_runner = None
+        self._client_runner: Runner | None = None
         self._proc_game = ""
         self._offered_why = ""
         self._stopped_for_close = False
         self._close_when_stopped = False
         # Widgets built further down. Declared here so slots that fire during
-        # construction can test `is None` instead of probing with hasattr.
-        self.env_panel = None
-        self.compatibility = None
-        self.renderer_warnings = None
-        self.toast = None
-        self._gate_sub = None
-        self.gate_path = None
-        # Per-refresh caches. For the two below, None means not computed yet.
-        self._install_states = {}
-        self._art_icons = {}
-        self._layers = None
-        self._sandbox = None
-        self._offered_gpu = None
+        # construction can test `is None` instead of probing with hasattr;
+        # typed as what they hold once built, as SettingsActions types its
+        # widget slots.
+        self.env_panel: GameEnvironmentPanel = None  # type: ignore[assignment]
+        self.compatibility: RendererCompatibilityPanel = None  # type: ignore[assignment]
+        self.renderer_warnings: RendererWarningsPanel = None  # type: ignore[assignment]
+        self.toast: Toast = None  # type: ignore[assignment]
+        self._gate_sub: QLabel = None  # type: ignore[assignment]
+        self.gate_path: QLabel = None  # type: ignore[assignment]
+        # Per-refresh caches. For the three below, None means not computed yet.
+        self._install_states: dict[str, InstallState] = {}
+        self._art_icons: dict[tuple[str, bool, bool], QIcon | None] = {}
+        self._layers: frozenset[str] | None = None
+        self._sandbox: winsteam.flatpak.SandboxEnvironment | None = None
+        self._offered_gpu: str | None = None
         self._default_gpu = ""
         self.hdr_backend = "none"
         # The rows the desktop reported, None until its answer arrives.
-        self.outputs = None
-        self._hdr_want = []
+        self.outputs: list[display.Output] | None = None
+        self._hdr_want: list[str] = []
         self._not_installed = False
         self._needs_update = False
         self._update_reason = ""
@@ -1025,8 +1029,7 @@ class Launcher(QMainWindow):
         if idx < 0:
             offered = self._game_gpu_default()
             idx = self.gpu.findData(offered)
-            Launcher._note_offered_row(
-                self, offered, getattr(self, "_offered_why", ""))
+            self._note_offered_row(offered, self._offered_why)
         self.gpu.setCurrentIndex(max(0, idx))
 
     def _game_gpu_default(self):
@@ -1387,13 +1390,16 @@ class Launcher(QMainWindow):
         present in two libraries would otherwise open the copy the launcher
         does not use.
         """
+        appid = self.current
+        if appid is None:
+            return    # the button is on the editor, shown with a game only
         if self._not_installed:
             QMessageBox.warning(
                 self, "Game not installed",
                 "This game is not installed, so it has no folder here "
                 "yet.\n\nInstall it in Windows Steam, then press Refresh.")
             return
-        installdir = self.games.get(self.current, ("", ""))[1]
+        installdir = self.games.get(appid, ("", ""))[1]
         opened, message = open_directory(game_install_root(installdir))
         if not opened:
             QMessageBox.warning(self, "Cannot open the game folder", message)
@@ -1407,7 +1413,7 @@ class Launcher(QMainWindow):
         self._update_reason = (update_reason(installdir, self.game_metadata)
                                if self._needs_update else "")
         self._not_installed = state == MISSING
-        Launcher._show_warnings(self, hdr_outputs)
+        self._show_warnings(hdr_outputs)
 
     def _show_warnings(self, hdr_outputs):
         msgs = self._warning_messages(hdr_outputs)
@@ -1436,8 +1442,7 @@ class Launcher(QMainWindow):
                         "Steam and press Refresh. Its settings are kept here "
                         "and will apply once it is.")
         if self._needs_update:
-            msgs.append(update_texts(
-                getattr(self, "_update_reason", ""))[0])
+            msgs.append(update_texts(self._update_reason)[0])
         msgs.extend(hdr_output_problems(hdr_outputs or [], self.outputs or []))
         if hdr_outputs and self.hdr_backend in ("none", "gnome"):
             msgs.append("HDR is selected, but this desktop has no supported way "
@@ -1759,8 +1764,8 @@ class Launcher(QMainWindow):
         if ok:
             self.out.appendPlainText(f"[client exited normally after {ran_for:.0f}s]")
             return
-        runner = getattr(self, "_client_runner", None)
-        if getattr(runner, "ended_by_stop", False) is True:
+        runner = self._client_runner
+        if runner is not None and runner.ended_by_stop:
             # Stopped on purpose: Force Kill, the question on closing this
             # window, a game restarting the session, winsteam-stop.sh. Each
             # of them ends the wrapper with a signal, and a client that
@@ -1969,7 +1974,7 @@ class Launcher(QMainWindow):
         if self._needs_update:
             QMessageBox.warning(
                 self, "Game needs updating",
-                update_texts(getattr(self, "_update_reason", ""))[1])
+                update_texts(self._update_reason)[1])
             return
         # Refuse rather than guess. Launching with no engine means the overlay
         # setup step does nothing, and that surfaces much later as "the overlay
@@ -2042,7 +2047,7 @@ class Launcher(QMainWindow):
             # what its runner would say about that ("exited", "[client
             # exited normally after 56s]") is not this launch's, and does not
             # belong in its Run Log. It is let go, as a replaced launch is.
-            client = getattr(self, "_client_runner", None)
+            client = self._client_runner
             if client is not None:
                 client.release()
         self.out.clear()
@@ -2109,29 +2114,28 @@ class Launcher(QMainWindow):
         up with nobody watching. Before the client is there no process of
         the prefix exists yet, so the session check alone would let the
         window close without a word."""
-        return any(getattr(runner, "outliving", False) is True
-                   for runner in (getattr(self, "proc", None),
-                                  getattr(self, "_client_runner", None)))
+        return any(runner is not None and runner.outliving
+                   for runner in (self.proc, self._client_runner))
 
     def _coming_up_name(self):
         """What the launch still coming up starts: the game's name, or ""
         for the client on its own."""
-        proc = getattr(self, "proc", None)
-        if getattr(proc, "outliving", False) is True:
-            return getattr(self, "_proc_game", "") or "a game"
+        proc = self.proc
+        if proc is not None and proc.outliving:
+            return self._proc_game or "a game"
         return ""
 
     def closeEvent(self, event) -> None:
-        if getattr(self, "_stopped_for_close", False):
+        if self._stopped_for_close:
             event.accept()
             return
-        if getattr(self, "_close_when_stopped", False):
+        if self._close_when_stopped:
             # The stop the close question started is still running; the
             # window closes when it has ended.
             event.ignore()
             return
         running = winsteam_session_running()
-        if not (running or Launcher._launch_coming_up(self)):
+        if not (running or self._launch_coming_up()):
             event.accept()
             return
 
@@ -2139,7 +2143,7 @@ class Launcher(QMainWindow):
             action = choose_close_action(self)
         else:
             action = choose_close_action(
-                self, starting=Launcher._coming_up_name(self))
+                self, starting=self._coming_up_name())
         if action == "close":
             event.accept()
             return
@@ -2158,7 +2162,7 @@ class Launcher(QMainWindow):
                 f"The stop command is missing: {STOP_SCRIPT}")
             return
         self._close_when_stopped = True
-        running = getattr(self, "_force_stop_process", None)
+        running = self._force_stop_process
         if running is not None:
             # The button's stop is already under way: close when it ends.
             running.on_finished = self._close_stop_finished
