@@ -1570,6 +1570,24 @@ class NestedAppBlockTests(MigrateTestCase):
         # 570 has no options of its own and must not inherit 620's.
         self.assertEqual(migrate.vdf_apps_launchopts(path), {"620": "-windowed"})
 
+    def test_a_numeric_key_inside_an_app_entry_does_not_take_its_options(self):
+        body = (
+            '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n'
+            '\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+            '\t\t\t\t\t"570"\n\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t"playtime"\n\t\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t\t"7"\n\t\t\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t\t\t"minutes"\t\t"30"\n'
+            '\t\t\t\t\t\t\t}\n'
+            '\t\t\t\t\t\t}\n'
+            '\t\t\t\t\t\t"LaunchOptions"\t\t"-novid"\n'
+            '\t\t\t\t\t}\n'
+            '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n'
+        )
+        path = self.fx.account("11111111") / "config" / "localconfig.vdf"
+        path.write_text(body)
+        self.assertEqual(migrate.vdf_apps_launchopts(path), {"570": "-novid"})
+
     def test_a_value_outside_the_apps_map_is_not_picked_up(self):
         body = (
             '"UserLocalConfigStore"\n{\n'

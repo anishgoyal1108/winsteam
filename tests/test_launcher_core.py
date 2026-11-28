@@ -747,6 +747,61 @@ class LastPlayedTests(unittest.TestCase):
 
         self.assertEqual(games_module._localconfig_last_played(path), {"220": 1111})
 
+    def test_timestamps_after_the_apps_block_are_ignored(self):
+        path = self.dir / "localconfig.vdf"
+        path.write_text(
+            '"UserLocalConfigStore"\n{\n'
+            '\t"apps"\n\t{\n\t\t"220"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"1111"\n\t\t}\n\t}\n'
+            '\t"news"\n\t{\n\t\t"4242"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"999"\n\t\t}\n\t}\n'
+            "}\n"
+        )
+
+        self.assertEqual(games_module._localconfig_last_played(path), {"220": 1111})
+
+    def test_an_entry_of_the_map_that_is_no_app_lends_nothing_to_the_one_before(self):
+        # Leaving an app's own block ends it, not only the next app's key.
+        path = self.dir / "localconfig.vdf"
+        path.write_text(
+            '"UserLocalConfigStore"\n{\n'
+            '\t"apps"\n\t{\n\t\t"220"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"1111"\n\t\t}\n'
+            '\t\t"BadgeData"\n\t\t{\n'
+            '\t\t\t"LastPlayed"\t"5"\n\t\t}\n\t}\n'
+            "}\n"
+        )
+
+        self.assertEqual(games_module._localconfig_last_played(path), {"220": 1111})
+
+    def test_a_nested_block_in_an_app_entry_keeps_its_timestamp(self):
+        # The client sorts "cloud" and friends ahead of LastPlayed, and a
+        # sub-block can hold numeric keys of its own (playtime by day).
+        path = self.dir / "localconfig.vdf"
+        path.write_text(
+            '"UserLocalConfigStore"\n{\n'
+            '\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n'
+            '\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+            '\t\t\t\t\t"220"\n\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t"cloud"\n\t\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t\t"last_sync_state"\t"5"\n'
+            '\t\t\t\t\t\t}\n'
+            '\t\t\t\t\t\t"LastPlayed"\t"1111"\n'
+            '\t\t\t\t\t}\n'
+            '\t\t\t\t\t"440"\n\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t"playtime"\n\t\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t\t"7"\n\t\t\t\t\t\t\t{\n'
+            '\t\t\t\t\t\t\t\t"minutes"\t"30"\n'
+            '\t\t\t\t\t\t\t}\n'
+            '\t\t\t\t\t\t}\n'
+            '\t\t\t\t\t\t"LastPlayed"\t"2222"\n'
+            '\t\t\t\t\t}\n'
+            "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+        )
+
+        self.assertEqual(games_module._localconfig_last_played(path),
+                         {"220": 1111, "440": 2222})
+
     def test_the_newest_timestamp_across_clients_wins(self):
         first = self.dir / "flatpak"
         second = self.dir / "native"

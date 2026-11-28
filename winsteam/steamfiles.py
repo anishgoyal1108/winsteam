@@ -112,3 +112,37 @@ def find_block(lines: list[str], start: int, key: str):
                     k += 1
                 return i, j, k - 1
     return None
+
+
+class AppsWalker:
+    """Which app block of a localconfig.vdf a line sits inside.
+
+    Fed one stripped line at a time; `appid` is the app the line belongs
+    to, None outside the "apps" map. An app entry holds blocks of its own
+    ("cloud" sorts ahead of LaunchOptions and LastPlayed, and a block can
+    hold numeric keys), so only a key at the depth of the map's own entries
+    names an app, and only leaving that app's block ends it.
+    """
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.in_apps = False
+        self.apps_depth: int | None = None
+        self.appid: str | None = None
+
+    def feed(self, text: str) -> None:
+        if text == "{":
+            self.depth += 1
+        elif text == "}":
+            self.depth -= 1
+            if self.apps_depth is not None and self.depth <= self.apps_depth:
+                self.appid = None
+            if self.in_apps and self.apps_depth is not None and self.depth < self.apps_depth:
+                self.in_apps = False
+        else:
+            name = re.match(r'^"([^"]+)"$', text)
+            if name and name.group(1).lower() == "apps":
+                self.in_apps, self.apps_depth = True, self.depth + 1
+            elif (name and self.in_apps and self.depth == self.apps_depth
+                  and name.group(1).isdigit()):
+                self.appid = name.group(1)

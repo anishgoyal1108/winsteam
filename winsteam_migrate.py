@@ -64,7 +64,7 @@ import sys
 from pathlib import Path
 
 from winsteam.env import env, steam_client_running
-from winsteam.steamfiles import vdf_unescape
+from winsteam.steamfiles import AppsWalker, vdf_unescape
 
 # Regenerable inside a game prefix; copying these wastes time and can resurrect
 # stale shader caches that the game would rebuild anyway.
@@ -96,39 +96,6 @@ def accounts(root: Path):
 # ---------------------------------------------------------------------------
 # a very small VDF reader -- enough for the text configs Steam writes
 # ---------------------------------------------------------------------------
-
-
-class _AppsWalker:
-    """Track which app block a localconfig.vdf line sits inside.
-
-    An app entry holds nested blocks of its own ("cloud" and friends, which
-    sort before "LaunchOptions"), so leaving the app's own block ends it while
-    clearing on every closing brace would drop the value.
-    """
-
-    def __init__(self):
-        self.depth = 0
-        self.in_apps = False
-        self.apps_depth = None
-        self.appid = None
-
-    def feed(self, text):
-        if text == "{":
-            self.depth += 1
-        elif text == "}":
-            self.depth -= 1
-            if self.apps_depth is not None and self.depth <= self.apps_depth:
-                self.appid = None
-            if self.in_apps and self.apps_depth is not None and self.depth < self.apps_depth:
-                self.in_apps = False
-        else:
-            name = re.match(r'^"([^"]+)"$', text)
-            if name and name.group(1).lower() == "apps":
-                self.in_apps, self.apps_depth = True, self.depth + 1
-            elif name and self.in_apps and name.group(1).isdigit():
-                self.appid = name.group(1)
-
-
 def vdf_apps_launchopts(path: Path):
     """{appid: launch options} from a localconfig.vdf."""
     out = {}
@@ -136,7 +103,7 @@ def vdf_apps_launchopts(path: Path):
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
         return out
-    walker = _AppsWalker()
+    walker = AppsWalker()
     for line in lines:
         text = line.strip()
         walker.feed(text)

@@ -13,7 +13,8 @@ from pathlib import Path
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
 from winsteam.env import env, steam_client_running
-from winsteam.steamfiles import installed_depots, manifest_appid, read_manifest
+from winsteam.steamfiles import (AppsWalker, installed_depots, manifest_appid,
+                                 read_manifest)
 from winsteam.atomicfile import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
@@ -265,33 +266,13 @@ def _localconfig_last_played(path: Path) -> dict[str, int]:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
         return played
-    depth = 0
-    in_apps = False
-    apps_depth = None
-    current_app = None
+    walker = AppsWalker()
     for line in lines:
         text = line.strip()
-        if text == "{":
-            depth += 1
-            continue
-        if text == "}":
-            depth -= 1
-            if in_apps and apps_depth is not None and depth < apps_depth:
-                in_apps = False
-            current_app = None
-            continue
-        key = re.fullmatch(r'"([^"]+)"', text)
-        if key:
-            name = key.group(1)
-            if name.lower() == "apps":
-                in_apps = True
-                apps_depth = depth + 1
-            elif in_apps and name.isdigit():
-                current_app = name
-            continue
+        walker.feed(text)
         last_played = re.fullmatch(r'"LastPlayed"\s+"(\d+)"', text)
-        if last_played and current_app:
-            played[current_app] = int(last_played.group(1))
+        if last_played and walker.appid:
+            played[walker.appid] = int(last_played.group(1))
     return played
 
 
