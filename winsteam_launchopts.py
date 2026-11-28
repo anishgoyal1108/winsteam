@@ -360,7 +360,7 @@ def main(argv: list[str]) -> int:
 
 def _dispatch(argv):
     if not argv:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     cmd = argv[0]
     if cmd == "list":
@@ -371,7 +371,7 @@ def _dispatch(argv):
             print(line)
         return 0
     if len(argv) < 2:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     appid = argv[1]
     if cmd == "get":
@@ -393,7 +393,7 @@ def _dispatch(argv):
         set_launch_options(appid, argv[2])
         note_written(appid, argv[2])
         return 0
-    print(__doc__)
+    print(__doc__, file=sys.stderr)
     return 2
 
 

@@ -84,13 +84,15 @@ class HdrCliTestCase(unittest.TestCase):
                 return completed(json.dumps({"outputs": self.kscreen_outputs}))
             return self.control_result
 
-        buffer = io.StringIO()
+        buffer, errors = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), \
                 patch("shutil.which", side_effect=which), \
                 patch.object(display.subprocess, "run", side_effect=run), \
                 patch.object(sys, "argv", ["winsteam_hdr.py", *args]), \
-                contextlib.redirect_stdout(buffer):
+                contextlib.redirect_stdout(buffer), \
+                contextlib.redirect_stderr(errors):
             code = hdr.main(["winsteam_hdr.py", *args])
+        self.err = errors.getvalue()
         return code, buffer.getvalue()
 
     @property
@@ -102,7 +104,8 @@ class UsageTests(HdrCliTestCase):
     def test_no_arguments_prints_usage_and_fails(self):
         code, out = self.run_command()
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_hdr.py", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_hdr.py", self.err)
         self.assertEqual(self.calls, [])
 
     def test_an_unknown_action_prints_usage_and_fails(self):
@@ -111,7 +114,8 @@ class UsageTests(HdrCliTestCase):
                 self.calls = []
                 code, out = self.run_command(action)
                 self.assertEqual(code, 2)
-                self.assertIn("winsteam_hdr.py", out)
+                self.assertEqual(out, "")
+                self.assertIn("winsteam_hdr.py", self.err)
                 self.assertEqual(self.calls, [])
 
     def test_an_action_with_no_output_names_is_refused(self):
@@ -120,7 +124,8 @@ class UsageTests(HdrCliTestCase):
                 self.calls = []
                 code, out = self.run_command("enable", *argument)
                 self.assertEqual(code, 2)
-                self.assertIn("no outputs given", out)
+                self.assertEqual(out, "")
+                self.assertIn("no outputs given", self.err)
                 self.assertEqual(self.control_calls, [])
 
 
@@ -181,9 +186,9 @@ class PrimaryTests(HdrCliTestCase):
         self.assertEqual((code, out), (1, ""))
 
     def test_usage_names_the_command(self):
-        _code, out = self.run_command()
+        self.run_command()
 
-        self.assertIn("winsteam_hdr.py primary", out)
+        self.assertIn("winsteam_hdr.py primary", self.err)
 
 
 class OutputValidationTests(HdrCliTestCase):

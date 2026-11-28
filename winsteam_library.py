@@ -340,7 +340,7 @@ def add(path) -> int:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     cmd = argv[1]
     if cmd == "list":
@@ -353,7 +353,7 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "add":
         if len(argv) < 3:
-            print(__doc__)
+            print(__doc__, file=sys.stderr)
             return 2
         if steam_client_running():
             print("steam.exe is running: it rewrites libraryfolders.vdf on "
@@ -361,7 +361,7 @@ def main(argv: list[str]) -> int:
                   file=sys.stderr)
             return 1
         return add(argv[2])
-    print(__doc__)
+    print(__doc__, file=sys.stderr)
     return 2
 
 

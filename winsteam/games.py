@@ -8,6 +8,7 @@ renderer detection caching.
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Final, Literal
 
@@ -434,7 +435,8 @@ def main(argv: list[str]) -> int:
     winsteam_games.py name APPID: the game's name and 0; nothing and 1 when
     Steam has none."""
     if len(argv) != 3 or argv[1] not in ("refusal", "name") or not argv[2].isdigit():
-        print("usage: winsteam_games.py refusal APPID | name APPID")
+        print("usage: winsteam_games.py refusal APPID | name APPID",
+              file=sys.stderr)
         return 2
     if argv[1] == "name":
         name = game_name(argv[2])

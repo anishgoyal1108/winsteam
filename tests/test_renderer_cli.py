@@ -1755,13 +1755,16 @@ class CommandLineTests(RendererTestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_too_few_arguments_print_the_usage_text(self):
-        code, out, _err = self.run_main()
+        code, out, err = self.run_main()
 
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_renderer.py detect", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_renderer.py detect", err)
 
-        code, out, _err = self.run_main("detect")
+        code, out, err = self.run_main("detect")
         self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_renderer.py detect", err)
 
     def test_an_unknown_command_is_refused(self):
         code, _out, err = self.run_main("frobnicate", "1")

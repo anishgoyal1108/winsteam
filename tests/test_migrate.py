@@ -1347,15 +1347,17 @@ class MainTests(MigrateTestCase):
 
     def test_no_arguments_prints_usage_and_fails(self):
         with patch.object(migrate.sys, "argv", ["winsteam_migrate.py"]):
-            with captured() as (out, _):
+            with captured() as (out, err):
                 rc = migrate.main(["winsteam_migrate.py"])
         self.assertEqual(rc, 2)
-        self.assertIn("winsteam_migrate.py report", out.getvalue())
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("winsteam_migrate.py report", err.getvalue())
 
     def test_unknown_command_prints_usage_and_fails(self):
-        rc, out, _ = self.run_main("frobnicate")
+        rc, out, err = self.run_main("frobnicate")
         self.assertEqual(rc, 2)
-        self.assertIn("winsteam_migrate.py report", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_migrate.py report", err)
 
     def test_missing_linux_install_is_refused_before_any_work(self):
         with patch.object(migrate, "env", SimpleNamespace(steam_root=None)):

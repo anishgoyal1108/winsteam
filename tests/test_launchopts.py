@@ -422,9 +422,10 @@ class ClientRunningTests(unittest.TestCase):
 
 class MainTests(LaunchOptsCase):
     def run_main(self, argv):
-        stdout = io.StringIO()
-        with patch("sys.stdout", stdout):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
             code = launchopts.main(["winsteam_launchopts.py"] + argv)
+        self.err = stderr.getvalue()
         return code, stdout.getvalue()
 
     def test_get_prints_the_value(self):
@@ -458,20 +459,23 @@ class MainTests(LaunchOptsCase):
         code, output = self.run_main([])
 
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_launchopts.py", output)
+        self.assertEqual(output, "")
+        self.assertIn("winsteam_launchopts.py", self.err)
 
     def test_a_command_needing_an_appid_without_one_is_refused(self):
         for argv in (["get"], ["set"]):
             with self.subTest(argv=argv):
                 code, output = self.run_main(argv)
                 self.assertEqual(code, 2)
-                self.assertIn("Usage", output)
+                self.assertEqual(output, "")
+                self.assertIn("Usage", self.err)
 
     def test_an_unknown_command_is_refused(self):
         code, output = self.run_main(["frobnicate", "620"])
 
         self.assertEqual(code, 2)
-        self.assertIn("Usage", output)
+        self.assertEqual(output, "")
+        self.assertIn("Usage", self.err)
 
 
 class EscapeRoundTripTests(LaunchOptsCase):
@@ -1110,10 +1114,11 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(path, Path("/somewhere/state/launch-options.json"))
 
     def test_usage_names_the_two_new_commands(self):
-        _code, out, _err = self.run_main()
+        _code, out, err = self.run_main()
 
-        self.assertIn("args <appid>", out)
-        self.assertIn("reconcile", out)
+        self.assertEqual(out, "")
+        self.assertIn("args <appid>", err)
+        self.assertIn("reconcile", err)
 
 
 class WholeFileWriteTests(LaunchOptsCase):

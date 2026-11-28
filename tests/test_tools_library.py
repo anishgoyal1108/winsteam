@@ -426,15 +426,17 @@ class CommandTests(LibraryCase):
             steam_root=self.root,
             library_roots=libraries or [self.root],
             tools_library_dir=self.tools if tools == "default" else tools)
-        out = io.StringIO()
+        out, err = io.StringIO(), io.StringIO()
         with (
             patch.object(cli, "env", fake),
             patch.object(cli.tools_library, "linux_steam_running",
                          return_value=linux),
             patch.object(cli, "steam_client_running", return_value=windows),
             patch("sys.stdout", out),
+            patch("sys.stderr", err),
         ):
             code = cli.main(["winsteam_tools_library.py"] + command)
+        self.err = err.getvalue()
         return code, out.getvalue()
 
     def moved(self):
@@ -618,7 +620,8 @@ class CommandTests(LibraryCase):
         code, out = self.run_main(["delete"])
 
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_tools_library.py move", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_tools_library.py move", self.err)
         self.assertFalse(self.moved())
 
 

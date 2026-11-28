@@ -622,7 +622,7 @@ def main(argv: list[str]) -> int:
         print("\n".join(f"{name}={shlex.quote(value)}"
                         for name, value in values.items()))
         return code
-    print(COMMANDS)
+    print(COMMANDS, file=sys.stderr)
     return 2
 
 

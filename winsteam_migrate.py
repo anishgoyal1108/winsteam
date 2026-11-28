@@ -616,7 +616,7 @@ def _migrate_all(apply_):
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     cmd = argv[1]
     apply_ = "--apply" in argv
@@ -641,7 +641,7 @@ def main(argv: list[str]) -> int:
     }
     handler = commands.get(cmd)
     if handler is None:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     return handler()
 

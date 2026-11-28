@@ -17,7 +17,7 @@ import winsteam.display as display
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     action = argv[1]
     if action == "status":
@@ -32,13 +32,13 @@ def main(argv: list[str]) -> int:
         print(name)
         return 0
     if action not in ("enable", "disable"):
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
 
     names = [n.strip() for n in (argv[2] if len(argv) > 2 else "").split(",")
              if n.strip()]
     if not names:
-        print("no outputs given")
+        print("no outputs given", file=sys.stderr)
         return 2
 
     known = {o.name: o for o in display.outputs()}

@@ -94,12 +94,14 @@ class GpuCliTestCase(unittest.TestCase):
                 raise outcome
             return outcome
 
-        buffer = io.StringIO()
+        buffer, errors = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), \
                 patch.object(cli.subprocess, "run", side_effect=run), \
                 patch.object(sys, "argv", ["winsteam_gpu.py", *args]), \
-                contextlib.redirect_stdout(buffer):
+                contextlib.redirect_stdout(buffer), \
+                contextlib.redirect_stderr(errors):
             code = cli.main(["winsteam_gpu.py", *args])
+        self.err = errors.getvalue()
         return code, buffer.getvalue()
 
     def profile(self):
@@ -343,14 +345,15 @@ class UsageTests(GpuCliTestCase):
             with self.subTest(command=command):
                 code, out = self.run_command(command)
                 self.assertEqual(code, 2)
-                self.assertIn("winsteam-gpu list", out)
+                self.assertEqual(out, "")
+                self.assertIn("winsteam-gpu list", self.err)
 
     def test_the_usage_text_lists_every_command_it_accepts(self):
-        _, out = self.run_command("nonsense")
+        self.run_command("nonsense")
         for command in ("list", "env", "current", "same", "confirm",
                         "cef-resolve"):
             with self.subTest(command=command):
-                self.assertIn(command, out)
+                self.assertIn(command, self.err)
 
     def test_the_exit_code_is_always_a_small_integer(self):
         self.three_gpu_machine()

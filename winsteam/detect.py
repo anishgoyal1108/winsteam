@@ -251,7 +251,7 @@ def main(argv: list[str]) -> int:
     if "--check" in argv:
         i = argv.index("--check")
         if i + 1 >= len(argv):
-            print(HINT)
+            print(HINT, file=sys.stderr)
             return 2
         ok, msg, info = check(argv[i + 1])
         if "--json" in argv:

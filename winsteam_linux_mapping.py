@@ -60,7 +60,7 @@ def main(argv: list[str]) -> int:
               + (f"; left {len(left)} the user changed: {' '.join(left)}"
                  if left else ""))
         return 0
-    print(__doc__.strip())
+    print(__doc__.strip(), file=sys.stderr)
     return 2
 
 

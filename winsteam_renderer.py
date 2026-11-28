@@ -534,7 +534,7 @@ def revert(appid) -> int | None:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     cmd, appid = argv[1], argv[2]
     engine = argv[3] if len(argv) > 3 else None

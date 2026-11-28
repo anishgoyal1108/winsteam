@@ -43,7 +43,7 @@ LOG="$WINSTEAM_LOG_DIR/winsteam-game.log"
 STATE="$WINSTEAM_STATE/session-appid"
 PREFIX_STEAM="$WINSTEAM_STEAM_DIR"
 
-[ -n "$APPID" ] || { echo "usage: $0 <appid>" >&2; exit 2; }
+case "$APPID" in ""|*[!0-9]*) echo "usage: $0 <appid>" >&2; exit 2 ;; esac
 [ -f "$CONF" ] || { echo "ERROR: missing $CONF" >&2; exit 1; }
 
 log() { printf '%s [game] %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }

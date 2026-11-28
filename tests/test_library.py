@@ -587,14 +587,16 @@ class CommandTests(LibraryTestCase):
         return self.call(library.main, ["winsteam_library.py", *argv])
 
     def test_no_arguments_prints_the_usage(self):
-        code, out, _ = self.run_main()
+        code, out, err = self.run_main()
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_library.py add", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_library.py add", err)
 
     def test_an_unknown_command_prints_the_usage(self):
-        code, out, _ = self.run_main("remove", "D:\\SteamLibrary")
+        code, out, err = self.run_main("remove", "D:\\SteamLibrary")
         self.assertEqual(code, 2)
-        self.assertIn("winsteam_library.py list", out)
+        self.assertEqual(out, "")
+        self.assertIn("winsteam_library.py list", err)
 
     def test_list_shows_every_registered_folder(self):
         self.vdf.write_text(SAMPLE)
@@ -617,9 +619,10 @@ class CommandTests(LibraryTestCase):
         self.assertEqual(out, "")
 
     def test_add_without_a_path_prints_the_usage(self):
-        code, out, _ = self.run_main("add")
+        code, out, err = self.run_main("add")
         self.assertEqual(code, 2)
-        self.assertIn("Usage", out)
+        self.assertEqual(out, "")
+        self.assertIn("Usage", err)
 
     def test_add_refuses_while_the_client_is_running(self):
         # The client rewrites this file when it exits, so the edit would go.

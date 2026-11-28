@@ -35,7 +35,7 @@ from winsteam.env import env, steam_client_running
 def main(argv: list[str]) -> int:
     command = argv[1] if len(argv) > 1 else "status"
     if command not in ("status", "move"):
-        print(__doc__.strip())
+        print(__doc__.strip(), file=sys.stderr)
         return 2
     tools = env.tools_library_dir
     if tools is None or not env.steam_root:

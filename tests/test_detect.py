@@ -503,9 +503,11 @@ class CheckTests(DetectCase):
 
 class MainTests(DetectCase):
     def run_main(self, argv):
-        stdout = io.StringIO()
-        with patch.object(detect.sys, "stdout", stdout):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(detect.sys, "stdout", stdout), \
+                patch.object(detect.sys, "stderr", stderr):
             code = detect.main(["winsteam_detect.py"] + argv)
+        self.err = stderr.getvalue()
         return code, stdout.getvalue()
 
     def test_finding_nothing_fails_and_says_where_to_look(self):
@@ -568,7 +570,8 @@ class MainTests(DetectCase):
         code, output = self.run_main(["--check"])
 
         self.assertEqual(code, 2)
-        self.assertIn("steamapps", output)
+        self.assertEqual(output, "")
+        self.assertIn("steamapps", self.err)
 
     def test_checking_in_json_mode_reports_the_verdict_and_the_description(self):
         root = self.make_install(self.home / "Steam", games=("A",))

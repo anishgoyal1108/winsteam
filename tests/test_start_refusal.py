@@ -275,7 +275,7 @@ class LaunchScriptTests(unittest.TestCase):
             f"[{APPID}]\nNAME=Fixture Game\nHDR=DP-2\n")
         (self.base / "config").write_text("")
 
-    def launch(self, tty=False, **extra):
+    def launch(self, tty=False, appid=APPID, **extra):
         environment = {key: value for key, value in os.environ.items()
                        if not key.startswith("WINSTEAM_")
                        and key not in ("FORCE_RESTART", "NO_LAUNCH",
@@ -302,7 +302,7 @@ class LaunchScriptTests(unittest.TestCase):
             self.addCleanup(os.close, leader)
             stderr = follower
         result = subprocess.run(
-            ["sh", str(ROOT / "winsteam-game.sh"), APPID],
+            ["sh", str(ROOT / "winsteam-game.sh"), appid],
             stdout=subprocess.PIPE, stderr=stderr, text=True, timeout=60,
             env=environment)
         if tty:
@@ -349,6 +349,28 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 5)
         self.assertFalse((self.base / "notified").exists())
         self.assertIn("refused: the install cannot start yet", self.log())
+
+    def test_an_appid_that_is_not_a_number_is_a_usage_error(self):
+        # winsteam_games.py refuses it too, but by then the script would
+        # have taken its usage line for the game's name and gone on.
+        write_game(self.steam, flags="4")
+
+        result = self.launch(appid="abc")
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("usage:", result.stderr)
+        self.assertNotIn("launching:", result.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_empty_appid_is_a_usage_error(self):
+        write_game(self.steam, flags="4")
+
+        result = self.launch(appid="")
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("usage:", result.stderr)
+        self.assertNotIn("launching:", result.stdout)
+        self.assertEqual(self.calls(), [])
 
     def test_a_ready_install_goes_on(self):
         write_game(self.steam, flags="4")
