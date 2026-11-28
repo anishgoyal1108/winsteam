@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+import winsteam.compat as compat_mod
 import winsteam.env
 import winsteam.logs
 import winsteam.perms as winsteam_perms
@@ -2554,7 +2555,7 @@ class ReviewCriticalChangesTests(ServiceTestCase):
 
         with (
             patch.object(winsteam.review, "ChangeReview", FakeReview),
-            patch.object(services, "wineland_releases",
+            patch.object(services.compat_mod, "wineland_releases",
                          return_value=releases.split()),
             patch.object(services.QMessageBox, "warning") as warning,
         ):
@@ -2843,7 +2844,6 @@ class ReleaseListingTests(ServiceTestCase):
 
     def setUp(self):
         super().setUp()
-        import winsteam.compat as compat_mod
         self.home = self.tmp / "tree"
         (self.home / "patches").mkdir(parents=True)
         self.enterContext(patch.object(compat_mod, "env", SimpleNamespace(
@@ -2865,15 +2865,15 @@ class ReleaseListingTests(ServiceTestCase):
                           "b-new": ("supported", 3),
                           "b-unfit": ("incompatible", 2)})
 
-        self.assertEqual(services.wineland_releases(), ["b-new", "b-old"])
+        self.assertEqual(compat_mod.wineland_releases(), ["b-new", "b-old"])
 
     def test_no_readable_index_offers_no_builds(self):
-        self.assertEqual(services.wineland_releases(), [])
+        self.assertEqual(compat_mod.wineland_releases(), [])
 
     def test_an_index_that_is_not_json_offers_no_builds(self):
         (self.home / "patches" / "compat-index.json").write_text("<html>")
 
-        self.assertEqual(services.wineland_releases(), [])
+        self.assertEqual(compat_mod.wineland_releases(), [])
 
 
 class PrefixNormalisationTests(ServiceTestCase):

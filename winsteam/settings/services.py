@@ -43,16 +43,6 @@ GLOBAL_ENV_CHOICES = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# config file: read_config and write_config live in winsteam.env
-# ---------------------------------------------------------------------------
-def config_not_saved(parent, error: Exception) -> None:
-    """Say that write_config raised, for a window that then stops where it
-    is. The file is replaced in one step, so it holds what it held before."""
-    QMessageBox.warning(parent, "Could not save settings",
-                        f"{config_path()} was not changed:\n{error}")
-
-
 def hid_devices():
     """The HID devices plugged in. Never fatal: an empty list just means the
     picker falls back to free text."""
@@ -457,15 +447,6 @@ def restore_from_backup(backup) -> None:
     clear_needs_setup()
 
 
-def wineland_releases() -> list[str]:
-    """Whitelisted build tags, newest first.
-
-    Read in this process from the index files winsteam-update.sh list
-    --plain merges (compat.index_files): the fetched copy when fetching is
-    on, then the one that shipped. Nothing is run and nothing waits."""
-    return compat_mod.whitelisted(compat_mod.load_index())
-
-
 # ---------------------------------------------------------------------------
 def proton_installed_text(new: str, old: str, compat_dir) -> str:
     """What a finished install did. It said "The previous build was kept for
@@ -594,7 +575,7 @@ class SettingsActions(QDialog):
             unread = ("\n\nThe published list of measured builds was not "
                       f"read just now: {said}. This is from the list on "
                       "this machine.")
-        tags = wineland_releases()
+        tags = compat_mod.wineland_releases()
         if not tags:
             QMessageBox.warning(
                 self,
@@ -1077,7 +1058,8 @@ class SettingsActions(QDialog):
             )
         if new_tag and new_tag != old_tag:
             changes.append(("Proton build", old_tag, new_tag))
-            n = proton_change_note(old_tag, new_tag, wineland_releases())
+            n = proton_change_note(
+                old_tag, new_tag, compat_mod.wineland_releases())
             if n:
                 notes.append(n)
         added = [x for x in new_libs if x not in old_libs]

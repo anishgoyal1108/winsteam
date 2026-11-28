@@ -2,6 +2,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -2623,6 +2624,23 @@ class ToolsMoveTextTests(WizardCase):
         self.wiz.refresh_library_list()
         self.assertIn(str(other.parent / "SteamLinuxTools"),
                       self.wiz.tools_note.text())
+
+
+class PackageEdgeTests(unittest.TestCase):
+    def test_the_wizard_loads_no_settings_service(self):
+        # The wizard is a ui/ module: what it shares with the settings window
+        # comes from compat and ui.widgets, never from winsteam.settings.
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys, winsteam.ui.wizard; "
+             "print(sorted(m for m in sys.modules "
+             "if m.startswith('winsteam.settings')))"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True,
+            text=True, timeout=60,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "[]")
 
 
 if __name__ == "__main__":

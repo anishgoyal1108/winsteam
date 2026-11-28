@@ -71,6 +71,15 @@ def load_index() -> Index:
     return merge_indexes(index_files())
 
 
+def wineland_releases() -> list[str]:
+    """Whitelisted build tags, newest first.
+
+    Read in this process from the index files winsteam-update.sh list
+    --plain merges (index_files): the fetched copy when fetching is on, then
+    the one that shipped. Nothing is run and nothing waits."""
+    return whitelisted(load_index())
+
+
 CEF_PAYLOAD = ("win32u.so", "winewayland.so")
 
 

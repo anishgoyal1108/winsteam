@@ -93,8 +93,7 @@ from winsteam.vulkan_layers import installed_layers
 from winsteam.settings.dialog import SettingsDialog
 from winsteam.settings.ui import SELECT_WINELAND
 from winsteam.settings.services import (
-    clear_needs_setup, config_not_saved, needs_first_time_setup,
-    normalize_prefix_root,
+    clear_needs_setup, needs_first_time_setup, normalize_prefix_root,
     windows_client_installed, register_prefix, reset_kept_client,
     restore_backup_interactively,
 )
@@ -114,6 +113,7 @@ from winsteam.game_env.ui import (
 from winsteam.ui.widgets import (
     choose_close_action,
     choose_gpu_alignment,
+    config_not_saved,
     confirm_hdr_outputs,
 )
 

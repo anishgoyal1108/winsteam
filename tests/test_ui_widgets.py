@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 
 import winsteam.ui.theme
 import winsteam.ui.widgets as ui
+from winsteam.env import config_path
 from winsteam.game_env.validation import CONFLICT, UNKNOWN, EnvEntry, EnvIssue
 from winsteam.ui.theme import resolve_theme
 from winsteam.game_env.ui import (
@@ -847,6 +848,21 @@ class RendererConfirmationTests(WidgetTestCase):
         self.assertEqual(
             dialog.text(), "Some settings for this game may not work as intended"
         )
+
+
+class ConfigNotSavedTests(unittest.TestCase):
+    """The message every window shows when write_config raised."""
+
+    def test_it_names_the_file_left_as_it_was_and_the_error(self):
+        with patch.object(ui.QMessageBox, "warning") as warned:
+            ui.config_not_saved(None, OSError(30, "Read-only file system"))
+
+        parent, title, text = warned.call_args.args
+        self.assertIsNone(parent)
+        self.assertEqual(title, "Could not save settings")
+        self.assertTrue(text.startswith(f"{config_path()} was not changed:"),
+                        text)
+        self.assertIn("Read-only file system", text)
 
 
 class ConfirmLaunchAnywayTests(WidgetTestCase):

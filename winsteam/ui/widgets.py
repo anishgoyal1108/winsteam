@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from winsteam.env import config_path
 from winsteam.ui.icons import svg_icon
 from winsteam.ui.theme import color
 
@@ -353,6 +354,13 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
     if use_game_button is not None and clicked is use_game_button:
         return "use_game_for_interface"
     return "cancel"
+
+
+def config_not_saved(parent, error: Exception) -> None:
+    """Say that write_config raised, for a window that then stops where it
+    is. The file is replaced in one step, so it holds what it held before."""
+    QMessageBox.warning(parent, "Could not save settings",
+                        f"{config_path()} was not changed:\n{error}")
 
 
 def confirm_launch_anyway(parent, title: str, text: str, informative: str,

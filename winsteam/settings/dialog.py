@@ -9,12 +9,12 @@ from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 
 import winsteam.compat as compat_mod
 from winsteam import tools_library
+from winsteam.compat import wineland_releases
 from winsteam.env import config_path, env, read_config, write_config
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
-    config_not_saved, hid_devices, normalize_prefix_root, wineland_releases,
-    windows_client_installed,
+    hid_devices, normalize_prefix_root, windows_client_installed,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
@@ -23,8 +23,8 @@ from winsteam.settings.ui import (
 )
 from winsteam.ui.theme import apply_app_theme, theme_preferences
 from winsteam.ui.widgets import (
-    WrappingLabel, apply_screen_aware_size, configure_text_wrapping,
-    setup_settings_window,
+    WrappingLabel, apply_screen_aware_size, config_not_saved,
+    configure_text_wrapping, setup_settings_window,
 )
 
 
