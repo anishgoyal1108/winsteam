@@ -260,7 +260,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # situation entirely: the Windows client cannot run these files at all and
     # has to fetch the Windows depot first. Saying "unknown" would suggest the
     # detector failed, when there is simply nothing of ours on disk yet.
-    if not any(root.rglob("*.exe")):
+    if not any(p.suffix.lower() == ".exe" for p in root.rglob("*")):
         # No Windows binaries to inspect, but the wiki knows what the Windows
         # build uses -- and that is exactly what the client will download.
         eng = engine_from_apis(pcgw_apis(appid))
@@ -272,7 +272,9 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # game exe is a thin launcher that names no renderer at all. Ship both and
     # Windows takes DX11 unless the game is started with -vulkan (put that in
     # ARGS= and declare RENDERER=vulkan yourself).
-    rs = {p.name.lower() for p in root.rglob("rendersystem*.dll")}
+    dlls = _dlls(root)
+    rs = {name for name in (p.name.lower() for p in dlls)
+          if name.startswith("rendersystem")}
     if rs:
         if "rendersystemvulkan.dll" in rs and "rendersystemdx11.dll" not in rs:
             return "vulkan", root
@@ -283,7 +285,8 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # renderer under bin/. The game exe is a thin launcher that imports no
     # graphics library at all, so without this the generic scan below falls
     # through to whatever large DLL happens to mention a GL symbol.
-    sh = {q.name.lower() for q in root.rglob("shaderapi*.dll")}
+    sh = {name for name in (q.name.lower() for q in dlls)
+          if name.startswith("shaderapi")}
     if sh:
         # Windows Source 1 takes D3D9 unless started with -vulkan, so the
         # presence of shaderapivk.dll does not make Vulkan the default. Put
@@ -300,7 +303,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # nothing. FNA3D picks D3D11 on Windows by default. This is local, hard
     # evidence, so it outranks the wiki -- which still lists Terraria as 9.0c
     # from its XNA days.
-    if any(root.rglob("FNA3D.dll")) or any(root.rglob("FNA.dll")):
+    if any(p.name.lower() in ("fna3d.dll", "fna.dll") for p in dlls):
         return "dxvk", root
 
     # A real XNA title ships no renderer at all: its assembly references
@@ -337,7 +340,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # Some legacy launchers load DirectDraw dynamically and therefore do not
     # name it in the executable. A bundled ddraw.dll beside game files is still
     # direct local evidence of that rendering path.
-    local_ddraw = next(root.rglob("ddraw.dll"), None)
+    local_ddraw = next((p for p in dlls if p.name.lower() == "ddraw.dll"), None)
     if local_ddraw is not None:
         return "d7vk", local_ddraw
 
@@ -352,7 +355,7 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     # distinction is cosmetic anyway -- dxvk and vkd3d are both hooked through
     # dxgi.dll and need no setup, so prepare() treats them identically and a mislabel
     # costs nothing. Declare RENDERER= if the label matters to you.
-    for dll in _runtime_dlls(root):
+    for dll in _runtime_dlls(dlls):
         found = exe_imports(dll, names)
         engine = _classify_backend(found, trust_vulkan=False, dxvk_before_vkd3d=True)
         if engine is not None:
@@ -365,9 +368,16 @@ def detect(appid: str) -> tuple[str | None, Path | None]:
     return None, None
 
 
-def _runtime_dlls(root):
-    """Big engine DLLs, biggest first. Skips DXVK/vkd3d themselves, which some
-    games ship locally and which would otherwise answer for the game."""
+def _dlls(root: Path) -> list[Path]:
+    """Every DLL under root, whatever the case of its name (GAME.EXE and
+    DDRAW.DLL are as common as their lower-case spellings)."""
+    return [p for p in root.rglob("*") if p.suffix.lower() == ".dll"]
+
+
+def _runtime_dlls(dlls: list[Path]) -> list[Path]:
+    """Big engine DLLs among dlls, biggest first. Skips DXVK/vkd3d
+    themselves, which some games ship locally and which would otherwise
+    answer for the game."""
     # Plus DLLs that are large and import a graphics API for their own UI, not
     # for the game. libcef is the worst offender: Chromium imports opengl32 for
     # its compositor, which made Left 4 Dead 2 -- whose game exe imports no
@@ -377,7 +387,7 @@ def _runtime_dlls(root):
                       r"qt[0-9]?|steamwebhelper|openvr_api|libglesv2|"
                       r"libegl|swiftshader)", re.I)
     out = []
-    for p in root.rglob("*.dll"):
+    for p in dlls:
         if skip.match(p.name):
             continue
         try:
@@ -413,8 +423,9 @@ def dynamic_vulkan_exe(root: Path) -> Path | None:
     sits next to the renderer module. candidate_exes() is reused for the choice
     so the SDK tools stay excluded and the name-matching rank still applies.
     """
-    for pat in ("rendersystemvulkan.dll", "shaderapivk.dll"):
-        for dll in root.rglob(pat):
+    dlls = _dlls(root)
+    for name in ("rendersystemvulkan.dll", "shaderapivk.dll"):
+        for dll in (p for p in dlls if p.name.lower() == name):
             for e in candidate_exes(root):
                 if e.parent == dll.parent:
                     return e

@@ -223,7 +223,7 @@ class RuntimeDllTests(RendererTestCase):
         engine = write_large_dll(game / "UnityPlayer.dll")
         write_large_dll(game / "tiny.dll", size=1 << 20)
 
-        self.assertEqual(detection._runtime_dlls(game), [engine])
+        self.assertEqual(detection._runtime_dlls(detection._dlls(game)), [engine])
 
     def test_translation_layers_and_browser_runtimes_are_skipped(self):
         game = self.root / "Game"
@@ -234,7 +234,7 @@ class RuntimeDllTests(RendererTestCase):
         ):
             write_large_dll(game / name)
 
-        self.assertEqual(detection._runtime_dlls(game), [engine])
+        self.assertEqual(detection._runtime_dlls(detection._dlls(game)), [engine])
 
     def test_the_largest_runtimes_come_first_and_the_list_is_capped(self):
         game = self.root / "Game"
@@ -242,7 +242,7 @@ class RuntimeDllTests(RendererTestCase):
             write_large_dll(game / f"engine{index}.dll",
                             size=(3 << 20) + index)
 
-        found = detection._runtime_dlls(game)
+        found = detection._runtime_dlls(detection._dlls(game))
 
         self.assertEqual(len(found), 6)
         self.assertEqual(found[0].name, "engine7.dll")
@@ -575,6 +575,37 @@ class DetectTests(RendererTestCase):
 
                 self.assertEqual(self.detect(game), (expected, engine))
 
+    def test_an_install_spelled_in_capitals_is_inspected_like_any_other(self):
+        # Older installs ship GAME.EXE and DDRAW.DLL. A lower-case glob saw no
+        # Windows build in such a tree, while the library calls it installed,
+        # and every DLL lookup below missed its file the same way.
+        only_exe = self.root / "OnlyExe"
+        write_pe(only_exe / "GAME.EXE")
+        self.assertEqual(self.detect(only_exe), (None, None))
+
+        for module, expected in (
+            ("DDRAW.DLL", "d7vk"),
+            ("RENDERSYSTEMDX11.DLL", "dxvk"),
+            ("RENDERSYSTEMVULKAN.DLL", "vulkan"),
+            ("SHADERAPIDX9.DLL", "d3d9"),
+            ("FNA3D.DLL", "dxvk"),
+            ("FNA.DLL", "dxvk"),
+        ):
+            with self.subTest(module=module):
+                game = self.root / ("caps-" + module)
+                write_pe(game / "GAME.EXE")
+                (game / module).write_bytes(b"\0")
+
+                found = game / module if expected == "d7vk" else game
+                self.assertEqual(self.detect(game), (expected, found))
+
+        with self.subTest(module="UNITYPLAYER.DLL"):
+            game = self.root / "caps-runtime"
+            write_pe(game / "GAME.EXE")
+            engine = write_large_dll(game / "UNITYPLAYER.DLL",
+                                     imports=("d3d11.dll",))
+            self.assertEqual(self.detect(game), ("dxvk", engine))
+
     def test_the_wiki_is_the_last_resort_for_a_silent_install(self):
         game = self.root / "Stub"
         write_pe(game / "stub.exe")
@@ -619,6 +650,15 @@ class VulkanExecutableTests(RendererTestCase):
         (game / "bin" / "shaderapivk.dll").write_bytes(b"\0")
 
         self.assertEqual(detection.dynamic_vulkan_exe(game), expected)
+
+    def test_a_renderer_module_spelled_in_capitals_is_found(self):
+        for module in ("RENDERSYSTEMVULKAN.DLL", "SHADERAPIVK.DLL"):
+            with self.subTest(module=module):
+                game = self.root / ("caps-" + module)
+                expected = write_pe(game / "bin" / "GAME.EXE")
+                (game / "bin" / module).write_bytes(b"\0")
+
+                self.assertEqual(detection.dynamic_vulkan_exe(game), expected)
 
     def test_a_renderer_module_without_a_neighbouring_executable_is_useless(
         self,
