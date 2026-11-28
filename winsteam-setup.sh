@@ -138,7 +138,7 @@ if [ -n "$MIGRATE_FROM" ]; then
             WINSTEAM_COMPAT_DIR="$WINSTEAM_STEAM_ROOT/compatibilitytools.d"
         fi
         unset _old_root
-        WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
+        WINSTEAM_TOOL_DIR=$(winsteam_tool_dir)
         export WINSTEAM_COMPAT_DIR WINSTEAM_TOOL_DIR
     fi
 fi

@@ -1099,6 +1099,17 @@ class AdoptedInstallCompatDirTests(SetupStagesTestCase):
         self.assertEqual(self.compat_line(result),
                          str(self.other / "compatibilitytools.d"))
 
+    def test_with_no_build_the_adopted_installation_names_no_build_folder(self):
+        # Not the adopted compat folder itself: the patch check is handed
+        # the folder setup settled on.
+        seen = self.base / "patch-check-arguments"
+        self.script(self.home / "reapply-wineland-patches.sh",
+                    f'printf "%s\\n" "$@" > "{seen}"')
+        self.setup("verify", f"--migrate-from={self.other}",
+                   WINSTEAM_STEAM_ROOT=None, WINSTEAM_TOOL=None)
+        self.assertEqual(seen.read_text().splitlines(),
+                         ["--check", "--tool-only", ""])
+
 
 if __name__ == "__main__":
     unittest.main()

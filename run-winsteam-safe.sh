@@ -27,6 +27,11 @@ if [ -z "$S" ]; then
     echo "NOT LAUNCHING: no Steam installation was found (WINSTEAM_STEAM_ROOT names one)." >&2
     exit 2
 fi
+if [ -z "$TOOL" ]; then
+    echo "NOT LAUNCHING: no Proton build is installed in $WINSTEAM_COMPAT_DIR." >&2
+    echo "Install one: winsteam-update.sh update (or WinSteam Settings)." >&2
+    exit 2
+fi
 
 # An unpatched Proton build can replace steam.exe with SteamService.exe. Setup
 # and updates apply every required module, and this check prevents a manually

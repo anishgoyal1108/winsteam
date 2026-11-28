@@ -36,6 +36,10 @@ TARGET=${1:-$WINSTEAM_TOOL_DIR}
 # sets it.
 PATCH_DIR=${WINSTEAM_PATCH_DIR:-$WINSTEAM_HOME/patches}
 
+[ -n "$TARGET" ] || {
+    echo "ERROR: no Proton build was found or named" >&2
+    exit 1
+}
 [ -f "$TARGET/proton" ] || {
     echo "ERROR: no proton script at: $TARGET/proton" >&2
     exit 1

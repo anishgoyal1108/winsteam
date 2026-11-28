@@ -165,5 +165,60 @@ class NoSteamFolderWriterTests(WithoutSteamTestCase):
                 self.assertEqual(list(self.work.iterdir()), [])
 
 
+class NoBuildTests(WithoutSteamTestCase):
+    """A Steam folder with no build in it. winsteam-env.sh named the compat
+    folder itself as the build's folder then, where env.py has tool_dir
+    None, and a client start said the compatibility patches do not fit
+    "this Proton build ()"."""
+
+    def setUp(self):
+        super().setUp()
+        self.steam = self.home / "steam"
+        (self.steam / "steamapps").mkdir(parents=True)
+        self.compat = self.steam / "compatibilitytools.d"
+        self.compat.mkdir()
+
+    def resolved(self, **extra):
+        result = subprocess.run(
+            ["sh", "-c",
+             'set -u; . "$1"; printf "%s|%s" "$WINSTEAM_TOOL" "$WINSTEAM_TOOL_DIR"',
+             "_", str(ROOT / "winsteam-env.sh")],
+            capture_output=True, text=True, timeout=30, cwd=self.work,
+            env=shell_environment(self.home, **extra))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return result.stdout
+
+    def test_an_empty_compat_folder_gives_no_build_folder(self):
+        self.assertEqual(self.resolved(WINSTEAM_STEAM_ROOT=str(self.steam)), "|")
+
+    def test_a_build_named_with_no_compat_folder_gives_none_either(self):
+        # No Steam folder found, so nowhere to look for the build named.
+        self.assertEqual(self.resolved(WINSTEAM_TOOL="a-build"), "a-build|")
+
+    def test_an_installed_build_is_its_folder(self):
+        (self.compat / "a-build").mkdir()
+        (self.compat / "a-build" / "proton").write_text("#!/bin/sh\n")
+
+        self.assertEqual(self.resolved(WINSTEAM_STEAM_ROOT=str(self.steam)),
+                         f"a-build|{self.compat / 'a-build'}")
+
+    def test_a_client_start_says_no_build_is_installed(self):
+        result = self.run_script("run-winsteam-safe.sh",
+                                 WINSTEAM_STEAM_ROOT=str(self.steam))
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.strip().splitlines(), [
+            f"NOT LAUNCHING: no Proton build is installed in {self.compat}.",
+            "Install one: winsteam-update.sh update (or WinSteam Settings)."])
+
+    def test_the_patch_check_says_no_build_was_found(self):
+        result = self.run_script("reapply-wineland-patches.sh", "--check",
+                                 WINSTEAM_STEAM_ROOT=str(self.steam))
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr.strip(),
+                         "ERROR: no Proton build was found or named")
+
+
 if __name__ == "__main__":
     unittest.main()

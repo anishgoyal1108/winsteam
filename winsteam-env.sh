@@ -167,7 +167,15 @@ if [ -z "${WINSTEAM_TOOL:-}" ]; then
           done)
 fi
 export WINSTEAM_TOOL
-WINSTEAM_TOOL_DIR="$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
+# The build's folder, or empty without a build: the compat folder itself is
+# not one (env.py has tool_dir None then). Setup derives it again once it has
+# moved the compat folder.
+winsteam_tool_dir() {
+    if [ -n "$WINSTEAM_COMPAT_DIR" ] && [ -n "$WINSTEAM_TOOL" ]; then
+        printf '%s' "$WINSTEAM_COMPAT_DIR/$WINSTEAM_TOOL"
+    fi
+}
+WINSTEAM_TOOL_DIR=$(winsteam_tool_dir)
 export WINSTEAM_TOOL_DIR
 
 # --- the Steam Linux Runtime -------------------------------------------------
