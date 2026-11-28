@@ -1406,6 +1406,24 @@ class InstallTests(WizardCase):
         self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_INSTALL)
         self.assertEqual(self.process.call_count, 2)
 
+    def test_a_second_run_that_fails_is_retried_not_skipped(self):
+        # The first run's success must not carry over to a run started
+        # again from the summary: Next after that one fails retries setup.
+        self.goto(wizard.SetupWizard.PAGE_INSTALL)
+        self.wiz.start_install()
+        self.wiz._finished(0)
+        self.wiz.go_back()
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_CONFIRM)
+        self.wiz.next_btn.click()
+        self.run_queued()
+        self.wiz._finished(1)
+
+        self.assertFalse(self.wiz._installed_ok)
+        self.wiz.next_btn.click()
+
+        self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_INSTALL)
+        self.assertEqual(self.process.call_count, 3)
+
     def test_the_install_can_be_reviewed_and_started_again_from_the_summary(self):
         self.goto(wizard.SetupWizard.PAGE_INSTALL)
         self.wiz.start_install()

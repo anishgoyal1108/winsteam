@@ -991,6 +991,9 @@ class SetupWizard(QDialog):
     def start_install(self) -> None:
         if self.proc is not None:
             return
+        # What an earlier run achieved says nothing about this one: Next on
+        # the install page retries until this run has finished well.
+        self._installed_ok = False
         if not self.persist_choices():
             return
         args = self.build_args()
