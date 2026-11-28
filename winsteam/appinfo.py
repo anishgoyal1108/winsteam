@@ -60,6 +60,7 @@ Only the fields used by the launcher are pulled out. Walking the rest of each
 app's tree would cost time for data nothing here uses.
 """
 import struct
+import sys
 from pathlib import Path
 from typing import TypedDict
 
@@ -462,7 +463,13 @@ def load_appinfo(steam_root: str | Path) -> "AppInfo | None":
             continue
         try:
             return AppInfo(path).load()
-        except Exception:
+        except (OSError, ValueError):
+            continue  # unreadable, or not a cache this understands
+        except Exception as error:
+            # A parser bug: the other layout is still tried, and the game
+            # list does not crash, but it is said once.
+            print(f"winsteam: {path} could not be parsed "
+                  f"({type(error).__name__}: {error})", file=sys.stderr)
             continue
     return None
 

@@ -131,7 +131,11 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     """
     cf = _cache_file(appid)
     try:
-        return json.loads(cf.read_text())
+        cached = json.loads(cf.read_text())
+        # Anything but a table is not an answer this wrote: asked again,
+        # and the answer replaces it.
+        if isinstance(cached, dict):
+            return cached
     except (OSError, ValueError):
         pass  # no usable cache; fall through and query the wiki
     params = {
@@ -147,14 +151,16 @@ def pcgw_apis(appid: str, timeout: int = 25) -> dict[str, str] | None:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             rows = json.loads(r.read().decode("utf-8", "replace")).get("cargoquery", [])
-    except (OSError, ValueError):
+        # The wiki's answer, in the shape it has had: anything else is no
+        # answer, and is not cached.
+        out = {} if not rows else {
+            "page": rows[0]["title"].get("page", ""),
+            "d3d": rows[0]["title"].get("d3d") or "",
+            "gl": rows[0]["title"].get("gl") or "",
+            "vk": rows[0]["title"].get("vk") or "",
+        }
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return None
-    out = {} if not rows else {
-        "page": rows[0]["title"].get("page", ""),
-        "d3d": rows[0]["title"].get("d3d") or "",
-        "gl": rows[0]["title"].get("gl") or "",
-        "vk": rows[0]["title"].get("vk") or "",
-    }
     try:
         cf.write_text(json.dumps(out))
     except OSError:

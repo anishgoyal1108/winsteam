@@ -352,6 +352,40 @@ class PcgwLookupTests(RendererTestCase):
         self.assertEqual(apis["d3d"], "9.0c")
         self.assertEqual(json.loads(cached.read_text())["d3d"], "9.0c")
 
+    def answered(self, payload):
+        response = Mock()
+        response.read.return_value = json.dumps(payload).encode()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        return response
+
+    def test_an_answer_of_an_unexpected_shape_is_no_answer_and_not_cached(self):
+        for appid, payload in (("21", [1, 2]),
+                               ("22", {"cargoquery": [{"row": {}}]}),
+                               ("23", {"cargoquery": "text"}),
+                               ("24", {"cargoquery": [{"title": "text"}]})):
+            with self.subTest(payload=payload):
+                with patch.object(detection.urllib.request, "urlopen",
+                                  return_value=self.answered(payload)):
+                    self.assertIsNone(detection.pcgw_apis(appid))
+                self.assertFalse(
+                    (self.cache / "renderer" / f"{appid}.json").exists())
+
+    def test_a_cache_entry_that_is_not_a_table_is_asked_again(self):
+        for appid, cached_text in (("31", "[1, 2]"), ("32", '"text"'),
+                                   ("33", "null")):
+            with self.subTest(cached=cached_text):
+                cached = self.cache / "renderer" / f"{appid}.json"
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_text(cached_text)
+                with patch.object(
+                        detection.urllib.request, "urlopen",
+                        return_value=self.wiki_response(d3d="11", gl="", vk="")):
+                    apis = detection.pcgw_apis(appid)
+
+                self.assertEqual(apis["d3d"], "11")
+                self.assertEqual(json.loads(cached.read_text())["d3d"], "11")
+
     def test_missing_api_columns_become_empty_strings(self):
         with patch.object(
             detection.urllib.request, "urlopen",

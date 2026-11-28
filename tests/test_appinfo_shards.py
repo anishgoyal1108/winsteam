@@ -5,12 +5,15 @@ With only the old reader the launcher listed the installed games and nothing
 else, on both clients, from the day they updated. Every shard here is built
 from the layout the two real caches showed, never copied from them.
 """
+import contextlib
 import hashlib
+import io
 import struct
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 import winsteam.appinfo
 from winsteam.appinfo import AppInfo, load_appinfo
@@ -612,6 +615,33 @@ class LoadAppinfoLayoutTests(ShardCase):
         self.write(0, b"torn")
         (self.root / "appcache" / "appinfo.vdf").write_bytes(b"torn too")
         self.assertIsNone(load_appinfo(self.root))
+
+    def test_an_unexpected_parser_error_falls_back_and_is_said(self):
+        # Kept from crashing the game list, but not swallowed silently: a
+        # parser bug would otherwise look like an empty cache for ever.
+        self.old_file()
+        self.write(0, self.two_games().to_bytes())
+        stderr = io.StringIO()
+        with patch.object(AppInfo, "_load_shard",
+                          side_effect=IndexError("index out of range")), \
+                contextlib.redirect_stderr(stderr):
+            info = load_appinfo(self.root)
+
+        self.assertEqual(info.names(), {"220": "Half-Life 2"})
+        lines = stderr.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("IndexError", lines[0])
+        self.assertIn(str(self.cache), lines[0])
+
+    def test_an_unreadable_or_foreign_cache_falls_back_silently(self):
+        self.old_file()
+        self.write(0, b"torn")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            info = load_appinfo(self.root)
+
+        self.assertEqual(info.names(), {"220": "Half-Life 2"})
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_names_and_metadata_filter_by_type_as_before(self):
         shard = Shard().app(440, game("Team Fortress 2"))
