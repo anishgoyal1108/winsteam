@@ -20,11 +20,6 @@ from pathlib import Path
 import winsteam_compat
 from winsteam.atomicfile import atomic_write
 
-# What patches/10-proton-native-steam.sh leaves in a proton script, and the
-# expression its own check greps for. winsteam-env.sh uses the same one.
-PATCHED_PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
-
-
 # Which Steam Linux Runtime a build starts through: the table both halves
 # read, and the two lookups winsteam-env.sh spells in sed and awk.
 RUNTIME_TABLE_NAME = "steam-runtimes.tsv"
@@ -335,7 +330,7 @@ class Env:
             # and proton-cachyos contain too.
             def patched(d):
                 try:
-                    return bool(PATCHED_PROTON_MARKER.search(
+                    return bool(winsteam_compat.PROTON_MARKER.search(
                         (d / "proton").read_text(errors="replace")))
                 except OSError:
                     return False
@@ -538,11 +533,6 @@ class Env:
 
 env = Env()
 
-if __name__ == "__main__":
-    # Diagnostic dump, not a supported command.
-    env.dump()
-    print(f"  {'installed':<12} {env.installed_tag()}")
-
 
 PROC = Path("/proc")
 
@@ -667,3 +657,9 @@ def assign_drive_letters(
 def windows_path_for(path: str | Path, letter: str) -> str:
     """How a library folder is addressed inside the prefix."""
     return f"{letter.upper()}:\\{Path(path).name}"
+
+
+if __name__ == "__main__":
+    # Diagnostic dump, not a supported command.
+    env.dump()
+    print(f"  {'installed':<12} {env.installed_tag()}")

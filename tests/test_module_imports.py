@@ -41,10 +41,24 @@ def function_imports(path):
     return found
 
 
+def shipped_files():
+    """The winsteam package and the top-level winsteam_ modules."""
+    return sorted([*ROOT.glob("winsteam/**/*.py"), *ROOT.glob("winsteam_*.py")])
+
+
 def python_files():
-    """The winsteam package, the top-level winsteam_ modules and the tests."""
-    return sorted([*ROOT.glob("winsteam/**/*.py"), *ROOT.glob("winsteam_*.py"),
-                   *ROOT.glob("tests/*.py")])
+    """The shipped modules and the tests."""
+    return shipped_files() + sorted(ROOT.glob("tests/*.py"))
+
+
+def is_main_guard(node):
+    """Whether a top-level statement is if __name__ == "__main__":."""
+    test = getattr(node, "test", None)
+    return (isinstance(node, ast.If) and isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name) and test.left.id == "__name__"
+            and len(test.comparators) == 1
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value == "__main__")
 
 
 class ModuleImportTests(unittest.TestCase):
@@ -114,6 +128,30 @@ class SharedRecordImportTests(unittest.TestCase):
              if module != "winsteam.severity"],
             [],
         )
+
+
+
+class SingleDefinitionTests(unittest.TestCase):
+    def test_a_main_guard_is_the_last_statement_of_its_module(self):
+        """Code below the guard is not defined when the module runs as a
+        script, so a guard in the middle runs against half a module."""
+        guarded = 0
+        for path in shipped_files():
+            body = ast.parse(path.read_text()).body
+            guards = [index for index, node in enumerate(body)
+                      if is_main_guard(node)]
+            if guards:
+                guarded += 1
+                with self.subTest(module=path.relative_to(ROOT).as_posix()):
+                    self.assertEqual(guards, [len(body) - 1])
+        self.assertGreater(guarded, 1)
+
+    def test_the_patched_proton_marker_is_compiled_in_one_module(self):
+        """The Python half reads winsteam_compat.PROTON_MARKER; the shell
+        scripts and the patch's own test keep their copies."""
+        holders = [path.relative_to(ROOT).as_posix() for path in shipped_files()
+                   if "bypassing (the )?builtin steam" in path.read_text()]
+        self.assertEqual(holders, ["winsteam_compat.py"])
 
 
 if __name__ == "__main__":

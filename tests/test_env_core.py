@@ -13,6 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam.env
+import winsteam_compat
 from winsteam.env import assign_drive_letters, windows_path_for
 from winsteam.game_env.catalog import (
     AMD_ONLY,
@@ -94,7 +95,7 @@ def make_steam_root(home, relative, games=0):
 
 
 # What patches/10-proton-native-steam.sh leaves in a proton script: the log
-# line that winsteam.env.PATCHED_PROTON_MARKER looks for.
+# line that winsteam_compat.PROTON_MARKER looks for.
 PATCHED_PROTON = (
     "#!/usr/bin/env python3\n"
     'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
@@ -345,7 +346,7 @@ class CompatToolSelectionTests(unittest.TestCase):
         so the two launcher texts below are only worth anything while the
         marker tells them apart.
         """
-        marker = winsteam.env.PATCHED_PROTON_MARKER
+        marker = winsteam_compat.PROTON_MARKER
 
         self.assertTrue(marker.search(PATCHED_PROTON))
         self.assertTrue(marker.search(
