@@ -698,8 +698,10 @@ def write_renderer_config(
     """
     path = renderer_config_path(appid, renderer, root)
     if renderer == "dxwrapper":
+        backend = dxwrapper_backend_path(appid, root)
+        _refuse_unreadable(path, backend)
         if not values:
-            _discard_empty_profile(path, dxwrapper_backend_path(appid, root))
+            _discard_empty_profile(path, backend)
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
         wrapper_values = {
@@ -711,7 +713,6 @@ def write_renderer_config(
             if not key.startswith("dxwrapper.")
         }
         _atomic_write(path, render_ini(wrapper_values))
-        backend = dxwrapper_backend_path(appid, root)
         lines = [
             "# dxvk backend settings for the dxwrapper renderer",
             *(f"{key} = {value}" for key, value in backend_values.items()),
@@ -740,6 +741,18 @@ def write_renderer_config(
     lines.extend(unparsed)
     _atomic_write(path, "\n".join(lines).rstrip() + "\n")
     return path
+
+
+def _refuse_unreadable(*paths: Path) -> None:
+    """Raise OSError for a profile file that is there but cannot be read.
+    The editor shows such a file as empty, so a save would replace it with
+    the editor's values, or remove it."""
+    for path in paths:
+        try:
+            with path.open("rb"):
+                pass
+        except FileNotFoundError:
+            pass
 
 
 def _discard_empty_profile(*paths: Path) -> None:

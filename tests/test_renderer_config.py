@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -256,6 +257,27 @@ class RendererConfigTests(unittest.TestCase):
                         with self.assertRaises(PermissionError):
                             write_renderer_config("1", "dxvk", values, directory)
                     self.assertEqual(path.read_bytes(), before)
+
+    def test_a_dxwrapper_profile_that_cannot_be_read_is_neither_replaced_nor_removed(self):
+        # The editor reads such a profile as empty, so Play saved the
+        # editor's values over it, or deleted both of its files.
+        saved = {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.deviceFilter": "RADV"}
+        with tempfile.TemporaryDirectory() as directory:
+            game = Path(directory) / "1"
+            for blocked in ("dxwrapper.ini", "dxwrapper-dxvk.conf"):
+                for values in ({"dxwrapper.d3d9.EnableVSync": "False"}, {}):
+                    with self.subTest(blocked=blocked, values=values):
+                        shutil.rmtree(game, ignore_errors=True)
+                        write_renderer_config("1", "dxwrapper", saved, directory)
+                        (game / blocked).unlink()
+                        (game / blocked).mkdir()
+                        kept, = (p for p in game.iterdir() if p.name != blocked)
+                        before = kept.read_bytes()
+
+                        with self.assertRaises(IsADirectoryError):
+                            write_renderer_config("1", "dxwrapper", values, directory)
+                        self.assertTrue((game / blocked).is_dir())
+                        self.assertEqual(kept.read_bytes(), before)
 
     def test_unknown_and_wrong_renderer_options_are_reported(self):
         issues = validate_renderer_config({
