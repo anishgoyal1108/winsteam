@@ -950,6 +950,55 @@ class ReviewTests(SettingsDialogTestCase):
         self.assertEqual(review.env_after.prefix_root, target)
         self.assertEqual(self.stored_config()["WINSTEAM_PREFIX_ROOT"], str(target))
 
+    def assert_saved_as_root(self, below):
+        # env derives the prefix as <root>/pfx, so <root>/pfx saved as it
+        # was typed made the prefix <root>/pfx/pfx.
+        picked = self.root / "picked-9999998"
+        (picked / "pfx" / "drive_c" / "Program Files (x86)" / "Steam").mkdir(
+            parents=True)
+        dialog = self.build()
+        dialog.prefix_edit.setText(str(picked.joinpath(*below)))
+        with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
+            dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_PREFIX_ROOT"],
+                         str(picked.resolve()))
+        review = StubReview.instances[0]
+        self.assertIn(("Wine prefix", str(self.prefix_root),
+                       str(picked.resolve())), review.changes)
+        self.assertNotIn("danger", [level for level, _m in review.notes])
+
+    def test_a_pick_of_the_pfx_folder_is_saved_as_its_root(self):
+        self.assert_saved_as_root(["pfx"])
+
+    def test_a_pick_deeper_inside_a_prefix_is_saved_as_its_root(self):
+        self.assert_saved_as_root(
+            ["pfx", "drive_c", "Program Files (x86)", "Steam"])
+
+    def test_a_folder_beside_a_prefix_is_not_taken_for_it(self):
+        # Only a pick inside pfx names the root above it.
+        root = self.root / "beside-9999998"
+        (root / "pfx" / "drive_c").mkdir(parents=True)
+        (root / "saves").mkdir()
+        dialog = self.build()
+        dialog.prefix_edit.setText(str(root / "saves"))
+        with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
+            dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_PREFIX_ROOT"],
+                         str(root / "saves"))
+
+    def test_a_root_typed_as_itself_keeps_its_spelling(self):
+        # A link to the root is the root: saved as typed, not resolved.
+        real = self.root / "real-9999998"
+        (real / "pfx" / "drive_c").mkdir(parents=True)
+        link = self.root / "link-9999998"
+        link.symlink_to(real)
+        dialog = self.build()
+        dialog.prefix_edit.setText(str(link))
+        with mock.patch.object(winsteam.review, "ChangeReview", StubReview):
+            dialog.save()
+        self.assertEqual(self.stored_config()["WINSTEAM_PREFIX_ROOT"],
+                         str(link))
+
     def test_declining_the_review_writes_nothing(self):
         target = self.root / "moved-9999998"
         target.mkdir()

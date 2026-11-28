@@ -3,6 +3,8 @@
 Operational actions live in :mod:`winsteam.settings.services`. This module
 assembles small section components and owns the current save workflow.
 """
+from pathlib import Path
+
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 import winsteam.compat as compat_mod
@@ -11,7 +13,7 @@ from winsteam.env import config_path, env, read_config, write_config
 from winsteam.gpu import display_gpu, gpus
 from winsteam.settings.services import (
     GLOBAL_ENV_CHOICES, SettingsActions as SettingsActionsBase,
-    config_not_saved, hid_devices, wineland_releases,
+    config_not_saved, hid_devices, normalize_prefix_root, wineland_releases,
 )
 from winsteam.settings.ui import (
     DisplaySection, EnvironmentSection, GameEditorSection,
@@ -286,6 +288,12 @@ class SettingsDialog(SettingsActionsBase):
         updates.update(self.theme_section.values())
         prefix = self.prefix_edit.text().strip()
         if prefix:
+            # A pick of <root>/pfx or deeper is stored as <root>, which is
+            # what env takes the setting to be. A root typed as itself keeps
+            # its spelling, a link included.
+            root, _note = normalize_prefix_root(prefix)
+            if root is not None and root != Path(prefix).expanduser().resolve():
+                prefix = str(root)
             updates["WINSTEAM_PREFIX_ROOT"] = prefix
 
         if not self.review_critical_changes(updates):
