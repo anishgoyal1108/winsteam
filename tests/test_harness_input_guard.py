@@ -11,7 +11,10 @@ session (decided by the window's process, not its caption), a click also
 needs the pointer inside that window, and a key release is never withheld.
 """
 
+import contextlib
+import copy
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
@@ -225,6 +228,76 @@ class GameProcess(unittest.TestCase):
         self.add(950, b"\0-b\0", lib + "/Binaries/Win64", start=200)
         self.assertEqual(
             harness.resolve_game_pid("OutlastLauncher.exe", "Outlast"), 950)
+
+
+class RunRecordTests(unittest.TestCase):
+    """run_one on the path where no game process appears: the record is
+    saved, and the session stopped, only once every piece of evidence the
+    run gathers afterwards is in it."""
+
+    def test_a_launch_without_a_game_saves_its_evidence_with_the_record(self):
+        order = []
+        saved = []
+
+        class Sampler:
+            def __init__(self, _installdir):
+                pass
+
+            def start(self):
+                return self
+
+            def stop(self):
+                return ["order"]
+
+        def prepare_title(_info, _root, rec):
+            rec["evidence"]["prepare"] = ["noted"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            stubs = {
+                "REPO": repo,
+                "OUT_DIR": repo / "out",
+                "check": lambda *_a: 0,
+                "run_quiet": lambda *_a, **_k: (0, ""),
+                "installed_games": lambda *_a: {"220": ("Game", "Game")},
+                "game_install_root": lambda _d: repo / "game",
+                "title_info": lambda *_a: {"env": {}, "conf": {},
+                                           "window": "", "frame_timeout": 1},
+                "configure_conf": lambda *_a, **_k: None,
+                "prepare_title": prepare_title,
+                "clear_d7vk_logs": lambda: None,
+                "prefix_d3d9_hash": lambda: "hash",
+                "prefix_legacy_hashes": lambda: {},
+                "dxvk_d3d9_hash": lambda: "hash",
+                "renderer_snapshots": lambda: {},
+                "snapshot": lambda _p: (0, 0.0),
+                "steam_logs": lambda: repo,
+                "proton_log_path": lambda: repo / "proton.log",
+                "launch_session": lambda *_a, **_k: None,
+                "wait_for_game": lambda *_a, **_k: (None, None),
+                "ModuleOrderSampler": Sampler,
+                "collect_d7vk_logs": lambda *_a: order.append("d7vk logs"),
+                "stop_session": lambda: order.append("stop"),
+                "append_result": lambda rec: (order.append("record"),
+                                              saved.append(copy.deepcopy(rec))),
+                "log": lambda _m: None,
+            }
+            with contextlib.ExitStack() as stack:
+                for name, value in stubs.items():
+                    stack.enter_context(patch.object(harness, name, value))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                harness.run_one("220", "d7vk", keep_session=False,
+                                force=False, no_restart=True)
+
+        self.assertEqual(order, ["d7vk logs", "record", "stop"])
+        record, = saved
+        self.assertEqual(record["evidence"]["module_order"], ["order"])
+        self.assertEqual(record["d3d9_after"], "hash")
+        self.assertIs(record["signals"]["d3d9_hash"], True)
+        self.assertEqual(record["evidence"]["prepare"], ["noted"])
+        self.assertEqual(record["evidence"]["prepare_in_session"], [])
+        self.assertEqual(record["notes"],
+                         ["game process never resolved from console_log"])
 
 
 if __name__ == "__main__":

@@ -2615,7 +2615,8 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         # (vulkan-1 override + the layer's enable_environment key).
         rc_p, out_p = run_quiet(["./winsteam_renderer.py", "prepare",
                                  appid, renderer])
-        rec["evidence"]["prepare"] = out_p.strip().splitlines()[-6:]
+        rec["evidence"]["prepare_in_session"] = (
+            out_p.strip().splitlines()[-6:])
         if rc_p != 0:
             log("  WARNING: in-session renderer prepare failed")
     if renderer == "d7vk":
@@ -2640,67 +2641,70 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                                                              clog_size)
             pid, _gdir = wait_for_game(appid, clog_size, timeout=510)
         if not pid:
+            # No return here: the record is saved, and the session stopped,
+            # by the one finish() below, after the finally has added what
+            # the run gathered.
             rec["notes"] = ["game process never resolved from console_log"]
             log("  FAIL to launch: no game process")
-            return finish(rec, keep_session)
-        rec["pid"] = pid
-        click_phase(appid, info, rec)
+        else:
+            rec["pid"] = pid
+            click_phase(appid, info, rec)
 
-        ok, win, windows = wait_for_frame(appid, info["window"],
-                                          info["frame_timeout"],
-                                          renderer_snap)
-        # The pid Steam reported may be a pre-game launcher whose Play
-        # click spawned the real renderer; the newest process in the game
-        # directory is the one whose modules prove the backend.
-        pid = resolve_game_pid("", _gdir) or pid
-        rec["pid"] = pid
-        rec["signals"]["frame"] = ok
-        rec["evidence"]["window"] = win
-        if not ok:
-            rec["evidence"]["windows_at_timeout"] = windows
-            for w in windows:
-                log("    saw: " + w)
-        log(f"  frame: {ok}" + (f" ({win})" if win else ""))
+            ok, win, windows = wait_for_frame(appid, info["window"],
+                                              info["frame_timeout"],
+                                              renderer_snap)
+            # The pid Steam reported may be a pre-game launcher whose Play
+            # click spawned the real renderer; the newest process in the game
+            # directory is the one whose modules prove the backend.
+            pid = resolve_game_pid("", _gdir) or pid
+            rec["pid"] = pid
+            rec["signals"]["frame"] = ok
+            rec["evidence"]["window"] = win
+            if not ok:
+                rec["evidence"]["windows_at_timeout"] = windows
+                for w in windows:
+                    log("    saw: " + w)
+            log(f"  frame: {ok}" + (f" ({win})" if win else ""))
 
-        # The renderer log is per-process and clobbered by the next attach;
-        # copy it the moment the frame question is settled, pass or fail.
-        rec["evidence"].update(capture_overlay_logs(appid, tag,
-                                                    renderer_snap))
-        captured = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
-        rec["signals"]["hook"] = (f"GameID = {appid}," in captured
-                                  and ("hooking" in captured
-                                       or "preparing to hook" in captured))
-        rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
+            # The renderer log is per-process and clobbered by the next attach;
+            # copy it the moment the frame question is settled, pass or fail.
+            rec["evidence"].update(capture_overlay_logs(appid, tag,
+                                                        renderer_snap))
+            captured = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
+            rec["signals"]["hook"] = (f"GameID = {appid}," in captured
+                                      and ("hooking" in captured
+                                           or "preparing to hook" in captured))
+            rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
 
-        backend, notes = backend_verdict(pid, renderer, game_root)
-        rec["evidence"]["modules"] = legacy_module_providers(pid)
-        if require:
-            req_ok, req_notes = check_requirements(
-                require, rec["evidence"]["modules"])
-            notes += req_notes
-            if backend is not None:
-                backend = backend and req_ok
-        rec["signals"]["backend"] = backend
-        rec["evidence"]["backend"] = notes
-        rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
-        for n in notes + rec["evidence"]["chain"]:
-            log("    " + n)
-        rec["evidence"]["loaddll"] = loaddll_events(installdir, pl_snap)
-        for ln in rec["evidence"]["loaddll"].get("order", []):
-            log("    loaddll: " + ln)
+            backend, notes = backend_verdict(pid, renderer, game_root)
+            rec["evidence"]["modules"] = legacy_module_providers(pid)
+            if require:
+                req_ok, req_notes = check_requirements(
+                    require, rec["evidence"]["modules"])
+                notes += req_notes
+                if backend is not None:
+                    backend = backend and req_ok
+            rec["signals"]["backend"] = backend
+            rec["evidence"]["backend"] = notes
+            rec["evidence"]["chain"] = overlay_chain(pid, renderer, game_root)
+            for n in notes + rec["evidence"]["chain"]:
+                log("    " + n)
+            rec["evidence"]["loaddll"] = loaddll_events(installdir, pl_snap)
+            for ln in rec["evidence"]["loaddll"].get("order", []):
+                log("    loaddll: " + ln)
 
-        if rec["signals"]["frame"]:
-            rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
-                                                         rec)
-            if not rec["signals"]["ui"]:
-                # gameoverlayui spawns on the game's first present, which
-                # can trail the early ui check; ask again now that the
-                # draw phase gave it every chance to appear.
-                rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
-            if phase2_steps:
-                phase2_live_switch(appid, tag, info, rec, pid, renderer,
-                                   installdir, game_root, phase2_steps,
-                                   require, sampler)
+            if rec["signals"]["frame"]:
+                rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
+                                                             rec)
+                if not rec["signals"]["ui"]:
+                    # gameoverlayui spawns on the game's first present, which
+                    # can trail the early ui check; ask again now that the
+                    # draw phase gave it every chance to appear.
+                    rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
+                if phase2_steps:
+                    phase2_live_switch(appid, tag, info, rec, pid, renderer,
+                                       installdir, game_root, phase2_steps,
+                                       require, sampler)
     finally:
         if sampler is not None:
             rec["evidence"]["module_order"] = sampler.stop()
