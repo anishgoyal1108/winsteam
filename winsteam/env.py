@@ -648,7 +648,6 @@ def assign_drive_letters(
         assigned = existing.get(parent)
         if assigned is None:
             assigned = pool.pop(0) if pool else "?"
-            taken.add(assigned)
             existing[parent] = assigned
         out.append((str(path), assigned))
     return out

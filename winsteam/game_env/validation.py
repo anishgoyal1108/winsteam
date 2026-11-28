@@ -1113,7 +1113,6 @@ def _needs_nvapi(key: str) -> bool:
     return (
         key in {"DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"}
         or key.startswith("DXVK_NVAPI_")
-        or key.startswith("PROTON_DLSS_")
         or "DLSS_" in key
         or key in NVIDIA_ONLY
     )
@@ -1187,7 +1186,6 @@ def _is_sarek_nvapi_option(key: str) -> bool:
     return (
         key in {"DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"}
         or key.startswith("DXVK_NVAPI_")
-        or key.startswith("PROTON_DLSS_")
         or "DLSS_" in key
     )
 

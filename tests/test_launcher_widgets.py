@@ -158,7 +158,7 @@ def launcher_stand_in(**attrs):
         _install_states={}, _art_icons={}, _layers=None, _sandbox=None,
         _offered_gpu=None, _default_gpu="", hdr_backend="none",
         outputs=None, _hdr_want=[], _not_installed=False,
-        _needs_update=False, _update_reason="",
+        _needs_update=False, _update_reason="", _update_tag="",
     )
     state.update(attrs)
     return SimpleNamespace(**state)
@@ -1217,7 +1217,6 @@ class EnvironmentTests(LauncherWidgetTest):
 
         self.assertEqual(issues, [game_issue, global_issue])
         self.assertEqual(panel.custom_issues, [game_issue])
-        self.assertEqual(window._env_issues, issues)
 
     def make_warnings_window(self, renderer_issues=()):
         tabs = QTabWidget()

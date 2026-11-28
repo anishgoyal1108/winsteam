@@ -243,7 +243,6 @@ class GameEnvironmentPanel(QWidget):
         self._global_values = {}
         self._local_values = {}
         self._custom_entries = []
-        self._hidden_entries = []
         self._global_entries = []
         self._custom_enabled = False
         self._option_rows = {}
@@ -362,7 +361,6 @@ class GameEnvironmentPanel(QWidget):
             and f"{entry.key}={entry.value}" not in visible_pairs
             and not (entry.key in VALUED_KEYS and entry.key in visible_keys)
         ]
-        self._hidden_entries = []
         if self._dropped_entries:
             names = ", ".join(dict.fromkeys(
                 entry.key for entry in self._dropped_entries
@@ -481,10 +479,7 @@ class GameEnvironmentPanel(QWidget):
         self.changed.emit()
 
     def entries(self) -> list[EnvEntry]:
-        # _hidden_entries stays as the seam for assignments that are curated
-        # and still supported but simply off screen. Anything unsupported is
-        # dropped in _rebuild rather than parked here.
-        entries = list(self._hidden_entries)
+        entries: list[EnvEntry] = []
         for pair, (box, inherited, _supported) in self._boxes.items():
             if box.isChecked() and not inherited:
                 key, _, value = pair.partition("=")

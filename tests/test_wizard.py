@@ -333,6 +333,13 @@ class NavigationTests(WizardCase):
         self.wiz.go_next()
         self.assertEqual(self.wiz.index, wizard.SetupWizard.PAGE_DONE)
 
+    def test_every_page_before_sign_in_offers_a_next_button(self):
+        for index in (wizard.SetupWizard.PAGE_CONFIRM,
+                      wizard.SetupWizard.PAGE_INSTALL):
+            with self.subTest(page=index):
+                self.goto(index)
+                self.assertFalse(self.wiz.next_btn.isHidden())
+
     def test_the_sign_in_page_offers_no_next_button(self):
         self.goto(wizard.SetupWizard.PAGE_LOGIN)
         self.assertTrue(self.wiz.next_btn.isHidden())

@@ -962,12 +962,11 @@ class SetupWizard(QDialog):
         adopted = self.adopted_steam_root()
         if adopted is not None:
             updates["WINSTEAM_STEAM_ROOT"] = str(adopted)
-        if updates:
-            try:
-                write_config(updates)
-            except (OSError, ValueError) as error:
-                config_not_saved(self, error)
-                return False
+        try:
+            write_config(updates)
+        except (OSError, ValueError) as error:
+            config_not_saved(self, error)
+            return False
         return True
 
     @property
@@ -1481,7 +1480,7 @@ class SetupWizard(QDialog):
         installing = self.proc is not None
         self.back_btn.setVisible(idx > 0 and not installing)
         self.back_btn.setEnabled(not installing)
-        self.next_btn.setVisible(idx < self.PAGE_LOGIN or idx == self.PAGE_INSTALL)
+        self.next_btn.setVisible(idx < self.PAGE_LOGIN)
         labels = {
             0: "Get started",
             5: "Review permissions" if self._flatpak_step_needed() else "Review",

@@ -139,9 +139,6 @@ def _games_conf() -> Path:
 # --------------------------------------------------------------------------
 # look and feel
 # --------------------------------------------------------------------------
-# Engine names as a player would recognise them. The label is the API and
-# nothing else -- what it implies belongs in the note underneath, not in a
-# dropdown entry people have to read twice.
 # Why a game with no saved GPU opens on a card, said on its row, and the
 # item role that keeps the row's own text under the note.
 OFFERED_GPU_NOTES = {
@@ -307,6 +304,8 @@ class Launcher(QMainWindow):
         self._not_installed = False
         self._needs_update = False
         self._update_reason = ""
+        # The newer Wineland build the update check found, "" until it does.
+        self._update_tag = ""
         self._outputs_ready.connect(self._on_outputs_ready)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -339,8 +338,6 @@ class Launcher(QMainWindow):
         self.toast = Toast(self)
         self._start_output_load()
         self.refill()
-        self._update_tag = ""
-        self.show_wineland_update_notice()
         if self.conf.unreadable:
             self.toast.show_message(
                 f"Could not read {self.conf.path}: {self.conf.unreadable}. "
@@ -1609,7 +1606,6 @@ class Launcher(QMainWindow):
             if issue.entry.source == "game" and issue.entry.row is not None
         ]
         self.env_panel.set_custom_issues(custom_issues)
-        self._env_issues = issues
         return issues
 
     def collect_game_values(self) -> dict[str, str]:

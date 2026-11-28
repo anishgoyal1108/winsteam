@@ -30,6 +30,9 @@ MAX_RATE = 1000
 # layer on and then gave it nowhere to configure the effect chain.
 VULKAN_LAYER_RENDERERS = "d7vk dxwrapper d3d8 d3d9 dxvk vkd3d vulkan"
 
+# Engine names as a player would recognise them. The label is the API and
+# nothing else -- what it implies belongs in the note underneath, not in a
+# dropdown entry people have to read twice.
 RENDERER_LABELS = {
     "d7vk": "DirectX 3-7",
     "dxwrapper": "DirectX 1-7 through dxwrapper",

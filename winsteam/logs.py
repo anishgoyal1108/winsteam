@@ -229,7 +229,6 @@ class Runner:
         # buffer would be delivered as two.
         self._partial = ""
         self._label = ""
-        self._elapsed = None
         # The signal that ended the last command, or 0. See ended_by_stop.
         self.signal = 0
         # The read end of the pipe the scope's shim writes to, until the

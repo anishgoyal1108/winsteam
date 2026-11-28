@@ -28,9 +28,6 @@ from winsteam.renderer.options import (
 
 
 LINE_PATTERN = re.compile(r"^\s*([^#;][^=]*?)\s*=\s*(.*?)\s*$")
-# Stands in for an option the catalog does not know, so a hand-edited key can
-# be asked for its kind without a second branch at every call site.
-_NO_OPTION = RendererOption("", "", "", frozenset())
 def _atomic_write(path: Path, text: str) -> None:
     atomic_write(path, text.encode("utf-8"))
 
@@ -198,7 +195,6 @@ def _migrate_hud_string(values: dict[str, str]) -> dict[str, str]:
                 for option in RENDERER_OPTIONS
                 if option.adapter == "dxvk_hud"
                 and option.kind == "bool"
-                and option.key != "dxvk.hud.enabled"
             )
         else:
             elements.append(name)

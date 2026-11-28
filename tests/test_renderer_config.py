@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import os
 import shutil
@@ -937,6 +938,17 @@ class DxvkHudTests(unittest.TestCase):
     """
 
     ON = {"DXVK_HUD": "1"}
+
+    def test_every_hud_key_the_config_module_names_is_an_option(self):
+        # A filter that names a key no option has never matches anything,
+        # and hides that the option it was meant for is gone.
+        tree = ast.parse(Path(c.__file__).read_text())
+        named = {node.value for node in ast.walk(tree)
+                 if isinstance(node, ast.Constant)
+                 and isinstance(node.value, str)
+                 and node.value.startswith("dxvk.hud.")
+                 and node.value != "dxvk.hud."}
+        self.assertEqual(sorted(named - set(OPTION_BY_KEY)), [])
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
