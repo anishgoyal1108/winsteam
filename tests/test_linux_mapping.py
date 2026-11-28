@@ -96,6 +96,14 @@ class ReadTests(MappingCase):
     def test_a_file_without_the_block_has_none(self):
         self.assertEqual(linux_mapping.mappings('"InstallConfigStore"\n{\n}\n'), {})
 
+    def test_a_key_that_opens_no_block_is_passed_over(self):
+        stray = CONFIG.replace('\t\t\t\t\t"1245620"\n',
+                               '\t\t\t\t\t"440"\n\t\t\t\t\t"1245620"\n', 1)
+
+        self.assertEqual(linux_mapping.mappings(stray), {
+            "0": "proton-cachyos-11.0-x86_64_v3",
+            "1245620": "proton-cachyos-11.0-x86_64_v3"})
+
 
 class AddTests(MappingCase):
     def test_a_game_without_one_gets_one_and_nothing_else_changes(self):

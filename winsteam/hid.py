@@ -42,6 +42,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from winsteam.env import load_config
 
@@ -199,18 +200,40 @@ def guess_kind(d):
     return KIND.get((page, usage), "")
 
 
-def devices():
+class HidDevice(TypedDict):
+    """One device of scan(), as `winsteam_hid.py --json` prints it."""
+    vidpid: str         # "0x28DE/0x1304", the form PROTON_ENABLE_HIDRAW takes
+    vendor: str         # "28de"
+    product: str        # "1304"
+    name: str
+    interfaces: int     # its entries under /sys/bus/hid/devices
+    kinds: list[str]    # what its report descriptors say it is
+    steam_input: bool   # hid-steam is bound to one of its interfaces
+
+
+class RawHidAnswer(TypedDict):
+    """What raw_hid() decides; its docstring says what each list holds."""
+    every: bool
+    auto: bool
+    chosen: list[str]
+    bound: list[str]
+    known: list[str]
+    dropped: list[str]
+
+
+def devices() -> list[HidDevice]:
     """Every HID device that could be read."""
     return scan()[0]
 
 
-def scan():
+def scan() -> tuple[list[HidDevice], list[Path]]:
     """(devices, unreadable) -- what was found, and what could not be asked."""
-    out, unreadable = [], []
+    out: list[HidDevice] = []
+    unreadable: list[Path] = []
     root = hid_root()
     if not root.is_dir():
         return out, unreadable
-    seen = {}
+    seen: dict[str, HidDevice] = {}
     for d in sorted(root.iterdir()):
         ue = parse_uevent(d)
         if ue is None:
@@ -241,7 +264,7 @@ def scan():
     return out, unreadable
 
 
-def raw_hid(explicit="", auto=True):
+def raw_hid(explicit: str = "", auto: bool = True) -> RawHidAnswer:
     """What a session passes as PROTON_ENABLE_HIDRAW, and why.
 
     explicit is WINSTEAM_HIDRAW: a comma-separated device list, or "1" for
@@ -255,8 +278,9 @@ def raw_hid(explicit="", auto=True):
     """
     chosen = list(dict.fromkeys(
         value.strip() for value in explicit.split(",") if value.strip()))
-    answer = {"every": "1" in chosen, "auto": bool(auto), "chosen": chosen,
-              "bound": [], "known": [], "dropped": []}
+    answer: RawHidAnswer = {"every": "1" in chosen, "auto": bool(auto),
+                            "chosen": chosen, "bound": [], "known": [],
+                            "dropped": []}
     if answer["every"]:
         answer["chosen"] = ["1"]
         return answer
@@ -281,12 +305,12 @@ def raw_hid(explicit="", auto=True):
     return answer
 
 
-def raw_hid_value(answer):
+def raw_hid_value(answer: RawHidAnswer) -> str:
     """The PROTON_ENABLE_HIDRAW value for an answer of raw_hid()."""
     return ",".join(answer["chosen"] + answer["bound"] + answer["known"])
 
 
-def raw_hid_reason(answer):
+def raw_hid_reason(answer: RawHidAnswer) -> str:
     """One line for the session log: which entry came from where."""
     if answer["every"]:
         return "every HID device, as configured"
@@ -334,8 +358,8 @@ def main(argv: list[str]) -> int:
     if "raw-list" in argv[1:]:
         return raw_list_main()
     devs, unreadable = scan()
-    for d in unreadable:
-        print(f"  warning: {d} could not be read, so it is not listed",
+    for path in unreadable:
+        print(f"  warning: {path} could not be read, so it is not listed",
               file=sys.stderr)
     if "--json" in argv:
         json.dump(devs, sys.stdout, indent=1)

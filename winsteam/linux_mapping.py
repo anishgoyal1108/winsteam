@@ -76,7 +76,7 @@ def _children(lines: list[str], key_at: int) -> list[tuple[str, int, int]]:
     while i < end:
         m = _KEY.match(lines[i])
         child_end = _block_end(lines, i) if m else None
-        if child_end is not None:
+        if m is not None and child_end is not None:
             out.append((vdf_unescape(m.group(2)), i, child_end))
             i = child_end + 1
         else:
@@ -134,6 +134,11 @@ def mappings(text: str) -> dict[str, str]:
             for key, i, e in _children(lines, block)}
 
 
+def _indent(line: str) -> str:
+    """The whitespace a line starts with."""
+    return line[:len(line) - len(line.lstrip())]
+
+
 def _entry(indent: str, appid: str, tool: str) -> list[str]:
     inner = indent + "\t"
     return [f'{indent}"{vdf_escape(appid)}"', f"{indent}{{",
@@ -152,7 +157,7 @@ def with_mapping(text: str, appid: str, tool: str) -> str | None:
         steam = _find_path(lines, STEAM_PATH)
         if steam is None:
             return None
-        indent = re.match(r"\s*", lines[steam]).group(0) + "\t"
+        indent = _indent(lines[steam]) + "\t"
         new = ([f'{indent}"CompatToolMapping"', f"{indent}{{"]
                + _entry(indent + "\t", appid, tool) + [f"{indent}}}"])
         lines[steam + 2:steam + 2] = new
@@ -160,7 +165,7 @@ def with_mapping(text: str, appid: str, tool: str) -> str | None:
         if any(key == appid for key, _i, _e in _children(lines, block)):
             return None
         end = _block_end(lines, block)
-        indent = re.match(r"\s*", lines[block]).group(0) + "\t"
+        indent = _indent(lines[block]) + "\t"
         lines[end:end] = _entry(indent, appid, tool)
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 

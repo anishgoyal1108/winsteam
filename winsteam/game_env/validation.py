@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import math
 import re
 from typing import Literal, Sequence, get_args
-from collections.abc import Callable, Container, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 
 from pathlib import Path
 
@@ -1403,7 +1403,7 @@ def _implicit_layer_dirs():
                 continue
 
 
-def installed_layers(enable_variables):
+def installed_layers(enable_variables: Iterable[str]) -> set[str]:
     """The subset of `enable_variables` whose implicit Vulkan layer is present.
 
     Matched by what a layer manifest declares rather than by package or file
@@ -1432,7 +1432,7 @@ def installed_layers(enable_variables):
     return found
 
 
-def layer_installed(enable_variable):
+def layer_installed(enable_variable: str) -> bool:
     """Whether the implicit Vulkan layer switched on by this variable is
     present."""
     return enable_variable in installed_layers((enable_variable,))

@@ -38,17 +38,19 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from winsteam.env import Env
+
 TIMEOUT = 60
 
 
-def _flatpak_app(env=None) -> str:
+def _flatpak_app(env: Env | None = None) -> str:
     app = getattr(env, "flatpak_app", None)
     if app:
         return app
     return os.environ.get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
 
 
-def is_flatpak_backend(env=None) -> bool:
+def is_flatpak_backend(env: Env | None = None) -> bool:
     """Whether checks should go through the sandbox.
 
     Read off the env object the caller is asking about, so a checker handed a
@@ -135,7 +137,7 @@ def _sample_file(directory, limit: int = 400) -> Path | None:
     return None
 
 
-def requirements(env) -> list["Requirement"]:
+def requirements(env: Env) -> list["Requirement"]:
     """Everything WinSteam needs from the sandbox, for this configuration."""
     reqs = []
     reqs += _runtime_requirements(env)
@@ -151,11 +153,12 @@ def requirements(env) -> list["Requirement"]:
     return _deduplicated(reqs)
 
 
-def _runtime_requirements(env) -> list["Requirement"]:
+def _runtime_requirements(env: Env) -> list["Requirement"]:
     """The Steam installation, for the runtime that launches Proton."""
-    if not getattr(env, "steam_root", None):
+    steam_root = getattr(env, "steam_root", None)
+    if not steam_root:
         return []
-    eps = _runtime_entry_points(env.steam_root)
+    eps = _runtime_entry_points(steam_root)
     # WinSteam's own runtime copy lives beside steamapps/, not in it, so the
     # library scan above cannot see it -- and it is the one a launch uses.
     private = getattr(env, "runtime_dir", None)
@@ -165,15 +168,15 @@ def _runtime_requirements(env) -> list["Requirement"]:
             eps.insert(0, own)
     if not eps:
         return [Requirement(
-            "Steam installation", Path(env.steam_root), "read",
+            "Steam installation", Path(steam_root), "read",
             why="holds the Steam Linux Runtime")]
     return [Requirement(
         f"Steam Linux Runtime ({ep.parent.name})", ep, "exec",
-        grant_path=env.steam_root,
+        grant_path=steam_root,
         why="the sandbox executes this to start Proton") for ep in eps]
 
 
-def _proton_requirements(env) -> list["Requirement"]:
+def _proton_requirements(env: Env) -> list["Requirement"]:
     """The Proton build.
 
     compatibilitytools.d is its own setting and need not live under the Steam
@@ -209,7 +212,7 @@ def _proton_requirements(env) -> list["Requirement"]:
     return reqs
 
 
-def _library_requirements(env) -> list["Requirement"]:
+def _library_requirements(env: Env) -> list["Requirement"]:
     """Every library folder, each verified against a real file inside it."""
     reqs = []
     for lib in getattr(env, "library_roots", None) or []:
@@ -363,7 +366,7 @@ def _check_native(reqs) -> list["Requirement"]:
     return reqs
 
 
-def check(env, app=None) -> list["Requirement"]:
+def check(env: Env, app=None) -> list["Requirement"]:
     """Verify every requirement against the backend actually in use.
 
     A failure to ask at all leaves ok as None rather than False: an unreachable
@@ -512,12 +515,13 @@ def _apply_sandbox_answer(r, i: int, a, token: str, complaint: str) -> None:
         r.detail = "unrecognised answer from the sandbox"
 
 
-def failures(env, app=None) -> list["Requirement"]:
+def failures(env: Env, app=None) -> list["Requirement"]:
     """Requirements that were asked and came back denied."""
     return [r for r in check(env, app) if r.ok is False]
 
 
-def override_commands(failed, *, app=None, env=None) -> list[str]:
+def override_commands(failed, *, app=None,
+                      env: Env | None = None) -> list[str]:
     """One command per distinct folder that needs sharing.
 
     Deduplicated on the grant path: several requirements can live under one
@@ -563,7 +567,8 @@ class ProbeUnavailable(RuntimeError):
     """
 
 
-def missing_capabilities(*, app=None, env=None) -> list[tuple[str, str]]:
+def missing_capabilities(*, app=None, env: Env | None = None,
+                         ) -> list[tuple[str, str]]:
     """Capabilities the sandbox is missing. Empty on a native install, where
     there is no sandbox for them to describe.
 
@@ -592,7 +597,8 @@ def missing_capabilities(*, app=None, env=None) -> list[tuple[str, str]]:
             if verdict == "N"]
 
 
-def report(env, app=None) -> tuple[str, list["Requirement"], list["Requirement"]]:
+def report(env: Env, app=None,
+           ) -> tuple[str, list["Requirement"], list["Requirement"]]:
     """The text of the check, then the requirements denied and the ones the
     sandbox gave no answer for."""
     reqs = check(env, app)

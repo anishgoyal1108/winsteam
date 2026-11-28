@@ -241,7 +241,8 @@ def move_tools(steam_root: Path, libraries: list[Path],
     still in the shared library is recognised and moved by the next run.
     """
     steam_root, tools = Path(steam_root), Path(tools)
-    done, left = [], []
+    done: list[str] = []
+    left: list[str] = []
     found = []
     for root in libraries:
         if _same(root, tools) or is_tools_library(root):

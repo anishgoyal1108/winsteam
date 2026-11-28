@@ -574,7 +574,8 @@ class UnreadableDeviceTests(unittest.TestCase):
                 (hidden / "uevent").chmod(0o600)
 
         self.assertEqual(code, 1)
-        self.assertIn(str(hidden), err.getvalue())
+        self.assertIn(f"  warning: {hidden} could not be read, so it is not "
+                      "listed\n", err.getvalue())
 
     def test_a_device_with_no_uevent_at_all_is_still_just_skipped(self):
         with sysfs() as tree:
@@ -726,6 +727,39 @@ class DriverProductsTests(unittest.TestCase):
             self.assertEqual(
                 hid.modules_alias_path(),
                 Path("/lib/modules") / os.uname().release / "modules.alias")
+
+
+class RecordTypeTests(unittest.TestCase):
+    """HidDevice and RawHidAnswer are the shapes scan() and raw_hid() build,
+    which the --json output and Settings read."""
+
+    def assertShape(self, record, kind):
+        from typing import get_args, get_origin, get_type_hints
+
+        hints = get_type_hints(kind)
+        self.assertEqual(set(record), set(hints))
+        for key, hint in hints.items():
+            with self.subTest(key=key):
+                self.assertIsInstance(record[key], get_origin(hint) or hint)
+                for item in (record[key] if get_origin(hint) is list else ()):
+                    self.assertIsInstance(item, get_args(hint)[0])
+
+    def test_a_device_record_is_a_hid_device(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", GAMEPAD,
+                        driver=hid.STEAM_INPUT_DRIVER)
+            found, unreadable = hid.scan()
+
+        self.assertEqual(unreadable, [])
+        self.assertShape(found[0], hid.HidDevice)
+
+    def test_a_raw_hid_answer_is_a_raw_hid_answer(self):
+        with sysfs() as tree:
+            tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
+            for explicit, auto in (("", True), ("1", True), ("", False)):
+                with self.subTest(explicit=explicit, auto=auto):
+                    self.assertShape(hid.raw_hid(explicit, auto),
+                                     hid.RawHidAnswer)
 
 
 class RawHidTests(unittest.TestCase):
