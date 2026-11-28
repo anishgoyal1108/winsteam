@@ -180,7 +180,7 @@ def merge_list_option(existing, configured):
     return ",".join(merged)
 
 
-def d7vk_components_present():
+def d7vk_components_present() -> bool:
     """Check D7VK's DirectDraw DLL and Steam's 32-bit Vulkan overlay layer."""
     build = (
         "dxvk-sarek"
@@ -206,7 +206,7 @@ def _khronos_loader(bits, apply):
     return ensure_loader(bits)
 
 
-def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
+def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan") -> dict[str, str]:
     """Stage a real loader so Steam's implicit Vulkan layer can render.
 
     The loader is always staged as vulkan-1.dll. Never stage it under
@@ -267,7 +267,7 @@ def prepare_vulkan_overlay(exe, apply=True, renderer="vulkan"):
     return environment
 
 
-def remove_managed_vulkan_loader(exe, apply=True, renderer="renderer"):
+def remove_managed_vulkan_loader(exe, apply=True, renderer="renderer") -> None:
     """Remove only a Vulkan loader previously staged by WinSteam."""
     if exe is None:
         return
@@ -295,7 +295,7 @@ def prepare_vulkan(appid, apply=True):
     return environment
 
 
-def merge_dlloverrides(ours):
+def merge_dlloverrides(ours) -> str:
     """Combine with any WINEDLLOVERRIDES the game's own ENV= already sets.
 
     Overriding wholesale would drop a game's existing entry (Black Ops III sets
@@ -321,7 +321,7 @@ def dxwrapper_target(appid):
     return executables[0].parent if executables else root
 
 
-def prepare_d7vk(appid, config_environment, apply=True):
+def prepare_d7vk(appid, config_environment, apply=True) -> dict[str, str]:
     if not d7vk_components_present():
         log(
             "  WARNING: D7VK's DirectDraw DLL or Steam's Vulkan overlay "
@@ -344,7 +344,7 @@ def prepare_d7vk(appid, config_environment, apply=True):
     return config_environment | environment | {"PROTON_D7VK_DDRAW": "1"}
 
 
-def prepare_dxwrapper_renderer(appid, config_environment, apply=True):
+def prepare_dxwrapper_renderer(appid, config_environment, apply=True) -> dict[str, str]:
     detected, detected_path = detect(appid)
     target = (
         detected_path.parent
@@ -426,7 +426,7 @@ def _prepare_d3d8(apply):
     return {"PROTON_DXVK_D3D8": "1"}
 
 
-def prepare(appid, engine=None, apply=True):
+def prepare(appid, engine=None, apply=True) -> dict[str, str]:
     """Set an engine up and return the environment to export.
 
     apply=False reports without writing, so the result omits the
@@ -483,7 +483,7 @@ def prepare(appid, engine=None, apply=True):
     return {}
 
 
-def prepare_renderer_config(appid, engine, apply=True):
+def prepare_renderer_config(appid, engine, apply=True) -> dict[str, str]:
     """Activate only the selected renderer's per-game compatibility file.
 
     apply=False returns {} rather than the environment it would set, because
@@ -520,7 +520,7 @@ def prepare_renderer_config(appid, engine, apply=True):
     return environment
 
 
-def revert(appid):
+def revert(appid) -> int | None:
     """Remove what prepare installed. None when the game is not on disk."""
     root = install_dir(appid)
     if root is None:

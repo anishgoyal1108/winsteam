@@ -63,6 +63,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from winsteam.env import env, steam_client_running
 from winsteam.steamfiles import AppsWalker, vdf_unescape
@@ -96,9 +97,9 @@ def accounts(root: Path):
 # ---------------------------------------------------------------------------
 # a very small VDF reader -- enough for the text configs Steam writes
 # ---------------------------------------------------------------------------
-def vdf_apps_launchopts(path: Path):
+def vdf_apps_launchopts(path: Path) -> dict[str, str]:
     """{appid: launch options} from a localconfig.vdf."""
-    out = {}
+    out: dict[str, str] = {}
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
@@ -119,7 +120,7 @@ def vdf_apps_launchopts(path: Path):
 COMMAND_RE = re.compile(r"%command%", re.IGNORECASE)
 
 
-def split_command(opts: str):
+def split_command(opts: str) -> tuple[str, str]:
     """('leading', 'trailing') around %command%."""
     parts = COMMAND_RE.split(opts)
     if len(parts) > 2:
@@ -152,9 +153,10 @@ def is_shell_not_args(trailing: str) -> bool:
     return not t.startswith(("-", "+", "/"))
 
 
-def classify_leading(leading: str):
+def classify_leading(leading: str) -> tuple[list[str], list[str]]:
     """Split the pre-%command% half into env assignments and everything else."""
-    envs, other = [], []
+    envs: list[str] = []
+    other: list[str] = []
     try:
         # Shell quoting matters: a value with a space in it is one token.
         tokens = shlex.split(leading)
@@ -165,15 +167,25 @@ def classify_leading(leading: str):
     return envs, other
 
 
-def one_row_per_app(rows):
+class LaunchRow(TypedDict):
+    """One account's launch options for one app, split the way they are written."""
+    appid: str
+    raw: str
+    trailing: str
+    env: list[str]
+    unrepresentable: list[str]
+    account: str
+
+
+def one_row_per_app(rows) -> tuple[list[LaunchRow], list[tuple[str, LaunchRow, LaunchRow]]]:
     """(rows to write, disagreements) -- one row per appid.
 
     The Windows client keeps one set of launch options per game, so several
     accounts carrying different ones for the same appid cannot all be written.
     Handing every row to the writer would let the last account silently win.
     """
-    kept = {}
-    disagreements = []
+    kept: dict[str, LaunchRow] = {}
+    disagreements: list[tuple[str, LaunchRow, LaunchRow]] = []
     for row in rows:
         first = kept.get(row["appid"])
         if first is None:
@@ -185,9 +197,9 @@ def one_row_per_app(rows):
 
 
 # ---------------------------------------------------------------------------
-def _gather_launchopts_rows(root):
+def _gather_launchopts_rows(root: Path) -> list[LaunchRow]:
     """One row per (account, app) carrying the split launch options."""
-    rows = []
+    rows: list[LaunchRow] = []
     for acc in sorted(accounts(root), key=lambda a: a.name):
         lc = acc / "config" / "localconfig.vdf"
         for appid, opts in vdf_apps_launchopts(lc).items():
@@ -274,7 +286,7 @@ def _write_launchopts(chosen):
     return 1 if failed else 0
 
 
-def migrate_launchopts(apply_):
+def migrate_launchopts(apply_) -> int:
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -298,7 +310,7 @@ def migrate_launchopts(apply_):
 
 
 # ---------------------------------------------------------------------------
-def steamuser_dir(pfx: Path):
+def steamuser_dir(pfx: Path) -> Path | None:
     u = pfx / "drive_c" / "users"
     if not u.is_dir():
         return None
@@ -360,7 +372,7 @@ def _gather_save_plan(apps, dest_user):
     return plan, conflicts, total_files, total_bytes
 
 
-def migrate_saves(apply_, only_appid=None):
+def migrate_saves(apply_, only_appid=None) -> int:
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -454,7 +466,7 @@ ACCOUNT_NOTE = ("the {what} go under the same account id as on Linux: the "
                 "Windows client uses them only when that account signs in.")
 
 
-def migrate_controllers(apply_):
+def migrate_controllers(apply_) -> int:
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -511,7 +523,7 @@ def _copy_pairs_keeping_existing(pairs):
 
 
 # ---------------------------------------------------------------------------
-def migrate_nonsteam(apply_):
+def migrate_nonsteam(apply_) -> int:
     """shortcuts.vdf holds non-Steam games. It is binary VDF and its entries
     carry Linux paths, which mean nothing inside the prefix -- so this copies
     the file and reports that the exe paths need repointing, rather than
@@ -568,7 +580,7 @@ def migrate_nonsteam(apply_):
 
 
 # ---------------------------------------------------------------------------
-def report_all():
+def report_all() -> int:
     root = linux_root()
     print(f"migrating from: {root}")
     print(f"           to : {env.prefix}\n")
