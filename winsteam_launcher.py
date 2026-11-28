@@ -2088,6 +2088,16 @@ class Launcher(QMainWindow):
         self.out.appendPlainText(
             "[a launch started from an earlier window is running; "
             "what it prints from now on]")
+        self._open_session_game()
+
+    def _open_session_game(self):
+        """Open the game the running session was started for: its page holds the Run Log."""
+        appid = session_appid()
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == appid:
+                self.list.setCurrentItem(item)
+                return
 
     def _earlier_launch_finished(self, *_result):
         # Its exit code went to the window that started it.

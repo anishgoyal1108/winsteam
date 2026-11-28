@@ -3924,7 +3924,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
     """One real construction, so the builder methods and the stand-ins used
     everywhere else cannot drift apart silently."""
 
-    def construct(self, unreadable=False):
+    def construct(self, unreadable=False, installed=None):
         conf = self.dir / "games.conf"
         if unreadable:
             conf.mkdir()
@@ -3935,7 +3935,8 @@ class LauncherConstructionTests(LauncherWidgetTest):
             patch.object(games_module, "steam_game_metadata",
                          return_value={}),
             patch.object(games_module, "steam_last_played", return_value={}),
-            patch.object(games_module, "installed_games", return_value={}),
+            patch.object(games_module, "installed_games",
+                         return_value=dict(installed or {})),
             patch.object(launcher.display, "outputs", return_value=[]),
             patch.object(launcher.display, "backend", return_value="none"),
             # The compositor query runs on a worker; keep it out of the
@@ -4069,6 +4070,67 @@ class LauncherConstructionTests(LauncherWidgetTest):
 
         self.assertEqual(window.out.toPlainText().splitlines()[1:],
                          ["later", "[the launch ended]"])
+
+    TWO_GAMES = {"220": ("Half-Life 2", "Half-Life 2"),
+                 "400": ("Portal", "Portal")}
+    FOLLOWING = ("[a launch started from an earlier window is running; "
+                 "what it prints from now on]")
+
+    def window_during_a_session(self, session_game, launch=True):
+        """A window opened during a session, with or without a stand-in launch to follow."""
+        import signal
+        import subprocess
+        import time
+        state, logs = self.dir / "state", self.dir / "state" / "logs"
+        logs.mkdir(parents=True)
+        (state / "session-appid").write_text(session_game + "\n")
+        owner = os.getpid()
+        if launch:
+            log = logs / launcher.GAME_RUN_LOG
+            script = self.dir / "winsteam-game.sh"
+            script.write_text("echo earlier\nsleep 60\n")
+            with open(log, "wb") as sink:
+                proc = subprocess.Popen(
+                    ["sh", str(script), session_game], stdout=sink,
+                    stdin=subprocess.DEVNULL, start_new_session=True)
+            self.addCleanup(lambda: (os.killpg(proc.pid, signal.SIGKILL),
+                                     proc.wait()))
+            while b"earlier" not in log.read_bytes():
+                time.sleep(0.02)
+            owner = proc.pid
+        (state / "session-owner").write_text(str(owner))
+        with (patch.object(launcher.env, "state", state),
+              patch.object(launcher.env, "log_dir", logs)):
+            window = self.construct(installed=self.TWO_GAMES)
+        self.addCleanup(lambda: window.proc and window.proc.stop())
+        return window
+
+    def opened(self, window):
+        item = window.list.currentItem()
+        return (window.current,
+                item and item.data(launcher.Qt.ItemDataRole.UserRole),
+                window.right_stack.currentIndex())
+
+    def test_a_followed_launch_opens_its_game_so_the_run_log_is_in_view(self):
+        window = self.window_during_a_session("400")
+
+        self.assertEqual(self.opened(window), ("400", "400", 1))
+        self.assertEqual(window.title.text(), "Portal")
+        self.assertEqual(window.out.toPlainText().splitlines(),
+                         [self.FOLLOWING])
+
+    def test_a_followed_launch_of_a_game_the_list_lacks_opens_none(self):
+        window = self.window_during_a_session("999")
+
+        self.assertEqual(self.opened(window), (None, None, 0))
+        self.assertEqual(window.out.toPlainText().splitlines(),
+                         [self.FOLLOWING])
+
+    def test_a_session_with_no_launch_to_follow_opens_no_game(self):
+        window = self.window_during_a_session("400", launch=False)
+
+        self.assertIsNone(window.proc)
+        self.assertEqual(self.opened(window), (None, None, 0))
 
     def test_with_no_earlier_launch_the_run_log_is_empty(self):
         state = self.dir / "state"
