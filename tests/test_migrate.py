@@ -3,7 +3,9 @@ import hashlib
 import importlib.util
 import io
 import os
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,9 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import winsteam_migrate as migrate
+
+# The real one, kept before the test case replaces it.
+REAL_RUN = subprocess.run
 
 
 @contextlib.contextmanager
@@ -785,6 +790,36 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.assertIn("app 570", err.getvalue())
         self.assertIn("no such app", err.getvalue())
         self.assertIn("wrote LaunchOptions for 0 game(s)", out.getvalue())
+
+    def test_a_write_that_does_not_finish_is_reported_and_the_rest_go_on(self):
+        # The writer for 570 would succeed, but only after the migration has
+        # stopped waiting for it; 620 answers at once.
+        self.fx.launch_options(
+            "11111111", [("570", "%command% -novid"), ("620", "%command% -w 800")]
+        )
+        self.fx.windows_login()
+        writer = self.fx.tools / "winsteam_launchopts.py"
+        writer.write_text("import sys, time\n"
+                          "time.sleep(5) if sys.argv[2] == '570' else None\n")
+        real_run = REAL_RUN
+
+        def run(argv, *args, **kwargs):
+            if argv and argv[0] == "pgrep":
+                return FakeProc(1)
+            return real_run(argv, *args, **kwargs)
+
+        with patch.object(migrate.subprocess, "run", run), \
+                patch.object(migrate, "SET_SECONDS", 0.5):
+            started = time.monotonic()
+            with captured() as (out, err):
+                rc = migrate.migrate_launchopts(True)
+            waited = time.monotonic() - started
+
+        self.assertEqual(rc, 1)
+        self.assertIn("app 570: no answer after 0.5 s", err.getvalue())
+        self.assertNotIn("app 620", err.getvalue())
+        self.assertIn("wrote LaunchOptions for 1 game(s)", out.getvalue())
+        self.assertLess(waited, 4)
 
     def test_applying_twice_asks_for_the_same_values_again(self):
         self.fx.launch_options("11111111", [("570", "%command% -novid")])

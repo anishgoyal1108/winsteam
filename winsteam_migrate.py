@@ -244,15 +244,26 @@ def _launchopts_write_blocked():
     return None
 
 
+# How long one game's write may take before it is reported as failed and the
+# migration goes on to the next game.
+SET_SECONDS = 60
+
+
 def _write_launchopts(chosen):
     tool = env.home / "winsteam_launchopts.py"
     ok = failed = 0
     for r in chosen:
         if not r["trailing"]:
             continue
-        result = subprocess.run(
-            ["python3", str(tool), "set", r["appid"], r["trailing"]],
-            capture_output=True, text=True)
+        try:
+            result = subprocess.run(
+                ["python3", str(tool), "set", r["appid"], r["trailing"]],
+                capture_output=True, text=True, timeout=SET_SECONDS)
+        except subprocess.TimeoutExpired:
+            failed += 1
+            print(f"  app {r['appid']}: no answer after {SET_SECONDS} s",
+                  file=sys.stderr)
+            continue
         if result.returncode == 0:
             ok += 1
         else:

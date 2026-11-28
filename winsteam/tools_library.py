@@ -81,13 +81,18 @@ def is_tools_library(path: Path) -> bool:
     return (Path(path) / MARKER).is_file()
 
 
+# pgrep reads /proc, and a read there can wait on a process stuck in the
+# kernel; the probe gives up after this long.
+PROBE_SECONDS = 10
+
+
 def linux_steam_running() -> bool:
-    """True when the probe cannot run: a library must not move under a
-    client that has it loaded."""
+    """True when the probe cannot run or does not answer: a library must not
+    move under a client that has it loaded."""
     try:
-        return subprocess.run(["pgrep", "-x", "steam"],
-                              capture_output=True).returncode == 0
-    except OSError:
+        return subprocess.run(["pgrep", "-x", "steam"], capture_output=True,
+                              timeout=PROBE_SECONDS).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
         return True
 
 

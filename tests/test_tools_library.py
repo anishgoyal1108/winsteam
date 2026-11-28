@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -392,6 +393,25 @@ class ExposedTests(LibraryCase):
         with patch.object(tools_library.subprocess, "run",
                           side_effect=OSError("no pgrep")):
             self.assertTrue(tools_library.linux_steam_running())
+
+    def test_a_probe_that_does_not_answer_reads_as_a_running_client(self):
+        # A pgrep that would answer "not running", but only after the probe
+        # has stopped waiting: only the time limit can give True here.
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, bin_dir, True)
+        pgrep = bin_dir / "pgrep"
+        pgrep.write_text("#!/usr/bin/env python3\nimport sys, time\n"
+                         "time.sleep(5)\nsys.exit(1)\n")
+        pgrep.chmod(0o755)
+        path = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+        with patch.dict(os.environ, PATH=path), \
+                patch.object(tools_library, "PROBE_SECONDS", 0.5):
+            started = time.monotonic()
+            running = tools_library.linux_steam_running()
+            waited = time.monotonic() - started
+
+        self.assertTrue(running)
+        self.assertLess(waited, 3)
 
 
 class CommandTests(LibraryCase):
