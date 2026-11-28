@@ -60,10 +60,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, TypedDict
@@ -629,9 +631,6 @@ def refresh_index(url: str | None, cache: str | Path, shipped: str | Path, *,
     never raises: every failure is an outcome, and leaves the cached copy and
     the shipped one deciding exactly as before.
     """
-    import os
-    import time
-
     cache = Path(cache)
     if index_address_off(url):
         return OFF, "fetching the index is turned off"
@@ -694,8 +693,6 @@ def index_info(url: str | None, cache: str | Path,
                shipped: str | Path) -> list[str]:
     """What `winsteam-update.sh index` prints: where the index comes from,
     when it was last asked, and which copies decide."""
-    import time
-
     cache = Path(cache)
     lines = []
     off = index_address_off(url)

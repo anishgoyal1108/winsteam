@@ -21,6 +21,7 @@ entry. Everything found here came from somewhere else, usually Flatseal.
 """
 
 import os
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -164,8 +165,6 @@ def sandbox_environment(
 
 def read_metadata(app: str = APP, run=None) -> str:
     """The app manifest's [Environment], which also beats the host value."""
-    import subprocess
-
     run = run or subprocess.run
     try:
         result = run(

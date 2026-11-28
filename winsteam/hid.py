@@ -43,6 +43,8 @@ import re
 import sys
 from pathlib import Path
 
+from winsteam.env import load_config
+
 SYS_HID = Path("/sys/bus/hid/devices")
 
 
@@ -317,7 +319,6 @@ def _setting(name, default=""):
     value = os.environ.get(name)
     if value:
         return value
-    from winsteam.env import load_config
     return load_config().get(name, default)
 
 

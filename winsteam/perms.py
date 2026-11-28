@@ -31,6 +31,7 @@ absent: environment variables pass through `flatpak run` on their own, display
 and HDR control runs on the host, and GPU selection is host-side environment
 variables or the user's own profile script.
 """
+import hashlib
 import os
 import shlex
 import subprocess
@@ -247,7 +248,6 @@ SAMPLE_BYTES = 4096
 
 def _host_digest(path) -> str:
     """Checksum of the first bytes of a file, as the host sees it."""
-    import hashlib
     try:
         with open(path, "rb") as f:
             return hashlib.md5(f.read(SAMPLE_BYTES), usedforsecurity=False).hexdigest()
@@ -271,7 +271,6 @@ def _host_listing(path) -> str:
     by code point, so the two orderings agree; a name containing a newline
     cannot be lined up at all and gives up instead of reporting a mismatch.
     """
-    import hashlib
     try:
         names = sorted(os.listdir(path))
     except OSError:
@@ -609,6 +608,8 @@ def report(env, app=None) -> tuple[str, list["Requirement"], list["Requirement"]
 
 
 def main(argv: list[str]) -> int:
+    # The shared environment as it is when main runs: a caller (and the
+    # tests) can replace winsteam.env.env before calling it.
     from winsteam.env import env
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")

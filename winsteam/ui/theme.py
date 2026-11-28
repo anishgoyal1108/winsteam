@@ -16,6 +16,8 @@ from PyQt6.QtCore import QObject
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
+from winsteam.env import load_config
+
 
 THEME_DEFAULTS = {
     "WINSTEAM_THEME_MODE": "system",
@@ -162,7 +164,8 @@ _system_palette: QPalette | None = None
 _theme_config = dict(THEME_DEFAULTS)
 
 # Callbacks run after a theme is applied. Registration keeps the dependency
-# pointing downward: winsteam_icons subscribes instead of being imported here.
+# pointing downward: winsteam.ui.icons subscribes instead of being imported
+# here.
 _theme_listeners: list[Callable[[QApplication], None]] = []
 
 
@@ -193,10 +196,6 @@ def theme_preferences(config: Mapping[str, str] | None = None) -> dict[str, str]
 
 def saved_theme_preferences() -> dict[str, str]:
     """Read only appearance keys from the config file."""
-    # Deferred import: winsteam.env surveys the filesystem when first loaded,
-    # and this runs before any window exists.
-    from winsteam.env import load_config
-
     values = {key: value for key, value in load_config().items()
               if key in THEME_DEFAULTS}
     return theme_preferences(values)

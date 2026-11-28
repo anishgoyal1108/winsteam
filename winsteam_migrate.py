@@ -55,6 +55,7 @@ Usage:
     winsteam_migrate.py nonsteam [--apply]
     winsteam_migrate.py all [--apply]
 """
+import os
 import re
 import shutil
 import filecmp
@@ -78,7 +79,6 @@ SKIP_DIRS = {
 def linux_root():
     """The Linux Steam install to migrate from. Explicit override wins so the
     wizard can hand over a directory the user pointed at."""
-    import os
     o = os.environ.get("WINSTEAM_MIGRATE_FROM")
     if o:
         return Path(o)

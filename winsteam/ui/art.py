@@ -28,6 +28,8 @@ heuristic is needed, and nothing is keyed to a particular game.
 import os
 from pathlib import Path
 
+from winsteam.env import env
+
 # Known filenames per artwork kind, best first. Both layouts use these same
 # names, which is what makes the lookup layout-independent.
 NAMES = {
@@ -88,8 +90,6 @@ def steam_roots() -> list[Path]:
     so it comes before the Linux install, which only holds art for what that
     client happened to display.
     """
-    from winsteam.env import env
-
     roots = [env.steam_dir]
     if env.steam_root:
         roots.append(Path(env.steam_root))

@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -548,7 +549,6 @@ class Runner:
 
 
 def _now():
-    import time
     return time.monotonic()
 
 

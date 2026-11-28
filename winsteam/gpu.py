@@ -28,10 +28,14 @@ variables are simply exported into the session.
 """
 import os
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
+
+from winsteam.env import env
 
 DRM = Path("/sys/class/drm")
 VULKAN_ICD_DIRS = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
@@ -374,7 +378,6 @@ def pin_agrees(selector: str | int | None, key: str, value: str) -> bool:
     if key == "VK_LOADER_DRIVERS_DISABLE":
         # A list of globs over manifest names. It agrees as long as it does
         # not switch off the driver the selected card needs.
-        from fnmatch import fnmatchcase
         globs = [g.strip() for g in value.split(",") if g.strip()]
         if not manifests:
             return False
@@ -413,7 +416,6 @@ def sandbox_pins() -> dict[str, str]:
     if profile_script():
         return {}
     try:
-        from winsteam.env import env
         if not env.flatpak:
             return {}
         from winsteam import flatpak
@@ -484,7 +486,6 @@ def profile_script() -> str:
     # The environment, then the config file, as winsteam-env.sh has it: the
     # launch script reads the setting from either, and this answer has to
     # be the one the launch acts on.
-    from winsteam.env import env
     p = env.gpu_tool
     if p and os.access(p, os.X_OK):
         return p
@@ -518,7 +519,6 @@ def current_profile() -> str:
     to read back, so it reports "auto".
     """
     from winsteam import perms
-    from winsteam.env import env
     app = env.flatpak_app if perms.is_flatpak_backend(env) else ""
     if not app:
         return "auto"
@@ -608,7 +608,6 @@ def main(argv: list[str]) -> int:
         # and Play; the inputs are the settings winsteam-env.sh exported.
         # Imported here: compat imports this module, and no other verb
         # needs it.
-        import shlex
         from winsteam import compat
 
         values, code = compat.cef_resolve(

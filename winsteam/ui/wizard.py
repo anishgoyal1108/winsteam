@@ -27,6 +27,7 @@ what the user picks here is what they see afterwards.
 """
 import os
 import re
+import shutil
 import subprocess
 from html import escape
 from pathlib import Path
@@ -476,11 +477,10 @@ class SetupWizard(QDialog):
             msgs.append(f"The folder name {p.name!r} has no digits in it; "
                         "Proton needs some. Try adding -9999998.")
         try:
-            import shutil as _sh
             probe = p
             while not probe.exists() and probe != probe.parent:
                 probe = probe.parent
-            free = _sh.disk_usage(probe).free / 1e9
+            free = shutil.disk_usage(probe).free / 1e9
             msgs.append(f"{free:.0f} GB free here.")
         except Exception:
             pass

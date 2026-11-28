@@ -30,8 +30,11 @@ settings window asks when its button is pressed.
 
 from __future__ import annotations
 
+import filecmp
+import os
 from pathlib import Path
 
+from winsteam import gpu
 from winsteam.env import env
 # The parser lives with the code that writes the index, so a schema change
 # cannot leave the two halves reading it differently. Both files sit in the
@@ -76,8 +79,6 @@ def _setting(name: str, default: str = "") -> str:
     """A WINSTEAM_* setting as the shell scripts see it: winsteam-env.sh
     exports every WINSTEAM_* line of the config file, a variable in the
     environment beats the file, and an empty one counts as unset."""
-    import os
-
     return os.environ.get(name) or env.cfg.get(name) or default
 
 
@@ -95,8 +96,6 @@ def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
     A payload another WinSteam version installed is not active: nothing can
     vouch for it. Defaults to the configured build.
     """
-    import filecmp
-
     if tool_dir is None:
         tool_dir = env.tool_dir
         if tool_dir is None:
@@ -197,8 +196,6 @@ def _cef_off_display(selector: str | None) -> str:
         return ""
     if not selector:
         return ""
-    from winsteam import gpu
-
     if gpu.drives_display(selector) is False:
         return OFF_DISPLAY
     if gpu.resolve(selector) is not None and gpu.pinned_elsewhere(selector):
@@ -253,8 +250,6 @@ def cef_resolve(mode: str, selector: str, *, tool: str = "",
     (_cef_off_display, cef_payload_active). Big Picture has no rule of its
     own. The saved preference is never changed here.
     """
-    from winsteam import gpu
-
     values = dict.fromkeys(("WINSTEAM_CEF_FLAG", "WINSTEAM_CEF_ENV",
                             "WINSTEAM_CEF_RESOLVED", "WINSTEAM_CEF_DXVK_CONFIG",
                             "WINSTEAM_CEF_CROSS_WHY"), "")
