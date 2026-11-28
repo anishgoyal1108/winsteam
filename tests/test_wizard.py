@@ -962,6 +962,28 @@ class LibraryPageTests(WizardCase):
         self.assertIn("22 games", self.wiz.src_label.text())
         self.assertEqual(self.wiz.extra_list.count(), 1)
 
+    def test_an_accepted_folder_without_a_description_is_taken_as_picked(self):
+        found = self.make_library("Steam")
+        with patch.object(wizard.QFileDialog, "getExistingDirectory",
+                          return_value=str(found)), \
+                patch.object(wizard.detect_module, "check",
+                             return_value=(True, "a Steam folder", None)):
+            self.wiz._pick_source()
+        self.assertEqual(self.wiz.migrate_from, str(found))
+        self.assertIs(self.wiz.migrate_full, False)
+        self.assertIn("a Steam folder", self.wiz.src_label.text())
+
+    def test_a_described_full_install_is_migrated_whole(self):
+        found = self.make_library("Steam")
+        info = {"path": str(found), "full_install": True}
+        with patch.object(wizard.QFileDialog, "getExistingDirectory",
+                          return_value=str(found / "steamapps")), \
+                patch.object(wizard.detect_module, "check",
+                             return_value=(True, "22 games", info)):
+            self.wiz._pick_source()
+        self.assertEqual(self.wiz.migrate_from, str(found))
+        self.assertIs(self.wiz.migrate_full, True)
+
     def test_choosing_a_source_can_be_cancelled(self):
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
                           return_value=""), \

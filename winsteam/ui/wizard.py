@@ -599,7 +599,7 @@ class SetupWizard(QDialog):
         self.refresh_library_list()
         self._refresh_nav()
 
-    def _pick_source(self):
+    def _pick_source(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Locate your Steam folder",
                                              str(Path.home()))
         if not d:
@@ -611,9 +611,9 @@ class SetupWizard(QDialog):
         if not ok:
             QMessageBox.warning(self, "That doesn't look like Steam", message)
             return
-        info = info or {}
-        self.migrate_from = info.get("path", d)
-        self.migrate_full = info.get("full_install") is True
+        self.migrate_from = info.get("path", d) if info is not None else d
+        self.migrate_full = (info is not None
+                             and info.get("full_install") is True)
         self.src_label.setText(
             f"Using:<br><b>{escape(str(self.migrate_from))}</b><br>"
             f"{escape(str(message))}")
