@@ -169,41 +169,41 @@ KSCREEN_JSON = json.dumps({
 
 class EdidHdrTests(unittest.TestCase):
     def test_empty_or_short_edid_is_not_hdr(self):
-        self.assertEqual(display._edid_hdr(b""), (False, []))
-        self.assertEqual(display._edid_hdr(b"\x00" * 64), (False, []))
+        self.assertEqual(display._edid_hdr(b""), (False, ()))
+        self.assertEqual(display._edid_hdr(b"\x00" * 64), (False, ()))
 
     def test_base_block_alone_reports_nothing(self):
-        self.assertEqual(display._edid_hdr(base_block(0)), (False, []))
+        self.assertEqual(display._edid_hdr(base_block(0)), (False, ()))
 
     def test_cta_block_without_hdr_metadata_is_not_hdr(self):
         result = display._edid_hdr(edid([AUDIO_BLOCK, VIDEO_BLOCK, VENDOR_BLOCK]))
-        self.assertEqual(result, (False, []))
+        self.assertEqual(result, (False, ()))
 
     def test_traditional_gamma_only_panel_is_not_hdr_capable(self):
         # ET_0 and ET_1 are the SDR and "traditional gamma HDR" curves; neither
         # is what a game means by HDR, so the panel must not be advertised.
         capable, names = display._edid_hdr(edid([hdr_static_metadata(0x03)]))
         self.assertFalse(capable)
-        self.assertEqual(names, ["SDR", "HDR"])
+        self.assertEqual(names, ("SDR", "HDR"))
 
     def test_pq_panel_is_hdr_capable(self):
         capable, names = display._edid_hdr(edid([hdr_static_metadata(0x06)]))
         self.assertTrue(capable)
-        self.assertEqual(names, ["HDR", "PQ"])
+        self.assertEqual(names, ("HDR", "PQ"))
 
     def test_hlg_only_panel_is_hdr_capable(self):
         capable, names = display._edid_hdr(edid([hdr_static_metadata(0x08)]))
         self.assertTrue(capable)
-        self.assertEqual(names, ["HLG"])
+        self.assertEqual(names, ("HLG",))
 
     def test_all_transfer_functions_are_named_in_bit_order(self):
         capable, names = display._edid_hdr(edid([hdr_static_metadata(0x0F)]))
         self.assertTrue(capable)
-        self.assertEqual(names, ["SDR", "HDR", "PQ", "HLG"])
+        self.assertEqual(names, ("SDR", "HDR", "PQ", "HLG"))
 
     def test_metadata_block_present_but_advertising_nothing(self):
         self.assertEqual(display._edid_hdr(edid([hdr_static_metadata(0x00)])),
-                         (False, []))
+                         (False, ()))
 
     def test_capability_is_exactly_pq_or_hlg_for_every_bitmask(self):
         # The whole point of the function: "HDR capable" must track the two
@@ -221,32 +221,32 @@ class EdidHdrTests(unittest.TestCase):
                   hdr_static_metadata(0x0E)]
         capable, names = display._edid_hdr(edid(blocks))
         self.assertTrue(capable)
-        self.assertEqual(names, ["HDR", "PQ", "HLG"])
+        self.assertEqual(names, ("HDR", "PQ", "HLG"))
 
     def test_other_extended_tags_are_not_mistaken_for_hdr_metadata(self):
         # Extended tag 0x05 is the colorimetry block; it shares the tag-7 code
         # but says nothing about HDR.
         colorimetry = data_block(7, [0x05, 0xE0, 0x00])
-        self.assertEqual(display._edid_hdr(edid([colorimetry])), (False, []))
+        self.assertEqual(display._edid_hdr(edid([colorimetry])), (False, ()))
 
     def test_non_cta_extension_is_skipped(self):
         displayid = bytearray(128)
         displayid[0] = 0x70
         result = display._edid_hdr(edid(extensions=[bytes(displayid)]))
-        self.assertEqual(result, (False, []))
+        self.assertEqual(result, (False, ()))
 
     def test_metadata_in_a_later_extension_block_is_found(self):
         extensions = [cta_block([AUDIO_BLOCK]),
                       cta_block([hdr_static_metadata(0x04)])]
         capable, names = display._edid_hdr(edid(extensions=extensions))
         self.assertTrue(capable)
-        self.assertEqual(names, ["PQ"])
+        self.assertEqual(names, ("PQ",))
 
     def test_padding_after_the_last_data_block_terminates_the_walk(self):
         block = bytearray(cta_block([AUDIO_BLOCK]))
         block[2] = 100                     # claim more room than is used
         result = display._edid_hdr(base_block(1) + bytes(block))
-        self.assertEqual(result, (False, []))
+        self.assertEqual(result, (False, ()))
 
 
 class ConnectorNameTests(unittest.TestCase):
@@ -290,7 +290,7 @@ class DrmOutputsTests(unittest.TestCase):
         self.assertEqual(record["name"], "DP-1")
         self.assertTrue(record["connected"])
         self.assertTrue(record["hdr_capable"])
-        self.assertEqual(record["eotf"], ["HDR", "PQ", "HLG"])
+        self.assertEqual(record["eotf"], ("HDR", "PQ", "HLG"))
 
     def test_disconnected_connector_is_listed_but_not_connected(self):
         self.sysfs.connector("card0-HDMI-A-1", "disconnected")
@@ -313,7 +313,7 @@ class DrmOutputsTests(unittest.TestCase):
         self.sysfs.connector("card0-DP-1", "connected")
         record, = display.drm_outputs()
         self.assertFalse(record["hdr_capable"])
-        self.assertEqual(record["eotf"], [])
+        self.assertEqual(record["eotf"], ())
 
     def test_empty_edid_file_is_not_hdr_capable(self):
         # The kernel exposes a zero-length edid when nothing is plugged in.
@@ -353,7 +353,7 @@ class DrmOutputsTests(unittest.TestCase):
                 )
                 self.assertIsInstance(record["connected"], bool)
                 self.assertIsInstance(record["hdr_capable"], bool)
-                self.assertIsInstance(record["eotf"], list)
+                self.assertIsInstance(record["eotf"], tuple)
                 self.assertEqual(record["source"], "drm")
                 # Live state is a compositor question; sysfs cannot answer it.
                 self.assertIsNone(record["hdr_enabled"])
@@ -792,7 +792,7 @@ class OutputsTests(unittest.TestCase):
         with session({"XDG_CURRENT_DESKTOP": "KDE"}, tools=["kscreen-doctor"]):
             records = {r.name: r for r in display.outputs()}
         self.assertFalse(records["DP-2"].hdr_capable)
-        self.assertEqual(records["DP-2"].eotf, ["SDR", "HDR"])
+        self.assertEqual(records["DP-2"].eotf, ("SDR", "HDR"))
 
     def test_unknown_compositor_state_does_not_overwrite_known_values(self):
         self.sysfs.connector("card0-DP-1", "connected",
@@ -851,6 +851,64 @@ class OutputsTests(unittest.TestCase):
     def test_no_connectors_and_no_compositor_gives_an_empty_list(self):
         with session():
             self.assertEqual(display.outputs(), [])
+
+
+    def test_an_output_only_the_compositor_reports_is_a_whole_row(self):
+        # No DRM connector behind it: the record is made from the default,
+        # and a row whose eotf is a list cannot be hashed.
+        with (
+            patch.object(display, "backend", return_value="kde"),
+            patch.object(display, "_kde_state",
+                         return_value={"DP-5": {"hdr_enabled": True}}),
+        ):
+            rows = display.outputs()
+        self.assertEqual([r.name for r in rows], ["DP-5"])
+        for row in rows:
+            self.assertIsInstance(row.eotf, tuple)
+            hash(row)
+
+
+class HdrSkipReasonTests(unittest.TestCase):
+    """The one rule for which outputs the HDR switch passes over, used by
+    winsteam_hdr.py and by the launcher's warnings."""
+
+    def row(self, name="DP-1", connected=True, hdr_capable=True):
+        return display.Output(name=name, connected=connected,
+                              hdr_capable=hdr_capable)
+
+    def test_an_unplugged_output_is_skipped_either_way(self):
+        for enable in (True, False):
+            with self.subTest(enable=enable):
+                self.assertEqual(
+                    display.hdr_skip_reason(self.row(connected=False),
+                                            {"DP-1"}, enable),
+                    "is not connected")
+
+    def test_an_output_without_hdr_in_its_edid_is_skipped(self):
+        self.assertEqual(
+            display.hdr_skip_reason(self.row(hdr_capable=False), {"DP-1"}),
+            "does not report HDR support in its EDID")
+
+    def test_an_output_the_desktop_does_not_drive_is_skipped(self):
+        self.assertEqual(
+            display.hdr_skip_reason(self.row(), {"DP-2"}),
+            "is connected, but the desktop does not use it")
+
+    def test_an_answer_that_names_no_output_rules_each_one_out(self):
+        self.assertEqual(display.hdr_skip_reason(self.row(), set()),
+                         "is connected, but the desktop does not use it")
+
+    def test_with_no_answer_from_the_compositor_nothing_is_ruled_out(self):
+        self.assertIsNone(display.hdr_skip_reason(self.row(), None))
+
+    def test_a_driven_hdr_output_is_switched(self):
+        self.assertIsNone(display.hdr_skip_reason(self.row(), {"DP-1"}))
+
+    def test_switching_off_passes_over_only_an_unplugged_output(self):
+        for row in (self.row(hdr_capable=False), self.row()):
+            with self.subTest(row=row):
+                self.assertIsNone(
+                    display.hdr_skip_reason(row, {"DP-2"}, enable=False))
 
 
 class SetHdrTests(unittest.TestCase):
@@ -1287,7 +1345,7 @@ class MalformedEdidTests(unittest.TestCase):
         edid = self.base_block() + bytes(
             [0x02, 0x03, 0x30, 0x00, (1 << 5) | 3, 0x01, 0x02, 0x03]
         )
-        self.assertEqual(display._edid_hdr(edid), (False, []))
+        self.assertEqual(display._edid_hdr(edid), (False, ()))
 
     def test_a_data_block_running_past_the_end_does_not_raise(self):
         block = bytearray(128)
@@ -1295,7 +1353,7 @@ class MalformedEdidTests(unittest.TestCase):
         block[126] = (7 << 5) | 3
         block[127] = 0x06
         self.assertEqual(display._edid_hdr(self.base_block() + bytes(block)),
-                         (False, []))
+                         (False, ()))
 
     def test_a_well_formed_hdr_block_is_still_read(self):
         block = bytearray(128)

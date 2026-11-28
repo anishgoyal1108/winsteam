@@ -150,6 +150,13 @@ def bind(window, *names):
     return window
 
 
+def output_row(name, connected=True, hdr_capable=True, source="kde"):
+    """One display.Output as the desktop reported it. source "drm" is an
+    output the compositor did not report: one the desktop does not use."""
+    return launcher.display.Output(name=name, connected=connected,
+                                   hdr_capable=hdr_capable, source=source)
+
+
 def hdr_list(entries):
     """entries: [(output name, checked)]"""
     widget = QListWidget()
@@ -645,6 +652,34 @@ class RefreshReloadsTests(LauncherWidgetTest):
         window.load_current.assert_called_once_with()
 
 
+class HdrOutputProblemsTests(unittest.TestCase):
+    """hdr_output_problems says what winsteam_hdr.py will skip, from the
+    rows the desktop reported."""
+
+    def test_a_connected_output_without_hdr_support_is_named(self):
+        problems = launcher.hdr_output_problems(
+            ["DP-1"], [output_row("DP-1", hdr_capable=False)])
+
+        self.assertEqual(problems, [
+            "HDR output DP-1 does not report HDR support in its EDID. The "
+            "HDR switch will do nothing and the game will run in SDR."])
+
+    def test_an_output_the_desktop_did_not_report_is_named_with_the_others(self):
+        problems = launcher.hdr_output_problems(
+            ["HDMI-A-1"], [output_row("DP-2"), output_row("DP-1")])
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("HDMI-A-1 is not among the outputs this desktop reports "
+                      "(DP-1, DP-2)", problems[0])
+
+    def test_outputs_the_switch_acts_on_have_nothing_said(self):
+        rows = [output_row("DP-1"), output_row("DP-2", source="drm")]
+        self.assertEqual(launcher.hdr_output_problems(["DP-1"], rows), [])
+        # Without a compositor answer no output is ruled out as unused.
+        rows = [output_row("DP-1", source="drm")]
+        self.assertEqual(launcher.hdr_output_problems(["DP-1"], rows), [])
+
+
 class WarningBannerTests(LauncherWidgetTest):
     # What the launcher read from the app cache; check_warnings() hands it
     # to both questions it asks about the install.
@@ -676,7 +711,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.reason_asked = asked
 
     def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
-        window = self.make_window(outputs=[("DP-1", True)])
+        window = self.make_window(outputs=[output_row("DP-1")])
 
         self.check(window, "Half-Life 2", [])
 
@@ -724,7 +759,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertEqual(window.warn.text(), "")
 
     def test_an_hdr_output_no_longer_present_is_called_out_by_name(self):
-        window = self.make_window(outputs=[("DP-1", True)])
+        window = self.make_window(outputs=[output_row("DP-1")])
 
         self.check(window, "Half-Life 2", ["HDMI-A-1"])
 
@@ -742,17 +777,17 @@ class WarningBannerTests(LauncherWidgetTest):
     def test_an_output_with_nothing_plugged_into_it_is_called_out(self):
         # The warning could never fire for a disconnected output: only for one
         # that had disappeared from the list entirely.
-        window = self.make_window(outputs=[("DP-1", True), ("HDMI-A-1", False)])
+        window = self.make_window(
+            outputs=[output_row("DP-1"), output_row("HDMI-A-1", connected=False)])
 
         self.check(window, "Half-Life 2", ["HDMI-A-1"])
 
-        self.assertIn("HDMI-A-1", window.warn.text())
-        self.assertIn("not currently connected", window.warn.text())
+        self.assertIn("HDMI-A-1 is not connected", window.warn.text())
         self.assertTrue(window.launch_btn.isEnabled())
 
     def test_a_connected_output_the_desktop_does_not_use_is_called_out(self):
-        window = self.make_window(outputs=[("DP-1", True), ("HDMI-A-2", True)])
-        window.unused_outputs = {"HDMI-A-2"}
+        window = self.make_window(
+            outputs=[output_row("DP-1"), output_row("HDMI-A-2", source="drm")])
 
         self.check(window, "Half-Life 2", ["HDMI-A-2"])
 
@@ -760,8 +795,17 @@ class WarningBannerTests(LauncherWidgetTest):
                       window.warn.text())
         self.assertTrue(window.launch_btn.isEnabled())
 
+    def test_a_ticked_output_without_hdr_support_is_called_out(self):
+        window = self.make_window(
+            outputs=[output_row("DP-1", hdr_capable=False)])
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        self.assertIn("DP-1 does not report HDR support", window.warn.text())
+        self.assertTrue(window.launch_btn.isEnabled())
+
     def test_a_connected_output_draws_no_warning_of_its_own(self):
-        window = self.make_window(outputs=[("DP-1", True)])
+        window = self.make_window(outputs=[output_row("DP-1")])
 
         self.check(window, "Half-Life 2", ["DP-1"])
 
@@ -770,7 +814,7 @@ class WarningBannerTests(LauncherWidgetTest):
     def test_a_desktop_that_cannot_switch_hdr_says_so_once(self):
         for backend in ("none", "gnome"):
             with self.subTest(backend=backend):
-                window = self.make_window(outputs=[("DP-1", True)],
+                window = self.make_window(outputs=[output_row("DP-1")],
                                           backend=backend)
 
                 self.check(window, "Half-Life 2", ["DP-1"])
@@ -778,7 +822,7 @@ class WarningBannerTests(LauncherWidgetTest):
                 self.assertIn("display settings", window.warn.text())
 
     def test_a_supported_desktop_does_not_warn_about_switching_hdr(self):
-        window = self.make_window(outputs=[("DP-1", True)], backend="kde")
+        window = self.make_window(outputs=[output_row("DP-1")], backend="kde")
 
         self.check(window, "Half-Life 2", ["DP-1"])
 
@@ -788,8 +832,7 @@ class WarningBannerTests(LauncherWidgetTest):
         """A loaded, ready game on a desktop with a capture device's output,
         nothing ticked."""
         window = self.make_window(
-            outputs=[("DP-1", True), ("HDMI-A-2", True)])
-        window.unused_outputs = {"HDMI-A-2"}
+            outputs=[output_row("DP-1"), output_row("HDMI-A-2", source="drm")])
         window.hdr = hdr_list([("DP-1", False), ("HDMI-A-2", False)])
         window.current = current
         window._loading_game = False
@@ -1417,7 +1460,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
             toast=FakeToast(),
         )
         window.uimode.setCurrentIndex(1)
-        return bind(window, "collect_game_values")
+        return bind(window, "collect_game_values", "_ticked_hdr_outputs")
 
     def test_the_editor_contents_become_the_stored_values(self):
         window = self.make_window(
@@ -2150,7 +2193,7 @@ class OutputListTests(LauncherWidgetTest):
         self.assertNotIn("not used", labels["DP-1"].text())
         self.assertNotEqual(labels["DP-1"].foreground().color().name(),
                             color("disabled"))
-        self.assertEqual(window.unused_outputs, {"HDMI-A-2"})
+        self.assertEqual(window.outputs, [shown, other])
 
     def test_without_a_compositor_answer_no_display_is_ruled_out(self):
         import dataclasses
@@ -2160,7 +2203,7 @@ class OutputListTests(LauncherWidgetTest):
 
         self.fill(window, rows, backend="gnome")
 
-        self.assertEqual(window.unused_outputs, set())
+        self.assertEqual(window.outputs, rows)
         for index in range(window.hdr.count()):
             self.assertNotIn("not used", window.hdr.item(index).text())
 
@@ -2204,13 +2247,13 @@ class OutputListTests(LauncherWidgetTest):
     def test_every_detected_output_is_remembered_even_when_not_listed(self):
         window = self.make_window()
 
-        self.fill(window, [
+        rows = [
             self.output("DP-1"),
             self.output("HDMI-A-1", connected=False, hdr_capable=False),
-        ])
+        ]
+        self.fill(window, rows)
 
-        self.assertEqual(window.outputs,
-                         [("DP-1", True), ("HDMI-A-1", False)])
+        self.assertEqual(window.outputs, rows)
 
     def test_a_desktop_that_cannot_be_queried_leaves_an_empty_list(self):
         window = self.make_window()
@@ -2232,7 +2275,7 @@ class OutputListTests(LauncherWidgetTest):
         self.fill(window, [self.output("DP-3")])
 
         self.assertEqual(window.hdr.count(), 1)
-        self.assertEqual(window.outputs, [("DP-3", True)])
+        self.assertEqual([o.name for o in window.outputs], ["DP-3"])
 
     def test_querying_returns_the_rows_and_the_backend_together(self):
         with (
@@ -3069,7 +3112,8 @@ class HdrAdviceTests(LauncherWidgetTest):
             env_panel=panel,
             _effective_env_pairs=lambda: dict(envs),
             _set_env=lambda key, value: panel.set_assignment(key, value),
-        ), "_advise_nvidia_hdr_layer")
+            outputs=None,
+        ), "_advise_nvidia_hdr_layer", "_ticked_hdr_outputs")
 
     def advise(self, window, answer=None, needs_layer=False,
                layer_installed=True):
@@ -3118,8 +3162,8 @@ class HdrAdviceTests(LauncherWidgetTest):
         every other question and launched with nothing said; the game ran
         in SDR."""
         window = self.make_window(["HDMI-A-1"], {})
-        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
-        window.unused_outputs = {"HDMI-A-1"}
+        window.outputs = [output_row("DP-1"),
+                          output_row("HDMI-A-1", source="drm")]
 
         result, confirm = self.ask_about_outputs(window, answer=False)
 
@@ -3132,8 +3176,8 @@ class HdrAdviceTests(LauncherWidgetTest):
 
     def test_launching_anyway_goes_on(self):
         window = self.make_window(["HDMI-A-1"], {})
-        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
-        window.unused_outputs = {"HDMI-A-1"}
+        window.outputs = [output_row("DP-1"),
+                          output_row("HDMI-A-1", source="drm")]
 
         result, confirm = self.ask_about_outputs(window, answer=True)
 
@@ -3142,19 +3186,27 @@ class HdrAdviceTests(LauncherWidgetTest):
 
     def test_an_unplugged_and_a_vanished_output_are_asked_about_too(self):
         window = self.make_window(["DP-1", "HDMI-A-1"], {})
-        window.outputs = [("HDMI-A-1", False)]
+        window.outputs = [output_row("HDMI-A-1", connected=False)]
 
         _result, confirm = self.ask_about_outputs(window, answer=False)
 
         problems = confirm.call_args.args[1]
         self.assertEqual(len(problems), 2)
         self.assertIn("DP-1 is not among the outputs", problems[0])
-        self.assertIn("HDMI-A-1 is not currently connected", problems[1])
+        self.assertIn("HDMI-A-1 is not connected", problems[1])
+
+    def test_outputs_not_loaded_yet_raise_no_question(self):
+        window = self.make_window(["HDMI-A-1"], {})
+
+        result, confirm = self.ask_about_outputs(window, answer=False)
+
+        self.assertTrue(result)
+        confirm.assert_not_called()
 
     def test_outputs_that_can_be_switched_raise_no_question(self):
         window = self.make_window(["DP-1"], {})
-        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
-        window.unused_outputs = {"HDMI-A-1"}
+        window.outputs = [output_row("DP-1"),
+                          output_row("HDMI-A-1", source="drm")]
 
         result, confirm = self.ask_about_outputs(window, answer=False)
 
@@ -3163,8 +3215,8 @@ class HdrAdviceTests(LauncherWidgetTest):
 
     def test_an_unusable_output_that_is_not_ticked_raises_no_question(self):
         window = self.make_window([], {})
-        window.outputs = [("DP-1", True), ("HDMI-A-1", True)]
-        window.unused_outputs = {"HDMI-A-1"}
+        window.outputs = [output_row("DP-1"),
+                          output_row("HDMI-A-1", source="drm")]
 
         result, confirm = self.ask_about_outputs(window, answer=False)
 
@@ -3840,6 +3892,34 @@ class LauncherConstructionTests(LauncherWidgetTest):
         self.assertIn("Could not read", text)
         self.assertIn(str(self.dir / "games.conf"), text)
         self.assertIn("directory", text.lower())
+
+    def test_play_while_the_outputs_are_still_loading_asks_nothing_of_them(self):
+        """The compositor is asked on a worker. Until it answers, a game's
+        saved HDR output is listed as it was saved, and Play called it
+        missing from a desktop that had not been asked yet."""
+        window = self.construct()
+        window._check_hdr_outputs(["DP-1"])
+
+        with (
+            patch.object(launcher.display, "nvidia_needs_hdr_layer",
+                         return_value=False),
+            patch.object(launcher, "confirm_hdr_outputs",
+                         return_value=False) as confirm,
+            patch.object(launcher.QMessageBox, "information"),
+        ):
+            result = launcher.Launcher.confirm_hdr_launch(window)
+
+        self.assertTrue(result)
+        confirm.assert_not_called()
+
+    def test_the_warnings_are_written_before_the_outputs_arrive(self):
+        # A game selected first writes its warnings with no outputs yet.
+        window = self.construct()
+        window._needs_update = window._not_installed = False
+
+        launcher.Launcher._show_warnings(window, ["DP-1"])
+
+        self.assertIn("DP-1", window.warn.text())
 
     def test_a_readable_games_file_opens_without_a_message(self):
         window = self.construct()

@@ -79,18 +79,18 @@ def _edid_eotf(edid: bytes):
     return eotf
 
 
-def _edid_hdr(edid: bytes):
-    """(hdr_capable, [eotf names]) from the CTA-861 HDR static metadata block.
+def _edid_hdr(edid: bytes) -> tuple[bool, tuple[str, ...]]:
+    """(hdr_capable, (eotf names)) from the CTA-861 HDR static metadata block.
 
     Extended tag 0x06 inside a data block of type 7. Its first payload byte is
     a bitmask of supported electro-optical transfer functions; PQ or HLG is
     what "this monitor does HDR" actually means.
     """
     if len(edid) < 128:
-        return False, []
+        return False, ()
     eotf = _edid_eotf(edid)
     if eotf is None:
-        return False, []
+        return False, ()
     names = []
     if eotf & 0x01:
         names.append("SDR")
@@ -100,7 +100,7 @@ def _edid_hdr(edid: bytes):
         names.append("PQ")
     if eotf & 0x08:
         names.append("HLG")
-    return bool(eotf & 0x0C), names          # PQ or HLG means real HDR
+    return bool(eotf & 0x0C), tuple(names)   # PQ or HLG means real HDR
 
 
 def _connector_name(sysfs_name: str) -> str:
@@ -273,7 +273,7 @@ def outputs() -> list[Output]:
             "sway": _sway_state}.get(b, dict)()
     for name, st in live.items():
         rec = base.setdefault(name, {"name": name, "connected": True,
-                                     "hdr_capable": False, "eotf": [],
+                                     "hdr_capable": False, "eotf": (),
                                      "hdr_enabled": None, "wcg_enabled": None,
                                      "source": b})
         rec.update({k: v for k, v in st.items() if v is not None})
@@ -295,6 +295,33 @@ def desktop_outputs(rows: Sequence[Output] | None = None) -> set[str] | None:
     rows = outputs() if rows is None else rows
     names = {o.name for o in rows if o.source not in ("", "drm")}
     return names or None
+
+
+def hdr_skip_reason(output: Output, driven: set[str] | None,
+                    enable: bool = True) -> str | None:
+    """Why the HDR switch passes over `output`, or None when it acts on it.
+
+    `driven` is desktop_outputs() for the same rows. The answer completes a
+    sentence that starts with the output's name. winsteam_hdr.py skips by
+    it, and the launcher warns by it, so the two cannot disagree.
+    """
+    # Connected is what matters: an output the desktop reports but has
+    # nothing plugged into would otherwise read as fine.
+    if not output.connected:
+        return "is not connected"
+    # Switching off stays permissive: for the outputs below it is a
+    # harmless no-op.
+    if not enable:
+        return None
+    if not output.hdr_capable:
+        return "does not report HDR support in its EDID"
+    if driven is not None and output.name not in driven:
+        # Plugged in, and nothing of the desktop is on it: a capture device,
+        # or a monitor something else uses. The compositor's tool exits 0
+        # for an output it does not have, so without this the switch was
+        # reported as done.
+        return "is connected, but the desktop does not use it"
+    return None
 
 
 # ---------------------------------------------------------------------------

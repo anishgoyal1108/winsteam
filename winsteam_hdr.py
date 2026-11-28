@@ -61,23 +61,9 @@ def main(argv: list[str]) -> int:
             lines.append(f"WARNING: output '{n}' is not present, skipping")
             rc = 1
             continue
-        if not o.connected:
-            lines.append(f"WARNING: output '{n}' is not connected, skipping")
-            rc = 1
-            continue
-        if action == "enable" and not o.hdr_capable:
-            lines.append(f"WARNING: '{n}' does not report HDR support in its "
-                         "EDID, skipping")
-            rc = 1
-            continue
-        if action == "enable" and driven is not None and n not in driven:
-            # Plugged in, and nothing of the desktop is on it: a capture
-            # device, or a monitor something else uses. The compositor's
-            # tool exits 0 for an output it does not have, so without this
-            # the switch was reported as done. Switching off stays
-            # permissive, like the EDID test above: it is a harmless no-op.
-            lines.append(f"WARNING: output '{n}' is connected, but the "
-                         "desktop does not use it, skipping")
+        reason = display.hdr_skip_reason(o, driven, action == "enable")
+        if reason:
+            lines.append(f"WARNING: output '{n}' {reason}, skipping")
             rc = 1
             continue
         if action == "enable" and o.hdr_enabled is True:

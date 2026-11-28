@@ -168,34 +168,30 @@ RENDERERS = [
 RENDERER_LABEL = {k: v for k, v, _ in RENDERERS}
 
 
-def hdr_output_problems(names, outputs, unused=()) -> list[str]:
+def hdr_output_problems(names, outputs) -> list[str]:
     """One sentence for each of `names` the HDR switch will pass over.
 
-    `outputs` is [(name, connected)] as the desktop reported them and
-    `unused` the connected ones it shows nothing on. winsteam_hdr.py skips
-    exactly these, so the game runs in SDR there with HDR ticked.
+    `outputs` is the display.Output rows the desktop reported. Besides a
+    name it did not report, the reasons are display.hdr_skip_reason's, the
+    rule winsteam_hdr.py skips by: winsteam_hdr.py skips exactly these, so
+    the game runs in SDR there with HDR ticked.
     """
-    known = {n for n, _connected in outputs}
-    # Connected is what matters: an output the desktop reports but has
-    # nothing plugged into it would otherwise read as fine, and the warning
-    # could only ever fire for one that had vanished.
-    connected = {n for n, is_connected in outputs if is_connected}
+    rows = {o.name: o for o in outputs}
+    driven = display.desktop_outputs(list(outputs))
     problems = []
     for name in names:
-        if name not in known:
+        row = rows.get(name)
+        if row is None:
             problems.append(f"HDR output {name} is not among the outputs this "
                             f"desktop reports "
-                            f"({', '.join(sorted(known)) or 'none detected'}). "
+                            f"({', '.join(sorted(rows)) or 'none detected'}). "
                             "The HDR switch will do nothing and the game will "
                             "run in SDR.")
-        elif name not in connected:
-            problems.append(f"HDR output {name} is not currently connected. "
-                            "The HDR switch will do nothing and the game will "
-                            "run in SDR.")
-        elif name in unused:
-            problems.append(f"HDR output {name} is connected, but the desktop "
-                            "does not use it. The HDR switch will do nothing "
-                            "and the game will run in SDR.")
+            continue
+        reason = display.hdr_skip_reason(row, driven)
+        if reason:
+            problems.append(f"HDR output {name} {reason}. The HDR switch will "
+                            "do nothing and the game will run in SDR.")
     return problems
 
 
@@ -298,8 +294,8 @@ class Launcher(QMainWindow):
         self._offered_gpu = None
         self._default_gpu = ""
         self.hdr_backend = "none"
-        self.unused_outputs = set()
-        self.outputs = []
+        # The rows the desktop reported, None until its answer arrives.
+        self.outputs = None
         self._hdr_want = []
         self._not_installed = False
         self._needs_update = False
@@ -836,22 +832,21 @@ class Launcher(QMainWindow):
         """Populate the HDR list from a query result. Main thread only."""
         rows, backend = result
         self.hdr.clear()
-        self.outputs = []
+        self.outputs = list(rows)
         # Connected, and not an output the desktop shows anything on (a
         # capture device, a monitor a virtual machine uses): HDR cannot be
         # switched for it, so it is listed the way an unplugged one is.
         driven = display.desktop_outputs(rows)
-        self.unused_outputs = {
+        unused = {
             o.name for o in rows
             if o.connected and driven is not None and o.name not in driven}
         for o in rows:
-            self.outputs.append((o.name, o.connected))
             if not o.connected and not o.hdr_capable:
                 continue
             label = o.name
             if not o.connected:
                 label += "  (not connected)"
-            elif o.name in self.unused_outputs:
+            elif o.name in unused:
                 label += "  (not used by the desktop)"
             elif not o.hdr_capable:
                 label += "  (no HDR support)"
@@ -862,7 +857,7 @@ class Launcher(QMainWindow):
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Unchecked)
             if (not (o.connected and o.hdr_capable)
-                    or o.name in self.unused_outputs):
+                    or o.name in unused):
                 it.setForeground(QBrush(QColor(color("disabled"))))
             self.hdr.addItem(it)
         self.hdr_backend = backend
@@ -1404,7 +1399,7 @@ class Launcher(QMainWindow):
         if not opened:
             QMessageBox.warning(self, "Cannot open the game folder", message)
 
-    def check_warnings(self, appid, installdir, hdr_output) -> None:
+    def check_warnings(self, appid, installdir, hdr_outputs) -> None:
         # One walk of the install tree, three questions asked of the answer.
         # With the client's own record of each depot's platform, where it
         # has one: the tree of a Linux build can hold an .exe.
@@ -1413,10 +1408,10 @@ class Launcher(QMainWindow):
         self._update_reason = (update_reason(installdir, self.game_metadata)
                                if self._needs_update else "")
         self._not_installed = state == MISSING
-        Launcher._show_warnings(self, hdr_output)
+        Launcher._show_warnings(self, hdr_outputs)
 
-    def _show_warnings(self, hdr_output):
-        msgs = self._warning_messages(hdr_output)
+    def _show_warnings(self, hdr_outputs):
+        msgs = self._warning_messages(hdr_outputs)
         self.warn.setText("\n".join(msgs) if msgs else "")
         self.warn_box.setVisible(bool(msgs))
         self._style_warning_box()
@@ -1434,7 +1429,7 @@ class Launcher(QMainWindow):
             return
         self._show_warnings(self._ticked_hdr_outputs())
 
-    def _warning_messages(self, hdr_output):
+    def _warning_messages(self, hdr_outputs):
         """The install-state and HDR warnings for the current game."""
         msgs = []
         if self._not_installed:
@@ -1444,10 +1439,8 @@ class Launcher(QMainWindow):
         if self._needs_update:
             msgs.append(update_texts(
                 getattr(self, "_update_reason", ""))[0])
-        msgs.extend(hdr_output_problems(
-            hdr_output or [], self.outputs,
-            getattr(self, "unused_outputs", ())))
-        if hdr_output and self.hdr_backend in ("none", "gnome"):
+        msgs.extend(hdr_output_problems(hdr_outputs or [], self.outputs or []))
+        if hdr_outputs and self.hdr_backend in ("none", "gnome"):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "
                         "display settings before launching.")
@@ -1626,10 +1619,7 @@ class Launcher(QMainWindow):
         if self.name.text().strip():
             vals["NAME"] = self.name.text().strip()
         vals["ENV"] = serialize_environment_entries(self._game_environment_entries())
-        vals["HDR"] = ",".join(
-            self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.hdr.count())
-            if self.hdr.item(i).checkState() == Qt.CheckState.Checked)
+        vals["HDR"] = ",".join(self._ticked_hdr_outputs())
         vals["GAMEMODE"] = "1" if self.gamemode.isChecked() else "0"
         vals["ARGS"] = self.args.text().strip()
         vals["PRELAUNCH"] = self.prelaunch.text().strip()
@@ -1847,16 +1837,14 @@ class Launcher(QMainWindow):
 
         Returns True to continue, False if the user cancelled.
         """
-        hdr_on = [self.hdr.item(i).data(Qt.ItemDataRole.UserRole)
-                  for i in range(self.hdr.count())
-                  if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
+        hdr_on = self._ticked_hdr_outputs()
         # A ticked output the switch will pass over. The warning under the
         # title says so too, but without this Play goes ahead without a word
         # and the game runs in SDR (seen with a capture device's output).
-        outputs = getattr(self, "outputs", None)
-        if hdr_on and outputs is not None:
-            problems = hdr_output_problems(
-                hdr_on, outputs, getattr(self, "unused_outputs", ()))
+        # Not before the desktop has answered: until then every saved
+        # output would read as missing.
+        if hdr_on and self.outputs is not None:
+            problems = hdr_output_problems(hdr_on, self.outputs)
             if problems and not confirm_hdr_outputs(self, problems):
                 return False
         envs = self._effective_env_pairs()
