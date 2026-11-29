@@ -21,8 +21,7 @@ def main(argv: list[str]) -> int:
         print(display.describe())
         return 0
     if action == "primary":
-        # One name, or nothing and exit 1: run-winsteam-safe.sh passes it to
-        # Wine as it is.
+        # One name, or nothing and exit 1: run-winsteam-safe.sh passes it to Wine as it is.
         name = display.primary_output()
         if not name:
             return 1
@@ -42,10 +41,7 @@ def main(argv: list[str]) -> int:
     driven = display.desktop_outputs(list(known.values()))
     rc = 0
     targets = []
-    # What is said about each output, printed in the order the outputs were
-    # given: the launch script makes the first one in HDR the session's
-    # primary monitor, so "already on" and "enabled" lines must not be
-    # sorted into two groups.
+    # Lines per output in the order given: the launch script makes the first HDR output primary.
     said: dict[str, list[str]] = {}
     for n in names:
         if n in said:
@@ -53,8 +49,7 @@ def main(argv: list[str]) -> int:
         lines = said[n] = []
         o = known.get(n)
         if o is None:
-            # kscreen-doctor exits 0 for an unknown output, so this check is
-            # what stops a typo from being reported as a success.
+            # kscreen-doctor exits 0 for an unknown output, so this stops a typo passing as success.
             lines.append(f"WARNING: output '{n}' is not present, skipping")
             rc = 1
             continue
@@ -64,10 +59,7 @@ def main(argv: list[str]) -> int:
             rc = 1
             continue
         if action == "enable" and o.hdr_enabled is True:
-            # On before the launch: a desktop kept in HDR. Not switched, so
-            # the launch does not switch it off at its end either (it
-            # switches off only the outputs it saw "enabled" for). Its
-            # colour gamut is left as it is too.
+            # Already on before the launch: left on, and not switched off at its end either.
             lines.append(f"HDR already on {n}, left as it is")
             continue
         targets.append(n)
