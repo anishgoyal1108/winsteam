@@ -1,14 +1,4 @@
-"""Presentation pieces for the first-run wizard.
-
-The installer is the first thing anyone sees, and a stack of grey group boxes
-says nothing about what the program is for. This keeps the visual language the
-rest of the app already commits to -- the Steam-derived palette, the monoline
-icon set, the WinSteam mark -- and adds the two things a guided flow needs that
-plain Qt widgets do not provide: a progress bar with actual motion, and page
-transitions that make "next" feel like forward movement rather than a redraw.
-
-Nothing here knows what a step contains; it only knows how to present one.
-"""
+"""Presentation pieces for the first-run wizard: a progress bar, a step rail and page fades."""
 from PyQt6.QtCore import (
     QEasingCurve, QPropertyAnimation, QRectF, QParallelAnimationGroup, Qt,
     QTimer,
@@ -20,12 +10,7 @@ from winsteam.ui.theme import color as theme_color, set_tone
 
 
 class Sheen(QWidget):
-    """A progress bar with a light sweeping across it.
-
-    Two states matter during an install and a plain bar only shows one: a
-    percentage when the work reports progress, and "still going" when it does
-    not. The sweep runs in both, so a long download never looks like a freeze.
-    """
+    """A progress bar with a light sweeping across it, so work without a percentage shows motion."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -42,12 +27,7 @@ class Sheen(QWidget):
         self.update()
 
     def _sweeping(self):
-        """Whether there is anything for the sweep to say right now.
-
-        Started unconditionally in the constructor, it would wake the process
-        60 times a second from the moment the dialog opens and carry on after
-        the install has finished.
-        """
+        """Whether the sweep timer should run: visible, and busy or partway through."""
         return self.isVisible() and (self._busy or 0.0 < self._value < 1.0)
 
     def _sync_sweep(self):
@@ -122,22 +102,14 @@ class Sheen(QWidget):
 
 
 def _dot(colour, diameter):
-    """A filled circle drawn by the stylesheet inside the 20px dot cell.
-
-    Drawn rather than written as a bullet character so the rail does not depend
-    on the font having that glyph.
-    """
+    """A filled circle drawn by the stylesheet inside the 20px dot cell, so no glyph is needed."""
     inset = (20 - diameter) // 2
     return (f"background:{colour}; border-radius:{diameter // 2}px; "
             f"margin:{inset}px;")
 
 
 class StepRail(QWidget):
-    """The vertical list of steps, with the current one lit.
-
-    Shown throughout so the flow always answers "how much is left", which is
-    the question a first-time installer most often leaves unanswered.
-    """
+    """The vertical list of steps, with the current one lit."""
 
     def __init__(self, titles, parent=None):
         super().__init__(parent)
@@ -165,8 +137,7 @@ class StepRail(QWidget):
         self.set_current(0)
 
     def set_titles(self, titles) -> None:
-        """Steps can disappear: the Flatpak page has no meaning on a native
-        install, and a rail that lists it anyway is lying about the length."""
+        """Show only the given steps; the Flatpak page has no meaning on a native install."""
         for i, (dot, lab) in enumerate(self._labels):
             visible = i < len(titles)
             dot.parentWidget().setVisible(visible)
@@ -192,9 +163,7 @@ class StepRail(QWidget):
 
 
 def fade_in(widget, ms=260, dx=18) -> QParallelAnimationGroup:
-    """Slide-and-fade a page in. Returns the animation group so the caller can
-    keep a reference; without one Qt garbage-collects it mid-flight and the
-    widget is left at whatever opacity it had reached."""
+    """Slide-and-fade a page in; the caller must hold the returned group while it runs."""
     eff = QGraphicsOpacityEffect(widget)
     widget.setGraphicsEffect(eff)
     eff.setOpacity(0.0)
@@ -231,8 +200,7 @@ def heading(text, size=21):
 
 
 def body(text: str, tone: str | None = None, size: int | None = None) -> QLabel:
-    """A wrapping, selectable label in a theme tone ("muted", "warning", ...)
-    and a point size, each when given."""
+    """A wrapping, selectable label in a theme tone and a point size, each when given."""
     lab = QLabel(text)
     lab.setWordWrap(True)
     if tone:

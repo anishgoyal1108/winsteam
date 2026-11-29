@@ -1,30 +1,4 @@
-"""The first-run wizard: a guided install rather than a wall of checkboxes.
-
-DESIGN
-------
-One idea per screen, a rail on the left showing how much is left, and a Next
-button that is disabled until the screen's question is actually answered. The
-steps are ordered so that nothing destructive or slow happens until every
-choice has been made:
-
-    1  what WinSteam is, and what it is for
-    2  how it relates to your existing Steam (must be acknowledged)
-    3  which Proton build
-    4  where the wine prefix goes
-    5  which Steam install and library folders to use
-    6  what to install
-    7  Flatpak permissions          (only shown when Steam is a Flatpak)
-    8  install, with live progress
-    9  sign in
-    10 done
-
-Step 7 sits immediately before the install because it can only be computed once
-the prefix location and library folders are known, and the install is the first
-thing that actually needs those paths to be reachable.
-
-Every choice is written to the same config file the Settings window reads, so
-what the user picks here is what they see afterwards.
-"""
+"""The first-run wizard: one question per page, nothing destructive until every choice is made."""
 import os
 import re
 import shutil
@@ -70,9 +44,7 @@ STEP_TITLES = [
     "Ready",
 ]
 
-# Stages the script understands. Everything except the patches is optional; the
-# patches are what stop the Windows client destroying itself on first launch,
-# so they are not offered as a choice.
+# Stages the script understands; the patches are required, as the client breaks without them.
 STAGES = [
     ("tool", "Install the Proton build", True,
      "Downloads the release chosen earlier and installs it as a Steam "
@@ -137,9 +109,7 @@ PERM_NOTHING_ELSE = ("Nothing else is granted: environment variables, display "
                      "control and GPU selection all work without extra "
                      "permissions.")
 
-# The sign-in page. It opens before anything was started (the client starts
-# when "Open Windows Steam" is pressed), so it does not say Steam is
-# downloading. What follows the sign-in is named by the bar as it goes.
+# The sign-in page opens before the client starts, so it does not say Steam is downloading.
 LOGIN_TEXT = (
     "Press \u201cOpen Windows Steam\u201d and sign in to your account. The "
     "client updates itself before it asks, which can take a few minutes.\n\n"
@@ -166,9 +136,7 @@ WIZARD_CLIENT_LOG = "winsteam-wizard-client.log"
 
 
 class StepProblem(str):
-    """What a finishing step returns when it did not do its work and setup
-    goes on without it. The last page names such a step: the sign-in
-    page's note is left at once, so nobody would see it there."""
+    """What a finishing step returns when it did not do its work and setup goes on without it."""
 
 
 # The last page, for each StepProblem the finishing steps returned.
@@ -195,27 +163,22 @@ class SetupWizard(QDialog):
         self.setWindowTitle("WinSteam setup")
         self.resize(960, 660)
         self.setStyleSheet(ui.wizard_qss())
-        # The setup run goes through the shared Runner so its output arrives
-        # in whole lines and a failure to start is reported, not swallowed.
+        # The shared Runner delivers output in whole lines and reports a failure to start.
         self._setup_runner = Runner(
             self,
             on_output=self._install_line,
             on_finished=lambda ok, code, ran_for, text: self._finished(code))
         self._anim = None
-        # Set before the pages are built: a page can validate itself during
-        # construction, and that path reads these.
+        # Set before the pages are built: a page can validate itself during construction.
         self.index = 0
         self.migrate_from = ""
         self._extra_paths = []
         self._perm_missing = []
         self._perm_ok = False
         self.installed_ok = False
-        # (adopted Steam folder, whether it is a Flatpak): _flatpak_step_needed
-        # answers from here until the folder changes.
+        # (adopted Steam folder, whether it is a Flatpak), the cache behind _flatpak_step_needed.
         self._flatpak_for = None
-        # Set by the later steps: whether the source is a whole Steam
-        # install, the client the sign-in page starts and its stop, and the
-        # finishing run with what it found.
+        # State of the later steps: the source kind, the sign-in client and the finishing run.
         self.migrate_full = False
         self._client_runner = None
         self._stopping_client = False
@@ -282,7 +245,7 @@ class SetupWizard(QDialog):
         QTimer.singleShot(100, self.ask_for_newer_whitelist)
         QTimer.singleShot(80, self.detect_steam_install)
 
-    # ---- chrome -----------------------------------------------------------
+    # Shared page pieces
     def _scroll(self, inner):
         sa = QScrollArea()
         sa.setWidget(inner)
@@ -298,7 +261,7 @@ class SetupWizard(QDialog):
         v.setSpacing(12)
         return w, v
 
-    # ---- 1 welcome ---------------------------------------------------------
+    # Welcome page
     def page_welcome(self) -> QWidget:
         w, v = self._page()
         v.addStretch(2)
@@ -328,7 +291,7 @@ class SetupWizard(QDialog):
         v.addStretch(2)
         return w
 
-    # ---- 2 acknowledgement -------------------------------------------------
+    # Acknowledgement page
     def page_ack(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("How WinSteam relates to your Steam"))
@@ -343,15 +306,14 @@ class SetupWizard(QDialog):
         v.addStretch(1)
         return w
 
-    # ---- 3 proton ----------------------------------------------------------
+    # Proton page
     def page_proton(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Choose a Proton build"))
         v.addWidget(ui.body(
             "WinSteam runs the Windows client on a patched Proton build. The "
             "newest release is usually the right choice."))
-        # No "newest release" placeholder: the newest release is already in
-        # the list, and having both would show the same build twice.
+        # No "newest release" placeholder: the newest release is already in the list.
         self.tool_combo = QComboBox()
         v.addWidget(self.tool_combo)
         self.tool_note = ui.body("Looking for releases...", "muted")
@@ -364,27 +326,19 @@ class SetupWizard(QDialog):
         return w
 
     def load_releases(self) -> None:
-        # Cleared first: it runs again once a newer whitelist is read, and
-        # the entries would otherwise accumulate.
+        # Cleared first: this runs again once a newer whitelist is read.
         self.tool_combo.clear()
-        # Read from the copies of the whitelist that are on this machine, so
-        # the page is drawn without waiting for anything. Whether a newer
-        # one was published is asked beside it (ask_for_newer_whitelist).
+        # Read from the whitelist copies on disk, so the page is drawn without waiting.
         tags = wineland_releases()
         if not tags:
-            # Nothing to choose from, so offer the one thing that still works:
-            # an empty tag tells the installer to take the newest whitelisted
-            # build once the whitelist is readable again.
+            # An empty tag tells the installer to take the newest whitelisted build.
             self.tool_combo.addItem("Newest whitelisted build", "")
             self.tool_note.setText(
                 "Could not read the build whitelist. The newest whitelisted "
                 "build will be installed.")
             return
         installed = env.installed_tag()
-        # The list is the whitelist, newest first: every entry has been
-        # measured against the bundled patches, so the newest one is both the
-        # default and safe to preselect. No per-entry verdicts needed -- a
-        # build that is not known to fit is not listed at all.
+        # The list is the whitelist, newest first, so the newest entry is the safe default.
         for i, t in enumerate(tags):
             label = t
             if i == 0:
@@ -401,14 +355,7 @@ class SetupWizard(QDialog):
               "cleanly.")
 
     def ask_for_newer_whitelist(self) -> None:
-        """Ask whether a newer whitelist was published, in a process of its
-        own, and read the list again when the answer is in.
-
-        A fresher index may whitelist builds the shipped one predates, and a
-        first-time setup is when that matters most. The updater asks at most
-        once a day and gives up after ten seconds; this window waits for
-        neither.
-        """
+        """Ask in another process whether a newer whitelist was published, then reload the list."""
         script = env.home / "winsteam-update.sh"
         if not script.is_file():
             return
@@ -419,8 +366,7 @@ class SetupWizard(QDialog):
         if code != 0:
             # Not reachable, refused, or turned off: the list stays as drawn.
             return
-        # A build the user picked stays picked; the default stays "newest",
-        # which may be another build now.
+        # A build the user picked stays picked; the default stays the newest.
         picked = (self.tool_combo.currentData()
                   if self.tool_combo.currentIndex() > 0 else None)
         self.load_releases()
@@ -429,7 +375,7 @@ class SetupWizard(QDialog):
             if at >= 0:
                 self.tool_combo.setCurrentIndex(at)
 
-    # ---- 4 prefix ----------------------------------------------------------
+    # Prefix page
     def page_prefix(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Where should the prefix live?"))
@@ -453,12 +399,7 @@ class SetupWizard(QDialog):
         return w
 
     def prefix_choice(self):
-        """The prefix location as typed, with ~ resolved.
-
-        Left as typed, a leading ~ would report free space for the wrong
-        filesystem, go into the config verbatim, and produce a directory
-        literally named "~".
-        """
+        """The prefix location as typed, with ~ resolved."""
         return Path(self.prefix_edit.text().strip()
                     or str(env.prefix_root)).expanduser()
 
@@ -485,8 +426,7 @@ class SetupWizard(QDialog):
         if (p / "pfx" / "drive_c").is_dir():
             msgs.append("A prefix already exists here and will be reused.")
         if not any(c.isdigit() for c in p.name):
-            # protonfixes parses an app id out of this path and raises
-            # IndexError without one, which surfaces as an opaque launch crash.
+            # protonfixes parses an app id out of this path and raises IndexError without one.
             tone = "warning"
             msgs.append(f"The folder name {p.name!r} has no digits in it; "
                         "Proton needs some. Try adding -9999998.")
@@ -502,7 +442,7 @@ class SetupWizard(QDialog):
         ui.set_tone(self.prefix_note, tone)
         self._refresh_nav()
 
-    # ---- 5 library ---------------------------------------------------------
+    # Library page
     def page_library(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Your existing Steam"))
@@ -543,14 +483,7 @@ class SetupWizard(QDialog):
         return w
 
     def adopted_steam_root(self) -> Path | None:
-        """The Steam folder setup will run things from, when it is not the one
-        WinSteam finds by itself; None otherwise.
-
-        Setup adopts a chosen (or detected) folder that is a whole Steam
-        installation, not a bare library folder. It is written to the
-        config (persist_choices) and checked by the permissions page, so a
-        Steam outside the places WinSteam looks (a snap) is found after setup.
-        """
+        """The Steam folder setup will run things from, when it is not the one WinSteam finds."""
         if not self.migrate_from or not self.migrate_full:
             return None
         chosen = Path(self.migrate_from)
@@ -569,10 +502,7 @@ class SetupWizard(QDialog):
             found = detect_module.detect()
         except OSError:
             found = []
-        # Every field is defaulted rather than indexed. A payload missing one
-        # is a detection that did not work, and a KeyError raised here escapes
-        # a timer callback, leaving the step on "Looking for a Steam
-        # installation..." for good.
+        # Every field is defaulted: a KeyError would escape the timer callback and stall the step.
         first = found[0] if isinstance(found, list) and found else None
         d: Mapping[str, object] = first if isinstance(first, dict) else {}
         path = str(d.get("path") or "")
@@ -623,19 +553,12 @@ class SetupWizard(QDialog):
         self._refresh_nav()
 
     def _assign_letters(self, paths):
-        """[(path, letter)] for the rows, predicted against the prefix being
-        typed. The Settings window calls the same two functions of
-        winsteam.env, pending_prefix_root and assign_drive_letters."""
+        """[(path, letter)] for the rows, predicted against the prefix being typed."""
         typed = pending_prefix_root(self.prefix_edit.text(), env.prefix_root)
         return assign_drive_letters(paths, typed)
 
     def refresh_library_list(self) -> None:
-        """Rebuild the list so the detected install is in it, not just implied.
-
-        Showing every mount, with the drive letter and the Windows path each
-        will have, means the screen describes the whole outcome: on a normal
-        install the user adds no folder, and a library is still mounted.
-        """
+        """Rebuild the list of mounts with their Windows paths, the detected install included."""
         extras = self._extra_paths
         self.extra_list.clear()
         rows = []
@@ -701,15 +624,11 @@ class SetupWizard(QDialog):
         self.refresh_library_list()
 
     def extra_libraries(self):
-        """Folders added here, excluding the detected install.
-
-        The detected install is mounted regardless and is recorded separately,
-        so including it would make it appear twice in the config.
-        """
+        """Folders added here, without the detected install: it is recorded separately."""
         return [x for x in self._extra_paths
                 if x != self.migrate_from]
 
-    # ---- 6 stages ----------------------------------------------------------
+    # Stages page
     def page_stages(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("What should setup do?"))
@@ -721,9 +640,7 @@ class SetupWizard(QDialog):
         for key, title, default, blurb in STAGES:
             cb = QCheckBox(title)
             cb.setChecked(default)
-            # The title is the thing being chosen, so it outranks its own
-            # explanation. Without this the label sits dimmer than the blurb
-            # beneath it and the hierarchy reads backwards.
+            # The title is the thing being chosen, so it is toned stronger than its blurb.
             cb.setProperty("tone", "strong")
             if key in REQUIRED_STAGES:
                 cb.setEnabled(False)
@@ -733,17 +650,12 @@ class SetupWizard(QDialog):
             iv.addWidget(ui.body("      " + blurb, "muted"))
         iv.addStretch(1)
         v.addWidget(self._scroll(inner), 1)
-        # What the beta box was last set to from the prefix; see
-        # _sync_beta_box.
+        # What the beta box was last set to from the prefix; see _sync_beta_box.
         self._beta_shown = False
         return w
 
     def _client_on_beta(self):
-        """Whether the client in the chosen prefix is on a beta branch now.
-
-        Steam reads the branch from package/beta at startup, which is the file
-        setup's beta stage writes or removes.
-        """
+        """Whether the client in the chosen prefix is on a beta branch now (package/beta is set)."""
         steam = env.proposed(prefix_root=self.prefix_choice()).steam_dir
         try:
             return bool((steam / "package" / "beta").read_text().strip())
@@ -751,20 +663,16 @@ class SetupWizard(QDialog):
             return False
 
     def _sync_beta_box(self):
-        """Show the client's branch in the beta box, unless it was changed by
-        hand since it was last shown. An unticked box over a client put on
-        the beta by hand would take it back to stable."""
+        """Show the client's branch in the beta box, unless the box was changed by hand since."""
         box = self.boxes["beta"]
         if box.isChecked() == self._beta_shown:
             self._beta_shown = self._client_on_beta()
             box.setChecked(self._beta_shown)
 
-    # ---- 7 flatpak permissions --------------------------------------------
+    # Flatpak permissions page
     def page_perms(self) -> QWidget:
         w, v = self._page()
-        # Written by refresh_perms from what the check found: a fixed text
-        # can say "cannot reach these paths yet" above "The sandbox can reach
-        # everything it needs."
+        # Heading and intro are written by refresh_perms from what the check found.
         self.perm_heading = ui.heading(PERM_TEXTS["missing"][0])
         v.addWidget(self.perm_heading)
         self.perm_intro = ui.body(PERM_TEXTS["missing"][1])
@@ -789,22 +697,11 @@ class SetupWizard(QDialog):
 
     def refresh_perms(self) -> None:
         clear_layout(self.perm_layout)
-        # The choices from earlier steps decide which paths matter, so they are
-        # applied to the environment before asking.
-        # A copy, not the live environment. Assigning prefix_root to the
-        # singleton would leave env.prefix and env.steam_dir pointing at the
-        # old location for the rest of the process, and a cancelled wizard
-        # would leave the reconfiguration behind for the Settings window.
+        # A copy with the earlier choices applied, so a cancelled wizard leaves the live env alone.
         proposed = env.proposed(prefix_root=self.prefix_choice(),
                                 extra_libraries=self.extra_libraries(),
                                 steam_root=self.adopted_steam_root())
-        # A check that cannot run must never look like a check that passed:
-        # whatever stopped it, the check or the capability probe, is a note,
-        # and a note blocks the step. The notes are said whether or not
-        # something else also failed: held back until the failures are
-        # cleared, they would make the user grant the named folders, press
-        # Re-check, and only then find out there were questions nobody had
-        # answered.
+        # A check that could not run is a note, and a note blocks the step whatever else failed.
         self._perm_ok = False
         self._refresh_nav()
         verdict = perms.sandbox_verdict(proposed)
@@ -857,10 +754,7 @@ class SetupWizard(QDialog):
         self._refresh_nav()
 
     def _say_perm_outcome(self, outcome, caps):
-        """The heading and the two paragraphs above the list, for OUTCOME
-        (ok, missing, capabilities, unknown). The commands' paragraph is only
-        there when there are commands, and it says that nothing else is
-        granted only when no capability is among them."""
+        """Set the heading and the two paragraphs above the list for OUTCOME."""
         head, intro = PERM_TEXTS[outcome]
         self.perm_heading.setText(head)
         self.perm_intro.setText(intro)
@@ -868,7 +762,7 @@ class SetupWizard(QDialog):
             PERM_HOWTO + ("" if caps else " " + PERM_NOTHING_ELSE))
         self.perm_howto.setVisible(outcome in ("missing", "capabilities"))
 
-    # ---- 8 confirm ---------------------------------------------------------
+    # Confirm page
     def page_confirm(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Ready to install"))
@@ -901,7 +795,7 @@ class SetupWizard(QDialog):
             lines += [f"  - {t}" for t in off]
         self.summary.setPlainText("\n".join(lines))
 
-    # ---- 9 install ---------------------------------------------------------
+    # Install page
     def page_install(self) -> QWidget:
         w, v = self._page()
         v.addWidget(ui.heading("Installing"))
@@ -928,9 +822,7 @@ class SetupWizard(QDialog):
         args = ["run"]
         for key, cb in self.boxes.items():
             if key == "beta":
-                # The branch is changed only when the box says something else
-                # than the client is on: --no-beta for an unticked box would
-                # move a client put on the beta by hand back to stable.
+                # Changed only when the box differs from the client, so a manual beta is kept.
                 if cb.isChecked() != self._client_on_beta():
                     args.append("--beta" if cb.isChecked() else "--no-beta")
                 continue
@@ -946,13 +838,7 @@ class SetupWizard(QDialog):
         return args
 
     def persist_choices(self) -> bool:
-        """Write what was chosen where the Settings window reads it.
-
-        Done before the install so that a run which fails halfway still leaves
-        the choices visible rather than silently discarding them. False, once
-        the user is told, when they could not be written: the install does
-        not start without them.
-        """
+        """Write the choices where Settings reads them; False, with the user told, on failure."""
         updates = {}
         chosen = self.prefix_edit.text().strip()
         if chosen:
@@ -977,8 +863,7 @@ class SetupWizard(QDialog):
     def start_install(self) -> None:
         if self.proc is not None:
             return
-        # What an earlier run achieved says nothing about this one: Next on
-        # the install page retries until this run has finished well.
+        # An earlier run says nothing about this one: Next retries until this run finishes well.
         self.installed_ok = False
         if not self.persist_choices():
             return
@@ -990,9 +875,7 @@ class SetupWizard(QDialog):
         self._setup_runner.start(
             "sh", [str(env.home / "winsteam-setup.sh")] + args,
             label="winsteam-setup.sh")
-        # Once the process exists the navigation rules already say what the
-        # buttons should look like. Set by hand here and never asked again,
-        # Back would stay on screen, greyed out, for the whole install.
+        # Asked again now that the process exists, so Back is hidden for the whole install.
         self._refresh_nav()
 
     def _install_line(self, line):
@@ -1006,8 +889,7 @@ class SetupWizard(QDialog):
             self.bar.setBusy(False)
             self.bar.setValue(int(m.group(1)))
             return
-        # The message is optional: a bare "@@DONE ok" must not fall through
-        # and be echoed to the user as a raw marker.
+        # The message is optional: a bare "@@DONE ok" must not be echoed as a raw marker.
         m = re.match(r"@@DONE (ok|fail)\s*(.*)$", line)
         if m:
             if m.group(2).strip():
@@ -1050,15 +932,13 @@ class SetupWizard(QDialog):
         super().closeEvent(event)
 
     def reject(self):
-        # Escape closes a QDialog without going through closeEvent, so both
-        # doors need the same question asked at them.
+        # Escape closes a QDialog without going through closeEvent, so both ask the question.
         if not self._may_close():
             return
         super().reject()
 
     def _finished(self, code, _status=None):
-        # Already cleared when the Runner delivered this; direct calls (kill
-        # paths, tests) still need the slot freed before the nav re-reads it.
+        # The Runner already cleared this; direct calls still need the slot freed for the nav.
         self._setup_runner.proc = None
         self.bar.setBusy(False)
         self.back_btn.setEnabled(True)
@@ -1067,8 +947,7 @@ class SetupWizard(QDialog):
             self.bar.setValue(100)
             self.stage_label.setText("Installed.")
             self.installed_ok = True
-            # No auto-advance. The log is the only record of what happened, and
-            # skipping past it means a warning that scrolled by is never seen.
+            # No auto-advance: the log is the only record, and a warning in it should be seen.
             self.substep.setText(
                 "Finished. Read the log if you like, then press Continue.")
             self._refresh_nav()
@@ -1080,17 +959,14 @@ class SetupWizard(QDialog):
             self.next_btn.setText("Retry")
             self.next_btn.setEnabled(True)
 
-    # ---- 9 sign in ---------------------------------------------------------
+    # Sign-in page
     def page_login(self) -> QWidget:
         w, v = self._page()
         v.addStretch(1)
         v.addWidget(ui.heading("Almost there"))
         v.addWidget(ui.body(LOGIN_TEXT))
         v.addSpacing(6)
-        # Said plainly and given its own emphasis, because the consequence is
-        # not obvious: your library folders are attached in the step after this
-        # one, so a download started now goes to the wrong drive, and an update
-        # started now is written where the client cannot find it afterwards.
+        # Libraries are attached in the next step, so a download now would go to the wrong drive.
         warn = ui.body(
             "Please do NOT start downloading or updating anything in your Steam "
             "library yet. Just log in for now.")
@@ -1108,9 +984,7 @@ class SetupWizard(QDialog):
         self.signed_btn.setObjectName("next")
         self.signed_btn.clicked.connect(self.confirm_login)
         row.addWidget(self.signed_btn)
-        # Offered once the check found no account: otherwise the page has no
-        # way on but a sign-in, and closing the wizard skips the steps that
-        # follow it.
+        # Offered once the check found no account, as the only way on without a sign-in.
         self.skip_login_btn = QPushButton("Finish without signing in")
         self.skip_login_btn.setObjectName("copy")
         self.skip_login_btn.clicked.connect(self.finish_without_login)
@@ -1133,15 +1007,11 @@ class SetupWizard(QDialog):
             self.login_note.setText(f"{script} is missing.")
             ui.set_tone(self.login_note, "warning")
             return
-        # Output is kept: a client that fails would otherwise leave the
-        # wizard reading "Starting..." forever with nothing to look at.
+        # Output is kept, so a client that fails leaves something to look at.
         self.log.appendPlainText(f"$ {script}")
         # A new client: how it ends is news again.
         self._stopping_client = False
-        # With a log file of its own, as the launcher's start has: on a pipe,
-        # closing the wizard or the launcher would kill the wrapper with them.
-        # The client is not the wizard's to end; it goes on, and the
-        # launcher's stop and Force Kill reach it.
+        # A log file, not a pipe: closing the wizard must not kill the wrapper with it.
         self._client_runner = Runner(
             self,
             on_output=lambda line: self.log.appendPlainText(line),
@@ -1156,16 +1026,11 @@ class SetupWizard(QDialog):
         if ok:
             return
         if self._stopping_client:
-            # The wizard closed this client itself, after "I've signed in".
-            # A wrapper that was told to stop ends with the stop's code, and
-            # reporting that as "Windows Steam did not start" would put an
-            # error in front of everyone who follows the wizard to this point.
+            # The wizard closed this client itself, so the stop's exit code is not a failed start.
             return
         runner = self._client_runner
         if runner is not None and runner.ended_by_stop:
-            # Stopped by somebody else, on purpose: a client this wizard
-            # started and that was closed later with Force Kill or
-            # winsteam-stop.sh did start.
+            # Stopped by somebody else on purpose: the client did start.
             return
         summary, tail = failure_message(
             "The Windows Steam client", code, ran_for, output,
@@ -1214,10 +1079,7 @@ class SetupWizard(QDialog):
         self._signed_in = signed_in
         self._problems = []
         steps = [("Closing Steam", self._stop_client)]
-        # Only when its box is ticked, and the box starts unticked. It runs
-        # here rather than in setup because the client writes the account's
-        # launch options file at the first sign-in, which is after setup;
-        # without one there is nothing to write them into.
+        # Runs here, not in setup: the client writes the launch options file at the first sign-in.
         if signed_in and self.boxes["migrate-launchopts"].isChecked():
             steps.append(("Bringing across launch options",
                           self._migrate_launchopts))
@@ -1230,9 +1092,7 @@ class SetupWizard(QDialog):
             try:
                 out = fn()
             except Exception as e:
-                # Carrying on past a client that would not stop is what the
-                # escalation exists to prevent: the migration would be
-                # overwritten when the client finally exits.
+                # Stop here: the migration would be overwritten when the client finally exits.
                 self.login_note.setText(f"{title}: {e}")
                 self.login_bar.setValue(0)
                 self._finishing = False
@@ -1250,21 +1110,15 @@ class SetupWizard(QDialog):
         self.go_next()
 
     def _stop_client(self):
-        """Stop the session for real.
-
-        pkill on steam.exe alone would bring Steam back: the wrapper relaunches
-        it when it exits with 42. winsteam-stop.sh stops the wrapper first.
-        """
-        # Before the stop, not after: the client's own end is only heard of
-        # once this returns and events run again.
+        """Stop the session with winsteam-stop.sh, which stops the wrapper before the client."""
+        # Set before the stop: the client's end is only heard of once this returns.
         self._stopping_client = True
         r = subprocess.run(["sh", str(env.home / "winsteam-stop.sh")],
                            capture_output=True, text=True, timeout=180)
         if r.returncode == 0:
             # Shown as "Closing Steam: <this>", so a whole sentence reads twice.
             return "done"
-        # Escalate rather than carry on: migrating while the client is up
-        # loses the changes, because it rewrites its config when it exits.
+        # Escalate: a client still up rewrites its config when it exits and loses the migration.
         r2 = subprocess.run(
             ["sh", str(env.home / "winsteam-stop.sh"), "--force"],
             capture_output=True, text=True, timeout=180)
@@ -1280,26 +1134,15 @@ class SetupWizard(QDialog):
              "--apply"], capture_output=True, text=True, timeout=180)
         lines = [l for l in (r.stdout or "").splitlines() if l.strip()]
         if r.returncode != 0:
-            # Why is on stderr ("has not logged in yet", "steam.exe is
-            # running", one line per game that failed); the last stdout line
-            # still read "wrote LaunchOptions for N game(s)".
+            # The reason is on stderr; stdout ends with the count of games written.
             why = [l.strip() for l in (r.stderr or "").splitlines() if l.strip()]
             return StepProblem("not every game's launch options came across: "
                                + (why or lines or ["failed"])[-1])
         return lines[-1] if lines else ""
 
     def _rescan(self):
-        """Re-attach the libraries now that the client has run once.
-
-        This is not cosmetic. Setup registers the libraries before the client
-        has ever started, and the client rewrites libraryfolders.vdf on its
-        first run -- so the entry written during setup does not necessarily
-        survive to the point where the user first opens their library. Running
-        the stage again here, with Steam stopped, registers against the file the
-        client itself just wrote.
-        """
-        # Only the library stage. Derived from STAGES rather than hardcoded, so
-        # a stage added later cannot silently start running here too.
+        """Re-attach the libraries: the client rewrites libraryfolders.vdf on its first run."""
+        # Only the library stage, derived from STAGES so a stage added later does not run here.
         args = ["run", "--library"]
         for key, _t, default_on, _b in STAGES:
             if key != "library" and default_on:
@@ -1312,7 +1155,7 @@ class SetupWizard(QDialog):
                                + (tail[-1] if tail else "failed"))
         return "done"
 
-    # ---- 10 done -----------------------------------------------------------
+    # Done page
     def page_done(self) -> QWidget:
         w, v = self._page()
         v.addStretch(1)
@@ -1368,11 +1211,7 @@ class SetupWizard(QDialog):
     def _launch_client_and_close(self):
         owner = self._launcher_window()
         if owner is not None:
-            # The launcher starts it, once this dialog is gone: the client's
-            # output goes to its Run Log and its end is reported by a window
-            # that is still there. Started from here, the client would belong
-            # to a closed dialog, which raises "Windows Steam did not start"
-            # from nowhere when the client is stopped later.
+            # The launcher starts it once this dialog is gone, so a live window reports its end.
             self.accept()
             QTimer.singleShot(0, owner.launch_client)
             return
@@ -1382,19 +1221,14 @@ class SetupWizard(QDialog):
     def _launch_launcher_and_close(self):
         owner = self._launcher_window()
         if owner is not None:
-            # Opened from the launcher, which is the only way in: it is
-            # already there, behind this dialog. Starting another one would
-            # put two launcher windows on the same games.
+            # The launcher is already there behind this dialog; another would show the same games.
             self.accept()
             owner.raise_()
             owner.activateWindow()
             return
         script = env.home / "winsteam_launcher.py"
         try:
-            # Not detached silently: if the launcher cannot start, say so here
-            # rather than closing the wizard onto an empty desktop.
-            # No pipe: once this returns, nothing is left to drain it, and a
-            # launcher that keeps writing would block on a full buffer.
+            # No pipe: once this returns nothing drains it, and a launcher that writes would block.
             proc = subprocess.Popen(["python3", str(script)],
                                     start_new_session=True,
                                     stdout=subprocess.DEVNULL,
@@ -1416,7 +1250,7 @@ class SetupWizard(QDialog):
                 return
         self.accept()
 
-    # ---- navigation --------------------------------------------------------
+    # Navigation
     PAGE_STAGES = 5
     PAGE_PERMS = 6
     PAGE_CONFIRM = 7
@@ -1425,15 +1259,7 @@ class SetupWizard(QDialog):
     PAGE_DONE = 10
 
     def _flatpak_step_needed(self):
-        """Whether the Steam setup runs from is a Flatpak, so the sandbox
-        permission page is in the flow.
-
-        Asked of the env setup proposes, with the Steam folder it adopts,
-        which is the one refresh_perms checks; the prefix and the library
-        choices do not change the backend. Kept per adopted folder: the
-        navigation asks on every page change, and an env for another Steam
-        folder is resolved from disk again.
-        """
+        """Whether the Steam setup runs from is a Flatpak, so the permission page is in the flow."""
         adopted = self.adopted_steam_root()
         cached = self._flatpak_for
         if cached is None or cached[0] != adopted:
@@ -1473,10 +1299,7 @@ class SetupWizard(QDialog):
 
     def _refresh_nav(self):
         idx = self.index
-        # Back is available on every page except the first: someone may want
-        # to re-read the install log or change a setting after signing in.
-        # The only exception is while an install is actually running, where
-        # going back would leave a live process behind.
+        # Back is on every page but the first, except while an install is running.
         installing = self.proc is not None
         self.back_btn.setVisible(idx > 0 and not installing)
         self.back_btn.setEnabled(not installing)
