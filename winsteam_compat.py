@@ -15,34 +15,16 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, TypedDict
 
-# Bumped when the component set changes, so an index written by an older
-# version is not silently compared against fingerprints that mean something
-# else. It is part of the hashed input for exactly that reason.
-#
-# winsteam/compat.py reads the index for the dropdowns through this module's
-# merge_indexes, so this is the only copy of the number. This module runs
-# from a patch script with nothing but python3 and pefile, and imports
-# nothing from the winsteam package.
+# Bumped when the component set changes; part of the hashed input, so old indexes do not match.
 SCHEMA = 1
 
-# The two libraries the payload replaces. Their own contents say nothing about
-# whether the payload fits -- they are what gets thrown away -- but the tree
-# has to be read *before* the swap, so a re-run reads the copies the module
-# keeps beside them.
+# The two libraries the payload replaces; a re-run reads the copies kept beside them.
 REPLACED = ("win32u.so", "winewayland.so")
 
 UNIX_DIR = "files/lib/wine/x86_64-unix"
 WIN_DIR = "files/lib/wine/x86_64-windows"
 
-# A string from upstream wine-salkim 915c504286 ("winewayland.drv: Identify
-# the compositor GPU"). A winewayland.so that carries it is from a
-# Wine that looks up which GPU the compositor runs on, and such a build was
-# measured to present the client UI from another GPU with no payload at all
-# (wineland-11.0-20261124: UI rendered on an RTX 5090, display on
-# an RX 9060 XT). The nine older builds on hand and the payload itself do not
-# carry it. That the commit is the cause was not isolated; it is the marker
-# for "this Wine generation", and patches/30-wine-cross-gpu-cef.sh greps for
-# the same bytes (a test keeps the two spellings equal).
+# Marks a winewayland.so that finds the compositor GPU; 30-wine-cross-gpu-cef.sh greps for it too.
 NATIVE_CROSS_GPU_MARKER = b"compositor main device PCI identity unavailable"
 
 SHT_DYNSYM = 11
@@ -50,19 +32,10 @@ SHN_UNDEF = 0
 
 
 class CompatError(Exception):
-    """The tree could not be read, so no verdict is possible.
-
-    Never treated as "compatible": every caller fails closed on it.
-    """
+    """The tree could not be read, so no verdict is possible; every caller fails closed on it."""
 
 
-# ---------------------------------------------------------------------------
-# ELF, by hand
-#
-# binutils is not a dependency of this project -- preflight asks for curl, tar,
-# patch, python3 and pefile -- so shelling out to nm would add one on the path
-# where the failure is least recoverable. .dynsym is a fixed-layout table; the
-# 40 lines below are cheaper than the dependency.
+# ELF is read by hand: binutils is not a dependency, and .dynsym is a fixed-layout table.
 def _sections(data: bytes, path: Path) -> list[dict[str, int]]:
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         raise CompatError(f"not a 64-bit little-endian ELF file: {path}")
@@ -88,21 +61,14 @@ def _string_at(data: bytes, base: int, offset: int) -> str:
 
 
 def dynsym(path: Path) -> tuple[set[str], set[str]]:
-    """(defined, undefined) symbol names from .dynsym.
-
-    Defined is what the library offers other libraries; undefined is what it
-    needs from them. Those two sets are the only part of an ELF file that
-    describes a crossing without disassembling it.
-    """
+    """(defined, undefined) symbol names from .dynsym: what the library offers and what it needs."""
     try:
         data = path.read_bytes()
     except OSError as exc:
         raise CompatError(f"cannot read {path}: {exc}") from exc
     defined: set[str] = set()
     undefined: set[str] = set()
-    # A file cut short, or a header that points past its end, fails inside
-    # the reads below. It is a tree that cannot be measured, which callers
-    # answer with no verdict, never with "does not fit".
+    # A truncated file fails inside the reads below; callers answer that with no verdict.
     try:
         sections = _sections(data, path)
         for section in sections:
@@ -124,14 +90,8 @@ def dynsym(path: Path) -> tuple[set[str], set[str]]:
     return defined, undefined
 
 
-# ---------------------------------------------------------------------------
 def syscall_table(dll: Path) -> list[tuple[str, int, int | None]]:
-    """(name, ordinal, syscall number) for every export of win32u.dll.
-
-    The number is the immediate of the `mov eax, imm32` in the export's stub,
-    which is how the PE side addresses the unix side. Names and ordinals alone
-    would miss a renumbering, which is the failure this check exists to catch.
-    """
+    """(name, ordinal, syscall number) per win32u.dll export, the number read from its stub."""
     try:
         import pefile
     except ImportError as exc:  # pragma: no cover - preflight requires it
@@ -162,28 +122,13 @@ def syscall_table(dll: Path) -> list[tuple[str, int, int | None]]:
 
 
 def stock(path: Path) -> Path:
-    """The release's own file, even after the payload has replaced it.
-
-    A second run of setup would otherwise fingerprint the payload against
-    itself and call every tree compatible.
-    """
+    """The release's own file, even after the payload has replaced it."""
     original = path.with_name(path.name + ".winsteam-orig")
     return original if original.is_file() else path
 
 
 def native_cross_gpu(tool_dir: str | Path) -> bool:
-    """Whether the build presents the client UI from any GPU by itself.
-
-    Read from the winewayland.so that is installed, not the kept original:
-    what matters is the library a session will load. The payload is built
-    from such a build's own source and carries the marker too, so this says
-    nothing about whether the payload is installed: that is a byte
-    comparison (`30-wine-cross-gpu-cef.sh active`, cef_payload_active).
-
-    "By itself" is about drawing only. Such a build hands the compositor the
-    render GPU's dma-bufs, which a compositor on another GPU may be unable
-    to import; the payload exists to give it system memory instead.
-    """
+    """Whether the installed winewayland.so presents the client UI from any GPU by itself."""
     try:
         data = (Path(tool_dir) / UNIX_DIR / "winewayland.so").read_bytes()
     except OSError:
@@ -200,9 +145,7 @@ def components(tool_dir: str | Path) -> dict[str, Any]:
     win32u_defined, _ = dynsym(stock(unix / "win32u.so"))
     ntdll_defined, _ = dynsym(unix / "ntdll.so")
 
-    # What the drivers that keep their release build need from win32u. A
-    # payload missing one of these does not fail to load -- the dynamic linker
-    # resolves lazily -- it fails when a game first touches that path.
+    # What the drivers that keep their release build need from win32u; a gap fails at first use.
     demand: set[str] = set()
     for library in sorted(unix.glob("*.so")):
         if library.name in REPLACED:
@@ -226,12 +169,7 @@ def fingerprint(tool_dir: str | Path) -> str:
 
 
 def component_digests(parts: dict[str, Any]) -> dict[str, str]:
-    """Per-component digests plus the combined one.
-
-    Reported on a mismatch so the failure names *which* crossing moved, which
-    is the difference between "rebuild the payload" and "this is a different
-    Wine generation entirely".
-    """
+    """Per-component digests plus the combined one, so a mismatch names which crossing moved."""
     digests = {}
     for key, value in parts.items():
         if key == "schema":
@@ -244,15 +182,8 @@ def component_digests(parts: dict[str, Any]) -> dict[str, str]:
     return digests
 
 
-# ---------------------------------------------------------------------------
 def payload_gaps(tool_dir: str | Path, payload_dir: str | Path) -> list[str]:
-    """Symbol-level breakage between this payload and this tree.
-
-    Weaker than the fingerprint and not a substitute for it: identical syscall
-    numbering is what actually matters, and that is invisible here. This
-    catches the crude half -- a payload that cannot satisfy the drivers around
-    it -- and it catches it with a message naming the symbol.
-    """
+    """Symbol-level breakage between this payload and this tree; weaker than the fingerprint."""
     tool = Path(tool_dir)
     payload = Path(payload_dir)
     unix = tool / UNIX_DIR
@@ -268,9 +199,7 @@ def payload_gaps(tool_dir: str | Path, payload_dir: str | Path) -> list[str]:
     gaps = [f"the release's drivers need win32u.{symbol}, which the payload "
             f"does not export" for symbol in sorted(demand - payload_defined)]
 
-    # Only Wine's own symbols are checked. A libc the payload wants and the
-    # release does not is resolved by the host, not by this tree, so counting
-    # it would reject builds for a difference that does not exist.
+    # Only Wine's own symbols are checked: the host resolves the rest, not this tree.
     available = set(payload_defined)
     for library in sorted(unix.glob("*.so")):
         if library.name in REPLACED:
@@ -290,21 +219,7 @@ def expected_fingerprints(patches_dir: str | Path) -> list[str]:
 
 
 def fitted_builds(patches_dir: str | Path) -> list[tuple[str, str]]:
-    """(fingerprint, release) for every build the payload is known to fit,
-    from patches/compat-fingerprint: a fingerprint and the release it was
-    measured on, per line. A line with no release stands for the one the
-    payload was built against (data/wine-cross-gpu-cef/built-against).
-
-    The release is part of it because the fingerprint alone is not enough.
-    The payload is two libraries built from one release's Wine source, and it
-    replaces the same two in a tree whose every other Wine binary has to come
-    from that source too. wineland-11.0-20261119 measures exactly the
-    fingerprint of 20261124, 33 Wine commits apart; with the payload of the
-    one in the other, the Steam client took 12 GB of memory a second and
-    never drew a window. So a build gets the payload when it
-    measures a recorded fingerprint *and* is the release that fingerprint was
-    recorded for.
-    """
+    """(fingerprint, release) for every build the payload fits, from patches/compat-fingerprint."""
     patches = Path(patches_dir)
     path = patches / "compat-fingerprint"
     try:
@@ -327,11 +242,7 @@ def fitted_builds(patches_dir: str | Path) -> list[tuple[str, str]]:
 
 
 def build_tag(tool_dir: str | Path) -> str:
-    """The release name from the build's version stamp, "" if it has none.
-
-    `<tool>/version` is "<build epoch> <tag>": the name the release was
-    published under, whatever the directory is called.
-    """
+    """The release name from the build's version file, "" if it has none."""
     try:
         return (Path(tool_dir) / "version").read_text().split()[1]
     except (OSError, IndexError):
@@ -339,13 +250,7 @@ def build_tag(tool_dir: str | Path) -> str:
 
 
 def build_epoch(tool_dir: str | Path) -> int:
-    """The build timestamp from the release's version stamp.
-
-    `<tool>/version` is "<build epoch> <tag>". The epoch is what orders
-    releases: tags do not sort chronologically (".beta10" predates ".1"), and
-    the whitelist has to know which of its entries is newest without asking
-    the network.
-    """
+    """The build timestamp from the version file; it orders releases, as tags do not sort by age."""
     try:
         first = (Path(tool_dir) / "version").read_text().split()[0]
         return int(first)
@@ -386,11 +291,7 @@ def check(tool_dir: str | Path, patches_dir: str | Path,
 
 def _moved_components(patches_dir: str | Path,
                       digests: dict[str, str]) -> list[str]:
-    """Which crossings differ from the recorded breakdown, when there is one.
-
-    patches/compat-components.json is written beside the fingerprint by
-    `record`; without it the caller still gets a verdict, just no breakdown.
-    """
+    """Which crossings differ from the breakdown in compat-components.json, when there is one."""
     path = Path(patches_dir) / "compat-components.json"
     try:
         recorded = json.loads(path.read_text())
@@ -400,25 +301,12 @@ def _moved_components(patches_dir: str | Path,
                   if key != "fingerprint" and digests.get(key) != value)
 
 
-# ---------------------------------------------------------------------------
-# The index: the same measurement taken ahead of time, so a dropdown or the
-# updater can label a release before 320 MB of it is downloaded. Reading it
-# lives here, next to what writes it; where the files are is the caller's
-# business, because the shell half and the GUI half resolve paths differently.
-#
-# It is a hint and never a verdict. A stale entry, a re-tagged upstream
-# release, or an index built for a different payload must not be able to wave
-# a mismatched payload through, so nothing here is consulted by check().
-# What a release tag may look like. An index that arrives over the network is
-# somebody else's text, and a tag from it becomes a line of `list --plain`, a
-# directory under compatibilitytools.d and part of a download address: a tag
-# with a slash, a space or a line break in it is not offered at all.
+# What a release tag may look like; a fetched tag becomes a directory name and part of an address.
 TAG_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 
 
 def parse_document(text: str | bytes) -> dict[str, Any]:
-    """An index document from its text, or {} for anything that is not one:
-    not JSON, another schema, or builds that are not a table."""
+    """An index document from its text, or {} for anything that is not one."""
     try:
         document = json.loads(text)
     except ValueError:
@@ -436,8 +324,7 @@ def parse_document(text: str | bytes) -> dict[str, Any]:
 
 
 def read_document(path: str | Path) -> dict[str, Any]:
-    """The index file as written, or {} when it cannot be read or is not an
-    index (see parse_document)."""
+    """The index file as written, or {} when it cannot be read or is not an index."""
     try:
         return parse_document(Path(path).read_bytes())
     except OSError:
@@ -445,12 +332,7 @@ def read_document(path: str | Path) -> dict[str, Any]:
 
 
 class IndexEntry(TypedDict, total=False):
-    """What the index records about one build: what index_entry writes.
-
-    Every key may be missing from an entry that arrived over the network or
-    from an older WinSteam, and a value may be of another type there: the
-    readers below check what they use.
-    """
+    """What the index records about one build; any key may be missing or of another type."""
     fingerprint: str
     status: str
     reason: str
@@ -468,17 +350,7 @@ def read_index(path: str | Path) -> Index:
 
 
 def patchset(patches_dir: str | Path) -> str:
-    """One short digest of everything a verdict in the index was measured
-    against: the proton patch module 10 applies, the D7VK commit the overlay
-    payload (module 40) was built from, and the builds the cross-GPU
-    payload (module 30) fits (each a fingerprint and a release).
-
-    An index is a list of measurements, and a measurement is only true of the
-    patches it was taken with: this release's index calls three builds
-    incompatible that the previous release's called supported, and both were
-    right. So every index says which patches it was measured against, and a
-    copy that names other ones than the installed ones is not read.
-    """
+    """One short digest of the patches a verdict in the index was taken against."""
     patches = Path(patches_dir)
     payload = patches / "data" / "wineland-local-proton.patch"
     try:
@@ -493,25 +365,13 @@ def patchset(patches_dir: str | Path) -> str:
 
 
 def index_patchset(path: str | Path) -> str:
-    """The patches an index file says it was measured against, "" if unsaid
-    or unreadable."""
+    """The patchset an index file names, "" if unsaid or unreadable."""
     value = read_document(path).get("patchset", "")
     return value if isinstance(value, str) else ""
 
 
 def merge_indexes(paths: "Sequence[str | Path]") -> Index:
-    """Merge newest-first paths, earlier files winning per tag.
-
-    Later files fill in tags the earlier ones do not mention rather than
-    replacing them, so a fetched index listing only recent releases does not
-    erase what the shipped one knows about older ones.
-
-    The last path is the copy that shipped with these patches. A file before
-    it is read only when it was measured against the same patches (see
-    patchset): a copy fetched before WinSteam was upgraded, or published for
-    a newer WinSteam, would otherwise overrule the measurements that belong
-    to what is installed.
-    """
+    """Merge newest-first paths, earlier files winning per tag; the last is the shipped copy."""
     files = list(paths)
     if not files:
         return {}
@@ -524,18 +384,11 @@ def merge_indexes(paths: "Sequence[str | Path]") -> Index:
     return merged
 
 
-# ---------------------------------------------------------------------------
-# Fetching a newer index
-#
-# One function, used by winsteam-update.sh (through the CLI below) and by the
-# settings window (through winsteam/compat.py). Where the address, the cache
-# and the shipped copy are is the caller's business.
 INDEX_MAX_AGE = 24 * 60 * 60
 INDEX_MAX_BYTES = 1 << 20
 INDEX_OFF = "off"
 
-# How a fetch can end. The first three mean the cached copy is as new as the
-# address has; the rest mean nothing was changed.
+# How a fetch can end: the first three leave the cache current, the rest change nothing.
 UPDATED = "updated"
 UNCHANGED = "unchanged"
 FRESH = "fresh"
@@ -547,8 +400,7 @@ INDEX_OK = (UPDATED, UNCHANGED, FRESH)
 
 
 def index_address_off(url: str | None) -> bool:
-    """Whether an address means "do not fetch": empty, or anything that is
-    not an address at all (`off` is the documented spelling)."""
+    """Whether an address means do not fetch: empty, or not an address at all."""
     return "://" not in (url or "")
 
 
@@ -557,9 +409,7 @@ def _asked_file(cache: Path) -> Path:
 
 
 def index_asked(cache: str | Path, url: str) -> float | None:
-    """When this address was last asked (a file time), or None if it never
-    was. The stamp holds the address, so pointing WinSteam at another one
-    does not wait out the first one's day."""
+    """When this address was last asked (a file time), or None if it never was."""
     stamp = _asked_file(Path(cache))
     try:
         if stamp.read_text().strip() != url:
@@ -572,16 +422,7 @@ def index_asked(cache: str | Path, url: str) -> float | None:
 def refresh_index(url: str | None, cache: str | Path, shipped: str | Path, *,
                   force: bool = False, max_age: float = INDEX_MAX_AGE,
                   timeout: int = 10) -> tuple[str, str]:
-    """Fetch the index from `url` into `cache`. Returns (outcome, sentence).
-
-    Asked at most once per `max_age` seconds unless `force`; a failed attempt
-    counts, so a machine that is offline tries once a day and not once per
-    window. What arrives replaces the cached copy only when it is an index
-    (half a download, or a sign-in page sent with 200, must not evict a
-    working one) and was measured against the patches installed here. It
-    never raises: every failure is an outcome, and leaves the cached copy and
-    the shipped one deciding exactly as before.
-    """
+    """Fetch the index into `cache`; returns (outcome, sentence) and never raises."""
     cache = Path(cache)
     if index_address_off(url):
         return OFF, "fetching the index is turned off"
@@ -592,19 +433,15 @@ def refresh_index(url: str | None, cache: str | Path, shipped: str | Path, *,
     scratch = cache.with_name(f"{cache.name}.new.{os.getpid()}")
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        # Before the request, not after it: a second window that opens while
-        # this one waits does not ask as well.
+        # Stamped before the request, so a second window opening meanwhile does not ask as well.
         _asked_file(cache).write_text(url + "\n")
-        # The name the fetch downloaded to before 0.2.0; a transfer cut short
-        # left it behind.
+        # A leftover of the name older versions downloaded to.
         cache.with_name(cache.name + ".new").unlink(missing_ok=True)
         ours = index_patchset(shipped)
-        # A copy fetched for other patches is never read again (see
-        # merge_indexes); it only looks like something that is in use.
+        # A copy fetched for other patches is never read again, so it is removed.
         if cache.is_file() and index_patchset(cache) != ours:
             cache.unlink()
-        # Into memory, not into a file: whatever goes wrong on the way, there
-        # is nothing beside the cache to clean up, however this process ends.
+        # Into memory, not a file, so nothing is left beside the cache however this ends.
         result = subprocess.run(
             ["curl", "-fsSL", "--connect-timeout", str(min(5, timeout)),
              "--max-time", str(timeout),
@@ -642,8 +479,7 @@ def refresh_index(url: str | None, cache: str | Path, shipped: str | Path, *,
 
 def index_info(url: str | None, cache: str | Path,
                shipped: str | Path) -> list[str]:
-    """What `winsteam-update.sh index` prints: where the index comes from,
-    when it was last asked, and which copies decide."""
+    """`winsteam-update.sh index` output: the address, when it was asked, which copies decide."""
     cache = Path(cache)
     lines = []
     off = index_address_off(url)
@@ -685,15 +521,7 @@ def status_of(index: Index, tag: str) -> str:
 
 
 def cef_gpu_of(index: Index, tag: str) -> bool | None:
-    """Whether GPU acceleration of the client UI was measured to be
-    available (the payload fits, or the build does not need it), None if
-    unsaid.
-
-    Entries written before the two questions were separated carry no
-    `cef_gpu`, and nothing is inferred for them: unknown stays unknown. The
-    index is only a hint anyway; whether acceleration is offered is decided
-    from the installed build (`30-wine-cross-gpu-cef.sh usable`).
-    """
+    """Whether the index says the client UI can be GPU-accelerated on the build; None if unsaid."""
     entry = index.get(tag) or {}
     value = entry.get("cef_gpu")
     if isinstance(value, bool):
@@ -702,14 +530,7 @@ def cef_gpu_of(index: Index, tag: str) -> bool | None:
 
 
 def whitelisted(index: Index) -> list[str]:
-    """Tags WinSteam's required patches are measured to fit, newest first.
-
-    This is the list the dropdowns offer: under the whitelist model a release
-    is not shown at all until it has been measured supported, so nothing in
-    the UI needs a per-entry verdict any more. Ordered by the recorded build
-    epoch because the tags themselves do not sort chronologically. See the
-    whitelist-wineland skill for how a new release earns an entry.
-    """
+    """Tags the required patches fit, newest first by recorded build epoch."""
     tags = [tag for tag in index if status_of(index, tag) == "supported"]
 
     def order(tag: str) -> tuple[int, str]:
@@ -745,30 +566,13 @@ def _provenance(patches_dir: str | Path) -> dict[str, str]:
 
 
 def works(tool_dir: str | Path, patches_dir: str | Path) -> tuple[bool, str]:
-    """(WinSteam runs on this build, why not). The whitelist verdict.
-
-    The same two things the required patch modules decide when they are
-    pointed at the tree, read ahead of time:
-
-      * module 10 must be applied already or must apply -- `patch --dry-run`
-        of the shipped payload against the stock proton script;
-      * the build's D7VK must be the commit the overlay payload (module 40)
-        was built from, because a ddraw.dll from another D7VK over this
-        build's D3D9 backend fails silently.
-
-    The cross-GPU CEF payload is deliberately not part of it; see cef_gpu.
-
-    The reason names everything that does not fit, in module order, joined
-    with "; ", so whoever rebuilds a payload for a build learns at once of
-    every module that does not go in, not only the first.
-    """
+    """(WinSteam runs on this build, every reason it does not joined with "; ")."""
     found = unfit(tool_dir, patches_dir)
     return not found, "; ".join(found)
 
 
 def unfit(tool_dir: str | Path, patches_dir: str | Path) -> list[str]:
-    """Every reason a required patch module does not fit this build; empty
-    when WinSteam runs on it. See works()."""
+    """Every reason a required patch module does not fit this build; empty when all fit."""
     found: list[str] = []
     tool = Path(tool_dir)
     patches = Path(patches_dir)
@@ -812,9 +616,7 @@ def unfit(tool_dir: str | Path, patches_dir: str | Path) -> list[str]:
 
 def payload_fits(tool_dir: str | Path, patches_dir: str | Path,
                  digests: dict[str, str]) -> bool:
-    """Whether the cross-GPU payload goes into this build: it measures a
-    recorded fingerprint and is the release that was recorded for. The same
-    rule as check(), from digests already taken."""
+    """Whether the cross-GPU payload goes into this build, by the rule of check()."""
     tag = build_tag(tool_dir)
     return bool(tag) and (digests["fingerprint"], tag) in fitted_builds(
         patches_dir)
@@ -823,19 +625,9 @@ def payload_fits(tool_dir: str | Path, patches_dir: str | Path,
 def index_entry(patches_dir: str | Path, digests: dict[str, str],
                 epoch: int = 0, tool_dir: str | Path | None = None,
                 ) -> IndexEntry:
-    """What the index records about one measured build.
-
-    `status` is whether WinSteam works on it (see works()); `cef_gpu` is
-    whether the client UI can be GPU-accelerated on it: the optional
-    cross-GPU CEF payload fits, or the build does not need one. Without a
-    tree to measure -- only the digests -- nothing can be said about `status`,
-    about the build's own winewayland or about which release it is, so the
-    entry is not whitelisted (an unmeasured build is never offered) and
-    `cef_gpu` is false.
-    """
+    """What the index records about one build; without a tree it is not whitelisted."""
     if tool_dir is None:
-        # No tree, so no release name either: the payload cannot be said to
-        # fit, whatever the fingerprint is.
+        # No tree means no release name, so the payload cannot be said to fit.
         supported, reason, cef_gpu = False, "the build was not measured", False
     else:
         supported, reason = works(tool_dir, patches_dir)
@@ -850,7 +642,6 @@ def index_entry(patches_dir: str | Path, digests: dict[str, str],
     }
 
 
-# ---------------------------------------------------------------------------
 def _repo() -> Path:
     return Path(__file__).resolve().parent
 
@@ -907,11 +698,7 @@ def main(argv: list[str]) -> int:
             print("WinSteam's required patches fit this build" if ok else why)
             return 0 if ok else 1
         if command == "record":
-            # Writes what a build measures, for the tree the payload was built
-            # against. Deliberately not run by setup: recording a fingerprint
-            # from whatever is installed would make the check tautological.
-            # The destination is an argument so a test can record somewhere
-            # that is not the shipped copy.
+            # Not run by setup: a fingerprint recorded from the installed build would prove nothing.
             destination = Path(argv[3]) if len(argv) > 3 else patches
             digests = component_digests(components(argv[2]))
             (destination / "compat-components.json").write_text(
@@ -919,10 +706,7 @@ def main(argv: list[str]) -> int:
             print(digests["fingerprint"])
             return 0
         if command == "index-add":
-            # What the watcher calls once per newly published release: measure
-            # the extracted tree, merge one entry, leave the rest alone. The
-            # index is rewritten sorted so a re-run produces no diff and a
-            # real change produces a small one.
+            # Merges one entry; the index is rewritten sorted so a re-run produces no diff.
             index_file = Path(argv[2])
             entry_tag = argv[3]
             digests = component_digests(components(argv[4]))
@@ -935,13 +719,10 @@ def main(argv: list[str]) -> int:
             entry = index_entry(patches, digests, build_epoch(argv[4]),
                                 argv[4])
             document.setdefault("builds", {})[entry_tag] = entry
-            # Which build the *CEF* payload came from; it is what cef_gpu is
-            # measured against, which need not be the build WinSteam targets.
+            # The build the CEF payload came from, which need not be the build WinSteam targets.
             document["payload_built_against"] = (
                 (payload / "built-against").read_text().strip())
-            # Which patches every entry was measured against. An entry
-            # measured before the patches changed is not true of these, so
-            # the builds the file already held are dropped with the old name.
+            # Entries taken against other patches are not true of these, so they are dropped.
             ours = patchset(patches)
             if document.get("patchset") not in (None, ours):
                 stale = sorted(set(document["builds"]) - {entry_tag})
@@ -963,20 +744,16 @@ def main(argv: list[str]) -> int:
                   f"payload {cef}")
             return 0
         if command == "index-status":
-            # For the shell half, which knows where its own index files are.
-            # Prints one word and always exits 0: an unknown build is not an
-            # error, it is the normal state of a release nobody has measured.
+            # Prints one word and always exits 0: an unknown build is not an error.
             print(status_of(merge_indexes(argv[3:]), argv[2]))
             return 0
         if command == "index-reason":
-            # Why the index does not whitelist a build. Empty for a supported
-            # or unknown one; always exits 0, like index-status.
+            # Empty for a supported or unknown build; always exits 0, like index-status.
             print((merge_indexes(argv[3:]).get(argv[2]) or {})
                   .get("reason", "") or "")
             return 0
         if command == "index-epoch":
-            # The build epoch an index records for a tag, which is what
-            # orders builds; empty when it records none. Always exits 0.
+            # Empty when the index records no epoch for the tag; always exits 0.
             raw = (merge_indexes(argv[3:]).get(argv[2]) or {}).get("epoch")
             print(raw if isinstance(raw, int) and not isinstance(raw, bool)
                   and raw > 0 else "")
@@ -986,9 +763,7 @@ def main(argv: list[str]) -> int:
                   else patchset(patches))
             return 0
         if command == "index-refresh":
-            # Says how it ended on one line. Exits 0 when the cached copy is
-            # as new as the address has, 1 when nothing could be fetched or
-            # what came was refused, 3 when fetching is off.
+            # Exits 0 when the cache is current, 1 when nothing usable came, 3 when fetching is off.
             args = [a for a in argv[2:] if a != "--force"]
             outcome, said = refresh_index(args[0], args[1], args[2],
                                           force="--force" in argv[2:])
@@ -1000,9 +775,7 @@ def main(argv: list[str]) -> int:
             print("\n".join(index_info(argv[2], argv[3], argv[4])))
             return 0
         if command == "index-whitelist":
-            # One tag per line, newest build first. This is the release list
-            # the updater and the dropdowns now work from: whitelisted builds
-            # are the only ones offered, so listing needs no network at all.
+            # One tag per line, newest build first.
             for tag in whitelisted(merge_indexes(argv[2:])):
                 print(tag)
             return 0
