@@ -67,6 +67,7 @@ from winsteam.games import (
     game_install_root,
     install_verdict,
     session_appid,
+    sort_starts_descending,
     sorted_game_items,
     steam_game_metadata,
     steam_last_played,
@@ -703,6 +704,8 @@ class Launcher(QMainWindow):
     def set_sort_mode(self, mode):
         if mode not in SORT_LABELS:
             return
+        if mode != self._sort_mode:
+            self._sort_descending = sort_starts_descending(mode)
         self._sort_mode = mode
         self._update_sort_controls()
         self.refill()

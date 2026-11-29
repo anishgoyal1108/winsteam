@@ -560,6 +560,39 @@ class SortControlTests(LauncherWidgetTest):
         self.assertFalse(window._sort_descending)
         self.assertEqual(window.refill.call_count, 2)
 
+    def test_recently_played_starts_with_the_newest_game(self):
+        window = self.make_window()
+
+        launcher.Launcher.set_sort_mode(window, "recently-played")
+
+        self.assertTrue(window._sort_descending)
+        self.assertEqual(window.sort_direction_btn.accessibleName(),
+                         "Sort descending")
+
+    def test_release_date_starts_with_the_newest_game(self):
+        window = self.make_window()
+
+        launcher.Launcher.set_sort_mode(window, "release-date")
+
+        self.assertTrue(window._sort_descending)
+
+    def test_alphabetical_starts_at_a_again(self):
+        window = self.make_window("recently-played", descending=True)
+
+        launcher.Launcher.set_sort_mode(window, "alphabetical")
+
+        self.assertFalse(window._sort_descending)
+        self.assertEqual(window.sort_direction_btn.accessibleName(),
+                         "Sort ascending")
+
+    def test_choosing_the_active_mode_again_keeps_a_reversed_order(self):
+        window = self.make_window("recently-played", descending=False)
+
+        launcher.Launcher.set_sort_mode(window, "recently-played")
+
+        self.assertFalse(window._sort_descending)
+        window.refill.assert_called_once_with()
+
 
 class SelectionTests(LauncherWidgetTest):
     def make_window(self):
@@ -4006,6 +4039,15 @@ class LauncherConstructionTests(LauncherWidgetTest):
         self.assertEqual(window._sort_mode, list(games_module.SORT_LABELS)[1])
         self.assertEqual([action.isChecked() for action in actions],
                          [False, True, False])
+
+    def test_recently_played_chosen_in_the_menu_lists_the_newest_first(self):
+        window = self.construct()
+
+        window.sort_menu.actions()[2].trigger()
+
+        self.assertEqual(window._sort_mode, "recently-played")
+        self.assertTrue(window._sort_descending)
+        self.assertIn("descending", window.sort_direction_btn.toolTip())
 
     def test_the_filter_field_says_what_it_filters(self):
         window = self.construct()

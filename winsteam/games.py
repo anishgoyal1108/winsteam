@@ -141,6 +141,11 @@ SORT_LABELS = {
     "recently-played": "Recently played",
 }
 
+
+def sort_starts_descending(mode: str) -> bool:
+    """Whether a sort order opens with its largest value: the newest date."""
+    return mode != "alphabetical"
+
 # Steam's own common/type for apps that are not a game to launch. The
 # toolmanifest.vdf check below is the on-disk version of the same question,
 # but it only answers it for tools that ship one: Proton Experimental and
