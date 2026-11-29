@@ -127,8 +127,7 @@ nothing:
     AppID 4183110 starting commit ... to "D:\Steam\steamapps\common\
     SteamLinuxRuntime_4" : 0 updated, 0 moved, 8003 deleted files
 
-That is from 2026-11-26, during the first session on the new build; the same
-thing happened on 2026-08-21. `_v2-entry-point` is among the deleted files,
+It happened on two occasions. `_v2-entry-point` is among the deleted files,
 so the session that did it was the last one that could start.
 
 `winsteam-runtime.sh` gives WinSteam its own copy, in
@@ -212,8 +211,8 @@ is merely dimmed is no longer reported to Windows as HDR
 
 ### Where the twenty cores go without it
 
-Measured on 2026-11-27 with `perf record -g` on `kwin_wayland` (KWin 6.8.3,
-Mesa 26.3.1), the interface forced onto the RTX 5090 on the release's own
+Measured with `perf record -g` on `kwin_wayland` (KWin 6.8.3,
+Mesa 26.3.1), the interface forced onto an NVIDIA GPU on the release's own
 two libraries, once on `wineland-11.0-20261124` and once on
 `wineland-11.0-20261119`. Both went from under 15 % to 1400–1700 % in the
 second the first window drew and to 2100–2300 % in the next, where the
@@ -223,7 +222,7 @@ KWin does not fail to show the window, and it does not retry anything. It
 copies. For a surface whose buffer belongs to a GPU it does not composite
 on, `SurfaceItem::preprocess` calls `MultiGpuSwapchain::copyRgbBuffer` for
 every frame, into memory the display GPU can read (`UDmabufAllocator` is in
-the same stacks). The copy is drawn with OpenGL, and on this desktop KWin's
+the same stacks). The copy is drawn with OpenGL, and on the test desktop KWin's
 only OpenGL for the NVIDIA card is Mesa's software rasteriser: the
 compositor is started with Mesa's EGL alone and is given only the AMD card
 (`KWIN_DRM_DEVICES`), which is how a desktop is set up when the NVIDIA card
@@ -248,12 +247,12 @@ being different), and nothing here has measured which is cheaper.
 
 ### What was measured
 
-2026-11-26, `wineland-11.0-20261124`, the interface on an RTX 5090, both
-monitors (240 Hz) on an RX 9060 XT, KDE Plasma 6.8 on Wayland, Steam as a
+`wineland-11.0-20261124`, the interface on an NVIDIA GPU, both
+monitors (240 Hz) on an AMD GPU, KDE Plasma 6.8 on Wayland, Steam as a
 Flatpak. Client only, three page changes, 45 s (Big Picture 40 s), sampled
 once a second. `kwin_wayland` in percent of one core; the machine has 32.
 
-| Interface | `kwin_wayland` median / highest second | Interface frames per second (median) | RX 9060 XT busy (median) |
+| Interface | `kwin_wayland` median / highest second | Interface frames per second (median) | Display GPU busy (median) |
 |---|---|---|---|
 | Software rendering | 17 % / 36 % | not measured | 33 % |
 | GPU, stock libraries | about 2500 % from the first frame; stopped by the watchdog after 8 s | | 16 % |
@@ -272,8 +271,8 @@ when the selected GPU is not one the desktop is shown on ("Used, but not
 natively").
 
 The frame counts in that table are per process, not per window: Wine's
-counter adds up every window the interface presents. Read again on
-2026-11-27 with DXVK's own log beside it, the main window presents at the
+counter adds up every window the interface presents. Read again
+with DXVK's own log beside it, the main window presents at the
 refresh rate and no faster (240.0 a second at most while its swapchain is in
 FIFO mode; with DXVK's limit set to 120 the total read 120, and 150 with the
 second window below). The readings of 270 are that window plus one that
@@ -283,7 +282,7 @@ FIFO and IMMEDIATE itself, ten to twenty times a minute. So there is no
 unpaced presentation to bind to the compositor's refresh, and the payload
 has no patch for it.
 
-### Measured again on 2026-11-27
+### Measured again with a second client
 
 The same machine and build, a second client in a prefix of its own with an
 empty library, 80 s a start, nine page changes, read from second 20 on. The
@@ -293,19 +292,19 @@ while the window was probably under another one (a new window that is not
 given the focus opens below the active one), left it at its idle value
 whatever the layout, and those are not in the table.
 
-| Interface | Starts | `kwin_wayland` median / highest second | RX 9060 XT busy, median (mean) |
+| Interface | Starts | `kwin_wayland` median / highest second | Display GPU busy, median (mean) |
 |---|---|---|---|
 | Software rendering, no GPU pinned for Steam | 1 | 21 % / 29 % | 46 % (47 %) |
-| RTX 5090, release's own libraries, `20261124` | 1 | 2144 % in second 7, stopped | |
-| RTX 5090, release's own libraries, `20261119` | 1 | 2272 % in second 7, stopped | |
-| RTX 5090, payload, `host-dmabuf` | 3 | 10 % / 14–31 % | 41–44 % (35–45 %) |
-| RTX 5090, payload, `host-shm` | 2 | 10 % / 15–16 % | 44 % (47–49 %) |
-| RTX 5090, payload, `host-dmabuf`, DXVK limited to 120 frames a second | 1 | 8 % / 13 % | 28 % (33 %) |
-| RX 9060 XT (the display GPU), payload installed | 1 | 9 % / 14 % | 18 % (17 %) |
-| RX 9060 XT, release's own libraries, `20261124` | 1 | 9 % / 14 % | 18 % (17 %) |
-| RX 9060 XT, release's own libraries, `20261119`, three page changes | 1 | 6 % / 27 % | 16 % (16 %) |
-| Big Picture, RX 9060 XT, payload installed | 1 | 11 % / 16 % | 37 % (37 %) |
-| Big Picture, RX 9060 XT, release's own libraries, `20261124` | 1 | 11 % / 23 % | 54 % (55 %) |
+| NVIDIA GPU, release's own libraries, `20261124` | 1 | 2144 % in second 7, stopped | |
+| NVIDIA GPU, release's own libraries, `20261119` | 1 | 2272 % in second 7, stopped | |
+| NVIDIA GPU, payload, `host-dmabuf` | 3 | 10 % / 14–31 % | 41–44 % (35–45 %) |
+| NVIDIA GPU, payload, `host-shm` | 2 | 10 % / 15–16 % | 44 % (47–49 %) |
+| NVIDIA GPU, payload, `host-dmabuf`, DXVK limited to 120 frames a second | 1 | 8 % / 13 % | 28 % (33 %) |
+| AMD GPU (the display GPU), payload installed | 1 | 9 % / 14 % | 18 % (17 %) |
+| AMD GPU, release's own libraries, `20261124` | 1 | 9 % / 14 % | 18 % (17 %) |
+| AMD GPU, release's own libraries, `20261119`, three page changes | 1 | 6 % / 27 % | 16 % (16 %) |
+| Big Picture, AMD GPU, payload installed | 1 | 11 % / 16 % | 37 % (37 %) |
+| Big Picture, AMD GPU, release's own libraries, `20261124` | 1 | 11 % / 23 % | 54 % (55 %) |
 
 What follows from it:
 
@@ -327,14 +326,14 @@ What follows from it:
 - **On the GPU the desktop is shown on, nothing needs replacing.** The
   release's own libraries ran clean there on both builds, in desktop mode
   and in Big Picture. This is the path a machine with one GPU takes. It was
-  seen on this pair only, by sending the second client to the RX 9060 XT
+  seen on one pair of GPUs only, by sending the second client to the display GPU
   for one start at a time.
 - **A game is not slower either way.** Sekiro (its engine holds 60 frames a
   second) through `winsteam-game.sh`, two starts on the release's own
   libraries with the software interface and two with the payload and the
   accelerated one, 67 s each after loading: 60.00 frames a second in all
   four, Wine's count (read every second and a half) within 59.56 to 60.42
-  on either side, the RTX 5090 at 14.5 to 15.0 % busy. A capped game cannot show a small
+  on either side, the game's GPU at 14.5 to 15.0 % busy. A capped game cannot show a small
   difference in rate; it would have shown stutter.
 
 Not measured: other pairs of GPUs, other compositors, a machine with one
@@ -368,7 +367,7 @@ its breakdown, so a mismatch can name what moved. Both have to match: the
 build's `version` file must name that release, and the tree must measure that
 fingerprint.
 
-The fingerprint alone was the rule until 2026-11-26, and it is not enough.
+The fingerprint alone is not enough.
 `wineland-11.0-20261119` measures exactly what `20261124` does and is 33 Wine
 commits older. With the payload of the one installed in the other, the Steam
 client took about 12 GB of memory a second from its first window on and never
@@ -392,14 +391,14 @@ payload and is not its release fails `check`, and with it the launch gate:
 reinstall this Proton build". The `cachyos-wineland-11.0-20260713.*` builds
 measure differently and are not supported any more.
 
-WinSteam carries one payload, for the newest release it was built for (the
-maintainer's decision, 2026-11-26). An older build on the whitelist runs
-without it. The rebuild was rehearsed for `wineland-11.0-20261119` that day
+WinSteam carries one payload, for the newest release it was built for.
+An older build on the whitelist runs
+without it. The rebuild was rehearsed for `wineland-11.0-20261119`
 and is not shipped: the three patches applied to its Wine commit unchanged,
 the two libraries built in the release's SDK container in under half a
 minute (as did the control build of the unpatched source, whose dynamic
 symbols equal the release's), and a client started on it with the interface
-on the RTX 5090 presented every window through host memory (`host-dmabuf`)
+on the NVIDIA GPU presented every window through host memory (`host-dmabuf`)
 with `kwin_wayland` at 11 to 13 % (median) and the session's memory flat at
 3.3 to 3.5 GiB. So a new release costs minutes when the patches still apply.
 
@@ -416,7 +415,7 @@ payload back.
 
 | Mode | What it does |
 |---|---|
-| `apply` | Fits: installs the two libraries, keeping the release's as `*.winsteam-orig`. Does not fit: puts the release's own back if an earlier payload is in their place, then prints `not installed` (the build draws the interface across GPUs by itself) or `skipped` (it does not), exit 0 |
+| `apply` | Fits: installs the two libraries and keeps the release's as `*.winsteam-orig`. Does not fit: puts the release's own back if an earlier payload is in their place, then prints `not installed` (the build draws the interface across GPUs by itself) or `skipped` (it does not), exit 0 |
 | `check` | Fits: the payload must be installed, else exit 1. Does not fit: exit 0, or exit 1 while an earlier payload is still in the build |
 | `active` | Exit 0 only when the two installed libraries are byte-identical to the payload. Prints nothing |
 | `usable` | Exit 0 when GPU acceleration can take effect in the build at all: the payload is installed, or the build draws the interface from any GPU by itself. Prints nothing |
@@ -445,17 +444,14 @@ launcher's GPU alignment and Settings ask the same code. With
 3. Otherwise GPU acceleration. If case 2 applied and `active` succeeded, the
    decision line ends "shown through system memory (…)".
 
-Big Picture (`-gamepadui`, `-bigpicture`, `-tenfoot`) follows the same rules.
-Until 2026-11-27 it was software whenever `active` failed: the 2888 % it cost
-the compositor was this same cross-GPU import, measured before the payload
-existed for this build, and the same-GPU case had not been measured. That
-case has since run clean on this machine, on the release's own libraries too
-([2026-11-27](#measured-again-on-2026-11-27)), and the cross-GPU case is rule
-2, so the rule of its own went.
+Big Picture (`-gamepadui`, `-bigpicture`, `-tenfoot`) follows the same rules:
+on the GPU the desktop is shown on it ran clean on the release's own
+libraries ([the second measurement](#measured-again-with-a-second-client)),
+and across GPUs it is rule 2.
 
 `WINSTEAM_CEF_FORCE_GPU=1` waives rules 1 and 2, for measuring them. Do not
 set it on a build without the payload unless a watchdog is running: the
-desktop stutters within a second (`e2e` tool `x-run.sh` is the pattern).
+desktop stutters within a second.
 
 ### HDR: what the payload fixes and what WinSteam does
 
@@ -471,21 +467,27 @@ Wine's traces on:
   target peak with the panel's EDID peak instead. After it: desktop in SDR,
   both monitors report sRGB, 8 bit; HDR on for one, that one reports HDR10,
   10 bit, and the other does not.
-- **An HDR10 swapchain is HDR10 only on Wine's primary monitor.** On the
-  other monitor of two it came up sRGB although Windows reported HDR there
-  and the call succeeded. Not fixed in Wine; `winsteam-game.sh` makes the
-  first output that was switched to HDR the session's primary monitor
-  (`WAYLANDDRV_PRIMARY_MONITOR`), which is also where a fullscreen game
-  opens. A value set by the user wins. Without an HDR output,
-  `run-winsteam-safe.sh` passes the desktop's primary monitor, which the
-  release asks for itself but from inside Steam's runtime, where the answer
-  never arrives.
-- With both in place the compositor received a PQ, BT.2020 image description
+- **The game opens on the monitor in HDR.** `winsteam-game.sh` makes the
+  first output that is in HDR the session's primary monitor
+  (`WAYLANDDRV_PRIMARY_MONITOR`), which is where a fullscreen game opens. A
+  value set by the user wins. Without an HDR output, `run-winsteam-safe.sh`
+  passes the desktop's primary monitor, which the release asks for itself
+  but from inside Steam's runtime, where the answer never arrives. An HDR10
+  swapchain does not need Wine's primary monitor: the test program got one
+  on the other monitor of two in 29 of 30 runs, in either arrangement.
+- **The game is told HDR is on.** A Direct3D 12 game with its HDR setting on
+  automatic stayed in SDR on an output in HDR until `DXVK_HDR=1` was set. A
+  launch with an output in HDR sets it, unless the game's environment or the
+  global one already names `DXVK_HDR` or `DXVK_NO_HDR`.
+- With these in place the compositor received a PQ, BT.2020 image description
   for the HDR10 swapchain (primaries 6, transfer function 11, the
   application's mastering metadata) and an scRGB one for the half-float
   swapchain, from the NVIDIA driver's own presentation path.
+- **Rarely an HDR10 swapchain comes up sRGB**: 2 of 34 runs of the test
+  program. The cause is not known.
 
-Whether the picture looks right on the panel was not judged by anyone.
+One game was looked at on the panel with `DXVK_HDR=1` set: its HDR picture
+was right.
 
 ## The whitelist
 
@@ -727,7 +729,7 @@ list, not replaced by it. Wine reads the variable into a 1024-character
 buffer and ignores a longer value altogether, so products that are not
 plugged in are left off first when the list would not fit.
 
-Measured 2026-11-26 on `wineland-11.0-20261124` with Sekiro (814380), the
+Measured on `wineland-11.0-20261124` with Sekiro (814380), the
 host's `hid-steam` bound to the controller, and a configuration with nothing
 ticked:
 
@@ -738,7 +740,7 @@ ticked:
 | `config/virtualgamepadinfo.txt` | 0 bytes | slot 0: `Steam Controller`, `0x28de`/`0x1302`, `type=steam` |
 | Per-game layout | loaded for no controller | loaded for controller 0 when the game takes focus, the desktop layout when it loses it |
 | In the game | no Steam button, no trackpad | sticks, buttons and the right trackpad work; the Steam button opens the overlay |
-| Controller switched on after the client started | no new line in the client's log (measured earlier the same day) | switched on 26 s in: established, layout loaded, Steam button logged |
+| Controller switched on after the client started | no new line in the client's log | switched on 26 s in: established, layout loaded, Steam button logged |
 | Controller on a cable (`28de:1302`), plugged in at start | the client finds no controller device at all | opened "via USB", XInput slot 0 reserved, layout loaded |
 | Cable plugged in while the session was up | not run | opened two seconds after the kernel saw it |
 
@@ -749,7 +751,7 @@ compatible device", and the game reads it through XInput. The client never
 learns of it: no layout, no Steam button, no gyro. The firmware can also act
 as a mouse and keyboard without any driver ("lizard mode": every slot
 interface carries Mouse and Keyboard top-level usages), which is how The
-Longest Journey (6310) followed the pads on 2026-08-23 while the client
+Longest Journey (6310) followed the pads while the client
 logged the controller as disconnected. The check that Steam Input is live is
 the client's own log and `virtualgamepadinfo.txt`, as in the table.
 
@@ -775,9 +777,9 @@ A legacy title is not slowed by the list. Max Payne (12140) under D7VK,
 through `overlay-harness.py`, passed with the automatic list and with the
 switch off, and reached its renderer in the same time: the game process
 16.0 s after launch in both, and D7VK's `ddraw.dll` mapped 17.5 s and 17.3 s
-after the process started (17.2 s in the 0.2.0 run, when the list was
+after the process started (17.2 s in an earlier run, when the list was
 empty). With the list, the client had the controller established during the
-run and loaded a layout for the game when it took focus, so the August
+run and loaded a layout for the game when it took focus, so the earlier
 conclusion that per-game Steam Input cannot be reached for DirectDraw titles
 was a consequence of the empty list; whether input then arrives in such a
 game was not tried by hand.
@@ -811,3 +813,24 @@ entry the client also lists the puck's `MI_06` as a second controller
 ("Controller 4") that stays disconnected, and logs
 `BYieldingCompleteSteamControllerRegistration ... Invalid Parameter`;
 neither affected input.
+
+## Switches of the scripts
+
+Set in the environment of the command, or given as an argument.
+
+| Script | Switch | What it does |
+|---|---|---|
+| `winsteam-game.sh APPID` | `FORCE_RESTART=1` | A session that is up with another game's environment is stopped and started again with this game's |
+| | `NO_LAUNCH=1` | Sets the session up and does not start the game |
+| | `FORCE_INSTALL_STATE=1` | Starts a game whose install is not ready; without it such a start ends with exit code 5 |
+| `gen-game-shortcuts.sh` | `DRY_RUN=1` | Lists what would be written, and with `PRUNE=1` what would be removed |
+| | `PRUNE=1` | Removes the generated entries of games that no library holds any more |
+| | `CLEAN=1` | Removes the generated entries and exits |
+| `install-prefix-graphics.sh` | `DRY_RUN=1` | Prints what would be set and changes nothing |
+| `winsteam-stop.sh` | `--force` | Skips the clean exit |
+| | `--status` | Reports what is running and changes nothing |
+| `winsteam-cef.sh` | (run directly) | Prints how the Steam interface would render, and the rule that decided it |
+
+A game inherits the environment `steam.exe` started with, so one Steam
+session carries one game's settings: `winsteam-game.sh` starts the client
+with them and then starts the game in it.
