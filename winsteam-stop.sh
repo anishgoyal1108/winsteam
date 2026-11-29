@@ -1,16 +1,5 @@
 #!/bin/sh
-# winsteam-stop.sh: stop the Windows Steam session completely.
-#
-#   winsteam-stop.sh            stop it, waiting for a clean exit first, then
-#                               for the launch that started it to put HDR and
-#                               the GPU profile back
-#   winsteam-stop.sh --force    skip the clean exit and kill straight away
-#   winsteam-stop.sh --status   report what is running, change nothing
-#
-# Stopping in the wrong order brings Steam back: the wrapper relaunches the
-# client when it exits with 42, which is how "Restart Steam" works. So the
-# wrapper goes first, then the client is asked to exit (flushing its config),
-# then wineserver -k takes down anything still holding the prefix.
+# Stops the Windows Steam session; --force skips the clean exit, --status only reports.
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
@@ -20,16 +9,10 @@ LOG="$WINSTEAM_LOG_DIR/winsteam-stop.log"
 mkdir -p "$WINSTEAM_LOG_DIR" 2>/dev/null
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
 
-# Never a bare `pkill -f` on a pattern this script's own command line contains:
-# the invoking shell matches itself and the script dies mid-way. Every search
-# below excludes this process and its parent.
 SELF=$$
 CURRENT_UID=$(id -u)
 
-# The whole ancestor chain, not just the immediate parent. This script is run
-# from a shell, which may itself have been run from another shell whose command
-# line names this script; excluding only the parent still let a grandparent be
-# matched and, in one case, killed.
+# Every ancestor is excluded: pgrep -f matches any shell whose command line names this script.
 ANCESTORS=" $SELF "
 _a=$SELF
 while [ -n "$_a" ] && [ "$_a" != "0" ] && [ "$_a" != "1" ]; do
@@ -37,11 +20,7 @@ while [ -n "$_a" ] && [ "$_a" != "0" ] && [ "$_a" != "1" ]; do
     [ -n "$_a" ] && ANCESTORS="$ANCESTORS$_a "
 done
 
-# Is this pid really RUNNING the wrapper, or does its command line merely
-# mention it? `pgrep -f` cannot tell the difference, so it matched a terminal
-# in which the command had been typed, an editor with the file open, and this
-# script's own caller. Only argv[0] and argv[1] are considered: a shell script
-# runs as `sh /path/run-winsteam-safe.sh`, so the name is always one of those.
+# Whether the pid runs the wrapper: only argv[0] and argv[1] count, not a mention elsewhere.
 runs_script() {
     _cmd=$(tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | head -2)
     for _f in $_cmd; do
@@ -53,9 +32,7 @@ runs_script() {
 }
 
 pids_matching() {
-    # Zombies are filtered out. A zombie has already exited and holds no files,
-    # sockets or prefix locks; counting one as "still running" made this script
-    # report failure for a session that had in fact stopped.
+    # Zombies are skipped: they have exited and hold no files, sockets or prefix locks.
     for _p in $(pgrep -f "$1" 2>/dev/null); do
         case "$ANCESTORS" in *" $_p "*) continue ;; esac
         _st=$(ps -o stat= -p "$_p" 2>/dev/null | tr -d ' ')
@@ -67,8 +44,7 @@ pids_matching() {
     done
 }
 
-# Signal a pid and say what happened, whether or not kill succeeds: a kill
-# that fails must leave a trace, or a surviving process goes unexplained.
+# A kill that fails is logged, so a surviving process is explained.
 signal() {
     _sig=$1; _p=$2; _what=$3
     if kill "-$_sig" "$_p" 2>/dev/null; then
@@ -80,10 +56,7 @@ signal() {
     fi
 }
 
-# Wait for a set of pids to actually go away, rather than assuming a signal was
-# instant. Steam under Flatpak takes a few seconds to tear its sandbox down, and
-# checking immediately after the kill reported a failure for a session that was
-# already on its way out.
+# Waits for the pids to go: Steam under Flatpak takes a few seconds to tear its sandbox down.
 wait_gone() {
     _lister=$1; _secs=$2
     _n=0
@@ -95,10 +68,7 @@ wait_gone() {
 }
 
 client_pids() {
-    # The Windows-side processes. Names are truncated to 15 characters first:
-    # the kernel stores only that much in comm, so `pgrep -x steamwebhelper.exe`
-    # (18 characters) silently matches nothing and the CEF children survived
-    # every attempt to stop them.
+    # Names are cut to 15 characters, all the kernel keeps in comm, or pgrep -x matches nothing.
     for _n in steam.exe steamwebhelper.exe steamservice.exe \
               steamerrorreporter.exe; do
         for _p in $(pgrep -x "$(printf '%.15s' "$_n")" 2>/dev/null); do
@@ -119,11 +89,7 @@ descendants() {
     done
 }
 
-# A wrapper serves this prefix when the file beside the prefix names it
-# (run-winsteam-safe.sh writes it), or, for a wrapper started before that
-# file existed, when something it started carries the prefix. The wrappers
-# of other prefixes are left alone: a sandbox's wrapper is not the user's,
-# and stopping one must not stop the other.
+# A wrapper serves this prefix when the pid file names it or one of its descendants carries it.
 wrapper_pids() {
     _own=$(cat "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null)
     for _p in $(pids_matching "run-winsteam-safe\.sh"); do
@@ -171,18 +137,13 @@ session_pids() {
     } | sort -u
 }
 
-# This user's Windows Steam and wine server processes whose environment
-# cannot be read, so whose prefix cannot be told: they run in another
-# sandbox or namespace, or have made themselves unreadable. Without this a
-# stop that could see nothing said "Windows Steam is stopped" while a client
-# of this prefix ran on where it could not look.
+# Processes of this user whose environment cannot be read, so whose prefix cannot be told.
 unreadable_pids() {
     for _n in steam.exe steamwebhelper.exe wineserver; do
         for _p in $(pgrep -u "$CURRENT_UID" -x "$(printf '%.15s' "$_n")" 2>/dev/null); do
             case "$ANCESTORS" in *" $_p "*) continue ;; esac
             cat "/proc/$_p/environ" >/dev/null 2>&1 && continue
-            # A zombie's environment cannot be read either, and it holds
-            # nothing: it has exited and is only waiting to be reaped.
+            # A zombie cannot be read either, and holds nothing.
             case "$(ps -o stat= -p "$_p" 2>/dev/null | tr -d ' ')" in
                 ""|Z*) continue ;;
             esac
@@ -211,21 +172,14 @@ fi
 
 log "=== stop requested (mode=${MODE:-clean}) ==="
 
-# 1. The restarter first. While this lives, anything that makes Steam exit 42
-#    simply brings it back.
+# 1. The wrapper first: while it lives, a client that exits with 42 is started again.
 for p in $(wrapper_pids); do signal TERM "$p" wrapper; done
 wait_gone wrapper_pids 5 || {
     for p in $(wrapper_pids); do signal KILL "$p" wrapper; done
     wait_gone wrapper_pids 5
 }
 
-# 2. Ask Steam to exit properly, so it flushes localconfig and libraryfolders.
-#    Skipped with --force, where the caller has decided it is already wedged.
-#    Asked the way the client is asked to do anything, steam://exit through
-#    a steam.exe in the prefix (never starting a client that is not up): a
-#    SIGTERM ends a Wine process without letting it run its own shutdown, so
-#    the step did not do what it is here for. TERM is only for a client that
-#    has not gone after that.
+# 2. Steam is asked through steam://exit so it flushes its config; TERM skips its own shutdown.
 EXIT_WAIT=${WINSTEAM_STOP_EXIT_WAIT:-20}
 if [ "$MODE" != "--force" ] && [ -n "$(client_pids)" ]; then
     echo "asking Steam to exit..."
@@ -247,13 +201,11 @@ if [ "$MODE" != "--force" ] && [ -n "$(client_pids)" ]; then
     log "after asking: $(client_pids | tr '\n' ' ')"
 fi
 
-# 3. Tear down the prefix. This is what actually catches the CEF children and
-#    anything else holding the prefix open.
+# 3. wineserver -k takes down the CEF children and anything else that holds the prefix.
 WS="$WINSTEAM_TOOL_DIR/files/bin/wineserver"
 if [ -x "$WS" ] && [ -d "$WINSTEAM_PREFIX" ]; then
     echo "shutting down the wine prefix..."
-    # Run it where Proton ran: under Flatpak the server socket lives in the
-    # sandbox's namespace, so a host-side wineserver would not find it.
+    # Run where Proton ran: under Flatpak the server socket lives in the sandbox namespace.
     winsteam_run_shell '
         WINEPREFIX="$1"; WS="$2"
         export WINEPREFIX
@@ -263,9 +215,7 @@ if [ -x "$WS" ] && [ -d "$WINSTEAM_PREFIX" ]; then
     sleep 2
 fi
 
-# 4. Whatever is left gets killed outright, and then we wait for it to go.
-#    Prefix membership comes from the process environment, so this also catches
-#    the active game and wineserver instead of stopping at Steam and CEF.
+# 4. Whatever is left is killed; membership is by environment, so the game and wineserver count.
 if [ -n "$(session_pids)" ]; then
     echo "force-stopping remaining processes..."
     _round=0
@@ -286,9 +236,7 @@ _w=$(wrapper_pids | tr '\n' ' ')
 _c=$(client_pids | tr '\n' ' ')
 _p=$(prefix_pids | tr '\n' ' ')
 if [ -n "$_w$_c$_p" ]; then
-    # Distinguish "refused to die" from "not ours to kill": a process owned by
-    # another user cannot be signalled at all, and saying "still running" without
-    # that detail sends people looking for a fault in Steam.
+    # A process of another user cannot be signalled; the warning says so.
     _foreign=""
     for p in $_w $_c $_p; do
         kill -0 "$p" 2>/dev/null || _foreign="$_foreign $p"
@@ -310,33 +258,20 @@ if [ -n "$_u" ]; then
     log "UNKNOWN: unreadable environment of pid(s) $_u"
     exit 1
 fi
-# Whose environment the session carried: nobody's now. A launch into a
-# client that is not up anymore was told the name of a game long stopped.
+# No session is up, so no game owns its environment.
 rm -f "$WINSTEAM_STATE/session-appid"
-# 6. Let the launch that owns the session finish its own teardown.
-#    winsteam-game.sh switches things for the game -- HDR on the monitor, the
-#    Flatpak GPU profile -- and puts them back when it sees the client gone.
-#    It looks every ten seconds, so this script could report "stopped" up to
-#    ten seconds before the display leaves HDR, and anything that checked
-#    the display straight afterwards would see the game's state. Its sleep is
-#    ended so it looks now, and its token going away is the sign that it has
-#    finished.
-#    Bounded: a launch that does not finish in time is reported, not waited
-#    on, and the session is stopped either way.
+# 6. The owning launch restores HDR and the GPU profile: end its sleep, wait for its token to go.
 OWNER_FILE="$WINSTEAM_STATE/session-owner"
 # Seconds to wait. The tests shorten it; nothing else sets it.
 OWNER_WAIT=${WINSTEAM_STOP_OWNER_WAIT:-15}
 
-# The pid of a live winsteam-game.sh that holds the token, if there is one to
-# wait for. Not this script's own caller: a launch that restarts the client
-# stops the old session from inside itself and is nowhere near its teardown.
+# The pid of a live winsteam-game.sh that holds the token, unless it is an ancestor of this script.
 session_owner() {
     _o=$(cat "$OWNER_FILE" 2>/dev/null) || return 1
     case "$_o" in ""|*[!0-9]*) return 1 ;; esac
     case "$ANCESTORS" in *" $_o "*) return 1 ;; esac
     kill -0 "$_o" 2>/dev/null || return 1
-    # A stale token whose pid now belongs to something else is nobody to
-    # wait for.
+    # A stale token whose pid belongs to something else is nobody to wait for.
     tr '\0' '\n' < "/proc/$_o/cmdline" 2>/dev/null | head -3 |
         grep -q 'winsteam-game\.sh$' || return 1
     printf '%s\n' "$_o"
