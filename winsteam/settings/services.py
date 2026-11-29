@@ -1,9 +1,4 @@
-"""Configuration and operational services for the WinSteam settings UI.
-
-Kept out of winsteam_launcher.py so the launcher stays a per-game editor.
-SettingsActions holds the application-wide configuration and maintenance
-operations shared by the composed settings dialog.
-"""
+"""Configuration and operational services for the WinSteam settings UI."""
 
 import json
 from datetime import datetime
@@ -38,47 +33,29 @@ from winsteam.logs import Runner
 from winsteam.settings import backup as backup_mod
 from winsteam.ui.theme import set_tone
 
-# Application-wide environment offered as checkboxes. Anything not listed can
-# still be typed into the free-form box; these are just the common ones.
+# Application-wide environment offered as checkboxes; anything else goes in the free-form box.
 GLOBAL_ENV_CHOICES = [
     (option.pair, option.description) for option in ENV_OPTIONS
 ]
 
 
 def hid_devices():
-    """The HID devices plugged in. Never fatal: an empty list just means the
-    picker falls back to free text."""
+    """The HID devices plugged in; an empty list makes the picker fall back to free text."""
     try:
         return hid.devices()
     except OSError:
         return []
 
 
-# ---------------------------------------------------------------------------
-# wine prefix registration
-# ---------------------------------------------------------------------------
-# The prefix is what makes an install "set up": everything else (the compat
-# tool, the patches, the client) is either shared or lives inside it. So the
-# launcher gates on this, and a user who already has a prefix from an earlier
-# install can point at it instead of building a new one.
-
-
 def windows_client_installed() -> bool:
-    """True when a Windows Steam client actually exists at the resolved prefix.
-
-    Deliberately checks for steam.exe rather than just a config key: a key
-    pointing at a directory that was moved or deleted is not a working setup,
-    and silently loading an empty launcher is worse than offering the wizard.
-    """
+    """True when steam.exe exists at the resolved prefix, not just a config key that names it."""
     return steam_client_in(env.steam_dir)
 
 
 def _prefix_root_warnings(root):
     """Non-fatal things worth saying about an otherwise usable prefix root."""
     warnings = []
-    # protonfixes parses an app id out of the prefix path and raises IndexError
-    # when there are no digits in it, which surfaces as an opaque crash at
-    # launch. Cheap to catch here, miserable to diagnose later.
+    # protonfixes parses an app id out of the prefix path and raises IndexError without digits.
     if not any(c.isdigit() for c in root.name):
         warnings.append(
             f"the directory name {root.name!r} has no digits in it. "
@@ -96,15 +73,7 @@ def _prefix_root_warnings(root):
 
 
 def normalize_prefix_root(path: str | Path) -> tuple[Path | None, str | None]:
-    """Map whatever the user picked in the file dialog onto the prefix root.
-
-    People reasonably point at any of three levels, so accept all of them:
-        <root>                              (contains pfx/)
-        <root>/pfx                          (contains drive_c/)
-        <root>/pfx/drive_c/Program Files (x86)/Steam
-    Returns (root: Path, warning: str|None), or (None, reason) if it is not a
-    wine prefix at all.
-    """
+    """Map the picked folder, at any of three depths, to (root, warning) or (None, reason)."""
     if not str(path).strip():
         return None, "no path given"
     p = Path(path).expanduser().resolve()
@@ -128,18 +97,8 @@ def register_prefix(root) -> None:
     clear_needs_setup()
 
 
-# ---------------------------------------------------------------------------
-# first-time-setup state and data reset
-# ---------------------------------------------------------------------------
 def _setup_marker() -> Path:
-    """The flag a reset drops so the launcher offers first-time setup again.
-
-    A reset deletes the config that told WinSteam where its prefix and
-    libraries are, but it deliberately keeps the wine prefix, so steam.exe is
-    still on disk and windows_client_installed() alone would send the user
-    straight back to a launcher that has forgotten everything. This marker
-    forces the setup gate until setup runs or a prefix is located again.
-    """
+    """The flag a reset drops so the launcher offers first-time setup over a kept prefix."""
     return env.state / "needs-first-time-setup"
 
 
@@ -165,23 +124,12 @@ def needs_first_time_setup() -> bool:
 
 
 def reset_kept_client() -> bool:
-    """Whether the gate is up after a reset that left the client in place.
-
-    The gate must not then say "No Windows Steam client was found yet" above
-    a prefix that holds one.
-    """
+    """Whether the gate is up after a reset that left the client in place."""
     return _setup_marker().exists() and windows_client_installed()
 
 
 def _safe_to_remove(path: Path) -> bool:
-    """Whether a reset may delete this path.
-
-    Reset targets are resolved from the live config (env.cache, env.prefix_root
-    and friends), and a restored backup can steer those. This refuses to delete
-    the home directory, an ancestor of it, or a well-known user data folder, so
-    a poisoned WINSTEAM_CACHE=~/Pictures cannot turn a reset into data loss well
-    outside WinSteam.
-    """
+    """Whether a reset may delete this path: never home, an ancestor of it or a user data folder."""
     try:
         resolved = path.resolve()
         home = Path.home().resolve()
@@ -198,16 +146,8 @@ def _safe_to_remove(path: Path) -> bool:
 
 
 def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
-    """Every path holding WinSteam's own cache, settings and per-game data.
-
-    Never the wine prefix unless include_prefix, and never a game's installed
-    tree, which lives in a Steam library rather than here. Reset uses this so
-    "reset data" cannot reach through to a game a user has spent hours
-    downloading.
-    """
-    # Logs are deliberately left alone: they are diagnostics, not settings or
-    # per-game data, and a reset is often the thing whose outcome the next log
-    # line explains.
+    """Every path holding WinSteam's own cache, settings and per-game data; the prefix if asked."""
+    # Logs stay: they are diagnostics, and often explain the reset.
     paths = [
         env.cache,
         config_path(),
@@ -215,16 +155,11 @@ def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
         env.home / "winsteam-games.conf",   # legacy location
         env.state / "session-appid",
         env.state / "session-owner",
-        # Per-game data too: each game's
-        # renderer settings (winsteam.renderer.config.config_root, spelled
-        # out so it follows the config_path this module is given), and the
-        # copies of them a running game reads, which live in the prefix
-        # root (active_config_root) but are WinSteam's, not the client's.
+        # Per-game renderer settings, and the copies a running game reads from the prefix root.
         config_path().parent / "renderers",
         Path(env.prefix_root) / "renderers",
     ]
-    # Copies of the per-game configuration beside it: GamesConf.save keeps
-    # one as games.conf.bak, and older ones carry a suffix after it.
+    # GamesConf.save keeps games.conf.bak beside the config; older copies carry a suffix.
     games = Path(env.games_conf)
     try:
         paths += sorted(p for p in games.parent.iterdir()
@@ -233,19 +168,13 @@ def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
     except OSError:
         pass
     if include_prefix:
-        # The prefix holds the Windows Steam install and anything on C:, which
-        # is why removing it is a separate, louder choice.
+        # The prefix holds the Windows Steam install and everything on C:.
         paths.append(env.prefix_root)
     return paths
 
 
 def prefix_library_games() -> list[tuple[str, int]]:
-    """The games installed in the prefix's own library, as (name, bytes).
-
-    A first install lands there, on C:, under WinSteam's state directory, and
-    "Reset everything" deletes it with the prefix, so the reset names them
-    rather than saying "Either choice keeps your installed games".
-    """
+    """The games installed in the prefix's own library, as (name, bytes), for the reset to name."""
     steamapps = Path(env.steam_dir) / "steamapps"
     games: list[tuple[str, int]] = []
     try:
@@ -288,10 +217,7 @@ RESET_KEEPS = ("Menu entries WinSteam added, their icons and the backups of "
 
 
 def mappings_kept_text() -> str:
-    """What the reset says about the Proton mappings WinSteam wrote into the
-    Linux client, when it wrote any: they are in the Linux client's config,
-    which a reset does not touch, and their record in the state folder stays
-    with them, so Settings can still take them back."""
+    """What the reset says about the Proton mappings in the Linux client, which it leaves alone."""
     rows = linux_mapping.read_record(env.state / linux_mapping.RECORD_NAME)
     if not rows:
         return ""
@@ -301,12 +227,7 @@ def mappings_kept_text() -> str:
 
 
 def restored_prefix_note(settings: str) -> str:
-    """What to say when a backup names a prefix that holds no client here.
-
-    A backup carries WINSTEAM_PREFIX_ROOT as written; restored on another
-    machine, or after the prefix went, the config names a prefix that does
-    not exist and the launcher then shows first-time setup.
-    """
+    """What to say when a backup names a prefix that holds no client here."""
     root = ""
     for line in settings.splitlines():
         key, sep, value = line.partition("=")
@@ -323,11 +244,7 @@ def restored_prefix_note(settings: str) -> str:
 
 
 def restore_backup_interactively(parent) -> bool:
-    """Ask for a .bak, confirm, and write its settings and per-game config.
-
-    Used by Settings and by the setup gate, which cannot reach Settings.
-    True when the backup was restored.
-    """
+    """Ask for a .bak, confirm, and write its settings and per-game config; True when restored."""
     path, _ = QFileDialog.getOpenFileName(
         parent, "Restore WinSteam from backup", str(Path.home()),
         "WinSteam backup (*.bak);;All files (*)")
@@ -362,12 +279,7 @@ def restore_backup_interactively(parent) -> bool:
 
 
 def backup_payload() -> tuple[str, str]:
-    """The two texts a backup preserves: the settings file and the per-game
-    config, each read verbatim so comments and hand edits survive.
-
-    A file that is not there is backed up as empty. One that is there but
-    cannot be read raises OSError: a backup without it would not hold it.
-    """
+    """The settings file and per-game config, verbatim; a missing file reads as empty."""
     def read(path: Path) -> str:
         try:
             return path.read_text(encoding="utf-8", errors="surrogateescape")
@@ -377,19 +289,12 @@ def backup_payload() -> tuple[str, str]:
     return read(config_path()), read(env.games_conf)
 
 
-# A config key WinSteam and winsteam-env.sh will actually honour. Anything
-# else in a restored settings file is dropped rather than written back: the
-# shell reader evaluates keys, so a line like WINSTEAM_x:-}"$(cmd)" in an
-# untrusted backup must never reach config_path().
+# Only these keys are written back from a backup, because the shell reader evaluates keys.
 _SETTING_KEY = re.compile(r"^WINSTEAM_[A-Z0-9_]+$")
 
 
 def _sanitize_settings(text: str) -> str:
-    """Keep comments and well-formed WINSTEAM_ assignments; drop the rest.
-
-    A backup of a user's own config only ever holds those, so this is lossless
-    for a real backup and defuses a hand-crafted one.
-    """
+    """Keep comments and well-formed WINSTEAM_ assignments; drop the rest."""
     kept = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -411,29 +316,13 @@ def _default_backup_name() -> str:
 
 
 def _restored_file(payload: str) -> bytes:
-    """A backup payload as the bytes of the file it came from.
-
-    A backup carries each payload without its outer line breaks (the fence
-    above it counts lines), so the last line arrives unterminated. Written
-    back that way, the settings file loses its last setting on the shell
-    side: winsteam-env.sh reads it a line at a time, and `read` reports a
-    line with no line break after it as the end of the file. With
-    WINSTEAM_TOOL last, the launcher would show the restored build while the
-    session scripts fall back to whichever build is newest on disk.
-    """
+    """A backup payload as file bytes, newline-terminated so the shell reader sees the last line."""
     text = payload.rstrip("\n")
     return (text + "\n" if text else "").encode("utf-8", "surrogateescape")
 
 
 def restore_from_backup(backup) -> None:
-    """Write a parsed backup's settings and per-game config back to disk.
-
-    The per-game config is written to the CURRENT games-conf path, resolved
-    before the restored settings take effect: a backup must not be able to
-    redirect the write (via a WINSTEAM_GAMES_CONF in its settings) to a file
-    outside WinSteam's own storage. The launcher reloads the environment once
-    the dialog closes, so the restored settings still take effect.
-    """
+    """Write a backup's settings and per-game config to disk, the latter at the current path."""
     games_path = env.games_conf
     settings_path = config_path()
     settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -444,12 +333,8 @@ def restore_from_backup(backup) -> None:
     clear_needs_setup()
 
 
-# ---------------------------------------------------------------------------
 def proton_installed_text(new: str, old: str, compat_dir) -> str:
-    """What a finished install did. It said "The previous build was kept for
-    rollback", and there is no rollback: the build it replaces stays in its
-    own folder, unused, and a prefix does not go back to an older build
-    safely (winsteam-update.sh refuses to move one there on its own)."""
+    """What a finished install did; the replaced build stays in its folder but is not a way back."""
     text = f"{new} is now in use."
     if old and old != new:
         text += (f"\n\nThe build it replaces, {old}, stays in "
@@ -460,21 +345,14 @@ def proton_installed_text(new: str, old: str, compat_dir) -> str:
 
 
 class SettingsActions(QDialog):
-    """Operational settings slots used by the composed dialog.
-
-    The presentation lives in winsteam/settings/dialog.py; this class keeps
-    the established prefix, library, update, review, and reset behavior.
-    The composing dialog must assign the widgets declared below before its
-    slots can fire.
-    """
+    """Operational settings slots; the composing dialog assigns the widgets declared below."""
 
     lib_list: QListWidget = None  # type: ignore[assignment]
     lib_note: QLabel = None  # type: ignore[assignment]
     prefix_edit: QLineEdit = None  # type: ignore[assignment]
     prefix_note: QLabel = None  # type: ignore[assignment]
     proton_combo: QComboBox = None  # type: ignore[assignment]
-    # What the launcher does once this dialog has closed: "open-wizard"
-    # after run_first_time_setup, None otherwise.
+    # What the launcher does once this dialog has closed: "open-wizard" or None.
     post_action: str | None = None
     _proton_start = ""
     # The Proton install Save started, while it runs and after it ended.
@@ -482,13 +360,12 @@ class SettingsActions(QDialog):
     _proton_want = ""
     _proton_kept = ""
 
-    # ---- maintenance ------------------------------------------------------
+    # Maintenance
     def open_logs(self):
         logs.LogViewer(self).exec()
 
     def remove_linux_mappings(self) -> None:
-        """Take back the Proton mappings WinSteam wrote for the games it
-        started (winsteam/linux_mapping.py)."""
+        """Take back the Proton mappings WinSteam wrote for the games it started."""
         record = env.state / linux_mapping.RECORD_NAME
         written = linux_mapping.read_record(record)
         if not written or not env.steam_root:
@@ -522,8 +399,7 @@ class SettingsActions(QDialog):
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
             return
-        # PRUNE=1: the entries of games no library has any more go too
-        # (setup runs the same script without it, adding only).
+        # PRUNE=1 also removes the entries of games no library has any more.
         r = self._run_script(
             ["sh", str(script)], 600, "Desktop shortcuts",
             environment=dict(os.environ, PRUNE="1"),
@@ -543,25 +419,15 @@ class SettingsActions(QDialog):
         )
 
     def select_wineland(self) -> None:
-        """Refresh the whitelist and put the newest build in front of the user.
-
-        There is nothing to "check" upstream any more: only whitelisted
-        builds are offered or installable, so choosing a version is a local
-        question. A published release that is absent here has simply not
-        been measured against the bundled patches yet -- the
-        whitelist-wineland skill is how it gets measured and added.
-        """
+        """Refresh the whitelist and select the newest whitelisted build for the user."""
         installed = env.installed_tag()
-        # The button is the question, so the address is asked now whatever
-        # the once-a-day rule says, and the window waits for the answer: ten
-        # seconds at the very worst.
+        # The button is the question, so the list is fetched now whatever the once-a-day rule says.
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             outcome, said = compat_mod.refresh_outcome(force=True)
         finally:
             QApplication.restoreOverrideCursor()
-        # Said only when the published list was asked for and not read: the
-        # answer below is then what this machine already knew.
+        # Said only when the published list was asked for and not read.
         unread = ""
         if outcome in compat_mod.INDEX_NOT_READ:
             unread = ("\n\nThe published list of measured builds was not "
@@ -586,9 +452,7 @@ class SettingsActions(QDialog):
                 f"{newest}{unread}",
             )
             return
-        # Put the one worth installing in front of the user rather than
-        # making them find it, and say that it is there: the text must not
-        # ask to replace a Proton version this has already selected.
+        # Select the newest build for the user and say that it is selected.
         idx = self.proton_combo.findData(newest)
         if idx >= 0:
             self.proton_combo.setCurrentIndex(idx)
@@ -607,16 +471,7 @@ class SettingsActions(QDialog):
         )
 
     def check_winsteam(self) -> None:
-        """Ask winsteam-selfupdate.sh, and offer an install only where it can
-        put one in.
-
-        Its exit codes: 0 up to date, 10 a newer release it can install here,
-        11 a newer release this copy takes from pacman or git (its own text
-        says which), 12 the feed was not read. Each has its own answer: a
-        package or a checkout asked "WinSteam has updates! Install?" could
-        only show the refusal on Yes, and a feed that could not be reached is
-        not "Up to date".
-        """
+        """Ask winsteam-selfupdate.sh, and offer an install only where it can put one in."""
         script = env.home / "winsteam-selfupdate.sh"
         if not script.is_file():
             QMessageBox.warning(self, "Not available", "The updater is not installed.")
@@ -666,10 +521,7 @@ class SettingsActions(QDialog):
     def _run_script(self, argv: list[str], timeout: int, title: str,
                     environment: dict[str, str] | None = None,
                     hint: str = "") -> subprocess.CompletedProcess[str] | None:
-        """One short call of a WinSteam script (argv is ["sh", script,
-        ...]) with the wait cursor up; None, and the reason shown under
-        TITLE, when it could not be run or did not end in time. An error
-        raised out of a slot would end the program."""
+        """Run a WinSteam script; None, with the reason shown, if it did not start or timed out."""
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             return subprocess.run(argv, capture_output=True, text=True,
@@ -685,13 +537,9 @@ class SettingsActions(QDialog):
         QMessageBox.warning(self, title, reason)
         return None
 
-    # ---- backup / restore -------------------------------------------------
+    # Backup and restore
     def backup_winsteam(self) -> bool:
-        """Write the settings and per-game config to a .bak the user picks.
-
-        Returns True only when a file was actually written, so the reset flow
-        can tell a real backup from a cancelled dialog.
-        """
+        """Write the settings and per-game config to a .bak the user picks; True when written."""
         default = str(Path.home() / _default_backup_name())
         chosen, _ = QFileDialog.getSaveFileName(
             self, "Back up WinSteam", default,
@@ -701,9 +549,7 @@ class SettingsActions(QDialog):
         path = chosen
         if not path.lower().endswith(backup_mod.SUFFIX):
             path += backup_mod.SUFFIX
-        # The dialog's own overwrite check only saw the name the user typed; if
-        # appending .bak now lands on an existing file, confirm before it is
-        # clobbered rather than silently overwriting a prior backup.
+        # The dialog only checked the typed name, so confirm when the appended .bak hits a file.
         if path != chosen and Path(path).exists() and QMessageBox.question(
                 self, "Replace the existing backup?",
                 f"{path}\n\nalready exists. Replace it?",
@@ -740,17 +586,10 @@ class SettingsActions(QDialog):
         self.post_action = "open-wizard"
         self.accept()
 
-    # ---- reset ------------------------------------------------------------
+    # Reset
     def reset_winsteam(self) -> None:
-        """Pick a scope, offer a backup, confirm once, then wipe and hand the
-        user back to first-time setup."""
-        # Before any question: a reset under a running session deletes the
-        # settings it was started with, and the wider one deletes the wine
-        # prefix out from under the client (its processes go on running from
-        # files that are gone, and setup then finds "Steam is running" in a
-        # prefix that does not exist). Anything running in the prefix counts,
-        # not steam.exe alone: a game or a helper left there is as much in the
-        # way of deleting it as the client is.
+        """Pick a scope, offer a backup, confirm once, then wipe and return to first-time setup."""
+        # A reset under a running session deletes its settings, or the prefix it runs in.
         if winsteam_session_running():
             QMessageBox.warning(
                 self, "Windows Steam is running",
@@ -809,9 +648,7 @@ class SettingsActions(QDialog):
         else:
             return
 
-        # The per-game configuration and settings are about to go, and neither
-        # can be rebuilt from the prefix or a Steam library, so a backup is
-        # offered before anything is deleted.
+        # Neither file can be rebuilt from the prefix or a library, so a backup is offered first.
         answer = QMessageBox.question(
             self, "Back up first?",
             "Back up your WinSteam settings and per-game configuration "
@@ -822,8 +659,7 @@ class SettingsActions(QDialog):
         if answer == QMessageBox.StandardButton.Cancel:
             return
         if answer == QMessageBox.StandardButton.Yes and not self.backup_winsteam():
-            # A backup was asked for but not written (cancelled or failed);
-            # resetting now would lose exactly what the user tried to save.
+            # A backup was asked for but not written, so a reset now would lose it.
             return
 
         if QMessageBox.question(
@@ -843,8 +679,7 @@ class SettingsActions(QDialog):
             if not path.exists():
                 return
             if not _safe_to_remove(path):
-                # A poisoned config could point a reset target at a user
-                # directory; refuse rather than delete outside WinSteam.
+                # A poisoned config could point a reset target at a user directory.
                 failed.append(f"{path}: refused (outside WinSteam's data)")
                 return
             try:
@@ -858,8 +693,7 @@ class SettingsActions(QDialog):
 
         for path in winsteam_data_paths(include_prefix=everything):
             rm(path)
-        # Written after the wipe so it survives it: the launcher reads this to
-        # show the setup gate even though a kept prefix still has steam.exe.
+        # Written after the wipe so it survives: a kept prefix still has steam.exe.
         mark_needs_setup()
         msg = f"Removed {len(removed)} item(s)."
         if failed:
@@ -868,14 +702,12 @@ class SettingsActions(QDialog):
         QMessageBox.information(self, "Reset complete", msg)
         self.accept()
 
-    # ---- library folders --------------------------------------------------
+    # Library folders
     def load_libraries(self) -> None:
-        """The detected install is shown but not editable: it is where the
-        compatibility tools live, so removing it would break the session."""
+        """Fill the list; the detected install holds the compat tools, so it is not editable."""
         self.lib_list.clear()
         cfg = read_config()
-        # Rows in the order the install mounts them, so the letters shown are
-        # the letters assigned: the detected install first, then the extras.
+        # Rows in the order the install mounts them, so the letters shown are the letters assigned.
         rows = []
         if env.steam_root:
             rows.append((str(env.steam_root), True))
@@ -894,12 +726,7 @@ class SettingsActions(QDialog):
         self._update_lib_note()
 
     def _prefix_changed(self, _text=None):
-        """Re-render the library rows for the prefix now being pointed at.
-
-        Guarded: this fires on every keystroke, including while the rest of the
-        dialog is still being built, and an exception escaping a Qt slot aborts
-        the process rather than raising.
-        """
+        """Re-render the library rows for the typed prefix; guarded, as a slot must not raise."""
         if self.lib_list is None:
             return
         try:
@@ -909,26 +736,17 @@ class SettingsActions(QDialog):
             pass  # a half-built dialog cannot relabel yet; the next edit will
 
     def _pending_prefix_root(self):
-        """The prefix the letters are predicted against: the one being typed,
-        not the one last saved (winsteam.env.pending_prefix_root, which the
-        wizard uses too)."""
+        """The prefix the letters are predicted against: the one typed, not the one last saved."""
         edit = self.prefix_edit
         return pending_prefix_root(edit.text() if edit is not None else "",
                                    env.prefix_root)
 
     def _row_path(self, item):
-        """The folder a row stands for. The detected install stores no path of
-        its own, because it is not editable and is read from the environment."""
+        """The folder a row stands for; the detected install's row stores none and reads the env."""
         return item.data(Qt.ItemDataRole.UserRole) or str(env.steam_root or "")
 
     def _relabel_libraries(self):
-        """Rewrite every row's text.
-
-        All rows, not just the changed one: a letter depends on the whole set,
-        so adding or removing a folder can move another folder's letter. The
-        Windows path is shown because a library is reached through a drive
-        mapped onto its parent, so it differs from the Linux path.
-        """
+        """Rewrite every row's text, because a letter depends on the whole set of folders."""
         paths = [
             self._row_path(self.lib_list.item(i)) for i in range(self.lib_list.count())
         ]
@@ -948,10 +766,7 @@ class SettingsActions(QDialog):
             if self.lib_list.item(i).data(Qt.ItemDataRole.UserRole)
         )
         total = n + (1 if env.steam_root else 0)
-        # Not "each as its own drive letter": the drive is mapped onto the
-        # library's parent, so folders side by side on one disk share a letter.
-        # Read the paths off the items rather than parsing them back out of the
-        # display text, which would break the moment the display format changes.
+        # Paths come from the items, not the display text; folders on one disk share a letter.
         paths = [
             self._row_path(self.lib_list.item(i)) for i in range(self.lib_list.count())
         ]
@@ -986,10 +801,7 @@ class SettingsActions(QDialog):
                 self, "Already added", f"{p} is already in the list."
             )
             return
-        # Added through the same renderer as every other row, so the new folder
-        # shows the drive it will become instead of a bare path. Adding one can
-        # also change what letter a later folder gets, so the whole list is
-        # rebuilt rather than appended to.
+        # One more folder can change another folder's letter, so every row is rendered again.
         it = QListWidgetItem(str(p))
         it.setData(Qt.ItemDataRole.UserRole, str(p))
         self.lib_list.addItem(it)
@@ -1001,8 +813,7 @@ class SettingsActions(QDialog):
             if not it.data(Qt.ItemDataRole.UserRole):
                 continue  # the detected install is not removable
             self.lib_list.takeItem(self.lib_list.row(it))
-        # Removing a folder can free the letter a later folder was sharing, so
-        # the remaining rows are re-rendered rather than left showing stale ones.
+        # A removed folder can free a letter a later one shared, so the rows are rendered again.
         self._relabel_libraries()
         self._update_lib_note()
 
@@ -1022,8 +833,7 @@ class SettingsActions(QDialog):
         return [item for item in rows if item is not None]
 
     def _critical_changes(self, updates):
-        """Gather the (label, old, new) rows and their notes for a save, and
-        the environment as it would be after it."""
+        """The (label, old, new) rows and notes for a save, and the environment after it."""
         old_prefix = str(env.prefix_root or "")
         new_prefix = updates.get("WINSTEAM_PREFIX_ROOT", old_prefix)
         old_libs = [str(p) for p in (env.extra_libraries or [])]
@@ -1075,18 +885,12 @@ class SettingsActions(QDialog):
                                             extra_libraries=new_libs)
 
     def review_critical_changes(self, updates: dict[str, str]) -> bool:
-        """Show the review dialog when something risky changed.
-
-        Returns True to continue saving. The environment handed to the checker
-        describes the settings as they WOULD be, because verifying the ones
-        already on disk would answer a question nobody asked.
-        """
+        """Show the review dialog when something risky changed; True to continue saving."""
         changes, notes, after = self._critical_changes(updates)
         if not changes:
             return True
 
-        # A folder that cannot work at all is refused outright rather than
-        # offered as something to acknowledge.
+        # A folder that cannot work at all is refused, not offered as something to acknowledge.
         blocking = [m for lvl, m in notes if lvl == "invalid"]
         if blocking:
             QMessageBox.warning(
@@ -1099,20 +903,7 @@ class SettingsActions(QDialog):
         return dlg.exec() == QDialog.DialogCode.Accepted
 
     def apply_proton_choice(self) -> str | None:
-        """Install the selected build if it is not the one already in use.
-
-        Done after the config is written so the rest of the settings are saved
-        even if the download fails.
-
-        Returns what to add to "Settings Saved" when the selected build is
-        not installed (no change, or the download declined), and None when
-        the install was started. It runs through Runner, so the window is
-        not held for the minutes a download takes, and how it ended goes to
-        proton_install_ended: "" when the build was installed, else what to
-        add. Without that text, the saved message says only that the
-        settings apply to the next session, which reads as the new build
-        too.
-        """
+        """Install the selected build; None when started, else text for the saved message."""
         want = self.proton_combo.currentData() or ""
         if not want or want == self._proton_start:
             return ""
@@ -1143,8 +934,7 @@ class SettingsActions(QDialog):
         return None
 
     def _proton_install_finished(self, _ok, code, _ran_for, text) -> None:
-        # By the exit code: Runner's ok is also False for any command that
-        # ends within TOO_QUICK_SECONDS, which a cached download can.
+        # By the exit code: Runner's ok is also False for a command that ends too quickly.
         if code == 0:
             QMessageBox.information(
                 self, "Proton build installed",
@@ -1159,15 +949,10 @@ class SettingsActions(QDialog):
         self.proton_install_ended(self._proton_kept)
 
     def proton_install_ended(self, kept: str) -> None:
-        """The install Save started has ended; KEPT as apply_proton_choice
-        returns it. The composing dialog finishes its save here."""
+        """The install Save started has ended; KEPT as apply_proton_choice returns it."""
 
     def local_tags(self) -> set[str]:
-        """Release tags that are unpacked in compatibilitytools.d.
-
-        A build can be on disk without being the one in use, so "installed" and
-        "in use" are different labels and only the real one gets each.
-        """
+        """Release tags that are unpacked in compatibilitytools.d, in use or not."""
         out: set[str] = set()
         if env.compat_dir is None:
             return out
@@ -1194,8 +979,7 @@ class SettingsActions(QDialog):
             self.prefix_edit.setText(str(root))
 
     def check_prefix(self, _text: str | None = None) -> None:
-        """Live feedback, but never blocking -- a path that does not exist yet is
-        legitimate if the user is about to run setup into it."""
+        """Live feedback, never blocking: a path that does not exist yet is fine before setup."""
         t = self.prefix_edit.text().strip()
         if not t:
             self.prefix_note.setText("")
@@ -1207,6 +991,3 @@ class SettingsActions(QDialog):
         else:
             set_tone(self.prefix_note, "success")
             self.prefix_note.setText("Windows Steam client found here.")
-
-
-# ---------------------------------------------------------------------------

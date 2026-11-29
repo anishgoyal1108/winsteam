@@ -1,29 +1,4 @@
-"""Read and write WinSteam backup files.
-
-A reset throws away everything WinSteam knows about itself: the settings file
-and the per-game configuration. Neither is reconstructable from the wine prefix
-or a Steam library, so a backup is the only way a user gets those choices back
-after a reset or a move to another machine.
-
-The format is one text file that carries both pieces verbatim, so a backup is
-also readable. Each section fence declares how many lines its payload has, and
-the parser then consumes exactly that many lines:
-
-    #!winsteam-backup 1
-    #!settings 3
-    <3 lines of the WINSTEAM_* config file>
-    #!games 5
-    <5 lines of the per-game [appid] config>
-    #!end
-
-The line count, rather than a sentinel the parser scans for, is what makes the
-format safe: a config comment that happens to read "#!end" is consumed as data
-because it falls inside the declared span, so it cannot truncate the payload.
-Keeping each payload verbatim means comments, unknown keys and hand edits all
-survive a backup/restore round trip, which a key-by-key re-serialisation would
-quietly drop. A hand edit that leaves a count wrong fails as a BackupError
-rather than restoring a silently truncated configuration.
-"""
+"""Read and write WinSteam backup files: both configs verbatim, each fenced by a line count."""
 from __future__ import annotations
 
 import re
@@ -71,8 +46,7 @@ class Backup:
 
 
 def _payload_lines(payload: str) -> list[str]:
-    """A payload split into the lines a fence counts. Empty text is no lines,
-    not one blank line, so an absent config round-trips as absent."""
+    """A payload split into the lines a fence counts; empty text is no lines."""
     stripped = payload.strip("\n")
     return stripped.split("\n") if stripped else []
 
@@ -97,12 +71,7 @@ def render_backup(settings: str, games: str, created: str = "") -> str:
 
 
 def _take_section(lines: list[str], index: int, fence: str) -> tuple[str, int]:
-    """Read a `<fence> <count>` line at index and the count lines after it.
-
-    Returns the joined payload and the index just past it. Raises BackupError
-    when the fence is missing or its count does not match what follows, so a
-    truncated or hand-mangled backup is refused rather than half-restored.
-    """
+    """Read a `<fence> <count>` line at index and the count lines after it, or raise BackupError."""
     if index >= len(lines):
         raise BackupError(f"the backup ends before its {fence} section")
     head = lines[index].split()
@@ -120,11 +89,7 @@ def _take_section(lines: list[str], index: int, fence: str) -> tuple[str, int]:
 
 
 def parse_backup(text: str) -> Backup:
-    """Read a backup document back into its two payloads.
-
-    Raises BackupError for anything that is not a WinSteam backup, rather than
-    silently restoring an empty configuration over a working one.
-    """
+    """Read a backup document back into its two payloads; raises BackupError for anything else."""
     lines = text.splitlines()
     if not lines or not lines[0].startswith(MAGIC):
         raise BackupError("this file is not a WinSteam backup")

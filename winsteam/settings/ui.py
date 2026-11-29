@@ -1,9 +1,4 @@
-"""Composable presentation components for :mod:`winsteam.settings`.
-
-Each class owns one coherent settings section.  The dialog remains responsible
-for application services (configuration, downloads, permission review), while
-these components own controls, local state, and layout.
-"""
+"""Presentation components for :mod:`winsteam.settings`, one class per settings section."""
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
@@ -25,8 +20,7 @@ from winsteam.ui.theme import (ACCENT_CHOICES, PALETTE_CHOICES, THEME_MODES,
                             theme_preferences)
 
 
-# The button that installs a Proton build. The launcher's update notice names
-# it, so the two cannot drift apart.
+# The launcher's update notice names this button, so both use the constant.
 SELECT_WINELAND = "Select Wineland version"
 
 SAREK_WARNING = (
@@ -53,10 +47,7 @@ class ThemeSection(SettingsSection):
         )
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        # One rule for what a stored value means, shared with the theme
-        # engine: falling back per combo to whichever entry happens to be
-        # first is a second rule, and the two disagreed about what Cancel
-        # should restore.
+        # Stored values are read by the theme engine's own rule, not a per-combo fallback.
         stored = theme_preferences(config)
         self.mode = self._combo(THEME_MODES, stored["WINSTEAM_THEME_MODE"])
         self.palette = self._combo(
@@ -269,20 +260,13 @@ class EnvironmentSection(SettingsSection):
         self._sync_custom(self.allow_custom.isChecked())
 
     def _valued_row(self, box, option, chosen_values):
-        """A checkbox plus the field that carries the option's own value.
-
-        values() reads each box's "pair" property, so editing the field
-        rewrites that property rather than adding a second source of truth
-        the save path would have to know about.
-        """
+        """A checkbox plus the field that carries the option's own value."""
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(box, 1)
         field = QLineEdit(chosen_values.get(option.key, option.value))
-        # The stored value is put on the box straight away. Waiting for
-        # textChanged would save a pin that was only loaded, never edited,
-        # back as the plain switch.
+        # Set now: waiting for textChanged would save a loaded, unedited pin as the plain switch.
         box.setProperty("pair", f"{option.key}={field.text().strip() or option.value}")
         field.setPlaceholderText(option.value_label)
         field.setToolTip(option.detail)
@@ -304,15 +288,12 @@ class EnvironmentSection(SettingsSection):
                 if line.strip()]
 
     def rejected_lines(self) -> list[str]:
-        """The custom lines a save drops: each holds something that is not a
-        KEY=VALUE assignment, such as FOO=a b, which would read back as two
-        tokens."""
+        """The custom lines a save drops: those that hold anything but KEY=VALUE assignments."""
         return [line for line in self._custom_lines()
                 if parse_environment(line, "global").issues]
 
     def values(self) -> dict[str, str]:
-        """The checked switches, then the assignments of every custom line
-        that holds nothing else, each pair once."""
+        """The checked switches, then the assignments of every clean custom line, each pair once."""
         pairs = [box.property("pair") for box in self.boxes if box.isChecked()]
         for line in self._custom_lines():
             parsed = parse_environment(line, "global")
@@ -333,8 +314,7 @@ class EnvironmentSection(SettingsSection):
 
     def _sync_custom(self, enabled):
         if not enabled and self.extra.toPlainText().strip():
-            # Asked while the entries are still on screen, so the user can
-            # see what the tick box is about to throw away.
+            # Asked while the entries are still on screen, so the user sees what would go.
             if not self._confirm_dropping_custom():
                 self.allow_custom.setChecked(True)
                 return
@@ -400,23 +380,10 @@ class GpuAccelerationSection(SettingsSection):
     def __init__(self, devices, enabled, selected, display_card=None,
                  parent=None, unavailable="", cross_gpu=None,
                  frame_limit="120"):
-        """`unavailable` is why acceleration cannot take effect in the
-        configured Proton build, or empty when it can. The saved preference
-        is still shown -- checked or not -- but greyed out, with the reason
-        beside it, instead of being offered and silently ignored.
-
-        `cross_gpu` answers, for a selector, how acceleration on that GPU
-        relates to the display -- "display" or "sandbox" when it is dropped
-        although the build can do it, "bridged" when it is used and its
-        frames cross to another GPU, or "" (winsteam.compat
-        .cef_cross_gpu_state). The choice stays available: it is a property
-        of the selected card, not of the build, and a note says what will
-        happen while such a card is selected."""
+        """`unavailable` is why acceleration cannot apply; `cross_gpu` gives a selector's state."""
         super().__init__("Steam interface rendering", parent)
         self.unavailable = unavailable
-        # What values() gives back while nothing here can be changed: the
-        # preference as stored, including a GPU the picker cannot show and a
-        # frame limit written as "off".
+        # What values() gives back while nothing here can be changed: the preference as stored.
         self._stored = {
             "WINSTEAM_CEF_MODE": "gpu" if enabled else "software",
             "WINSTEAM_CEF_GPU": selected,
@@ -457,16 +424,13 @@ class GpuAccelerationSection(SettingsSection):
         self._absent_index = -1
         if index < 0 and selected:
             self.gpu.addItem(f"Saved GPU is unavailable ({selected})", "")
-            # Remembered rather than resolved: the card may only be unplugged
-            # or its driver not loaded, and a save must not throw the choice
-            # away just because it cannot be shown right now.
+            # Remembered: the card may only be unplugged, and a save must not drop the choice.
             self._absent = selected
             self._absent_index = self.gpu.count() - 1
             index = self.gpu.count() - 1
         self.gpu.setCurrentIndex(max(index, 0))
         form.addRow("Graphics processor:", self.gpu)
-        # The frame limit applied while the interface crosses GPUs
-        # (winsteam-cef.sh).
+        # The frame limit applied while the interface crosses GPUs (winsteam-cef.sh).
         self.frame_limit = QComboBox()
         self.frame_limit.setAccessibleName(
             "Steam interface frame limit while it crosses GPUs")
@@ -577,8 +541,7 @@ class GpuAccelerationSection(SettingsSection):
         return self.gpu.currentData() or ""
 
     def stored_selector(self):
-        """What a save should write: the picked card, or the saved one while
-        the picker is still showing it as unavailable."""
+        """What a save writes: the picked card, or the saved one while it shows as unavailable."""
         picked = self.selector()
         if picked:
             return picked
@@ -588,17 +551,7 @@ class GpuAccelerationSection(SettingsSection):
 
 
 class HidSection(SettingsSection):
-    """Which devices Windows gets as raw HID.
-
-    Steam Input devices are the ones the kernel's hid-steam driver handles;
-    winsteam.hid marks them, and nothing here names a product: a Steam
-    controller the driver does not know yet is an ordinary row, and the
-    description says to tick it. They are listed first. While the
-    automatic switch is on their rows are shown ticked and locked, because
-    that is what a session does with them, and the user's own tick for such
-    a row is remembered underneath: switching automatic off brings it back,
-    and a save never writes an automatic device into the user's list.
-    """
+    """Which devices Windows gets as raw HID; Steam Input rows lock while automatic is on."""
 
     AUTO_HINT = "Steam Input controller, passed automatically"
     MANUAL_HINT = "Steam Input controller: tick for Steam Input"
@@ -626,9 +579,7 @@ class HidSection(SettingsSection):
         self.list = QListWidget()
         self.list.setAccessibleName("Raw HID controllers")
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        # Steam Input rows first: they are what this section is about, and
-        # a list taller than its box shows its last rows only after a
-        # scroll (seven rows of eight). The rest keep their order.
+        # Steam Input rows first: they are what this section is about. The rest keep their order.
         self.devices = sorted(devices, key=lambda dev: not dev.get("steam_input"))
         self._labels = {}
         self._ticked = {}
@@ -768,8 +719,7 @@ class MaintenanceSection(SettingsSection):
         second.addStretch(1)
         self.body.addLayout(second)
 
-        # Backup and restore sit next to reset: a backup is the thing a user
-        # reaches for right before, or instead of, wiping their configuration.
+        # Backup and restore sit next to reset: a backup is what a user wants before a wipe.
         third = QHBoxLayout()
         backup = QPushButton("Back up WinSteam data…")
         set_themed_icon(backup, "save", 14)

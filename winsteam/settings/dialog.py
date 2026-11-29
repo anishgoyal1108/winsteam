@@ -1,8 +1,4 @@
-"""The composed WinSteam settings dialog.
-
-Operational actions live in :mod:`winsteam.settings.services`. This module
-assembles small section components and owns the current save workflow.
-"""
+"""The composed WinSteam settings dialog."""
 from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
@@ -100,12 +96,7 @@ class SettingsDialog(SettingsActionsBase):
         gpu_rows = gpus()
         display = display_gpu()
         cef_mode = cfg.get("WINSTEAM_CEF_MODE", "software")
-        # GPU acceleration needs a build that can present across GPUs: a
-        # current one, whose own winewayland does it, or an older one with
-        # the optional cross-GPU CEF payload, which does not fit every build.
-        # Where neither holds the client UI renders in software whatever is
-        # saved here, so say that rather than offer a switch that does
-        # nothing. The saved preference is kept for a build that can.
+        # A build that cannot present across GPUs renders the UI in software; the switch says so.
         cef_unavailable = ""
         if not compat_mod.cef_gpu_usable():
             cef_unavailable = (
@@ -174,9 +165,7 @@ class SettingsDialog(SettingsActionsBase):
     def _populate_proton_builds(self, releases):
         in_use = env.installed_tag()
         local = self.local_tags()
-        # Every entry is whitelisted -- a build gets listed at all only after
-        # being measured against the bundled patch payload -- so nothing here
-        # needs a compatibility verdict next to its name.
+        # Every listed build is whitelisted, so none needs a compatibility verdict beside it.
         self.proton_combo.clear()
         if in_use:
             self.proton_combo.addItem(f"{in_use}   (in use)", in_use)
@@ -202,8 +191,7 @@ class SettingsDialog(SettingsActionsBase):
         apply_app_theme(QApplication.instance(), self.theme_section.values())
 
     def reject(self):
-        # Not while the Proton install Save started runs: it reports to this
-        # window when it ends.
+        # Not while the Proton install that Save started is running: it reports to this window.
         runner = self._proton_runner
         if runner is not None and runner.proc is not None:
             return
@@ -211,12 +199,8 @@ class SettingsDialog(SettingsActionsBase):
         super().reject()
 
     def save(self) -> None:
-        """Validate the current choices, then atomically write the config.
-
-        Each section maps its own keys; what is checked here spans sections
-        or needs this window."""
-        # Only assignments can be stored, and a line that is not one is said
-        # out loud rather than disappearing between the editor and the file.
+        """Validate the current choices, then atomically write the config."""
+        # Only assignments can be stored; a line that is not one is reported before it is dropped.
         unusable = self.environment_section.rejected_lines()
         if unusable:
             QMessageBox.warning(
@@ -244,9 +228,7 @@ class SettingsDialog(SettingsActionsBase):
             updates.update(section.values())
         prefix = self.prefix_edit.text().strip()
         if prefix:
-            # A pick of <root>/pfx or deeper is stored as <root>, which is
-            # what env takes the setting to be. A root typed as itself keeps
-            # its spelling, a link included.
+            # A pick of <root>/pfx or deeper is stored as <root>; a typed root keeps its spelling.
             root, _note = normalize_prefix_root(prefix)
             if root is not None and root != Path(prefix).expanduser().resolve():
                 prefix = str(root)
