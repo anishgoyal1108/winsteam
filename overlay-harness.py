@@ -22,7 +22,7 @@ usage: overlay-harness.py check    APPID RENDERER    static preconditions only
        overlay-harness.py install  APPID             drive the client install
        overlay-harness.py validate APPID             verify the files and wait until the game is ready
 run flags:
-  --stage=NN                prefix of the result and evidence files
+  --stage=NAME              prefix of the result and evidence files (default: run)
   --variant=SLUG            name of this run variant
   --dxvk-config=A=B;...     DXVK_CONFIG options for this run
   --args=VALUE              replace the title's arguments (empty clears them)
@@ -33,11 +33,23 @@ run flags:
   --require=LABEL:DLL,...   modules that must be mapped for a PASS
   --d7vk-debug              D7VK_LOG_LEVEL=debug for this run
   --phase2[=W|B|S;...]      run the title's in-game renderer switch, then measure again
-  --no-restart              launch into the running session"""
+  --no-restart              launch into the running session
+Results go to $WINSTEAM_HARNESS_OUT, or ~/.cache/winsteam/overlay-harness."""
 
 REPO = Path(__file__).resolve().parent
-OUT_DIR = REPO / "plans" / "legacy-overlay" / "data"
-STAGE = "04"
+
+
+def _out_dir() -> Path:
+    """The folder for results and evidence: the one named, else one in the user's cache."""
+    named = os.environ.get("WINSTEAM_HARNESS_OUT")
+    if named:
+        return Path(named)
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "winsteam" / "overlay-harness"
+
+
+OUT_DIR = _out_dir()
+STAGE = "run"
 
 
 def results_file() -> Path:
@@ -488,7 +500,10 @@ def run_in_prefix(exe: Path | str, *args: str,
 
 def prefix_windows() -> list[str]:
     """Visible top-level windows in the prefix, one description per line."""
-    rc, out = run_in_prefix(OUT_DIR / "list-windows.exe")
+    exe = _build_tool("list-windows", _LIST_WINDOWS_C)
+    if exe is None:
+        return []
+    _rc, out = run_in_prefix(exe)
     return [ln for ln in out.splitlines() if ln.startswith("win pid=")]
 
 
@@ -1293,6 +1308,24 @@ int main(int argc, char **argv) {
 """
 
 
+_LIST_WINDOWS_C = r'''
+#include <windows.h>
+#include <stdio.h>
+static BOOL CALLBACK cb(HWND h, LPARAM lp) {
+    char t[256] = {0}, cls[128] = {0};
+    if (!IsWindowVisible(h)) return TRUE;
+    GetWindowTextA(h, t, sizeof t - 1);
+    GetClassNameA(h, cls, sizeof cls - 1);
+    RECT r; GetWindowRect(h, &r);
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    printf("win pid=%lu class='%s' title='%s' rect=%ld,%ld-%ld,%ld\n",
+           (unsigned long)pid, cls, t, r.left, r.top, r.right, r.bottom);
+    return TRUE;
+}
+int main(void) { EnumWindows(cb, 0); return 0; }
+'''
+
+
 def _build_tool(name: str, source: str) -> Path | None:
     """Build (once) a 32-bit in-prefix helper from its embedded source."""
     src = OUT_DIR / f"{name}.c"
@@ -1310,15 +1343,15 @@ def _build_tool(name: str, source: str) -> Path | None:
 
 
 def hotkey_exe() -> Path | None:
-    return _build_tool("04-hotkey", _HOTKEY_C)
+    return _build_tool("hotkey", _HOTKEY_C)
 
 
 def clicker_exe() -> Path | None:
-    return _build_tool("04-clicker", _CLICKER_C)
+    return _build_tool("clicker", _CLICKER_C)
 
 
 def warpclick_exe() -> Path | None:
-    return _build_tool("08-warpclick", _WARPCLICK_C)
+    return _build_tool("warpclick", _WARPCLICK_C)
 
 
 def screenshot(dest: Path) -> bool:
@@ -1464,7 +1497,7 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
           "    }"
           "  }"
           "}")
-    path = OUT_DIR / "04-kwin-activate.js"
+    path = OUT_DIR / f"{STAGE}-kwin-activate.js"
     try:
         path.write_text(js)
     except OSError:
