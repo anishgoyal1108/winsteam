@@ -1,47 +1,7 @@
-"""Environment names and renderer families supported by WinSteam's stack.
-
-The names were read off proton-salkim wineland-11.0-20261124: the `proton`
-launcher and every module it imports (proton_config.py, utilities.py,
-vulkan_layers.py, desktop_monitor.py, mesa.py, upscalers/ and protonfixes/).
-Every name added or retired for that build was also checked against the Wine,
-DXVK, VKD3D and Mesa binaries it ships. A line reference such as proton:2344
-points into that build. The per-build DXVK sets further down, SAREK_UNSUPPORTED
-and D7VK_UNSUPPORTED, are older: they were read off the DLLs of
-cachyos-wineland-11.0-20260713.2rc and have not been derived again.
-
-salkim also reads $XDG_CONFIG_HOME/proton/config.ini (proton_config.py): a
-[global] section and per-game [steam:<appid>] sections of the same variables,
-applied with setdefault so anything already in the environment wins. WinSteam
-does not read or write that file yet. PROTON_CONFIG_NOTE in options.py is what
-the editor says about it.
-"""
+"""Environment names and renderer families supported by WinSteam's stack."""
 
 
-# Names read by the installed Proton launcher and its modules. Internal values
-# that Proton creates itself are included because a user can still explicitly
-# override them.
-#
-# New with the salkim builds, and what each one is:
-#   PROTON_UPSCALER_UPGRADE  upscalers/__init__.py:75. Only the exact value 1
-#       turns it on. Downloads the FSR, FidelityFX, DLSS and XeSS libraries
-#       this build pins and lets Wine substitute them for a game's own.
-#   PROTON_UPSCALER_INFO     proton:2042, 2444-2447. Sets FSR_WATERMARK,
-#       FSR_FG_WATERMARK and the NGX DLSS indicators in one switch.
-#   PROTON_HUD               proton:1967-1991. A level from 1 to 5, optionally
-#       followed by a comma and more DXVK_HUD items; expands to DXVK_HUD
-#       unless that is already set.
-#   PROTON_RADV              proton:47, mesa.py:123-171. Exactly 1 selects the
-#       RADV build bundled under files/lib/mesa instead of the system one.
-#   PROTON_BUILD_NAME        proton:1639. Filled in from the version file with
-#       setdefault; DXVK prints it in the HUD.
-#   PROTON_WAYLAND_CURSOR_SCALE  winewayland.drv. A factor from 0.25 to 8 for
-#       Wine's bitmap cursors.
-#   PROTON_WAYLAND_SLICING   winewayland.drv. 0 turns window slicing off. It
-#       is not documented upstream, so it is known here and not offered.
-#   PROTON_WAYLAND_STEAM_OVERLAY, PROTON_WAYLAND_OPENGL_OVERLAY and
-#   PROTON_WAYLAND_VULKAN_LAYER_ORDER  proton:1710-1779, 2316-2333. The bridge
-#       that lets the Linux Steam client's overlay draw on winewayland. See
-#       NATIVE_STEAM_INERT below: none of it runs under WinSteam.
+# Names the Proton launcher reads; internal ones are included because a user can override them.
 PROTON_NAMES = frozenset("""
 PROTONFIXES_DISABLE PROTON_ADD_CONFIG PROTON_AUDIO_CONVERT
 PROTON_AUDIO_CONVERT_BIN
@@ -123,20 +83,6 @@ NVPRESENT_ENABLES NVPRESENT_ENABLE_SMOOTH_MOTION NVPRESENT_LOG_FILE
 NVPRESENT_LOG_LEVEL NVPRESENT_QUEUE_FAMILY
 """.split())
 
-# New with the salkim builds:
-#   WINE_HIDE_AMD_CPU     ntdll. Exactly 1 makes CPUID report GenuineIntel on
-#       an AMD processor. proton:1697-1701 sets it for Crysis and Crysis
-#       Warhead, and only when the name is not already in the environment.
-#   WINE_GRAPHICS_DRIVER  explorer.exe prefers it to the Graphics value under
-#       HKCU\Software\Wine\Drivers. proton:2312 assigns "wayland" over it
-#       whenever the native Wayland driver is selected.
-#   WINE_FSR4_PROVIDER, WINE_FFX_PROVIDER, WINE_DLSS_PROVIDER and
-#   WINE_XESS_PROVIDER    where Wine takes replacement upscaler libraries
-#       from. PROTON_UPSCALER_UPGRADE fills them in; set by hand they are the
-#       manual override. The FSR one names amdxcffx64.dll itself and the other
-#       three name an absolute directory (upscalers/storage.py:91-101).
-#   WINE_FSR4_LITE        win32u. 1 asks for the lighter FSR 4 model and 0
-#       declines it where upscalers/__init__.py:94 would pick it by default.
 WINE_NAMES = frozenset("""
 DXIL_SPIRV_CONFIG FAUDIO_LOG_EVERYTHING FSR_FG_WATERMARK
 FSR_WATERMARK HOST_LC_ALL MLFG_UPGRADE WAYLANDDRV_DIRECT_TOPLEVEL
@@ -198,17 +144,7 @@ VK_ADD_LAYER_PATH VK_IMPLICIT_LAYER_PATH VK_INSTANCE_LAYERS VK_LAYER_PATH
 """.split())
 
 
-# Every implicit Vulkan layer that ships here is selected by an enable variable
-# and can be turned back off by a matching disable variable. A player copying a
-# forum post hits the disable half as often as the enable half, so both belong
-# in the catalog even though only the enable half is worth a checkbox.
-#
-# The steam_overlay pair is Steam's own overlay layer, and both the Linux and
-# the Windows client ship a manifest that uses these two names. WinSteam's
-# renderer staging sets the enable half for the Windows layer itself. Proton
-# reads both while it decides whether its Wayland overlay bridge can run
-# (proton:1729-1730), and assigns DISABLE_VK_LAYER_VALVE_steam_overlay_1=1
-# whenever PROTON_WAYLAND_STEAM_OVERLAY is 0 (proton:2321-2323).
+# Both the enable and the disable variable of each implicit Vulkan layer are known names.
 LAYER_NAMES = frozenset("""
 DISABLE_GAMESCOPE_WSI DISABLE_LAYER_MESA_ANTI_LAG DISABLE_LAYER_NV_OPTIMUS_1
 DISABLE_LAYER_NV_PRESENT_1 DISABLE_VKBASALT
@@ -218,17 +154,7 @@ NODEVICE_SELECT
 """.split())
 
 
-# Mesa and RADV as installed here (mesa 26.2). RADV_THREAD_TRACE and its
-# trigger are deliberately absent: Mesa replaced them with the driver-agnostic
-# MESA_VK_TRACE family, so they are retired rather than known.
-#
-# The RADV that Proton bundles for PROTON_RADV=1 reads the same names, plus:
-#   AMD_USERQ  submit through AMD user queues instead of the kernel. The
-#       bundled RADV turns them on by itself where hardware, firmware and
-#       kernel support them (wineland-11.0-20261114), so 0 is the off switch.
-#   DRIRC_CONFIGDIR and AMDGPU_ASIC_ID_TABLE_PATHS  mesa.py:165-166 points
-#       them at the bundled driver's data with setdefault, so a value set by
-#       hand stays authoritative.
+# RADV_THREAD_TRACE and its trigger are retired names: Mesa reads MESA_VK_TRACE instead.
 MESA_NAMES = frozenset("""
 AMD_CU_MASK AMD_DEBUG AMD_FORCE_FAMILY AMD_PRIORITY AMD_USERQ
 AMDGPU_ASIC_ID_TABLE_PATHS DRIRC_CONFIGDIR
@@ -249,9 +175,7 @@ RADV_TEX_ANISO RADV_TRAP_HANDLER RADV_TRAP_HANDLER_EXCP
 """.split())
 
 
-# PROTON_LOCAL_SHADER_CACHE writes all of these itself, with setdefault, so a
-# value already in the environment survives. They are known names rather than
-# unknown ones, and setting one alongside the switch is worth a word.
+# PROTON_LOCAL_SHADER_CACHE writes all of these itself with setdefault, so a set value survives.
 SHADER_CACHE_NAMES = frozenset("""
 AMD_VK_PIPELINE_CACHE_FILENAME AMD_VK_PIPELINE_CACHE_PATH
 AMD_VK_USE_PIPELINE_CACHE
@@ -267,14 +191,7 @@ KNOWN_NAMES = (
     | WINE_NAMES | COMMON_NAMES | LAYER_NAMES | MESA_NAMES | SHADER_CACHE_NAMES
 )
 
-# What the per-vendor upgrade switches became. One sentence, shared, so the
-# names that salkim folded into PROTON_UPSCALER_UPGRADE all say the same thing.
-#
-# The messages below say what the installed build does and never which
-# release changed it: a release name in text the user reads names a build he
-# may not have, and goes stale with the next one. The history is in these
-# comments instead. Upgrade and indicator switches: removed upstream in
-# wineland-11.0-20261117.
+# Messages say what the installed build does and never name the release that changed it.
 _UPSCALER_UPGRADE = (
     "This switch was removed upstream and nothing in the "
     "installed build reads it. Use PROTON_UPSCALER_UPGRADE=1, which fetches "
@@ -286,15 +203,12 @@ _UPSCALER_INFO = (
     "installed build reads it. Use PROTON_UPSCALER_INFO=1, which turns on the "
     "FSR and DLSS indicators together."
 )
-# The standalone layer and the separate VKD3D build: dropped upstream in
-# wineland-11.0-20261022.
 _LOW_LATENCY_LAYER = (
     "The standalone low latency Vulkan layer is no longer bundled, so "
     "nothing in the installed build reads this name. Remove it."
 )
 
-# Names that used to do something and no longer have a reader. Each message
-# says what replaced the name, and may only mention names the catalog knows.
+# Each message says what replaced the name, and may only mention names the catalog knows.
 RETIRED = {
     "PROTON_ENABLE_HDR": "Nothing in the installed build reads this name. Tick the monitor under HDR in the launcher instead: the launch switches it to HDR and sets DXVK_HDR=1 for the game. DXVK_NO_HDR=1 keeps one game in SDR.",
     "PROTON_VKREFLEX": "This option was retired. Use DXVK_NVAPI_VKREFLEX where the game supports Reflex.",
@@ -312,9 +226,7 @@ RETIRED = {
     "RADV_THREAD_TRACE": "The installed Mesa no longer reads this name. Use MESA_VK_TRACE with MESA_VK_TRACE_FRAME or MESA_VK_TRACE_TRIGGER.",
     "RADV_THREAD_TRACE_TRIGGER": "The installed Mesa no longer reads this name. Use MESA_VK_TRACE_TRIGGER.",
     "MANGOHUD_DLSYM": "The installed MangoHud does not read this name. It reads MANGOHUD_DEBUG_DLSYM instead.",
-    # salkim wineland-11.0-20261117: one upgrade switch and one indicator
-    # switch in place of the per-vendor ones. None of these names appears in
-    # the build's Python or binaries.
+    # One upgrade switch and one indicator switch replace the per-vendor ones.
     "PROTON_DLSS_UPGRADE": _UPSCALER_UPGRADE + " WINE_DLSS_PROVIDER can name a directory of DLSS libraries of your own instead.",
     "PROTON_XESS_UPGRADE": _UPSCALER_UPGRADE + " WINE_XESS_PROVIDER can name a directory of XeSS libraries of your own instead.",
     "PROTON_FSR4_UPGRADE": _UPSCALER_UPGRADE + " WINE_FSR4_PROVIDER can name an amdxcffx64.dll of your own instead.",
@@ -326,9 +238,7 @@ RETIRED = {
     "PROTON_FSR4_INDICATOR": _UPSCALER_INFO,
     "FSR4_UPGRADE": "Wine no longer reads this name. It takes the FSR 4 library from WINE_FSR4_PROVIDER, which PROTON_UPSCALER_UPGRADE=1 fills in.",
     "WINE_UPSCALER_REPLACE": "Wine no longer reads this name. Replacement upscaler libraries come from WINE_FSR4_PROVIDER, WINE_FFX_PROVIDER, WINE_DLSS_PROVIDER and WINE_XESS_PROVIDER, which PROTON_UPSCALER_UPGRADE=1 fills in.",
-    # salkim wineland-11.0-20261022 dropped the separate low latency VKD3D
-    # build and the standalone layer. The low latency DXVK build is still
-    # shipped, so PROTON_DXVK_LOWLATENCY stays a known name.
+    # The low latency DXVK build still ships, so PROTON_DXVK_LOWLATENCY stays a known name.
     "PROTON_VKD3D_LOWLATENCY": "The separate low latency VKD3D build was removed upstream and nothing in the installed build reads this name. Every DirectX 12 game uses the one VKD3D build now, so remove it.",
     "VKD3D_LOW_LATENCY_OFFSET": "This name was read only by the separate low latency VKD3D build, which was removed upstream. The installed VKD3D does not read it.",
     "LOW_LATENCY_LAYER": _LOW_LATENCY_LAYER,
@@ -337,7 +247,6 @@ RETIRED = {
     "LOW_LATENCY_LAYER_SPOOF_NVIDIA": _LOW_LATENCY_LAYER,
     "DISABLE_LOW_LATENCY_LAYER": _LOW_LATENCY_LAYER,
     "WINE_MOVE_HACK": "This Wine option was removed and has no reader in the installed build. Proton used to set it by itself under the native Wayland driver and no longer does.",
-    # dwmapi stopped reading it after cachyos-wineland-11.0-20260713.2rc.
     "PROTON_CLOAK_OCCLUDERS": "The installed build no longer reads this name: its dwmapi stopped reading it. Remove it.",
     "WINE_LOADDLL_REDIRECT": "This Wine option was removed and has no reader in the installed build.",
     "DXIL_SPIRV_GRAPHVIZ_PATH": "The installed VKD3D no longer reads this name.",
@@ -364,10 +273,7 @@ WINED3D_ONLY = frozenset({
     "WINE_USE_EGL",
 })
 
-# The tool ships four DXVK builds and PROTON_DXVK_SAREK or PROTON_D7VK_DDRAW
-# decides which DLLs a game loads. They do not read the same names, so a
-# variable that works on the shipped DXVK can quietly do nothing once another
-# build is selected. Both sets were read off the shipped DLLs.
+# The DXVK builds do not read the same names, so these do nothing once that build is selected.
 SAREK_UNSUPPORTED = frozenset("""
 DXVK_CAPTURE_FRAMES DXVK_DEBUG DXVK_FILTER_DEVICE_UUID DXVK_HDR DXVK_NO_HDR
 DXVK_SHADER_CACHE DXVK_SHADER_CACHE_PATH DXVK_WSI_DRIVER
@@ -377,88 +283,56 @@ DXVK_ENABLE_NVAPI DXVK_FRAME_PACE DXVK_FRAME_RATE DXVK_HDR DXVK_LOG_LEVEL
 DXVK_NO_HDR DXVK_SHADER_CACHE
 """.split())
 
-# Values the installed stack already applies on its own. A switch that sets one
-# of these to the value it already has is not a setting, it is a decoration, so
-# the editor offers the opposite and says so when it sees the no-op. Every line
-# names where the default comes from.
+# Values the stack already applies; the editor offers the opposite and flags the no-op.
 DEFAULT_VALUES = {
-    # proton:1961-1965, "for performance, logging is disabled by default"
+    # Proton disables logging by default
     "WINEDEBUG": "-all",
     "DXVK_LOG_LEVEL": "none",
     "VKD3D_DEBUG": "none",
     "VKD3D_SHADER_DEBUG": "none",
-    # proton:2036, setdefault before the compat-config check reads it back
+    # Proton sets it with setdefault
     "PROTON_ENABLE_WAYLAND": "1",
-    # proton:1682-1684, "turn forcelgadd on by default unless it is disabled"
+    # Proton turns it on unless it is disabled
     "PROTON_FORCE_LARGE_ADDRESS_AWARE": "1",
-    # proton:1563, ret.add("gamedrive") with no condition
+    # Proton adds the game drive unconditionally
     "PROTON_SET_GAME_DRIVE": "1",
-    # proton:1573, ret.add("pipewire")
+    # Proton adds pipewire unconditionally
     "PROTON_USE_PIPEWIRE": "1",
-    # proton:1994-1995, added whenever the nvidia module is loaded
+    # Proton adds it whenever the nvidia module is loaded
     "PROTON_NVIDIA_NVML": "1",
-    # proton:565, os.environ.get("PROTON_USE_ARM64", "1")
+    # Proton reads it with a default of 1
     "PROTON_USE_ARM64": "1",
     # DXVK's own default; only DXVK_SHADER_CACHE=0 does anything
     "DXVK_SHADER_CACHE": "1",
 }
 
-# Names another part of WinSteam already writes, with the reason each one is
-# not this editor's to set. Deliberately short: a variable only belongs here
-# when the other owner overwrites rather than merges, or when the two controls
-# are the same switch under two names.
+# Names another part of WinSteam writes, with the reason each is not this editor's to set.
 APP_MANAGED_NAMES = {
     "PROTON_ENABLE_WAYLAND": "The Display backend setting in global Settings already chooses between winewayland.drv and XWayland for the whole Steam session. Set it there so the session and this game cannot disagree.",
     "PROTON_USE_WAYLAND": "This is the same Wayland switch the Display backend setting in global Settings already controls for the whole Steam session. Set it there instead.",
-    # proton:2312 assigns "wayland" over it whenever the native Wayland driver
-    # is selected, and under XWayland a value here would name a driver the
-    # session was not set up for.
+    # Proton assigns "wayland" over it whenever the native Wayland driver is selected.
     "WINE_GRAPHICS_DRIVER": "The Display backend setting in global Settings already chooses the Wine graphics driver for the whole Steam session. Under native Wayland Proton assigns WINE_GRAPHICS_DRIVER=wayland over whatever is set here, and under XWayland a value here names a driver the session was not started for. Set it there instead.",
 }
 
-# Names that cannot do anything in a WinSteam session, with the reason. WinSteam
-# always starts the client with PROTON_NATIVE_STEAM=1 (run-winsteam-safe.sh),
-# and on that switch Proton turns its Wayland overlay bridge off before it
-# looks at anything else:
-#
-#     if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":      # proton:1677
-#         self.dlloverrides.pop("steam.exe", None)
-#         self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
-#         self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
-#
-# An assignment, not a setdefault, so neither 0 nor 1 set here survives it. The
-# bridge exists to give the Linux Steam client's overlay an X11 window to draw
-# on; the Windows client WinSteam runs draws its overlay itself. The other two
-# names are only read while that bridge is on: setup_wayland_steam_overlay is
-# the one place Proton reads them (proton:1710-1779), and winewayland.drv
-# ignores both unless PROTON_WAYLAND_STEAM_OVERLAY is non-zero.
+# With PROTON_NATIVE_STEAM=1 Proton turns its Wayland overlay bridge off, so these do nothing.
 NATIVE_STEAM_INERT = {
     "PROTON_WAYLAND_STEAM_OVERLAY": "WinSteam always starts the Windows Steam client with PROTON_NATIVE_STEAM=1, and Proton then assigns PROTON_WAYLAND_STEAM_OVERLAY=0 over whatever is set here. The switch belongs to the bridge for the Linux Steam client's overlay; the Windows client draws its own overlay, so this setting has no effect. Remove it.",
     "PROTON_WAYLAND_OPENGL_OVERLAY": "This asks for the OpenGL half of Proton's Wayland overlay bridge for the Linux Steam client. WinSteam starts the Windows Steam client with PROTON_NATIVE_STEAM=1, which switches that bridge off, so the adapter this asks for is never loaded and the setting has no effect. Remove it.",
     "PROTON_WAYLAND_VULKAN_LAYER_ORDER": "Proton writes this name itself while it sets up the Wayland overlay bridge for the Linux Steam client, and discards any value it finds first. WinSteam starts the Windows Steam client with PROTON_NATIVE_STEAM=1, which switches that bridge off, so a value set here has no effect. Remove it.",
 }
 
-# The renderer selector emits these itself, but only for one renderer. On any
-# other renderer the plain family rule already explains why they do nothing, so
-# saying "the selector owns this" is only true, and only useful, here.
+# The renderer selector emits these itself, but only for the one renderer named here.
 RENDERER_MANAGED_NAMES = {
     "PROTON_D7VK_DDRAW": ("d7vk", "DirectX 3-7"),
     "PROTON_DXVK_D3D8": ("d3d8", "DirectX 8"),
 }
 
-# Machine-learning frame generation needs an RDNA4 driver, which is a narrower
-# requirement than the rest of the AMD names: those only need the Mesa driver
-# stack. The FSR 4 upscaler itself is not in this set: salkim fetches its
-# provider for older Radeons as well, with a Lite model for the weakest.
+# Frame generation needs an RDNA4 driver; the other AMD names only need the Mesa stack.
 RDNA4_ONLY = frozenset("""
 PROTON_MLFG_UPGRADE
 """.split())
 
-# Options whose value is either a switch or the version of the library to
-# download. protonfixes reads them with get_version(), which treats anything
-# other than 0 or 1 as the wanted version string. OptiScaler is the only one:
-# the build pins the upscaler libraries themselves, and
-# PROTON_UPSCALER_UPGRADE takes no version.
+# protonfixes get_version() treats any value other than 0 or 1 as the wanted version.
 VERSIONED_UPGRADES = frozenset("""
 PROTON_USE_OPTISCALER
 """.split())

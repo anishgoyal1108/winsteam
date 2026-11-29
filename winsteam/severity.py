@@ -1,11 +1,4 @@
-"""The issue vocabulary, and its grouping, shared by validation and renderer
-config.
-
-Kept in its own dependency-free module so the renderer package can name a
-severity, and build an issue, without importing the game_env validation hub,
-which imports back into the renderer for its Renderer type. That mutual need
-is what would otherwise make the two packages a cycle.
-"""
+"""Issue vocabulary shared by validation and renderer config; dependency-free to avoid a cycle."""
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -41,16 +34,14 @@ T = TypeVar("T")
 
 
 def conflicts_first(items: Iterable[T], severity_of: Callable[[T], str]) -> list[T]:
-    """The items with every conflict before any unknown; the sort is stable,
-    so each severity keeps the order its items came in."""
+    """The items with every conflict before any unknown, in a stable sort."""
     return sorted(items, key=lambda item: severity_of(item) == UNKNOWN)
 
 
 def group_by_severity(
     findings: Iterable[F],
 ) -> list[tuple[tuple[Severity, str], list[F]]]:
-    """Findings grouped by (severity, category), each group where its first
-    finding came, conflicts first."""
+    """Findings grouped by (severity, category), conflicts first, groups in first-seen order."""
     groups: dict[tuple[Severity, str], list[F]] = {}
     for finding in findings:
         groups.setdefault((finding.severity, finding.category), []).append(finding)

@@ -1,46 +1,4 @@
-"""Keep the Windows Steam client away from Linux Steam's tools.
-
-WHY
----
-The Steam library WinSteam mounts is the Linux client's own, and the Linux
-client keeps its compatibility tools in it: every Proton it installs and the
-Steam Linux Runtimes. The Windows client treats each app in a library it scans
-as its own, and it damages these in one of two ways (both measured):
-
-* Tools whose depot is tagged for Linux (the runtimes, Proton 9.0, Proton
-  Experimental). At every start it logs "config changed : removed depots" and
-  schedules the removal with a delay it draws anew each time, from two hours
-  to two weeks. When the delay runs out inside a session, the tool is emptied.
-* Tools whose depot has no platform tag (Proton 8.0, 10.0, 11.0, Hotfix). It
-  takes them for its own and updates them, and the commit fails half way on
-  the symlinks a Proton tree is full of.
-
-Nothing in the manifest stops either: the client ignores AutoUpdateBehavior
-and a platform override alike. What does stop it is the client not seeing the
-manifest at all.
-
-HOW
----
-A second library folder beside the Steam installation, registered with the
-Linux client only. Tools are moved into it (a rename: same filesystem, no
-copy), the Linux client goes on finding and updating them there, and the
-Windows client never learns the folder exists. Nothing has to be put back
-when a session ends, so a crash leaves nothing half done.
-
-A tool is an app whose install directory holds toolmanifest.vdf, the file
-Steam itself reads to treat a directory as a compatibility tool. Games,
-Steamworks Common Redistributables and everything else stay where they are.
-
-The Linux client installs a tool it downloads later into its default library
-again, which is the shared one. So the move runs before every start of the
-Windows client, when the Linux client is known to be down.
-
-What the Windows client had staged for such an app before it lost sight of
-it stays behind in the shared library: steamapps/downloading/<appid> and
-steamapps/temp/<appid> (Proton 8.0's and 10.0's, measured).
-Nothing will finish or clear a download of an app the client cannot see, so
-the same run removes the staging of every app in the tools library.
-"""
+"""Move Linux Steam's compatibility tools into a library the Windows Steam client cannot see."""
 import errno
 import os
 import re
@@ -54,8 +12,7 @@ from winsteam.steamfiles import (manifest_appid, read_manifest, vdf_escape,
                                  vdf_unescape)
 
 DEFAULT_NAME = "SteamLinuxTools"
-# Inside the folder, so that nothing of WinSteam's offers it to the Windows
-# client as a library to mount (detect.library_paths, winsteam-env.sh).
+# Inside the folder, so that nothing of WinSteam's offers it to the Windows client as a library.
 MARKER = ".winsteam-linux-tools"
 MARKER_TEXT = (
     "This Steam library folder holds the Linux Steam client's compatibility\n"
@@ -81,16 +38,12 @@ def is_tools_library(path: Path) -> bool:
     return (Path(path) / MARKER).is_file()
 
 
-# pgrep reads /proc, and a read there can wait on a process stuck in the
-# kernel; the probe gives up after this long.
+# pgrep reads /proc, which can wait on a stuck process; the probe gives up after this long.
 PROBE_SECONDS = 10
 
 
 def linux_steam_running() -> bool:
-    """Whether this user's Linux Steam client runs. Only pgrep's "no match"
-    (exit 1) reads as not running; a probe that cannot run, does not answer
-    or fails reads as running, since a library must not move under a client
-    that has it loaded. Another user's client is not asked about."""
+    """Whether this user's Linux Steam client runs; a probe that cannot answer reads as running."""
     try:
         return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
                               capture_output=True,
@@ -128,8 +81,7 @@ def _entry(index: int, path: Path, contentid: str) -> str:
 
 
 def register(list_file: Path, tools: Path, contentid: str) -> bool:
-    """Add the folder to one of the Linux client's two lists. True if it
-    was written. The client fills in the sizes and the apps itself."""
+    """Add the folder to one of the Linux client's two lists; True if it was written."""
     text = list_file.read_text(errors="surrogateescape")
     folders = listed_folders(text)
     if any(_same(path, tools) for _i, path, _c in folders):
@@ -145,13 +97,7 @@ def register(list_file: Path, tools: Path, contentid: str) -> bool:
 
 
 def ensure_library(tools: Path, steam_root: Path) -> list[str]:
-    """Make `tools` a library folder the Linux client of `steam_root` reads.
-
-    A folder needs two things that agree (winsteam_library.py found this the
-    hard way for the Windows client): libraryfolder.vdf inside it with a
-    contentid, and an entry repeating that contentid in the client's lists.
-    The client keeps the list twice, under steamapps/ and under config/.
-    """
+    """Make `tools` a library folder the Linux client of `steam_root` reads."""
     steam_root, tools = Path(steam_root), Path(tools)
     main = steam_root / "steamapps" / "libraryfolders.vdf"
     if not main.is_file():
@@ -200,11 +146,7 @@ def tools_in(tools: Path) -> list[str]:
 
 
 def summary(tools: Path | None, libraries: list[Path]) -> str:
-    """One line on where Linux Steam's tools are, for Settings.
-
-    It is what tells the user the tools are moved at all;
-    `winsteam_tools_library.py status` has the details.
-    """
+    """One line on where Linux Steam's tools are, for Settings."""
     if tools is None:
         return ("left in the shared library (WINSTEAM_TOOLS_LIBRARY=off): "
                 "Windows Steam can remove or half-update them")
@@ -219,12 +161,7 @@ def summary(tools: Path | None, libraries: list[Path]) -> str:
 
 
 def exposed_tools(steamapps: Path, tools: Path) -> list[tuple[Path, str]]:
-    """(manifest, installdir) of every tool whose manifest the Windows
-    client would load from this steamapps directory.
-
-    A manifest whose directory is already in the tools library counts: that
-    is a move interrupted between its two renames.
-    """
+    """(manifest, installdir) of every tool the Windows client would load from this steamapps."""
     out = []
     for manifest in sorted(Path(steamapps).glob("appmanifest_*.acf")):
         fields = read_manifest(manifest)
@@ -241,13 +178,7 @@ def exposed_tools(steamapps: Path, tools: Path) -> list[tuple[Path, str]]:
 
 def move_tools(steam_root: Path, libraries: list[Path],
                tools: Path) -> tuple[list[str], list[str]]:
-    """Move every exposed tool into the tools library.
-
-    `libraries` are the library roots the Windows client is given (the Steam
-    root among them). Returns (what was done, what was left and why). The
-    directory goes first: if the second rename never happens, the manifest
-    still in the shared library is recognised and moved by the next run.
-    """
+    """Move every exposed tool into the tools library; returns (done, left and why)."""
     steam_root, tools = Path(steam_root), Path(tools)
     done: list[str] = []
     left: list[str] = []
@@ -289,9 +220,7 @@ STAGING = ("downloading", "temp")
 
 
 def stale_staging(libraries: list[Path], tools: Path) -> list[tuple[str, Path]]:
-    """(app id, directory) of the Windows client's download staging, in the
-    libraries it is given, for every app whose manifest is in the tools
-    library: moved by this run or an earlier one."""
+    """(app id, directory) of the Windows client's staging for every app in the tools library."""
     tools = Path(tools)
     moved = sorted({manifest_appid(m) for m in
                     (tools / "steamapps").glob("appmanifest_*.acf")})
@@ -300,8 +229,7 @@ def stale_staging(libraries: list[Path], tools: Path) -> list[tuple[str, Path]]:
         if _same(root, tools) or is_tools_library(root):
             continue
         for appid in moved:
-            # A stray file name in there ("appmanifest_.acf", or one whose
-            # id reads "..") would name downloading/ itself, or steamapps.
+            # A stray manifest name without a numeric id would name downloading/ itself.
             if not appid.isdigit():
                 continue
             for kind in STAGING:
@@ -312,8 +240,7 @@ def stale_staging(libraries: list[Path], tools: Path) -> list[tuple[str, Path]]:
 
 
 def remove_staging(found: list[tuple[str, Path]]) -> tuple[list[str], list[str]]:
-    """Remove what stale_staging found. Returns (what was done, what was
-    left and why). Only while neither client runs: the caller's to check."""
+    """Remove what stale_staging found, only while neither client runs; returns (done, left)."""
     done, left = [], []
     for appid, staged in found:
         try:

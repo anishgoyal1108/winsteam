@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Install the WinSteam application icon into the user's icon theme.
-
-The entries previously used the Steam icon, which made WinSteam
-indistinguishable from Linux Steam in the application menu. The icon is the
-mark alone, without the wordmark, which is illegible at panel sizes.
-
-Both an SVG in hicolor/scalable/apps and fixed-size PNGs are installed: the
-SVG is enough for Plasma and GNOME, but some panels and trays do not rasterise
-SVG well and would fall back to a generic placeholder. Rendering prefers
-rsvg-convert or Inkscape when present and otherwise uses Qt, which the
-launcher already depends on.
-"""
+"""Install the WinSteam application icon into the user's icon theme, as SVG and sized PNGs."""
 import os
 import shutil
 import subprocess
@@ -21,14 +10,12 @@ from pathlib import Path
 from winsteam.env import env
 from winsteam.atomicfile import atomic_write
 
-# Sizes a desktop actually asks for: panel and menu at the small end, dock and
-# alt-tab in the middle, settings dialogs and Wayland toplevel icons at 256.
+# The sizes a desktop asks for, from panel and menu up to Wayland toplevel icons.
 SIZES = [16, 22, 24, 32, 48, 64, 128, 256]
 
 ICON_NAME = "winsteam"
 
-# A converter that never returns must not take the installer with it, and the
-# cache refresh runs on a desktop that may be busy.
+# A converter or cache refresh that never returns must not take the installer with it.
 RENDER_TIMEOUT = 60
 REFRESH_TIMEOUT = 30
 
@@ -40,17 +27,12 @@ def data_home() -> Path:
 
 
 def source_svg() -> Path:
-    """The mark to install, from the tree WinSteam resolved (WINSTEAM_HOME
-    when it is set, the tree this file sits in otherwise)."""
+    """The mark to install, from the tree WinSteam resolved."""
     return env.home / "winsteam-mark.svg"
 
 
 def _looks_like_png(png: Path) -> bool:
-    """Whether a rendered file is a PNG at all.
-
-    A converter that exits 0 having written nothing useful, or that left an
-    older file in place, otherwise counts as a rendered size.
-    """
+    """Whether a rendered file is a PNG at all, as a converter can exit 0 without writing one."""
     try:
         with open(png, "rb") as handle:
             return handle.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE
@@ -83,25 +65,18 @@ def _render_external(svg: Path, png: Path, size: int) -> bool:
     return False
 
 
-# The one QGuiApplication this process makes. Held at module level because Qt
-# does not support creating a second one after the first is destroyed on every
-# platform, and install() renders eight sizes in a row.
+# Held at module level: Qt does not support making a second application after the first.
 _QT_APP = None
 
 
 def _qt_application():
-    """The one Qt application object this process makes.
-
-    Only one may exist at a time, and a widget cannot be created under a bare
-    QGuiApplication, so the wider of the two is used wherever it is available.
-    """
+    """The one Qt application object this process makes, a QApplication where available."""
     from PyQt6.QtGui import QGuiApplication
     global _QT_APP
     existing = QGuiApplication.instance()
     if existing is not None:
         return existing
-    # Offscreen so this works over ssh and in an install script with no
-    # display.
+    # Offscreen so this works over ssh and in an install script with no display.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
         from PyQt6.QtWidgets import QApplication
@@ -166,9 +141,7 @@ def install(verbose=True) -> tuple[bool, int, list[str]]:
             errors.append(f"could not install the SVG: {e}")
 
     made = 0
-    # The PNGs are rendered from the same artwork whether or not the scalable
-    # directory could be written. Reading it back from there meant one
-    # unwritable folder cost all eight sizes, and said so eight times.
+    # The PNGs are rendered from the same artwork whether or not the SVG could be installed.
     with tempfile.TemporaryDirectory() as staging:
         if svg_ok:
             artwork = installed_svg
@@ -194,8 +167,7 @@ def install(verbose=True) -> tuple[bool, int, list[str]]:
     if verbose and made:
         print(f"  rendered {made} PNG size(s) under {theme}")
 
-    # Tell the desktop the theme changed. Both are best-effort: the icon is
-    # already on disk and will be picked up on the next login regardless.
+    # Tell the desktop the theme changed; best-effort, as the icon is already on disk.
     if shutil.which("gtk-update-icon-cache"):
         _run(["gtk-update-icon-cache", "-f", "-t", str(theme)], REFRESH_TIMEOUT)
     if shutil.which("xdg-icon-resource"):
@@ -214,9 +186,7 @@ def main(argv: list[str]) -> int:
     svg_ok, made, errors = install(verbose=verbose)
     for e in errors:
         print(f"  warning: {e}", file=sys.stderr)
-    # Both halves have to land. The PNG sizes exist for the panels that do not
-    # rasterise SVG well, so an install with none of them is the case they
-    # were added for, and reporting success hides it.
+    # Both halves have to land: the PNG sizes are for panels that do not rasterise SVG well.
     if not svg_ok:
         print("the application icon could not be installed", file=sys.stderr)
         return 1

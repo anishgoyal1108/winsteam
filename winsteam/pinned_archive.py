@@ -1,9 +1,4 @@
-"""Download, verify and unpack pinned release archives.
-
-Shared by the dxwrapper and Vulkan runtime installers so the transport
-checks, the durability guarantee and their install|status command line are
-written once.
-"""
+"""Download, verify and unpack pinned release archives."""
 
 from collections.abc import Callable, Mapping
 import hashlib
@@ -61,8 +56,7 @@ def install_pinned_archive(
             try:
                 payload = bundle.read(member)
             except KeyError as error:
-                # Every other thing wrong with an archive is a ValueError; a
-                # valid zip that is not this one should not be the exception.
+                # A zip without the member is a ValueError like every other bad archive.
                 raise ValueError(
                     f"{source.label} archive has no {member}") from error
             atomic_write(base / destination, payload)
@@ -70,8 +64,7 @@ def install_pinned_archive(
 
 
 def archive_unpacked(members: Mapping[str, str], base: Path) -> bool:
-    """Whether every member of an archive is already a file at its place
-    under base (members maps the archive's names to those places)."""
+    """Whether every member of an archive is already a file at its place under base."""
     return all((base / name).is_file() for name in members.values())
 
 
@@ -80,8 +73,7 @@ def ensure_pinned_archive(
     members: Mapping[str, str],
     base: Path,
 ) -> Path:
-    """base, once the archive is unpacked there; fetched only when a member
-    is missing."""
+    """base, once the archive is unpacked there; fetched only when a member is missing."""
     if archive_unpacked(members, base):
         return base
     return install_pinned_archive(source, members, base)

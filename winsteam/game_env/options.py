@@ -6,11 +6,7 @@ from collections.abc import Iterable
 
 from winsteam.renderer.options import ALL_RENDERERS
 
-# The NVIDIA driver release that presents HDR on Wayland by itself; older ones
-# need vk-hdr-layer and ENABLE_HDR_WSI=1. winsteam.display compares the
-# installed driver with it and the two option texts below say it, so the
-# number is written here once: display imports from this module, so this one
-# cannot import display.
+# The first NVIDIA driver that presents HDR on Wayland itself; winsteam.display imports it.
 NVIDIA_HDR_NATIVE = (595, 58, 3)
 _NVIDIA_HDR_NATIVE_TEXT = ".".join(str(part) for part in NVIDIA_HDR_NATIVE)
 
@@ -29,16 +25,11 @@ DXVK_RENDERERS = frozenset({"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"})
 DIRECTX_RENDERERS = frozenset({
     "d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk", "vkd3d"
 })
-# The upscaler and frame-generation libraries are swapped into a game's DXGI
-# path, so they only reach DirectX 10 and newer titles.
+# Upscaler libraries are swapped into a game's DXGI path, so they need DirectX 10 or newer.
 MODERN_DIRECTX = frozenset({"dxvk", "vkd3d"})
-# The same libraries also serve a Windows game that renders in Vulkan itself:
-# nvngx and the FidelityFX DLLs are loaded by the game, not by the translation
-# layer, and OptiScaler carries a VulkanUpscaler setting of its own.
+# The game loads the same libraries itself when it renders in Vulkan.
 UPSCALER_RENDERERS = MODERN_DIRECTX | frozenset({"vulkan"})
-# Implicit Vulkan layers declare "type": "GLOBAL" and are switched on by an
-# environment variable, so they load for any Vulkan application. DXVK and
-# VKD3D both render through Vulkan, which leaves only the OpenGL path out.
+# Implicit Vulkan layers load for any Vulkan application, which leaves only OpenGL out.
 VULKAN_BACKED = ALL_RENDERERS - frozenset({"opengl"})
 
 
@@ -49,12 +40,9 @@ class EnvOption:
     renderers: frozenset[str] = ALL_RENDERERS
     vendors: frozenset[str] = frozenset()
     category: str = "Compatibility"
-    # The part of the upstream documentation a player actually needs and that
-    # does not fit on a checkbox: what the option costs, when it is already on,
-    # and what it must not be combined with.
+    # What the option costs, when it is already on, and what it must not be combined with.
     detail: str = ""
-    # A non-empty label means the value is editable rather than fixed, so the
-    # option is offered as a checkbox plus a small field.
+    # A non-empty label makes the value editable: a checkbox plus a small field.
     value_label: str = ""
 
     @property
@@ -88,11 +76,7 @@ def _option(
 
 VERSION_FIELD = "version"
 
-# What the editor says about salkim's own per-game store. Proton applies that
-# file with setdefault (proton_config.py:74-81), so it can only fill in what
-# the environment built here leaves unset. It picks the per-game section from
-# SteamAppId, and run-winsteam-safe.sh exports WINSTEAM_APPID there for every
-# game, which is why the per-game sections do not line up with this list.
+# Proton applies its config.ini with setdefault, so it only fills what is unset here.
 PROTON_CONFIG_NOTE = (
     "proton-salkim also reads variables from "
     "$XDG_CONFIG_HOME/proton/config.ini, which under the Steam Flatpak is "
@@ -138,8 +122,6 @@ ENV_OPTIONS = (
     _option("PROTON_NO_FSYNC=1", "Disable fsync for games that need it",
             detail="Turns off the futex-based in-process synchronization primitives. Proton already disables them on kernels without FUTEX_WAIT_MULTIPLE, so this only matters when the kernel supports fsync and the game still misbehaves."),
     _option("PROTON_NO_NTSYNC=1", "Disable ntsync for games that need it"),
-    # Proton's default became 0 under native Wayland too in
-    # cachyos-wineland-11.0-20260713.3; before that it was 1 there.
     _option("PROTON_NO_STEAMINPUT=1", "Turn Steam Input off for this game",
             detail="Proton's own switch, and off (0) by default under both Display backends, so 0 changes nothing and 1 is what turns Steam Input off for the game. It does not decide whether Windows Steam can read the controller in the first place: that is Settings, Controllers (raw HID), which passes Steam Input controllers automatically. Under native Wayland Proton then also deletes SDL_GAMECONTROLLER_IGNORE_DEVICES, SteamVirtualGamepadInfo and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD, so the controllers Steam was hiding from the game come back."),
     _option("PROTON_NO_WM_DECORATION=1", "Use Wine's window decorations instead of the window manager's",
@@ -196,9 +178,7 @@ ENV_OPTIONS = (
     _option("PROTON_DXVK_LOWLATENCY=1", "Use the low latency DXVK fork", {"dxwrapper", "d3d8", "d3d9", "dxvk"}, category="Performance and latency",
             detail="The dxvk-low-latency fork adds low-latency frame pacing, which lowers input lag and keeps latency steadier over time. DXVK_FRAME_PACE is its pacing control and only exists on this build and on Sarek. It forces async pipeline compilation off."),
     _option("D7VK_LOG_LEVEL=none", "Silence D7VK logging", {"d7vk"}, category="Logging"),
-    # Migrated out of the renderer's Advanced tab: every one of these is an
-    # environment variable, and the Advanced tab is for the configuration
-    # files and config strings a renderer reads instead.
+    # Environment variables live here; the renderer's Advanced tab is for configuration files.
     _option("ENABLE_VKBASALT=1", "Enable the vkBasalt post-processing layer", VULKAN_BACKED, category="Display and scaling",
             detail="Turns on the vkBasalt Vulkan layer. What it actually does is set in the renderer's Advanced tab, which writes a per-game vkBasalt.conf and points the layer at it."),
     _option("ENABLE_VKSUMI=1", "Enable the vkSumi colour grading layer", VULKAN_BACKED, category="Display and scaling",
@@ -401,20 +381,14 @@ ENV_OPTIONS = (
 
 OPTION_BY_PAIR = {option.pair: option for option in ENV_OPTIONS}
 OPTION_BY_KEY = {option.key: option for option in ENV_OPTIONS}
-# Options whose value the user may replace. Their identity is the key, because
-# the pair changes as soon as the field is edited.
+# Options whose value the user may replace are identified by key, because the pair changes.
 VALUED_KEYS = frozenset(
     option.key for option in ENV_OPTIONS if option.value_label
 )
 
 
 def is_curated(key: str, pair: str) -> bool:
-    """Whether an assignment is one of the offered switches.
-
-    A fixed switch is recognised by its whole KEY=VALUE pair, because the value
-    is part of what the checkbox means. An editable one is recognised by its
-    key alone, or every edit would fall through into the custom box.
-    """
+    """Whether an assignment is an offered switch: by pair when fixed, by key when editable."""
     return pair in OPTION_BY_PAIR or key in VALUED_KEYS
 
 

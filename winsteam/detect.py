@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_detect.py: find existing Linux Steam installations and describe what
-is inside them, so setup can offer to migrate rather than starting empty.
-
-WHY
----
-Everything the wizard offers to bring across: the game library, compatdata and
-save files, launch options, controller layouts, non-Steam shortcuts, lives in
-a Linux Steam directory. Setup therefore has to find that directory before it
-can offer anything, and has to be honest when it cannot: a user whose Steam
-lives on a second disk or under a custom HOME gets asked to point at it, rather
-than silently getting an empty client and no explanation.
-
-A Steam directory is identified by structure, not by name, because it is
-routinely renamed or bind-mounted:
-
-    steamapps/          the games, plus libraryfolders.vdf listing other disks
-    userdata/<id>/      per-account settings, launch options, cloud saves
-    config/             client config, controller layouts, non-Steam shortcuts
-    steamapps/compatdata/<appid>/pfx    per-game wine prefixes (Proton saves)
-
-Usage:
-    winsteam_detect.py                 human-readable
-    winsteam_detect.py --json          machine-readable, for the wizard
-    winsteam_detect.py --check PATH    validate a directory the user picked
-"""
+"""Find existing Linux Steam installs and describe their contents so setup can offer migration."""
 import json
 import re
 import sys
@@ -35,12 +10,7 @@ from winsteam.env import STEAM_ROOT_CANDIDATES
 
 from winsteam.steamfiles import vdf_unescape
 
-# What a Steam directory looks like. Nothing here is a hard requirement on its
-# own -- a library-only folder has steamapps and nothing else -- so the check
-# is scored rather than all-or-nothing.
-# One marker per distinct piece of evidence. steamapps/libraryfolders.vdf was
-# listed as well, so a folder with a steamapps directory scored twice for it
-# and outranked installs carrying more of the other markers.
+# One marker per piece of evidence; the check is scored because no single marker is required.
 MARKERS = ("steamapps", "userdata", "config", "steam.sh")
 
 HINT = (
@@ -59,9 +29,7 @@ def candidate_roots() -> list[tuple[Path, str]]:
     """Every place a Steam install is plausibly installed, in priority order."""
     home = Path.home()
     candidates = [
-        # Same candidates the rest of the tool searches, imported rather than
-        # repeated: a list that exists in two places drifts, and this one
-        # decides which Steam gets adopted.
+        # Shared with the rest of the tool so the two candidate lists cannot drift apart.
         *((home / rel, "flatpak" if "/.var/app/" in f"/{rel}" else "native")
           for rel in STEAM_ROOT_CANDIDATES),
         (home / ".local/share/Steam", "native"),
@@ -69,8 +37,7 @@ def candidate_roots() -> list[tuple[Path, str]]:
         (home / ".steam/root", "native"),
         (home / "snap/steam/common/.local/share/Steam", "snap"),
     ]
-    # The shared list already holds two of the paths spelled out below, and a
-    # folder offered twice is reported twice.
+    # The shared list repeats paths spelled out above, so duplicates are dropped.
     out: list[tuple[Path, str]] = []
     seen: set[Path] = set()
     for path, kind in candidates:
@@ -88,11 +55,7 @@ def score(path: Path):
 
 
 def library_paths(root: Path) -> list[Path]:
-    """Extra library folders this install knows about, from libraryfolders.vdf.
-
-    A user with games on a second disk has them listed here and nowhere else,
-    so missing this would silently drop most of their library.
-    """
+    """Extra library folders this install lists in libraryfolders.vdf."""
     vdf = root / "steamapps" / "libraryfolders.vdf"
     out: list[Path] = []
     try:
@@ -101,10 +64,7 @@ def library_paths(root: Path) -> list[Path]:
         return out
     for m in re.finditer(r'"path"\s+"([^"]+)"', text):
         p = Path(vdf_unescape(m.group(1)).replace("\\", "/"))
-        # Compared resolved: the install is usually reached through a symlink
-        # such as ~/.steam/steam, which is not equal to its own target.
-        # The Linux client's tools library is in its list and is not a
-        # library to offer the Windows client (winsteam/tools_library.py).
+        # Compared resolved because of symlinks; the Linux client's tools library is skipped.
         if (p.is_dir() and p.resolve() != Path(root).resolve()
                 and not (p / ".winsteam-linux-tools").exists()):
             out.append(p)
@@ -119,19 +79,11 @@ def count_dir(p: Path, dirs_only: bool = False) -> int:
 
 
 def is_full_install(root: Path) -> bool:
-    """Distinguish a Steam *installation* from a bare *library folder*.
-
-    They need opposite handling. An installation is what actually runs things:
-    it owns compatibilitytools.d and the Steam Linux Runtime, so if detection
-    missed it, WINSTEAM_STEAM_ROOT has to be repointed at it. A library folder
-    on a second disk holds only steamapps/ -- pointing the runtime at one would
-    break every path derived from it.
-    """
+    """Whether root is a Steam installation rather than a bare library folder."""
     if any((root / m).exists() for m in (
             "compatibilitytools.d", "steam.sh", "ubuntu12_32", "steamui")):
         return True
-    # Any generation of the runtime, not the ones that existed when this was
-    # written.
+    # Any generation of the runtime counts.
     try:
         return any((root / "steamapps" / "common").glob("SteamLinuxRuntime*"))
     except OSError:
@@ -154,8 +106,7 @@ class SteamInstall(TypedDict):
 
 
 def describe(root: Path, kind: str) -> SteamInstall:
-    """What is actually inside, so the wizard can say 'migrate 83 games' rather
-    than 'migrate a directory'."""
+    """Describe what is inside a Steam folder, with counts the wizard can show."""
     sa = root / "steamapps"
     compat = sa / "compatdata"
     ud = root / "userdata"
@@ -173,8 +124,7 @@ def describe(root: Path, kind: str) -> SteamInstall:
         "path": str(root),
         "kind": kind,
         "full_install": is_full_install(root),
-        # Directories only: a stray file beside the game folders is not a
-        # game, and this number is shown to the user as "N games".
+        # Directories only: the number is shown to the user as a count of games.
         "games": count_dir(sa / "common", dirs_only=True),
         "manifests": len(manifests),
         "compatdata": count_dir(compat),
@@ -188,9 +138,7 @@ def describe(root: Path, kind: str) -> SteamInstall:
 
 
 def detect() -> list[SteamInstall]:
-    """Every distinct Steam install found, best first. Resolved paths are
-    de-duplicated because ~/.steam/steam is usually a symlink to one of the
-    others and would otherwise be reported twice."""
+    """Every distinct Steam install found, best first, de-duplicated by resolved path."""
     seen: dict[Path, SteamInstall] = {}
     for path, kind in candidate_roots():
         try:
@@ -217,8 +165,7 @@ def check(path: str | Path, _seen: set[Path] | None = None
         p = Path(path).expanduser().resolve()
     except OSError:
         return False, "that path cannot be read", None
-    # A "Steam" symlink pointing at its own directory would otherwise send the
-    # redirects below round forever.
+    # A Steam symlink that points at its own directory would otherwise loop the redirects below.
     _seen = _seen or set()
     if p in _seen:
         return False, ("that does not look like a Steam folder, none of "
@@ -229,8 +176,7 @@ def check(path: str | Path, _seen: set[Path] | None = None
 
     hits, present = score(p)
     if hits == 0:
-        # A very common mistake: picking steamapps, or a library folder's
-        # parent. Try to be useful rather than just saying no.
+        # Picking steamapps or a library folder's parent is a common mistake, so redirect.
         if p.name == "steamapps" and (p / "common").is_dir():
             return check(p.parent, _seen)
         if (p / "Steam").is_dir():

@@ -1,13 +1,4 @@
-"""Shared icon loading for the WinSteam windows.
-
-One implementation rather than one per window: the launcher and the settings
-dialog draw from the same icons/ directory, and an icon that renders in one
-place should look identical in the other.
-
-Every icon is authored with stroke="currentColor" on a 24x24 grid, so a single
-file serves every state. The token is substituted for the wanted colour before
-rendering, which is why there is no per-colour copy of anything.
-"""
+"""Shared icon loading for the WinSteam windows; one currentColor SVG serves every state."""
 import os
 from pathlib import Path
 
@@ -70,29 +61,20 @@ def _rasterize(renderer, width, height):
 
 
 def svg_icon(name: str, size: int = 16, colour: str | None = None, *, role: str = "text") -> QIcon:
-    """A QIcon from icons/<name>.svg, tinted.
-
-    Every icon is drawn with stroke="currentColor", so one file serves every
-    state: the token is substituted before rendering rather than keeping a
-    separate file per colour.
-    """
+    """A QIcon from icons/<name>.svg, with currentColor replaced by the wanted colour."""
     colour = colour or color(role)
     key = (name, size, colour)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
     path = _icons_dir() / f"{name}.svg"
     if not path.is_file():
-        # Deliberately not cached: an asset installed after this call should
-        # appear without a restart.
+        # Not cached: an asset installed after this call should appear without a restart.
         return QIcon()
     try:
         data = path.read_text().replace("currentColor", colour)
         r = QSvgRenderer(QByteArray(data.encode()))
         if not r.isValid():
-            # A file that is there but is not usable markup. Cached like any
-            # other answer, or a malformed asset is re-read and re-parsed on
-            # every repaint of every widget asking for it; a palette change
-            # clears the cache, which is when it is worth looking again.
+            # Unusable markup is cached too, so it is not parsed again on every repaint.
             _ICON_CACHE[key] = QIcon()
             return _ICON_CACHE[key]
         pm = _rasterize(r, size, size)
@@ -121,11 +103,7 @@ def set_themed_pixmap(label, name, size=16, role="text"):
 
 
 def themed_svg_text(path: str | Path) -> str:
-    """Substitute every role the active theme defines.
-
-    A fixed subset silently left unknown tokens in the markup, where the
-    renderer discards the fill without complaint and nothing looks wrong.
-    """
+    """The SVG text with every role token of the active theme substituted."""
     data = Path(path).read_text()
     for role, value in current_theme().colors.items():
         data = data.replace("{{" + role + "}}", value)
@@ -171,8 +149,7 @@ def refresh_themed_assets(root: "QApplication | QWidget") -> None:
     """Repaint registered icons and logos after a live palette change."""
     _ICON_CACHE.clear()
     widgets = (root.allWidgets() if isinstance(root, QApplication)
-               # findChildren skips the widget itself, which is the one a
-               # caller passing a single label means.
+               # findChildren skips the widget itself, which a caller passing one label means.
                else [root, *root.findChildren(QWidget)])
     for widget in widgets:
         name = widget.property("winsteam-icon-name")
@@ -198,12 +175,7 @@ def refresh_themed_assets(root: "QApplication | QWidget") -> None:
 
 
 def icon_label(name: str, text: str, colour: str | None = None) -> QWidget:
-    """A form-row label: icon then text, as one widget.
-
-    QFormLayout takes a string or a widget for the label; a widget is the only
-    way to put a real icon there rather than a character that happens to look
-    like one.
-    """
+    """A form-row label: icon then text, as one widget."""
     w = QWidget()
     lay = QHBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)

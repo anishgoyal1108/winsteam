@@ -1,26 +1,4 @@
-"""Making failures visible.
-
-WHY THIS EXISTS
----------------
-A client started with stdout and stderr sent to /dev/null fails with nothing
-to see: the launcher says "Starting the Windows Steam client..." and sits
-there, while the real message -- a missing Proton script, a file owned by
-root, a sandbox that cannot write the prefix -- is printed and thrown away.
-
-So every entry point that starts the Windows Steam client keeps its output.
-Two pieces:
-
-  Runner     starts a command, streams its output somewhere it can be read,
-             and reports a failure rather than swallowing it. It also notices
-             the case that has no exit code to check: a client that exits
-             almost immediately, which means it never really started. Given
-             a log file, the command is one that outlives the window (see
-             "A COMMAND THAT OUTLIVES THE WINDOW" at the class).
-
-  LogViewer  the log files on disk, in the application, because the useful
-             detail is usually written by the shell scripts rather than
-             printed to the pipe.
-"""
+"""Keep the output of started commands, report their failures, and show the log files."""
 import codecs
 import io
 import os
@@ -42,33 +20,20 @@ from PyQt6.QtWidgets import (
 from winsteam.env import env
 
 
-# Captured at import: a start failure emits no finished() signal, and the
-# comparison must not depend on the name QProcess still pointing here.
+# Captured at import: the comparison must not depend on the name QProcess still pointing here.
 _FAILED_TO_START = QProcess.ProcessError.FailedToStart
 _CRASHED = QProcess.ProcessError.Crashed
 _CRASH_EXIT = QProcess.ExitStatus.CrashExit
-# The signals that mean "somebody asked this to stop": hangup, interrupt,
-# kill, terminate. Anything else that ends a process (a segfault, an abort)
-# is the process failing by itself.
+# Signals that mean somebody asked this to stop: hangup, interrupt, kill, terminate.
 _STOP_SIGNALS = (1, 2, 9, 15)
 
-# How often a command that outlives the window is looked at, in milliseconds:
-# what it wrote since the last look, and whether it has ended.
+# How often a command that outlives the window is looked at, in milliseconds.
 FOLLOW_INTERVAL_MS = 150
 
-# The states in which `systemctl --user is-system-running` says a user
-# manager is there to take a new scope. "offline" (none, or none reachable)
-# and "stopping" (the session is ending) are not among them.
+# States of systemctl --user is-system-running in which a user manager can take a new scope.
 SCOPE_STATES = frozenset({"running", "degraded", "starting", "initializing"})
 
-# What systemd-run runs in the scope it made: one byte on a pipe, then the
-# command in its place (the same process, so the pid, the output and the exit
-# code stay the command's). systemd-run that ends without that byte never ran
-# the command: the scope could not be made, by a user manager that refuses
-# it or one that began to stop after it was asked. Its exit code cannot say
-# so, since the command's own failure gives the same. Python and not sh: the
-# pipe's descriptor in a window full of them is past 9, and dash cannot name
-# a descriptor past 9.
+# The scope runs this: one byte on a pipe, then exec; Python, as dash cannot name fds past 9.
 _BEGAN = b"1"
 _BEGAN_SHIM = ("import os, sys; fd = int(sys.argv[1]); os.write(fd, b'1'); "
                "os.close(fd); os.execvp(sys.argv[2], sys.argv[2:])")
@@ -77,23 +42,7 @@ NO_SCOPE_NOTE = ("[systemd-run could not start it in a user scope of its own; "
 
 
 def user_scope_command(program: str, args: Sequence[str]) -> list[str]:
-    """The systemd-run words that start a command in a user scope of its own,
-    or [] to start it plainly.
-
-    A command that outlives the window must outlive the desktop's hold on
-    the window too. Plasma starts each application from its menu as a
-    transient user service with ExitType=cgroup, so what the launcher leaves
-    behind keeps running; a desktop whose services end with their main
-    process (ExitType=main) signals everything still in the service's
-    cgroup when the window closes, and winsteam-game.sh got SIGTERM there
-    (seen with a stand-in). A scope of its own is a cgroup
-    of its own. systemd-run --scope runs the command in its own process, so
-    the pid, the output and the exit code are the command's.
-
-    Only when a user manager answers; plainly otherwise. WINSTEAM_SCOPE=0
-    starts it plainly too: the test suite sets it, so that its commands make
-    no scopes on the machine.
-    """
+    """The systemd-run words that put a command in its own user scope, or [] to start it plainly."""
     if os.environ.get("WINSTEAM_SCOPE", "") in ("0", "off", "no"):
         return []
     if not shutil.which("systemd-run"):
@@ -111,15 +60,12 @@ def user_scope_command(program: str, args: Sequence[str]) -> list[str]:
             f"--description=WinSteam: {name}"]
 
 
-# A client that exits sooner than this never really started: the launcher
-# script blocks for as long as Steam runs, so a quick return is a failure even
-# when the exit code is zero.
+# A client that exits sooner than this never started: the launcher script blocks while Steam runs.
 TOO_QUICK_SECONDS = 12
 
 
 def _start_time(pid: int) -> str | None:
-    """The process's start time in clock ticks, which tells it from a later
-    process given the same pid; None when it is gone or a zombie."""
+    """The process's start time in clock ticks; None when it is gone or a zombie."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:
@@ -131,15 +77,7 @@ def _start_time(pid: int) -> str | None:
 
 
 def launch_writing_to(owner_file: str | Path, log_path: str | Path) -> int | None:
-    """The launch that owns the session, when an earlier launcher window
-    started it and it still writes to `log_path`; None otherwise.
-
-    The owner is the pid winsteam-game.sh writes into session-owner. It
-    counts when it is a live winsteam-game.sh of this user (the test the
-    script itself makes, launch_alive) whose standard output is that file:
-    a launch from a desktop entry or a terminal owns the session too, and
-    writes nothing there.
-    """
+    """The pid of an earlier window's launch that still writes to `log_path`, or None."""
     try:
         text = Path(owner_file).read_text().strip()
     except OSError:
@@ -162,8 +100,7 @@ def launch_writing_to(owner_file: str | Path, log_path: str | Path) -> int | Non
 
 
 class _Adopted:
-    """A command an earlier window started. Only whether it still runs can
-    be known: its exit code went to that window."""
+    """A command an earlier window started; only whether it still runs can be known."""
 
     adopted = True
 
@@ -183,33 +120,7 @@ class _Adopted:
 
 
 class Runner:
-    """Start a command, keep its output, and report failure.
-
-    Not a dialog: the caller decides where the text goes, because the launcher
-    shows it in a panel it already has and the wizard shows it on the install
-    page. What is fixed is that the output is kept and a failure is surfaced.
-
-    A COMMAND THAT OUTLIVES THE WINDOW
-    ----------------------------------
-    A session is not the window's to end. winsteam-game.sh waits for as long
-    as the client runs, and its exit trap is what turns HDR off, puts the
-    Flatpak GPU profile back and gives up the session; run-winsteam-safe.sh
-    is what starts the client again when Steam asks to be restarted. As
-    children on a pipe, closing the window with "Close WinSteam Anyway"
-    would have Qt kill them on the way out with no trap run, and the session
-    would go on with HDR switched on and nobody left to switch it off.
-
-    With log_path the command is started in a session of its own, writing to
-    that file, and this follows the file; in a user scope of its own as
-    well, where there is a user manager (user_scope_command). Nothing ties the command to the
-    window: there is no pipe that loses its reader, and nothing that kills
-    it when the window goes. While the window lives it is told the same
-    things as before, the exit code and a stopping signal included.
-
-    When systemd-run ends without having started the command (_BEGAN_SHIM
-    says how that is known), the command is started plainly into the same
-    file, after systemd-run's own message and NO_SCOPE_NOTE.
-    """
+    """Start a command, keep its output, report failure; with log_path it outlives the window."""
 
     def __init__(self, parent, on_output=None, on_finished=None,
                  log_path: str | Path | None = None):
@@ -224,15 +135,12 @@ class Runner:
         self._start_error = None
         self.proc: QProcess | subprocess.Popen[bytes] | _Adopted | None = None
         self.buffer: list[str] = []
-        # Whatever arrived after the last newline. A read returns whatever the
-        # pipe had, not whole lines, so without it a line longer than the
-        # buffer would be delivered as two.
+        # Whatever arrived after the last newline: a read returns what the pipe had, not lines.
         self._partial = ""
         self._label = ""
         # The signal that ended the last command, or 0. See ended_by_stop.
         self.signal = 0
-        # The read end of the pipe the scope's shim writes to, until the
-        # command has begun or systemd-run has ended; and what to start.
+        # The read end of the pipe the scope's shim writes to, and what to start.
         self._began = None
         self._verdict = None
         self._command = None
@@ -273,9 +181,7 @@ class Runner:
         self._command = ([program, *(str(a) for a in args)], environment)
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            # A new file, not the old one emptied: a launch that was left
-            # running, or replaced by this one, still holds the old file and
-            # would write its last lines into this launch's output.
+            # A new file, not the old one emptied: an earlier launch may still hold the old file.
             self.log_path.unlink(missing_ok=True)
             with open(self.log_path, "xb") as sink:
                 self._tail = open(self.log_path, "rb")
@@ -283,8 +189,7 @@ class Runner:
                     user_scope_command(program, args), sink)
         except OSError as error:
             self._close_tail()
-            # Reported the way a pipe start that fails is: in the output,
-            # and to the listener once start() has returned.
+            # Reported in the output, and to the listener once start() has returned.
             self._start_error = error
             # Bound now: the name is gone when the except block ends.
             QTimer.singleShot(0, lambda e=error: self._could_not_start(e))
@@ -292,9 +197,7 @@ class Runner:
         self._begin_following()
 
     def _begin_following(self):
-        """Decode the log as it grows, and look at it every
-        FOLLOW_INTERVAL_MS: for a command this runner started into the
-        file, or one an earlier window started (adopt)."""
+        """Decode the log as it grows, and look at it every FOLLOW_INTERVAL_MS."""
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         timer = QTimer(self.parent)
         timer.timeout.connect(self._follow)
@@ -302,8 +205,7 @@ class Runner:
         self._timer = timer
 
     def _spawn(self, scope, sink):
-        """Start the command into `sink`: in the scope systemd-run makes
-        when `scope` holds its words, plainly when it is empty."""
+        """Start the command into `sink`, through systemd-run when `scope` holds its words."""
         command, environment = self._command
         options = dict(stdin=subprocess.DEVNULL, stdout=sink,
                        stderr=subprocess.STDOUT, env=environment,
@@ -329,10 +231,7 @@ class Runner:
         return proc
 
     def _scope_verdict(self) -> str | None:
-        """"began" once the shim's byte came, "failed" when it never can
-        (every writer of the pipe gone without it), None while that cannot
-        be told. Kept once known: the pipe can close a moment before the
-        process is seen to end."""
+        """Whether the shim's byte came: "began", "failed" when it never can, None while unknown."""
         if self._began is None:
             return self._verdict
         try:
@@ -354,9 +253,7 @@ class Runner:
                 pass  # closed either way
 
     def _start_plainly(self):
-        """systemd-run ended without running the command. Run it as it
-        runs where there is no user manager, into the same file, after
-        systemd-run's own message and a line that says so."""
+        """Run the command without a scope, into the same file, when systemd-run did not run it."""
         try:
             with open(self.log_path, "ab") as sink:
                 sink.write(NO_SCOPE_NOTE.encode() + b"\n")
@@ -368,10 +265,7 @@ class Runner:
             self._finished(-1)
 
     def adopt(self, pid: int) -> bool:
-        """Follow a command an earlier window started with this log_path:
-        what it writes from now on, and its end (reported with no exit
-        code, which went to that window). Nothing is started, and stop()
-        leaves it running."""
+        """Follow a command an earlier window started into this log_path; nothing is started."""
         if self.proc is not None or self.log_path is None:
             return False
         try:
@@ -412,8 +306,7 @@ class Runner:
             self._scope_verdict()       # the byte, as soon as it is there
             return
         if code >= 0 and self._scope_verdict() == "failed":
-            # systemd-run ended by itself (not by a signal: nobody stopped
-            # it) and never ran the command.
+            # systemd-run ended by itself, not by a signal, and never ran the command.
             self._start_plainly()
             return
         self._stop_following()
@@ -450,9 +343,7 @@ class Runner:
         return self.log_path is not None and self.proc is not None
 
     def release(self):
-        """Stop following a command that outlives the window, and leave it
-        running. For the launch that replaces it; nothing more is reported
-        about the one let go. A command on a pipe is not affected."""
+        """Stop following a command that outlives the window, and leave it running."""
         if self.log_path is None:
             return
         self._stop_following()
@@ -468,8 +359,7 @@ class Runner:
 
     def _take(self, text):
         parts = (self._partial + text).split("\n")
-        # The last piece is whatever came after the final newline, which is
-        # only a line once the rest of it has arrived.
+        # The last piece has no newline yet, so it is only a line once the rest arrives.
         self._partial = parts.pop()
         for line in parts:
             self._emit(line.rstrip("\r"))
@@ -487,38 +377,25 @@ class Runner:
 
     def _error(self, err):
         if err == _CRASHED:
-            # Ended by a signal, long after it started. finished() follows
-            # and says which; printing "[could not start: ...]" as well would
-            # claim that a client which ran and was then stopped never
-            # started.
+            # Ended by a signal after it started; finished() follows and says which.
             return
         if err == _FAILED_TO_START:
-            # A process that cannot even be started reports no exit code, so
-            # without this the failure would be silent.
+            # A process that cannot be started reports no exit code.
             self._emit(f"[could not start: {err}]")
-            # No finished() follows this one, so without releasing the slot
-            # here the runner stays busy and every later start is refused.
+            # No finished() follows this one, so the slot is released here.
             self._finished(-1)
             return
         self._emit(f"[process error: {err}]")
 
     @property
     def ended_by_stop(self) -> bool:
-        """True when the last command was ended by a signal that asks a
-        process to stop, rather than ending or failing by itself.
-
-        For the client's wrapper that is every deliberate stop there is:
-        winsteam-stop.sh signals the wrapper first, whoever ran it (Force
-        Kill, the close question, a game restarting the session, the
-        wizard, a terminal).
-        """
+        """True when the last command was ended by a signal that asks a process to stop."""
         return self.signal in _STOP_SIGNALS
 
     def _finished(self, code, _status=None):
         self.proc = None
         self._flush()
-        # QProcess reports the signal number as the exit code of a process
-        # that was ended by one.
+        # QProcess reports the signal number as the exit code of a process ended by one.
         self.signal = code if _status == _CRASH_EXIT else 0
         if self.signal:
             self._emit(f"[ended by signal {self.signal}]")
@@ -533,8 +410,7 @@ class Runner:
         proc, self.proc = self.proc, None
         if proc is None:
             return
-        # A log file means a command that outlives the window (start, adopt);
-        # without one it is the QProcess start made.
+        # A log file means a command that outlives the window; without one it is a QProcess.
         if self.log_path is not None:
             outliving = cast("subprocess.Popen[bytes] | _Adopted", proc)
             self._stop_following()
@@ -557,15 +433,7 @@ def _now():
 
 
 def log_tail(path: str | Path, lines: int = 25) -> str:
-    """The last `lines` non-blank lines of a log file, where the failure is.
-
-    Nothing at all for a count of zero or less: [-0:] is the whole file, and a
-    negative count dropped that many lines off the front instead.
-
-    Read as UTF-8 rather than in the locale's encoding. Under LANG=C every
-    non-ASCII byte of a wine or Proton message would be replaced, and showing
-    that message as it was written is the point of this.
-    """
+    """The last `lines` non-blank lines of a log file, read as UTF-8; "" for a count below 1."""
     if lines <= 0:
         return ""
     try:
@@ -577,13 +445,7 @@ def log_tail(path: str | Path, lines: int = 25) -> str:
 
 
 def failure_message(label: str, code: int, ran_for: float, output: str, log_path: str | Path | None = None) -> tuple[str, str]:
-    """A message that says what happened, with the detail that explains it.
-
-    The log matters more than the pipe. The wrapper prints progress to stdout
-    and sends the interesting output -- the runtime and Proton errors -- to its
-    log file, so a report built only from stdout shows "exited" and nothing
-    about why.
-    """
+    """(what happened, the detail that explains it); the detail includes the end of the log."""
     if ran_for < TOO_QUICK_SECONDS and code == 0:
         why = (f"{label} exited after {ran_for:.1f} seconds without an error "
                "code. It normally keeps running for as long as Steam is open, "
@@ -646,8 +508,7 @@ class OutputDialog(QDialog):
 
 
 def size_text(size: int) -> str:
-    """A log's size for the Logs window's list. Below 1 KB in bytes: a file
-    of 380 bytes in KB reads "(0 KB)", as if it were empty."""
+    """A log's size for the Logs window's list, in bytes below 1 KB."""
     if size < 1024:
         return "1 byte" if size == 1 else f"{size} bytes"
     return f"{size / 1024:.0f} KB"
@@ -697,12 +558,7 @@ class LogViewer(QDialog):
         self.reload_list()
 
     def log_files(self) -> list[Path]:
-        """Newest first: the interesting one is almost always the last written.
-
-        Each file is stat'ed once, inside the guard. Asking whether it exists
-        and then stat'ing it left a race that a log rotated while the dialog
-        opened would lose, raising out of the constructor.
-        """
+        """The log files, newest first; each is stat'ed once, inside the guard."""
         out: list[tuple[float, Path]] = []
         try:
             entries = list(env.log_dir.iterdir())

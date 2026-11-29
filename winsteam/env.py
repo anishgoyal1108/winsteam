@@ -1,16 +1,4 @@
-"""Path resolution for the Windows-Steam tooling: the Python half of
-winsteam-env.sh.
-
-Import it instead of hardcoding anything:
-
-    from winsteam.env import env
-    env.prefix, env.steam_dir, env.tool_dir, ...
-
-Resolution order for every value is the same as the shell version: an existing
-environment variable, then ~/.config/winsteam/config, then auto-detection. The
-two implementations must agree, so both read the same variable names and the
-same config file.
-"""
+"""Resolve WinSteam paths from environment, config file, then detection, like winsteam-env.sh."""
 import copy
 import os
 import re
@@ -20,8 +8,7 @@ from pathlib import Path
 import winsteam_compat
 from winsteam.atomicfile import atomic_write
 
-# Which Steam Linux Runtime a build starts through: the table both halves
-# read, and the two lookups winsteam-env.sh spells in sed and awk.
+# Name of the table that maps a build to its Steam Linux Runtime, shared with winsteam-env.sh.
 RUNTIME_TABLE_NAME = "steam-runtimes.tsv"
 _REQUIRED_TOOL = re.compile(r'"require_tool_appid"\s*"(\d+)"')
 
@@ -37,11 +24,7 @@ def runtime_asked(tool_dir: str | Path) -> str:
 
 
 def runtime_row(asked: str, table: str | Path) -> tuple[str, str, str]:
-    """(app id, directory, image index) for the runtime a build asked for.
-
-    The table's first row when the build named none or one that is not
-    listed, and three empty strings when there is no table to read.
-    """
+    """(app id, directory, image index) for the asked runtime, else the table's first row."""
     first = None
     try:
         lines = Path(table).read_text(errors="replace").splitlines()
@@ -70,17 +53,11 @@ def config_path() -> Path:
 
 def load_config(path: str | Path | None = None, *,
                 only_winsteam: bool = True) -> dict[str, str]:
-    """Parse the config file. The one reader every module shares.
-
-    only_winsteam=False also returns keys outside the WINSTEAM_ namespace,
-    which the settings backend keeps for hand-edited files.
-    """
+    """Parse the config file; only_winsteam=False also returns keys outside WINSTEAM_."""
     out: dict[str, str] = {}
     f = Path(path) if path is not None else config_path()
     try:
-        # surrogateescape so a byte the shell half tolerates does not take the
-        # python half down and write_config can round-trip it; the BOM would
-        # otherwise stay glued to the first key.
+        # surrogateescape lets write_config round-trip any byte the shell half tolerates.
         text = f.read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return out
@@ -89,9 +66,7 @@ def load_config(path: str | Path | None = None, *,
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, _, v = line.partition("=")
-        # Stripped on both sides: "KEY = value" is what a person writes, and
-        # an unstripped key matches no lookup while an unstripped value
-        # becomes a path that cannot exist.
+        # Stripped on both sides because people write "KEY = value".
         k, v = k.strip(), v.strip()
         if only_winsteam and not k.startswith("WINSTEAM_"):
             continue
@@ -100,11 +75,7 @@ def load_config(path: str | Path | None = None, *,
 
 
 def read_config() -> dict[str, str]:
-    """All settings from the config file, unprefixed hand-edited keys too.
-
-    Retired WINSTEAM_CEF_MODE spellings are normalized here so no reader has
-    to know them: "unmanaged" reads as "gpu" and "auto" as "software".
-    """
+    """All config settings, with retired WINSTEAM_CEF_MODE spellings normalized."""
     values = load_config(config_path(), only_winsteam=False)
     mode = values.get("WINSTEAM_CEF_MODE")
     if mode == "unmanaged":
@@ -124,8 +95,7 @@ def _rewrite_config_lines(lines, updates):
             k = stripped.split("=", 1)[0].strip()
             if k in updates:
                 if k in seen:
-                    # read_config takes the last assignment, so a duplicate
-                    # left behind would win over the value just written.
+                    # read_config takes the last assignment, so a leftover duplicate would win.
                     continue
                 seen.add(k)
                 out.append(f"{k}={updates[k]}")
@@ -138,33 +108,25 @@ def _rewrite_config_lines(lines, updates):
 
 
 def write_config(updates: Mapping[str, str]) -> None:
-    """Rewrite only the keys given; every comment and unrelated key survives.
-
-    Raises ValueError for a value the file cannot represent and OSError when
-    the existing config cannot be read, rather than writing a config that
-    silently loses what was already there.
-    """
+    """Rewrite only the given keys; raises ValueError or OSError instead of losing content."""
     for key, value in updates.items():
         if "\n" in str(value) or "\r" in str(value):
             raise ValueError(f"{key} cannot hold a line break")
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        # surrogateescape so unrelated lines survive a round trip byte for
-        # byte, whatever encoding they happen to be in.
+        # surrogateescape so unrelated lines survive a round trip byte for byte.
         lines = path.read_text(errors="surrogateescape").splitlines()
     else:
         lines = ["# winsteam config, written by the settings panel."]
     out = _rewrite_config_lines(lines, updates)
     body = "\n".join(out).rstrip("\n") + "\n"
     atomic_write(path, body.encode("utf-8", "surrogateescape"))
-    # The refresh has one owner: whoever changed the config reloads the
-    # singleton here, so no caller re-constructs it.
+    # Whoever changes the config reloads the singleton here, so no caller rebuilds it.
     env.reload()
 
 
-# Candidate Steam installations, in the order used to break ties. Flatpak
-# first only because something has to be first; it is not a preference.
+# Candidate Steam installations in tie-break order; Flatpak first is not a preference.
 STEAM_ROOT_CANDIDATES = (
     ".var/app/com.valvesoftware.Steam/.local/share/Steam",
     ".var/app/com.valvesoftware.Steam/data/Steam",
@@ -174,14 +136,7 @@ STEAM_ROOT_CANDIDATES = (
 
 
 def _pick_steam_root(home: Path) -> str | None:
-    """Which Steam installation to use, chosen by installed-game count.
-
-    Preferring Flatpak outright would be wrong for anyone whose Flatpak Steam
-    is a leftover. Game count is used rather than most-recently-used because
-    the latter would flip the whole configuration the first time the other
-    client was opened. Must stay equivalent to the same selection in
-    winsteam-env.sh.
-    """
+    """Pick the Steam installation with the most installed games, as winsteam-env.sh does."""
     best, best_n = None, -1
     for rel in STEAM_ROOT_CANDIDATES:
         c = home / rel
@@ -197,18 +152,14 @@ def _pick_steam_root(home: Path) -> str | None:
 
 
 def steam_dir_of(prefix_root: Path) -> Path:
-    """Where the Windows Steam client lives in the prefix rooted at
-    PREFIX_ROOT."""
+    """Where the Windows Steam client lives in the prefix rooted at PREFIX_ROOT."""
     return Path(prefix_root) / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
 
 
 def steam_client_in(steam_dir: Path) -> bool:
-    """True when a Windows Steam client is a file in STEAM_DIR; False when
-    it is not, or the folder cannot be read."""
+    """True when a Windows Steam client is a file in STEAM_DIR and the folder can be read."""
     try:
-        # SteamSetup.exe writes "Steam.exe"; other routes produce "steam.exe".
-        # Wine is case-insensitive, Linux is not, and checking one spelling
-        # reports a working install as missing.
+        # Both spellings exist: Wine is case-insensitive and Linux is not.
         return any((Path(steam_dir) / n).is_file()
                    for n in ("steam.exe", "Steam.exe"))
     except OSError:
@@ -216,13 +167,9 @@ def steam_client_in(steam_dir: Path) -> bool:
 
 
 class Env:
-    """The detected installation. Resolved lazily on first attribute access,
-    so importing this module costs no filesystem work. env.reload() forgets
-    everything and the next access re-resolves, which is the reload protocol
-    the settings surfaces use."""
+    """The detected installation, resolved lazily on first access; reload() forgets it."""
 
-    # Resolved by _resolve() on first access. Declared so the 28 importers see
-    # the shape, in particular that steam_root can be absent.
+    # Declared so importers see the shape, in particular that steam_root can be absent.
     cfg: dict[str, str]
     home: Path
     state: Path
@@ -271,8 +218,7 @@ class Env:
 
     def _resolve(self) -> None:
         self.__dict__["_resolved"] = True
-        # Kept: the live properties below have to consult the same file the
-        # frozen values came from, or the two halves disagree.
+        # Kept so the live properties consult the same file the frozen values came from.
         self.cfg = cfg = load_config()
         # Set by proposed() only: a choice not saved yet outranks both.
         overrides = self.__dict__.get("_overrides") or {}
@@ -283,9 +229,7 @@ class Env:
                     or cfg.get(name) or default)
 
         home = Path.home()
-        # Where the tooling lives: this file's own directory unless told
-        # otherwise, so the tree can be relocated without edits.
-        # This file lives in the winsteam/ package one level below the tree.
+        # Defaults to the tree above this package, so the tree can be relocated without edits.
         self.home = Path(get(
             "WINSTEAM_HOME", str(Path(__file__).resolve().parent.parent)))
 
@@ -302,13 +246,11 @@ class Env:
         self.flatpak_app = get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
         fp = get("WINSTEAM_FLATPAK")
         if fp is None:
-            # Same rule as winsteam-env.sh: any path inside a Flatpak's
-            # per-app data directory is a sandboxed install.
+            # Any path inside a Flatpak per-app data directory is a sandboxed install.
             fp = "1" if self.steam_root and "/.var/app/" in str(self.steam_root) else "0"
         self.flatpak = fp == "1"
 
-        # None without a setting or a Steam root: an empty Path would be the
-        # working directory, and a Proton build there would be taken for ours.
+        # None without a setting or a Steam root: an empty Path would mean the working directory.
         named_compat = get("WINSTEAM_COMPAT_DIR")
         self.compat_dir = (Path(named_compat) if named_compat
                            else self.steam_root / "compatibilitytools.d"
@@ -323,11 +265,7 @@ class Env:
                 cands.sort(key=lambda d: d.stat().st_mtime, reverse=True)
             except OSError:
                 cands = []
-            # A patched build first: a stock proton starts but cannot run the
-            # Windows client, so choosing one silently produces a broken setup.
-            # Keyed on the marker patches/10-proton-native-steam.sh leaves,
-            # not on the PROTON_NATIVE_STEAM string, which stock proton-salkim
-            # and proton-cachyos contain too.
+            # A build with the patch marker goes first: stock proton cannot run the Windows client.
             def patched(d):
                 try:
                     return bool(winsteam_compat.PROTON_MARKER.search(
@@ -337,24 +275,18 @@ class Env:
             tool = next((d.name for d in cands if patched(d)),
                         cands[0].name if cands else "")
         self.tool = tool or ""
-        # None without a build: the compat folder itself is not one, and
-        # readers take None for "no build configured".
+        # None without a build: readers take None for "no build configured".
         self.tool_dir = (self.compat_dir / self.tool
                          if self.compat_dir is not None and self.tool else None)
 
-        # The Steam Linux Runtime Proton starts through. WinSteam keeps its
-        # own copy outside steamapps/ (winsteam-runtime.sh says why) and falls
-        # back to the library's only until that copy exists. Which runtime
-        # that is comes from the configured build, as in winsteam-env.sh.
+        # WinSteam keeps its own runtime copy and falls back to the library's until it exists.
         self.runtime_asked = runtime_asked(self.tool_dir) if self.tool_dir else ""
         (self.runtime_appid, self.runtime_name,
          self.runtime_source) = runtime_row(
             self.runtime_asked,
             get("WINSTEAM_RUNTIME_TABLE",
                 str(self.home / "patches" / RUNTIME_TABLE_NAME)))
-        # Where Linux Steam's tools are kept out of the Windows client's
-        # sight (winsteam/tools_library.py), as winsteam-env.sh has it:
-        # "auto" is beside the Steam folder, "off" is nowhere.
+        # Where Linux Steam's tools are kept: "auto" is beside the Steam folder, "off" is nowhere.
         asked = get("WINSTEAM_TOOLS_LIBRARY", "auto")
         if asked == "auto":
             self.tools_library_dir = (
@@ -373,8 +305,7 @@ class Env:
                      / self.runtime_name)
             if moved.is_dir():
                 self.library_runtime_dir = moved
-        # A directory winsteam-env.sh worked out in a parent process is not
-        # a choice of the user's: it is worked out again for this build.
+        # A directory winsteam-env.sh worked out in a parent process is worked out again here.
         named = get("WINSTEAM_RUNTIME_DIR")
         if named and named == os.environ.get("WINSTEAM_RUNTIME_DIR_AUTO"):
             named = None
@@ -382,13 +313,11 @@ class Env:
                             else self.steam_root / "winsteam-runtime" / self.runtime_name
                             if self.steam_root else None)
 
-        # External helpers the launch runs: a GPU profile script, and the
-        # tool a Linux client mapping names (winsteam/linux_mapping.py).
+        # External helpers the launch runs: a GPU profile script and a Linux mapping tool.
         self.gpu_tool = get("WINSTEAM_GPU_TOOL", "")
         self.linux_mapping_tool = get("WINSTEAM_LINUX_MAPPING_TOOL", "")
 
-        # The prefix directory name must contain digits or protonfixes raises
-        # IndexError parsing an app id out of the path.
+        # The prefix directory name must contain digits or protonfixes raises IndexError.
         self.appid = get("WINSTEAM_APPID", "9999998")
         self.prefix_root = Path(get("WINSTEAM_PREFIX_ROOT",
                                     str(self.state / f"prefix-{self.appid}")))
@@ -401,9 +330,7 @@ class Env:
         ]
 
         self.repo = get("WINSTEAM_REPO", "nanomatters/proton-salkim")
-        # WinSteam's own repository, and where a newer list of measured
-        # builds is read from. The same defaults as winsteam-env.sh; "off"
-        # (anything that is not an address) means it is never fetched.
+        # WinSteam's own repository hosts the compat index; a non-address value disables the fetch.
         self.self_repo = get("WINSTEAM_SELF_REPO", "anishgoyal1108/winsteam")
         github = get("WINSTEAM_GITHUB", "https://github.com")
         self.compat_index_url = get("WINSTEAM_COMPAT_INDEX_URL") or (
@@ -417,18 +344,7 @@ class Env:
     def proposed(self, prefix_root: str | Path | None = None,
                  extra_libraries: list[str | Path] | None = None,
                  steam_root: str | Path | None = None) -> "Env":
-        """A copy of this environment with somewhere else chosen.
-
-        For asking questions about a configuration that has not been saved
-        yet. Assigning to prefix_root on the live environment instead leaves
-        prefix, steam_dir and libraries pointing at the old location, and the
-        change outlives whatever made it: a cancelled dialog would leave the
-        rest of the process reconfigured.
-
-        Another steam_root is resolved afresh, since the compatibility tools,
-        the runtime and the backend follow from it; a WINSTEAM_COMPAT_DIR of
-        the user's stays as it is, as in winsteam-setup.sh.
-        """
+        """A copy of this environment with other locations chosen, for choices not saved yet."""
         if not self.__dict__.get("_resolved"):
             self._resolve()
         if steam_root is not None and Path(steam_root) != self.steam_root:
@@ -444,7 +360,6 @@ class Env:
         other._derive_prefix()
         return other
 
-    # ---- convenience ------------------------------------------------------
     @property
     def library_roots(self) -> list[Path]:
         """Host paths of every Steam library, the detected install first."""
@@ -459,20 +374,14 @@ class Env:
 
     @property
     def libraries(self) -> list[Path]:
-        """Every steamapps directory the Windows client can see: each mounted
-        library plus the prefix's own. A game may exist in more than one."""
+        """Every steamapps directory the Windows client can see, the prefix's own included."""
         out = [r / "steamapps" for r in self.library_roots]
         out.append(self.steam_dir / "steamapps")
         return out
 
     @property
     def games_conf(self) -> Path:
-        """Where the per-game settings live.
-
-        Not beside the code: an installed copy lives under a read-only prefix,
-        so writing there fails. A file already sitting next to the scripts is
-        still honoured, which keeps a working copy run from a checkout intact.
-        """
+        """Where the per-game settings live: the config dir, or a legacy file beside the code."""
         explicit = (os.environ.get("WINSTEAM_GAMES_CONF")
                     or self.cfg.get("WINSTEAM_GAMES_CONF", ""))
         if explicit:
@@ -485,19 +394,12 @@ class Env:
         return xdg
 
     def installed_tag(self) -> str:
-        """Tag of the installed compat tool, from <dist>/version; "" when
-        there is none."""
+        """Tag of the installed compat tool, from <dist>/version; "" when there is none."""
         return winsteam_compat.build_tag(self.tool_dir) if self.tool_dir else ""
 
     @staticmethod
     def runtime_healthy(directory: str | Path) -> bool:
-        """A runtime that can actually start something.
-
-        The same three things winsteam_runtime_healthy checks in the shell
-        half: the entry point, the launcher it execs, and a platform image
-        (its file manifest plus a non-empty content store). A directory the
-        Windows client emptied still exists and still holds subdirectories.
-        """
+        """Whether a runtime has its entry point, launcher and a non-empty platform image."""
         root = Path(directory)
         try:
             if not (root / "_v2-entry-point").is_file():
@@ -516,9 +418,7 @@ class Env:
             return False
 
     def active_runtime_dir(self) -> Path | None:
-        """The runtime a launch goes through: WinSteam's own when it works,
-        the library's otherwise; None without a Steam root or a named
-        runtime. Decided at call time, like the shell half."""
+        """The runtime a launch goes through: WinSteam's own when healthy, else the library's."""
         if self.runtime_dir is not None and self.runtime_healthy(self.runtime_dir):
             return self.runtime_dir
         return self.library_runtime_dir
@@ -541,18 +441,7 @@ _STEAM_CLIENT_COMM = "steam.exe"
 
 
 def _prefix_process_running(comm: str | None = None) -> bool:
-    """Whether a process of ours whose environment names WinSteam's own
-    prefix is up; with COMM, only a process of that name counts.
-
-    Scoped to env.prefix on purpose: a Steam client running in a different wine
-    prefix -- a plain ~/.wine install, another tool's prefix -- is not WinSteam's
-    and must not be mistaken for it. Matching only the process name (as a bare
-    `pgrep steam.exe` does) would report any such client as ours and then
-    refuse to launch the client or a game, with no way out of the UI.
-
-    Raises OSError when PROC cannot be listed; each caller decides what that
-    means.
-    """
+    """Whether a process of ours (named COMM, when given) runs in WinSteam's own prefix."""
     root = str(env.prefix_root).rstrip("/")
     prefix = str(env.prefix).rstrip("/")
     markers = {
@@ -581,11 +470,7 @@ def _prefix_process_running(comm: str | None = None) -> bool:
 
 
 def steam_client_running() -> bool:
-    """Whether WinSteam's own Windows Steam client is running.
-
-    True when the probe cannot run: refusing to write is recoverable, while
-    rewriting a config under a live client is not.
-    """
+    """Whether WinSteam's Windows Steam client is running; True when the probe cannot run."""
     try:
         return _prefix_process_running(_STEAM_CLIENT_COMM)
     except OSError:
@@ -593,12 +478,7 @@ def steam_client_running() -> bool:
 
 
 def winsteam_session_running() -> bool:
-    """Whether any process at all runs in WinSteam's prefix: the client, a
-    game, or a helper left behind.
-
-    An unlistable PROC raises instead of answering. True would offer Force
-    Kill for nothing, and the exception already stops a reset.
-    """
+    """Whether any process runs in WinSteam's prefix; raises OSError when PROC is unreadable."""
     return _prefix_process_running()
 
 
@@ -606,20 +486,7 @@ def assign_drive_letters(
     paths: list[str | Path],
     prefix_root: str | Path | None = None,
 ) -> list[tuple[str, str]]:
-    """[(path, letter)] for library folders, matching what setup.sh mounts.
-
-    Shared deliberately. The wizard and the Settings window both show the user
-    which drive a library will appear as, and the two must agree with each
-    other and with the drives setup.sh creates.
-
-    Two rules, both taken from the install:
-
-      * the drive points at the library's PARENT, so a library at
-        <parent>/Steam shows up as D:\\Steam, and several libraries sitting side
-        by side on one disk share a single letter
-      * a folder already mounted keeps the letter it has, so re-running does not
-        move drives underneath a game's stored paths
-    """
+    """[(path, letter)] for library folders, matching the drives setup.sh mounts."""
     root = Path(prefix_root) if prefix_root else env.prefix_root
     dos = Path(root) / "pfx" / "dosdevices"
     existing = {}
@@ -636,12 +503,7 @@ def assign_drive_letters(
         pass  # no readable dosdevices means no existing mappings
 
     out = []
-    # s: and t: are left out on purpose. Proton owns them: setup_dir_drive()
-    # recreates s: for PROTON_SET_GAME_DRIVE and t: for PROTON_SET_STEAM_DRIVE
-    # on every launch, and deletes whichever one its compat config does not
-    # ask for. A library mounted on either letter would be repointed at the
-    # game's own directory, or removed outright, between one launch and the
-    # next.
+    # s: and t: are left out because Proton recreates or deletes them on every launch.
     pool = [c for c in "defghijklmnopqruvwxy" if c not in taken]
     for path in paths:
         parent = str(Path(path).parent)
@@ -659,11 +521,7 @@ def windows_path_for(path: str | Path, letter: str) -> str:
 
 
 def library_folder_of(picked: str | Path) -> Path | None:
-    """The library folder a pick stands for, or None when it is not one.
-
-    A library folder is one with steamapps in it. A pick of the steamapps
-    folder itself, the obvious mistake, stands for the folder above it.
-    """
+    """The library folder a pick stands for (the parent of a picked steamapps), or None."""
     folder = Path(picked)
     if folder.name == "steamapps":
         folder = folder.parent
@@ -684,15 +542,7 @@ def prefix_root_of(p: Path) -> Path | None:
 
 
 def pending_prefix_root(text: str, saved: Path) -> Path | str:
-    """The prefix drive letters are predicted against, from the text typed
-    for it: the saved prefix when the text is blank, else the prefix root the
-    typed folder names, else the text as typed.
-
-    Letters come from <prefix>/pfx/dosdevices, so a different prefix means
-    different mappings. A half-typed path is normal while typing; its missing
-    dosdevices reads as "nothing mounted yet", which is the right prediction
-    for a prefix that does not exist.
-    """
+    """The prefix root the typed text names: saved when blank, the text itself when unresolved."""
     text = text.strip()
     if not text:
         return saved

@@ -1,31 +1,5 @@
 #!/usr/bin/env python3
-"""Install vkSumi, the colour grading Vulkan layer, where the games can see it.
-
-vkSumi is not bundled with Proton the way vkBasalt and the low latency layer
-are, so nothing puts it on the loader's path by itself. Upstream publishes it
-as a Flatpak layer extension built against one runtime version, which is the
-form that matters here: the games run inside the Steam Flatpak, and an
-extension named org.freedesktop.Platform.VulkanLayer.* is mounted under
-/usr/lib/extensions/vulkan inside that sandbox automatically. That is exactly
-how MangoHud and gamescope already reach the games on this machine, so there is
-no override to grant and no layer path to set.
-
-The branch has to match the runtime the Steam Flatpak actually runs on. A
-25.08 bundle is not mounted into a 24.08 runtime, so the version is read from
-the installed app rather than assumed, and each branch is pinned with its own
-checksum.
-
-On a native Steam install there is no sandbox and no extension point, so the
-layer goes in by hand instead: the shared object is unpacked into WinSteam's
-own data directory and a manifest naming it by absolute path is written to
-$XDG_DATA_HOME/vulkan/implicit_layer.d, which the Vulkan loader reads without
-any launch wiring. No root, and removing the two files undoes it.
-
-That native build is 64-bit only, and so is every distribution package upstream
-publishes. The Flatpak extension is the only place a 32-bit vkSumi exists, so a
-32-bit game gets colour grading under Flatpak Steam and not under a native one.
-That is upstream's packaging, not a choice made here.
-"""
+"""Install vkSumi, the colour grading Vulkan layer, where the games can see it."""
 
 import json
 import os
@@ -44,8 +18,7 @@ EXTENSION = "org.freedesktop.Platform.VulkanLayer.vkSumi"
 RELEASE = "v0.0.7"
 BASE_URL = f"https://github.com/reakjra/vkSumi/releases/download/{RELEASE}/"
 
-# One bundle per runtime branch, each pinned. A bundle is only ~90 KiB, so the
-# cap is generous enough to survive a rebuild and still refuse a wrong file.
+# One pinned bundle per runtime branch; the size cap refuses a wrong file.
 BUNDLES = {
     "24.08": (
         "vkSumi-24.08.flatpak",
@@ -58,10 +31,7 @@ BUNDLES = {
 }
 MAX_BUNDLE_SIZE = 8 * 1024 * 1024
 
-# The native install source. The Debian build is used rather than the Arch one
-# because both need only GLIBC_2.33 while the Debian toolchain is the older of
-# the two, so it is the one that runs on the widest range of hosts. It carries
-# a single 64-bit layer; see the module docstring.
+# The native install source: the Debian build runs on the widest range of hosts, 64-bit only.
 NATIVE_PACKAGE = "vksumi_0.0.7_amd64.deb"
 NATIVE_SHA256 = "e162a37c3dabc14d811bb9e1b2a79728d6ce43262c0eb90ff9b5dcb5d0210ab1"
 NATIVE_MEMBER = "./usr/lib/x86_64-linux-gnu/libVkLayer_vksumi.so"
@@ -78,12 +48,7 @@ def _run(command, run=None):
 
 
 def steam_runtime_version(app: str = "com.valvesoftware.Steam", run=None) -> str:
-    """The runtime branch the Steam Flatpak runs on, or "" if not installed.
-
-    Read from `flatpak info` rather than guessed, because installing a bundle
-    for the wrong branch produces an extension that is never mounted and an
-    enable switch that still does nothing.
-    """
+    """The runtime branch the Steam Flatpak runs on, or "" if not installed."""
     result = _run(["flatpak", "info", app], run)
     if result is None or result.returncode != 0:
         return ""
@@ -147,12 +112,7 @@ def _fetch(name: str, digest: str) -> bytes:
 
 
 def extract_layer(package: bytes) -> bytes:
-    """Pull the shared object out of a .deb without unpacking the rest.
-
-    A .deb is an ar archive of three members. Only data.tar.* is wanted, and
-    parsing the twenty bytes of header that lead to it avoids depending on
-    dpkg, ar or a distribution's own tooling being present.
-    """
+    """Pull the shared object out of a .deb (an ar archive) without dpkg or ar."""
     if not package.startswith(b"!<arch>\n"):
         raise ValueError("vkSumi package is not an ar archive")
     offset = 8
@@ -181,11 +141,7 @@ def extract_layer(package: bytes) -> bytes:
 
 
 def layer_manifest(library: Path) -> str:
-    """The manifest, with the library named absolutely.
-
-    The loader resolves a bare name through the linker's search path, which
-    would not find a layer that lives in WinSteam's own directory.
-    """
+    """The manifest, with the library named absolutely so the loader finds it outside its path."""
     return json.dumps({
         "file_format_version": "1.0.0",
         "layer": {
@@ -250,20 +206,9 @@ def install(
     run=None,
     flatpak: bool = True,
 ) -> tuple[bool, str]:
-    """Put the layer where this machine's games will load it from.
-
-    Two mechanisms for the same result. Under Flatpak Steam the layer goes in
-    as a VulkanLayer extension, which the sandbox mounts by itself; on a native
-    Steam it is unpacked into a directory the loader already reads. Neither
-    needs root and neither needs anything set at launch.
-
-    root overrides wherever this writes: the download cache for the Flatpak
-    bundle, the data directory for the native install. Returns (installed,
-    message), and the message is what setup prints.
-    """
+    """Install the layer as a Flatpak extension, or natively; returns (installed, message)."""
     if not flatpak:
-        # No sandbox and no extension point, so the layer is unpacked into a
-        # directory the loader already reads. Nothing here needs root.
+        # No sandbox and no extension point, so the layer goes where the loader already reads.
         return install_native(root)
     version = steam_runtime_version(app, run)
     if not version:
@@ -299,8 +244,7 @@ def remove(
     root: str | Path | None = None,
     run=None,
 ) -> tuple[bool, str]:
-    """Undo either install. Both are tried, because which one ran is not
-    something the caller should have to remember."""
+    """Undo either install; both are tried, so the caller need not know which one ran."""
     removed, _detail = remove_native(root)
     version = steam_runtime_version(app, run)
     reference = f"{EXTENSION}//{version}" if version else EXTENSION

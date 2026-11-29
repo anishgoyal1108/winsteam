@@ -1,24 +1,4 @@
-"""Review a change to a critical setting before it is saved.
-
-WHY THIS EXISTS
----------------
-Three settings can break an installation if they are changed carelessly: where
-the wine prefix lives, which Proton build runs it, and which folders are
-mounted as Steam libraries. Each fails in a way that is hard to connect back to
-the setting afterwards -- a prefix pointed at the wrong folder produces a wine
-error at launch, a Proton downgrade can refuse to open a prefix a newer build
-wrote, and a library the sandbox cannot read makes every game look uninstalled.
-
-So a change to any of them is reviewed rather than applied silently:
-
-  1  say plainly what is changing, and what the risk is
-  2  vet the folder actually is what the user thinks it is
-  3  under Flatpak, list the exact overrides needed, and refuse to accept the
-     change until the sandbox has been re-checked and passes
-
-The Flatpak part is the only difference between backends. A native install has
-nothing to grant, so it gets the explanation and the folder vetting alone.
-"""
+"""Review a change to the prefix, Proton build or library folders before it is saved."""
 from collections.abc import Sequence
 from html import escape
 from pathlib import Path
@@ -35,22 +15,8 @@ from winsteam.ui.theme import color, set_tone
 from winsteam.ui.widgets import CommandRow, clear_layout
 
 
-# ---------------------------------------------------------------------------
-# vetting a prefix folder
-# ---------------------------------------------------------------------------
 def vet_prefix(path: str | Path) -> tuple[str, str]:
-    """(level, message) for a folder someone has named as a wine prefix.
-
-    level is one of:
-      ok       an existing prefix, or an empty folder that one can be built in
-      caution  usable, but something about it is worth saying out loud
-      danger   almost certainly a mistake, and would destroy or scatter data
-      invalid  cannot be used at all
-
-    The dangerous case is the one worth catching: pointing the prefix at a
-    folder that already has unrelated contents, such as a home directory or a
-    documents folder. Proton would scatter a wine prefix through it.
-    """
+    """(level, message) for a folder named as a wine prefix: ok, caution, danger or invalid."""
     if not str(path).strip():
         return "invalid", "No location given."
     p = Path(str(path).strip()).expanduser()
@@ -82,8 +48,7 @@ def vet_prefix(path: str | Path) -> tuple[str, str]:
 
     # Something is here, and it is not a prefix.
     all_names = {e.name for e in entries}
-    # Shown truncated, but decided on the whole listing: a real home has
-    # dozens of dotfiles sorting ahead of the names worth spotting.
+    # Decided on the whole listing: a real home has dozens of dotfiles that sort first.
     names = sorted(all_names)[:6]
     looks_like_home = any(n in all_names for n in
                           (".bashrc", "Desktop", "Documents", ".config"))
@@ -109,9 +74,7 @@ def vet_library(path: str | Path) -> tuple[str, str]:
     try:
         names = {entry.name for entry in p.iterdir()}
     except OSError as e:
-        # Told apart from an empty one, the way vet_prefix already tells them
-        # apart: a folder nobody can read has not been shown to be missing
-        # anything.
+        # An unreadable folder has not been shown to lack a steamapps folder.
         return "invalid", f"{p} cannot be read ({e.strerror})."
     if "steamapps" not in names or not (p / "steamapps").is_dir():
         return "danger", (f"{p} has no steamapps folder, so Steam will not "
@@ -126,12 +89,7 @@ def vet_library(path: str | Path) -> tuple[str, str]:
 
 
 def proton_change_note(old_tag: str, new_tag: str, releases: Sequence[str]) -> tuple[str, str] | None:
-    """(level, message) for switching Proton build.
-
-    Going forward is routine; Proton upgrades a prefix in place. Going back is
-    the risky direction, because a prefix written by a newer build is not
-    something an older one is expected to open.
-    """
+    """(level, message) for switching Proton build; going back to an older one is the risk."""
     if not new_tag or new_tag == old_tag:
         return None
     if old_tag and releases and old_tag in releases and new_tag in releases:
@@ -148,15 +106,8 @@ def proton_change_note(old_tag: str, new_tag: str, releases: Sequence[str]) -> t
             "Steam installation are kept.")
 
 
-# ---------------------------------------------------------------------------
-# the dialog
-# ---------------------------------------------------------------------------
 class ChangeReview(QDialog):
-    """Confirm a change to prefix, Proton build or libraries.
-
-    Returns accepted only when every note has been acknowledged and, under
-    Flatpak, the sandbox has actually been verified against the new settings.
-    """
+    """Confirm a change to prefix, Proton build or libraries; under Flatpak, only once verified."""
 
     def __init__(self, parent, changes, notes, env_after, flatpak):
         super().__init__(parent)
@@ -175,10 +126,7 @@ class ChangeReview(QDialog):
         v.addWidget(head)
 
         for what, before, after in changes:
-            # Escaped, not interpolated. QLabel auto-detects rich text, so a
-            # path with markup characters in it would be rendered rather than
-            # shown - and a dialog whose whole job is to state what is about
-            # to change must show the path that is actually being saved.
+            # Escaped, because QLabel would render markup in a path instead of showing it.
             row = QLabel(f"<b>{escape(str(what))}</b><br>"
                          f"<span style='color:{color('muted')}'>from</span> {escape(str(before or '(none)'))}<br>"
                          f"<span style='color:{color('muted')}'>to</span> <b>{escape(str(after or '(none)'))}</b>")
@@ -244,16 +192,13 @@ class ChangeReview(QDialog):
         set_tone(self.status, "muted")
         QGuiApplication.processEvents()
         self._verified = False
-        # The folders check() found stay listed when only the capability
-        # probe could not be asked.
+        # The folders check() found stay listed when only the capability probe could not be asked.
         verdict = perms.sandbox_verdict(self.env_after)
         failed, caps, unanswered = verdict.failed, verdict.caps, verdict.notes
         self._failed = failed
 
         if not failed and not caps and unanswered:
-            # Nothing came back denied, but nothing came back confirmed
-            # either. Calling that verified is how an unanswerable check ends
-            # up looking like a check that passed.
+            # Nothing denied, but nothing confirmed either: that is not verified.
             self.status.setText(
                 "These settings are not verified.\n" + "\n".join(unanswered))
             set_tone(self.status, "warning")
@@ -270,9 +215,7 @@ class ChangeReview(QDialog):
             set_tone(lab, "muted")
             self.perm_layout.addWidget(lab)
         else:
-            # What could not be asked is said beside the failures: held back
-            # until they were cleared, a re-check would reveal a second class
-            # of problem after the first was fixed.
+            # What could not be asked is shown beside the failures, not after they are cleared.
             self.status.setText("\n".join([
                 f"{len(failed) + len(caps)} thing(s) the sandbox cannot "
                 "reach. Run the commands below in a terminal, then press "

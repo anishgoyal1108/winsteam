@@ -257,10 +257,7 @@ class GameEnvironmentPanel(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Search environment variables")
         self.search.setAccessibleName("Search environment variables")
-        # Proton has a store of its own for these variables that this editor
-        # does not show. It is said where the list is searched and where
-        # variables are typed by hand, because those are the two moments
-        # someone goes looking for a setting that is in effect and not ticked.
+        # Proton keeps a store of its own that this editor does not show, so the tooltip says so.
         self.search.setToolTip(PROTON_CONFIG_NOTE)
         self.search.textChanged.connect(self._filter_options)
         layout.addWidget(self.search)
@@ -327,9 +324,7 @@ class GameEnvironmentPanel(QWidget):
             f"{entry.key}={entry.value}" for entry in self._global_entries
         }
         local_pairs = {f"{entry.key}={entry.value}" for entry in entries}
-        # An option with an editable value is identified by its key: its pair
-        # changes the moment the field is edited, so matching on the pair would
-        # push every edited value down into the custom box.
+        # A valued option is identified by key: its pair changes the moment the field is edited.
         self._global_values = {
             entry.key: entry.value for entry in self._global_entries
             if entry.key in VALUED_KEYS
@@ -349,12 +344,7 @@ class GameEnvironmentPanel(QWidget):
         )
         visible_pairs = {option.pair for option in visible_options}
         visible_keys = {option.key for option in visible_options}
-        # A curated assignment the current renderer and GPU do not support has
-        # no row to un-tick, so keeping it means the game is launched with a
-        # setting the editor is not showing. It is dropped instead, and the
-        # count is reported so the removal is not silent either. Turning on
-        # "show unsupported" puts every option back on screen, ticked, where
-        # it can be seen and removed deliberately.
+        # A curated assignment with no visible row is dropped and counted, so nothing stays hidden.
         self._dropped_entries = [
             entry for entry in entries
             if is_curated(entry.key, f"{entry.key}={entry.value}")
@@ -401,10 +391,7 @@ class GameEnvironmentPanel(QWidget):
         self._custom_enabled = allow_custom or bool(self._custom_entries)
         self.custom_label.setVisible(self._custom_enabled)
         self.custom.setVisible(self._custom_enabled)
-        # The rows belong to the game that was just loaded. Left alone, the
-        # previous game's shading would stay on whatever now sits on those
-        # line numbers, and a valid line would keep a stale tooltip explaining
-        # a problem it does not have.
+        # The rows belong to the game just loaded, so the previous game's shading is cleared.
         self.set_custom_issues([])
 
     def _add_option_row(
@@ -526,11 +513,7 @@ class GameEnvironmentPanel(QWidget):
                 continue
             if issue.severity == CONFLICT or row not in severities:
                 severities[row] = issue.severity
-        # QSyntaxHighlighter updates the document's character formats. Qt can
-        # surface that as a textChanged notification even though no text was
-        # edited, so the editor's signals are blocked around it: that block,
-        # and the one around the rebuild's setPlainText, are what keep the
-        # completion and validation slots out of an internal document update.
+        # Highlighting can emit textChanged with no edit, so the editor's signals are blocked.
         with QSignalBlocker(self.custom):
             self._highlighter.set_severities(severities)
         self.custom.setToolTip("\n\n".join(dict.fromkeys(
@@ -540,9 +523,7 @@ class GameEnvironmentPanel(QWidget):
     def set_assignment(self, key: str, value: str) -> None:
         pair = f"{key}={value}"
         if key in VALUED_KEYS and key in OPTION_BY_KEY:
-            # The checkbox for one of these is registered under its default
-            # pair, so the incoming value has to reach the field rather than
-            # look for a checkbox that will never exist under this pair.
+            # The checkbox is registered under the default pair, so the value goes to its field.
             offered = OPTION_BY_KEY[key].pair
             field = self._value_fields.get(offered)
             row = self._boxes.get(offered)
@@ -555,9 +536,7 @@ class GameEnvironmentPanel(QWidget):
         if row is not None:
             if not row[1]:
                 row[0].setChecked(True)
-            # Inherited: the assignment is already in effect from the global
-            # settings, and a per-game copy of it is dropped by the next
-            # save and reload anyway.
+            # Inherited: the assignment is already in effect from the global settings.
             return
         current = self.custom.toPlainText().splitlines()
         replacement = pair
@@ -586,8 +565,7 @@ def _environment_entry_label(group: EnvIssueGroup) -> str:
     return ", ".join(labels)
 
 
-# One wording for one state: the panel says the same when it is built with
-# an empty list and when its list is emptied.
+# One wording, whether the panel is built with an empty list or its list is emptied.
 NO_WARNINGS_TEXT = "No environment warnings for this game."
 
 
@@ -607,10 +585,7 @@ class EnvironmentWarningsPanel(QWidget):
         self.list = QListWidget()
         self.list.setAccessibleName("Environment warning categories")
         self.list.setWordWrap(True)
-        # A wrapped category can be three lines tall and there can be several,
-        # so the list has to be able to scroll rather than clip the last one.
-        # Never sideways: the text wraps, and a horizontal bar would only hide
-        # a line break that is already there.
+        # The list scrolls vertically only: the text wraps, so a horizontal bar would hide nothing.
         self.list.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
@@ -623,10 +598,7 @@ class EnvironmentWarningsPanel(QWidget):
 
         self.details = WrappingLabel("", secondary=True, selectable=True)
         self.details.setAccessibleName("Selected environment warning details")
-        # The reason is a paragraph, and the panel shares a tab with the
-        # editor, so it is routinely taller than the room it is given. Without
-        # this it is cut off at the bottom edge, which reads as the later
-        # findings not being reported at all.
+        # The reason is a paragraph and can be taller than the room it gets, so it scrolls.
         self.details_scroll = QScrollArea()
         self.details_scroll.setWidget(self.details)
         self.details_scroll.setWidgetResizable(True)
@@ -658,10 +630,7 @@ class EnvironmentWarningsPanel(QWidget):
         for group in self.groups:
             conflict = group.severity == CONFLICT
             issue_color = color("warning" if conflict else "unknown")
-            # Severity is spelled out and drawn differently, not only tinted.
-            # Two colours that read as one -- and they are the same colour in
-            # some palettes -- left the two kinds of finding identical to
-            # anyone who cannot tell them apart by hue.
+            # Severity is spelled out and drawn differently, because the two colours can look alike.
             label = "Conflict" if conflict else "Unrecognised"
             explanation = "\n\n".join(group.reasons)
             item = QListWidgetItem(
@@ -683,8 +652,7 @@ class EnvironmentWarningsPanel(QWidget):
             return
         self.details.setText("\n\n".join(self.groups[row].reasons))
         self.details_scroll.setVisible(True)
-        # A new category starts at its own beginning, not where the last one
-        # happened to be scrolled to.
+        # A new category starts at its own beginning.
         self.details_scroll.verticalScrollBar().setValue(0)
 
 
@@ -693,8 +661,7 @@ def confirm_launch_issues(
     env_issues: Sequence[EnvIssue],
     renderer_issues: Sequence[ConfigIssue],
 ) -> bool:
-    """Let the user review every environment and renderer finding before
-    launching, in one question."""
+    """Let the user review every environment and renderer finding in one question."""
     sections = [
         (group.severity,
          f"{group.category}\n{_environment_entry_label(group)}\n"
@@ -710,8 +677,7 @@ def confirm_launch_issues(
     if not sections:
         # Otherwise the dialog reads "WinSteam found ." over empty details.
         return True
-    # Every conflict before any unknown; within a severity the environment's
-    # findings come before the renderer's.
+    # Conflicts come before unknowns; within a severity, environment findings come first.
     sections = conflicts_first(sections, lambda section: section[0])
     conflicts = sum(severity == CONFLICT for severity, _text in sections)
     unknown = len(sections) - conflicts

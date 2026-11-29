@@ -1,36 +1,4 @@
-"""What the Steam Flatpak sandbox must be able to reach for WinSteam to work,
-derived entirely from the user's configuration and verified by doing the thing.
-
-WHY THIS IS NOT A LIST OF PATHS
--------------------------------
-Two earlier versions of this were wrong in instructive ways.
-
-The first tested `[ -e path ]` inside the sandbox. That is meaningless under
-Flatpak: the app gets a private home, so any path under $HOME "exists" whether
-or not it is shared, and the sandbox simply shows its own empty directory at
-the same location. Every home path read as reachable, including denied ones.
-
-The second wrote a marker file and looked for it, which proved identity but
-only for a directory. A directory can be shared while the file the sandbox
-actually has to execute is missing, unreadable, or not executable.
-
-So this checks REQUIREMENTS, not paths: for each thing WinSteam needs, the
-exact operation it will perform, on the exact file it will touch.
-
-  read   the file is opened and a byte is read out of it
-  exec   the file is readable and executable
-  write  a file is created inside the directory, then removed
-
-Nothing is hardcoded. Every path comes from the env module, which reads the
-user's config, so a relocated prefix, a separate compatibilitytools.d, a
-different Proton build or a fifth library folder are all covered without
-touching this file.
-
-Several things people expect to need a permission do not, and are deliberately
-absent: environment variables pass through `flatpak run` on their own, display
-and HDR control runs on the host, and GPU selection is host-side environment
-variables or the user's own profile script.
-"""
+"""What the Steam Flatpak sandbox must reach for WinSteam to work, verified by doing the thing."""
 import hashlib
 import os
 import shlex
@@ -49,21 +17,12 @@ def _flatpak_app(env: Env) -> str:
 
 
 def is_flatpak_backend(env: Env) -> bool:
-    """Whether checks should go through the sandbox.
-
-    Read off the env object the caller is asking about, so a checker handed a
-    Flatpak environment never degrades to a native check.
-    """
+    """Whether checks should go through the sandbox, read off the env the caller asks about."""
     return env.flatpak
 
 
 class Requirement:
-    """One thing the sandbox must be able to do.
-
-    grant_path is what a --filesystem= override should name, which is not
-    always the file being tested: the sandbox needs the whole prefix, but the
-    useful test is whether a file can be created inside it.
-    """
+    """One thing the sandbox must be able to do; grant_path is the folder an override names."""
 
     def __init__(self, label: str, target, mode: str, grant_path=None, why: str = "",
                  create: bool = False) -> None:
@@ -72,10 +31,7 @@ class Requirement:
         self.mode = mode                      # read | exec | write
         self.grant_path = Path(grant_path or target)
         self.why = why
-        # Whether the checker may create the target before testing it. Only
-        # the wine prefix wants this; a library root that is missing because
-        # its drive is not mounted must stay missing, or the check shadows the
-        # mount point with an empty directory on the root filesystem.
+        # Only the prefix may be created: a library root on an unmounted drive must stay missing.
         self.create = create
         self.ok = None                        # None means "could not ask"
         self.detail = ""
@@ -85,11 +41,7 @@ class Requirement:
 
 
 def _runtime_entry_points(steam_root) -> list[Path]:
-    """Every Steam Linux Runtime entry point present.
-
-    Proton is launched through one of these, and which one depends on the
-    build, so all are required rather than guessing at a version number.
-    """
+    """Every Steam Linux Runtime entry point present; which one Proton uses depends on the build."""
     out = []
     common = Path(steam_root) / "steamapps" / "common"
     try:
@@ -103,15 +55,7 @@ def _runtime_entry_points(steam_root) -> list[Path]:
 
 
 def _sample_file(directory, limit: int = 400) -> Path | None:
-    """A real, non-empty file inside a directory, for proving readability.
-
-    Bounded by the number of files looked at: a Steam library can hold hundreds
-    of thousands of them, and the first readable one answers the question as
-    well as the last would.
-
-    The walk is ordered so one directory always yields the same file. An
-    unordered walk made a single unreadable file an intermittent DENIED.
-    """
+    """A non-empty file in a directory, for proving readability; the walk is bounded and ordered."""
     seen = 0
     try:
         for root, dirs, files in os.walk(directory):
@@ -136,9 +80,7 @@ def requirements(env: Env) -> list["Requirement"]:
     reqs = []
     reqs += _runtime_requirements(env)
     reqs += _proton_requirements(env)
-    # The wine prefix: written, not merely read. This is the one target the
-    # check is allowed to create, because a first install has not made it yet
-    # and the override the user is offered names that exact path.
+    # The wine prefix is written, and may be created: a first install has not made it yet.
     if env.prefix_root:
         reqs.append(Requirement(
             "Wine prefix", Path(env.prefix_root), "write", create=True,
@@ -153,8 +95,7 @@ def _runtime_requirements(env: Env) -> list["Requirement"]:
     if not steam_root:
         return []
     eps = _runtime_entry_points(steam_root)
-    # WinSteam's own runtime copy lives beside steamapps/, not in it, so the
-    # library scan above cannot see it -- and it is the one a launch uses.
+    # WinSteam's own runtime copy lives beside steamapps/, and it is the one a launch uses.
     private = env.runtime_dir
     if private:
         own = Path(private) / "_v2-entry-point"
@@ -171,24 +112,14 @@ def _runtime_requirements(env: Env) -> list["Requirement"]:
 
 
 def _proton_requirements(env: Env) -> list["Requirement"]:
-    """The Proton build.
-
-    compatibilitytools.d is its own setting and need not live under the Steam
-    install, so it is checked in its own right.
-    """
+    """The Proton build; compatibilitytools.d need not live under the Steam install."""
     if not env.tool_dir:
         return []
     tool_dir = Path(env.tool_dir)
     grant = env.compat_dir or tool_dir
     proton = tool_dir / "proton"
     if not proton.is_file():
-        # Nothing to execute yet, so the question is about the folder the
-        # build is going to be installed into. On a machine that never had a
-        # build that folder is empty or missing, and neither could be
-        # answered: a first-time setup under Flatpak stopped at "could not
-        # verify sandbox access" with nothing to grant. So the folder may be
-        # made here (the installer makes it anyway), and check() can tell an
-        # empty one from the sandbox's stand-in.
+        # Nothing to execute yet, so the folder the build installs into is checked and may be made.
         return [Requirement(
             "Proton build", Path(grant), "read", grant_path=grant,
             why="not installed yet", create=True)]
@@ -224,11 +155,7 @@ def _library_requirements(env: Env) -> list["Requirement"]:
 
 
 def _deduplicated(reqs) -> list["Requirement"]:
-    """One requirement per distinct operation.
-
-    Listing the Steam root again in WINSTEAM_LIBRARIES is an easy thing to do
-    and produces the same question twice, which reads as two problems.
-    """
+    """One requirement per distinct operation, so a folder listed twice is asked about once."""
     seen, out = set(), []
     for r in reqs:
         key = (r.mode, str(r.target), str(r.grant_path))
@@ -252,21 +179,7 @@ def _host_digest(path) -> str:
 
 
 def _host_listing(path) -> str:
-    """Checksum of a directory's entry names, as the host sees them.
-
-    A directory has no bytes to compare, so this is how its identity is proved
-    instead: the sandbox's private home shows an empty directory at the same
-    location, which cannot match a real one. Empty or unreadable gives "",
-    meaning the question cannot be answered rather than answered "no" - the
-    sandbox's empty stand-in would otherwise match an empty real directory.
-
-    check() puts a file of its own into an empty folder before it asks, so
-    "empty" here is left for the folder nothing could be written into.
-
-    Matches `ls -A | LC_ALL=C sort | md5sum`. UTF-8 sorts the same by byte as
-    by code point, so the two orderings agree; a name containing a newline
-    cannot be lined up at all and gives up instead of reporting a mismatch.
-    """
+    """Checksum of a directory's entry names as the host sees them; "" when empty or unreadable."""
     try:
         names = sorted(os.listdir(path))
     except OSError:
@@ -278,27 +191,14 @@ def _host_listing(path) -> str:
 
 
 def _build_script(reqs, token: str) -> str:
-    """One shell program performing every check inside the sandbox.
-
-    Reads report a checksum rather than a yes/no, and writes create a file the
-    HOST then looks for. Both exist because the sandbox has a private home: a
-    plain success proves only that the sandbox did something somewhere, and an
-    earlier version passed the prefix write test while writing into that
-    private directory, where the host could never see it.
-
-    Note there is no mkdir here. Creating the directory inside the sandbox is
-    exactly how that false pass happened; the host creates it beforehand, so a
-    missing directory here means it is genuinely not shared.
-    """
+    """One shell program for all checks: reads print a checksum, writes leave the host a file."""
     lines = []
     for i, r in enumerate(reqs):
         t = shlex.quote(str(r.target))
         digest = (f'echo "{i} D $(head -c {SAMPLE_BYTES} {t} 2>/dev/null '
                   f'| md5sum | cut -d" " -f1)"')
         if r.mode == "read":
-            # A directory answers with a listing: it has no bytes to compare,
-            # and md5ing one gives the empty digest on both sides, which read
-            # as "the sandbox has a different file" for every directory.
+            # A directory answers with a listing, as it has no bytes to compare.
             lines.append(
                 f'if [ -d {t} ]; then '
                 f'echo "{i} L $(ls -A {t} 2>/dev/null | LC_ALL=C sort '
@@ -318,13 +218,7 @@ def _build_script(reqs, token: str) -> str:
 
 
 def _check_native(reqs) -> list["Requirement"]:
-    """Verify the requirements as the current user, with no sandbox involved.
-
-    Needed because the sandbox probe gives wrong answers on a native install:
-    it runs `flatpak run` whatever the backend, so paths under $HOME resolve
-    inside the sandbox's private home and report failures against a sandbox
-    that is not in use.
-    """
+    """Verify the requirements as the current user, with no sandbox involved."""
     for r in reqs:
         try:
             if r.mode == "write":
@@ -338,9 +232,7 @@ def _check_native(reqs) -> list["Requirement"]:
                     r.ok = False
                     r.detail = f"cannot write to {r.target} ({e.strerror})"
                 else:
-                    # Removing the probe is tidying up, not part of the
-                    # question: a directory that can be written to but not
-                    # unlinked from still satisfies the requirement.
+                    # Removing the probe is tidying up, not part of the question.
                     try:
                         probe.unlink()
                     except OSError:
@@ -360,18 +252,11 @@ def _check_native(reqs) -> list["Requirement"]:
 
 
 def check(env: Env, app: str | None = None) -> list["Requirement"]:
-    """Verify every requirement against the backend actually in use.
-
-    A failure to ask at all leaves ok as None rather than False: an unreachable
-    sandbox is not the same as a denied path, and reporting it as one sends the
-    user chasing an override they do not need.
-    """
+    """Verify every requirement against the backend in use; ok stays None if it cannot be asked."""
     reqs = requirements(env)
     if not reqs:
         return reqs
-    # Which backend is in use decides how "can Steam reach this?" is answered.
-    # Keyed off the environment the caller set up rather than assuming Flatpak,
-    # which is what this tool was originally written for.
+    # The backend in the caller's environment decides how the question is answered.
     if not is_flatpak_backend(env):
         return _check_native(reqs)
     app = app or _flatpak_app(env)
@@ -391,13 +276,11 @@ def check(env: Env, app: str | None = None) -> list["Requirement"]:
                 r.detail = f"could not ask the sandbox ({e})"
             return reqs
 
-        # flatpak's own complaint is the useful part when the run itself
-        # failed, and dropping it leaves every requirement saying "no answer".
+        # flatpak's own complaint is the useful part when the run itself failed.
         complaint_lines = (proc.stderr or "").strip().splitlines()
         complaint = complaint_lines[-1].strip() if complaint_lines else ""
 
-        # While the marks are still there: the host's side of a folder
-        # comparison is read in here.
+        # The host's side of a folder comparison is read while the marks are still there.
         answers = _parse_answers(proc.stdout or "")
         for i, r in enumerate(reqs):
             _apply_sandbox_answer(r, i, answers.get(i), token, complaint)
@@ -411,17 +294,7 @@ def check(env: Env, app: str | None = None) -> list["Requirement"]:
 
 
 def _create_targets(reqs) -> None:
-    """Make the targets the check may create, so their probes are exact.
-
-    The prefix may not exist during a first install, and neither may the
-    folder builds are installed into. Nothing else is created: this is a
-    query, and a library root missing because its drive is not mounted must
-    not gain a directory over the mount point.
-
-    The prefix is made with its parents, as setup makes it. The folder for
-    builds is made only inside a Steam installation that is there: a path
-    that names no installation must not grow one.
-    """
+    """Make the targets the check may create, so their probes are exact; nothing else is created."""
     for r in reqs:
         if not r.create:
             continue
@@ -432,13 +305,7 @@ def _create_targets(reqs) -> None:
 
 
 def _mark_empty_folders(reqs, token: str) -> list[Path]:
-    """Put a file named for this run into every empty folder to be read.
-
-    A folder is recognised by what it holds, and an empty one holds what the
-    sandbox's private stand-in holds: nothing. With one file in it whose name
-    nobody could guess, the two differ. The caller removes the files again.
-    A folder that cannot be written into gets none and stays unanswered.
-    """
+    """Put a file named for this run into every empty folder to be read; the caller removes them."""
     made = []
     for i, r in enumerate(reqs):
         if r.mode != "read":
@@ -474,9 +341,7 @@ def _apply_sandbox_answer(r, i: int, a, token: str, complaint: str) -> None:
         r.ok = False
         r.detail = f"cannot {r.mode} {r.target}"
     elif kind == "L":
-        # A directory, compared by what it holds. An empty or unreadable one on
-        # the host cannot be told apart from the sandbox's private stand-in, so
-        # it stays unknown rather than becoming a denial no override can clear.
+        # An empty or unreadable host directory matches the sandbox's stand-in, so it stays unknown.
         host = _host_listing(r.target)
         if not host:
             r.detail = (f"cannot tell whether the sandbox sees the host's "
@@ -486,16 +351,14 @@ def _apply_sandbox_answer(r, i: int, a, token: str, complaint: str) -> None:
             r.detail = "" if r.ok else (
                 f"reads a different folder than the host at {r.target}")
     elif kind == "D":
-        # Identity, not readability: the sandbox must have read the same bytes
-        # the host sees, not a same-named file in its private home.
+        # Identity, not readability: the sandbox must read the same bytes the host sees.
         sandbox_digest = a[1] if len(a) > 1 else ""
         host = _host_digest(r.target)
         r.ok = bool(host) and sandbox_digest == host
         r.detail = "" if r.ok else (
             f"reads a different file than the host at {r.target}")
     elif kind == "W":
-        # The sandbox says it wrote; only the host can confirm it landed in the
-        # real directory.
+        # The sandbox says it wrote; only the host can confirm it landed in the real directory.
         probe = r.target / f".{token}-{i}"
         r.ok = probe.exists()
         r.detail = "" if r.ok else (
@@ -515,18 +378,11 @@ def failures(env: Env, app: str | None = None) -> list["Requirement"]:
 
 def override_commands(failed, *, app: str | None = None,
                       env: Env) -> list[str]:
-    """One command per distinct folder that needs sharing.
-
-    Deduplicated on the grant path: several requirements can live under one
-    directory, and asking someone to run the same override three times reads
-    like three separate problems.
-    """
+    """One flatpak override command per distinct folder that needs sharing."""
     app = app or _flatpak_app(env)
     seen, out = set(), []
     if not is_flatpak_backend(env):
-        # There are no overrides to suggest without a sandbox. A native failure
-        # is an ordinary permission or missing-path problem, and printing a
-        # flatpak command for it would send the user somewhere with no fix.
+        # Without a sandbox there are no overrides to suggest.
         return []
     for r in failed:
         key = str(r.grant_path)
@@ -538,9 +394,7 @@ def override_commands(failed, *, app: str | None = None,
     return out
 
 
-# Capabilities beyond the filesystem. All ship in the Steam Flatpak manifest,
-# so these are less things to grant than things to notice when someone has
-# revoked them: raw HID is how Steam Input reads a controller.
+# Capabilities the Steam Flatpak ships with; a missing one has been revoked.
 CAPABILITY_PROBES = [
     ("Controllers (raw HID)", "ls /dev/hidraw* >/dev/null 2>&1",
      "flatpak override --user --device=all {app}"),
@@ -552,21 +406,12 @@ CAPABILITY_PROBES = [
 
 
 class ProbeUnavailable(RuntimeError):
-    """The sandbox could not be asked, so there is no answer either way.
-
-    Raised rather than returned because the empty list means "nothing is
-    missing", and a caller that treats a probe which never ran as a probe that
-    passed is exactly the failure this exists to prevent.
-    """
+    """The sandbox could not be asked, so there is no answer either way."""
 
 
 def missing_capabilities(*, app: str | None = None,
                          env: Env) -> list[tuple[str, str]]:
-    """Capabilities the sandbox is missing. Empty on a native install, where
-    there is no sandbox for them to describe.
-
-    Raises ProbeUnavailable when the question could not be put to the sandbox.
-    """
+    """Capabilities the sandbox lacks, [] natively; ProbeUnavailable when it cannot be asked."""
     if not is_flatpak_backend(env):
         return []
     app = app or _flatpak_app(env)
@@ -591,8 +436,7 @@ def missing_capabilities(*, app: str | None = None,
 
 
 def report(reqs: list["Requirement"]) -> str:
-    """The text of a check: each requirement check() returned, its state,
-    its target, and why it matters when it was denied."""
+    """The text of a check: each requirement's state and target, and why it matters when denied."""
     lines = []
     for r in reqs:
         state = {True: "ok", False: "DENIED", None: "unknown"}[r.ok]
@@ -604,13 +448,7 @@ def report(reqs: list["Requirement"]) -> str:
 
 
 class SandboxVerdict(NamedTuple):
-    """What the sandbox check found for one configuration.
-
-    reqs is what check() returned ([] when it raised), failed the ones the
-    sandbox denied, caps the missing capabilities as (label, fix), and
-    notes what could not be asked. The verdict is clean only when failed,
-    caps and notes are all empty.
-    """
+    """What the sandbox check found; clean only when failed, caps and notes are all empty."""
     reqs: list[Requirement]
     failed: list[Requirement]
     caps: list[tuple[str, str]]
@@ -618,15 +456,7 @@ class SandboxVerdict(NamedTuple):
 
 
 def sandbox_verdict(env: Env) -> SandboxVerdict:
-    """check() and the capability probe for ENV, the way every caller asks.
-
-    A check that cannot run must never look like a check that passed: an
-    error from check() is a note that names it, and the probe is then not
-    asked. A capability probe that could not be run, for any reason,
-    arrives as ProbeUnavailable and is a note like the others; any other
-    exception is a bug and is raised. The requirements the sandbox did not
-    answer are the first note.
-    """
+    """check() and the capability probe for one env; a check that cannot run becomes a note."""
     try:
         reqs = check(env)
     except Exception as e:
@@ -646,8 +476,7 @@ def sandbox_verdict(env: Env) -> SandboxVerdict:
 
 
 def main(argv: list[str]) -> int:
-    # The shared environment as it is when main runs: a caller (and the
-    # tests) can replace winsteam.env.env before calling it.
+    # Imported here so a caller can replace winsteam.env.env before calling main.
     from winsteam.env import env
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")

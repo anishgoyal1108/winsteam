@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry point for Steam-install detection; the implementation lives in
-winsteam.detect."""
+"""CLI entry point for Steam-install detection; the implementation lives in winsteam.detect."""
 import sys
 
 from winsteam.detect import main

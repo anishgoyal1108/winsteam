@@ -1,38 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_login.py: is anyone signed in to the Windows Steam client?
-
-WHY
----
-The last step of setup has to wait for a human: the client must download,
-start, and have an account signed in before per-account data (launch options,
-cloud settings) has anywhere to go. So setup needs to *ask*, and needs to be
-able to tell the difference between "signed in" and "the window is open but
-nobody logged in yet".
-
-WHAT COUNTS AS SIGNED IN
-------------------------
-Not the presence of userdata/. That directory is created by anything that
-writes into it -- migrating controller layouts creates it before any login has
-happened -- so treating it as proof produces a false positive at exactly the
-moment this check exists to catch.
-
-Three signals, all written by the client itself:
-
-  config/loginusers.vdf                     an account has completed a login
-  userdata/<id>/config/localconfig.vdf      the client wrote that account's
-                                            config -- and this is precisely the
-                                            file launch-option migration needs
-  user.reg  ActiveUser=dword:<nonzero>      an account is currently active;
-                                            the client sets it to 0 on logout
-
-The first two are required. ActiveUser is reported but not required: wine
-flushes the registry lazily, so a fresh login may not be in user.reg yet.
-
-Usage:
-    winsteam_login.py            human-readable, exit 0 if signed in
-    winsteam_login.py --json
-"""
+"""Tell whether an account is signed in to the Windows Steam client."""
 import json
 import re
 import sys
@@ -86,15 +53,7 @@ def login_accounts() -> list[LoginAccount]:
 
 
 def active_user() -> int | None:
-    """The ActiveUser dword from the prefix registry, or None if unreadable.
-
-    Steam writes the 32-bit account id here and zeroes it on logout.
-
-    The key can appear more than once: an older client leaves a copy under
-    Wow6432Node, and taking whichever came first in the file reported a
-    logged-out account as signed in, or the other way round. The plain key is
-    the one the current client writes, and a real id beats a zeroed one.
-    """
+    """The ActiveUser dword from the prefix registry, or None; the plain key beats Wow6432Node's."""
     reg = env.prefix / "user.reg"
     try:
         text = reg.read_text(errors="replace")
@@ -156,8 +115,7 @@ def main(argv: list[str]) -> int:
     if "--json" in argv:
         json.dump(st, sys.stdout, indent=1)
         print()
-        # The same three answers the human form gives, so that a caller can
-        # tell "the client is not installed" from "nobody is signed in".
+        # Exit codes match the human-readable form: 2 not installed, 1 nobody signed in.
         if not st["client_installed"]:
             return 2
         return 0 if st["signed_in"] else 1

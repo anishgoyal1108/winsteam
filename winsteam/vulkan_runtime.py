@@ -21,9 +21,7 @@ ARCHIVE_URL = (
 ARCHIVE_SHA256 = "e0429f91cf356fe99e381f7d22e568ac81945669f1be1772d933a0d189230452"
 MAX_ARCHIVE_SIZE = 32 * 1024 * 1024
 ARCHIVE_ROOT = f"VulkanRT-{VERSION}-Components"
-# Archive member -> where it goes under the runtime root, the same way round
-# as the dxwrapper installer's table. Written the other way round in one of
-# the two modules, the pair read alike and meant opposite things.
+# Maps each archive member to its path under the runtime root, as the dxwrapper table does.
 ARCHIVE_MEMBERS = {
     f"{ARCHIVE_ROOT}/VulkanRT-License.txt": "VulkanRT-License.txt",
     f"{ARCHIVE_ROOT}/x86/vulkan-1.dll": "x86/vulkan-1.dll",

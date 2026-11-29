@@ -1,8 +1,4 @@
-"""Reading Steam's text VDF and appmanifest files.
-
-One owner for the field regexes, escaping rules and block scanning that the
-entry-point scripts each carried a private copy of.
-"""
+"""Reading Steam's text VDF and appmanifest files."""
 
 import re
 from pathlib import Path
@@ -14,9 +10,7 @@ def manifest_field(text: str, name: str) -> str | None:
     return match.group(1) if match else None
 
 
-# The fields read_manifest returns. The last three say what the state in the
-# file is about (games.install_state): which build is installed, which one
-# Steam wants, and whether any depot is installed at all.
+# The fields read_manifest returns; the last three describe the install state.
 MANIFEST_FIELDS = ("name", "installdir", "StateFlags",
                    "buildid", "TargetBuildID", "SizeOnDisk")
 
@@ -38,11 +32,7 @@ def manifest_appid(path: Path) -> str:
 
 
 def installed_depots(path: Path) -> tuple[str, ...]:
-    """The depot ids one appmanifest lists under InstalledDepots.
-
-    () when the file cannot be read or has no such block. Only the block's
-    own entries count: a number further in belongs to a depot, it is not one.
-    """
+    """The depot ids one appmanifest lists under InstalledDepots; () when there is no such block."""
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
@@ -92,10 +82,7 @@ def vdf_unescape(value: str) -> str:
 
 def find_block(lines: list[str], start: int, key: str
                ) -> tuple[int, int, int] | None:
-    """Locate the `"key" {` block at or after line `start`.
-
-    Returns (key_line, open_brace_line, close_brace_line), or None.
-    """
+    """Find the `"key" {` block from line `start`: (key_line, open_line, close_line), or None."""
     pat = re.compile(r'^\s*"' + re.escape(key) + r'"\s*$')
     for i in range(start, len(lines)):
         if pat.match(lines[i]):
@@ -116,14 +103,7 @@ def find_block(lines: list[str], start: int, key: str
 
 
 class AppsWalker:
-    """Which app block of a localconfig.vdf a line sits inside.
-
-    Fed one stripped line at a time; `appid` is the app the line belongs
-    to, None outside the "apps" map. An app entry holds blocks of its own
-    ("cloud" sorts ahead of LaunchOptions and LastPlayed, and a block can
-    hold numeric keys), so only a key at the depth of the map's own entries
-    names an app, and only leaving that app's block ends it.
-    """
+    """Which app block of a localconfig.vdf a line sits inside; fed one stripped line at a time."""
 
     def __init__(self) -> None:
         self.depth = 0

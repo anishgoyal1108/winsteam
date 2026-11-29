@@ -1,32 +1,4 @@
-"""Keep the Linux Steam client from changing the games WinSteam plays.
-
-WHY
----
-The Steam library WinSteam mounts is the Linux client's own. When the Linux
-client logs on it looks at every game the account played in the last day or
-so (its own record, up to about 26 hours; not the manifest's LastPlayed), and
-changes the ones it would install differently, at once: a game with a Linux
-build is switched to it, and one without loses its files. Windows Steam
-downloads both again at its next start (1.19 GB and 0.56 GB here,
-measured). Games with a Proton mapping of their own in the Linux client's
-config.vdf are left alone: the client installs them as Windows games, which
-is what they are here.
-
-HOW
----
-Before WinSteam starts a game it writes such a mapping for it, while the
-Linux client is down (it rewrites config.vdf when it exits, so a write while
-it runs is lost), and only when the game has none: a mapping the user chose
-is never touched. The tool named is WINSTEAM_LINUX_MAPPING_TOOL, Valve's
-Proton Experimental (proton_experimental) by default, which is what the game
-then runs with if it is started from the Linux client. config.vdf is copied
-once, before the first write, to config.vdf.winsteam-backup. Each mapping
-written is recorded in WinSteam's state directory, so that remove takes back
-those, and only those still as written.
-
-Steam writes config.vdf one key or brace per line, indented with tabs; this
-reads and writes it that way and leaves every other line as it is.
-"""
+"""Keep the Linux Steam client from changing the games WinSteam plays, via Proton mappings."""
 import os
 import re
 import shutil
@@ -66,8 +38,7 @@ def _block_end(lines: list[str], key_at: int) -> int | None:
 
 
 def _children(lines: list[str], key_at: int) -> list[tuple[str, int, int]]:
-    """(key, its line, the line of its closing brace) of each block directly
-    inside the block whose key is at key_at."""
+    """(key, key line, closing brace line) of each block directly inside the block at key_at."""
     end = _block_end(lines, key_at)
     if end is None:
         return []
@@ -149,8 +120,7 @@ def _entry(indent: str, appid: str, tool: str) -> list[str]:
 
 
 def with_mapping(text: str, appid: str, tool: str) -> str | None:
-    """The text with a mapping of appid to tool added, or None when the game
-    has one already or the file has no Steam section to put it in."""
+    """The text with appid mapped to tool; None if already mapped or there is no Steam section."""
     lines = text.splitlines()
     block = _mapping_block(lines)
     if block is None:
@@ -171,8 +141,7 @@ def with_mapping(text: str, appid: str, tool: str) -> str | None:
 
 
 def without_mapping(text: str, appid: str, tool: str) -> str | None:
-    """The text without appid's mapping when it is still the one WinSteam
-    wrote (that tool, no config); None when there is no such mapping."""
+    """The text without appid's mapping if it is still the one WinSteam wrote, else None."""
     lines = text.splitlines()
     block = _mapping_block(lines)
     if block is None:
@@ -214,10 +183,7 @@ def _write_vdf(vdf: Path, text: str) -> None:
 
 def add(steam_root: Path, record: Path, appid: str, tool: str,
         linux_running: bool) -> str:
-    """Write appid's mapping if it has none. Returns what to say, or ""
-    when there is nothing to say (a mapping is there already, or the Linux
-    client has never written its config). A write that fails raises
-    OSError."""
+    """Write appid's mapping if it has none; returns what to say, or "" for nothing to say."""
     if not appid.isdigit():
         return ""
     vdf = config_vdf(steam_root)
@@ -244,13 +210,7 @@ def add(steam_root: Path, record: Path, appid: str, tool: str,
 
 
 def remove(steam_root: Path, record: Path) -> tuple[list[str], list[str]]:
-    """Take back every recorded mapping still as written. Returns (removed
-    app ids, app ids left because the user changed or removed them). The
-    record is emptied either way: what is left is the user's now.
-
-    With no config.vdf there is no mapping left to take back, and the
-    record is emptied. A config.vdf that is there but cannot be read or
-    written raises OSError, and the record is kept."""
+    """Take back every recorded mapping still as written; returns (removed ids, ids left alone)."""
     rows = read_record(record)
     if not rows:
         return [], []

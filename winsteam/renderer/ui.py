@@ -261,8 +261,7 @@ class RendererCompatibilityPanel(QWidget):
         context = self.context
         renderer = self._display_renderer
         if not renderer:
-            # No renderer chosen means nothing has been filtered yet, so this
-            # is a pass-through rather than a decision to keep the unshowable.
+            # With no renderer chosen nothing is filtered, so every value passes through.
             self.preserved_note.clear()
             self._preserved = dict(values)
             self._loading = False
@@ -274,11 +273,7 @@ class RendererCompatibilityPanel(QWidget):
             environment=context.environment,
         ), renderer)
         visible_keys = {option.key for option in options}
-        # Settings this panel cannot show are only carried forward when the
-        # user has asked to see the wider set. Otherwise they are dropped on
-        # the next save: a setting nobody can see is a setting nobody can
-        # check, and kept in the renderer's file it would come back the
-        # moment its prerequisite is satisfied again.
+        # Settings the panel cannot show are kept only when the wider set is shown.
         self._preserved = {
             key: value for key, value in values.items()
             if key not in visible_keys
@@ -344,10 +339,7 @@ class RendererCompatibilityPanel(QWidget):
         for group, row in self._search_groups.items():
             self.form.setRowVisible(row, not query or group in visible_groups)
 
-    # An option's heading follows what reads it, not the first word of its key.
-    # dxvk.hud.* share a prefix with the rest of DXVK but are a separate
-    # overlay with its own output, and under one "DXVK" heading there is no
-    # way to tell the two apart.
+    # An option's heading follows what reads it: dxvk.hud.* is a separate overlay from DXVK.
     ADAPTER_GROUPS = {
         "dxvk_hud": "DXVK HUD",
         "vkbasalt": "vkBasalt",
@@ -383,8 +375,7 @@ class RendererCompatibilityPanel(QWidget):
         rank = {prefix: index for index, prefix in enumerate(preferred)}
 
         def order(option: RendererOption) -> tuple[int, int]:
-            # The separately grouped adapters sort after the renderer's own
-            # settings, so each heading covers one contiguous run of rows.
+            # The separately grouped adapters sort last, so each heading covers one run of rows.
             named = RendererCompatibilityPanel.ADAPTER_GROUPS
             if option.adapter in named:
                 return (100, sorted(named).index(option.adapter))
@@ -449,11 +440,7 @@ class RendererCompatibilityPanel(QWidget):
         return issues
 
     def _dropped_issues(self) -> list[ConfigIssue]:
-        """Name what saving will remove, rather than removing it quietly.
-
-        Saving drops these, so the one thing that must not also disappear is
-        the fact that they were there.
-        """
+        """Name what saving will remove, so the removal is not silent."""
         return [
             ConfigIssue(
                 UNKNOWN,
@@ -518,8 +505,7 @@ class RendererWarningsPanel(QWidget):
             group_by_severity(issues))
         for (severity, category), grouped in groups.items():
             conflict = severity == CONFLICT
-            # Severity is spelled out, as the environment panel does: warning
-            # and unknown are the same colour in some palettes.
+            # Severity is spelled out because warning and unknown share a colour in some palettes.
             heading = WrappingLabel(
                 f"{'Conflict' if conflict else 'Unrecognised'}: {category}")
             heading.setToolTip("\n\n".join(issue.reason for issue in grouped))

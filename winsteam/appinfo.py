@@ -1,64 +1,4 @@
-"""Reader for the Steam client's app cache, so the launcher can name every game
-in the signed-in library rather than only the installed ones.
-
-WHY THIS FILE EXISTS
---------------------
-Installed games are easy: each has an appmanifest_<id>.acf carrying its name.
-Everything else the account owns has no manifest, so a library listing built
-from manifests alone shows only what happens to be installed.
-
-The Steam client already holds the answer locally. The app cache is its
-metadata for every app it knows about, and it is written whether or not the
-game is installed, so nothing has to be fetched and no API key is involved.
-It also says which platform each depot of an app is for, which no appmanifest
-does.
-
-THE FORMAT: ONE FILE, appcache/appinfo.vdf
-------------------------------------------
-Binary VDF with a container header. Version 0x07564429 ("v29") moved every key
-into a deduplicated string table at the end of the file and replaced the inline
-key strings with u32 indices into it, which is why scanning for a literal
-"name\\0" finds nothing in a modern file.
-
-  header        u32 magic, u32 universe, i64 string-table offset  (v29+)
-  string table  u32 count, then `count` NUL-terminated UTF-8 strings
-  app sections  repeated until an appid of 0:
-                  u32 appid, u32 size, u32 info_state, u32 last_updated,
-                  u64 pics_token, 20-byte text sha1, u32 change_number,
-                  20-byte binary sha1 (v28+), then `size`-remainder of
-                  binary VDF for that app
-
-  binary VDF    0x00 nested table, 0x01 string, 0x02 int32, 0x03 float,
-                0x06 colour, 0x07 uint64, 0x08 end of table, 0x0a int64
-                Keys are u32 string-table indices from v29 onward.
-
-THE FORMAT: ONE FILE PER SHARD, appcache/appinfo/appinfo_XX.vdf
----------------------------------------------------------------
-Newer clients keep a directory of 256 files, magic 0x0756442A, instead of
-the single file, and have no appinfo.vdf. Nothing is published about the
-layout; this is what both clients' caches hold (508 shards, 2064 apps
-read). Each shard is whole in itself:
-
-  header        eleven u32: magic, universe, this shard's number, the number
-                of shards, app count, directory size, string count, string
-                table size, data size, crc32 of directory and string table,
-                crc32 of the forty bytes before it
-  directory     one entry per app: u32 appid, u32 offset into the data,
-                u32 size, then info_state, change_number, last_updated,
-                u64 pics_token, the text sha1, the app's type and its parent
-                among fields nothing here needs, and two NUL-terminated
-                strings. Those strings make an entry as long as it is: it has
-                no length field
-  string table  `string count` NUL-terminated UTF-8 strings, for this shard
-  data          the apps back to back, each a 20-byte sha1 of what follows
-                it and then the same binary VDF as above, keys as indices
-
-An empty shard is the header alone. The checksums are not enforced: a file
-that fails one is still more likely to name the library than not.
-
-Only the fields used by the launcher are pulled out. Walking the rest of each
-app's tree would cost time for data nothing here uses.
-"""
+"""Reader for the Steam client's app cache, which names every app the account owns."""
 import struct
 import sys
 from pathlib import Path
@@ -72,9 +12,7 @@ class _NamedApp(TypedDict):
 
 
 class AppMeta(_NamedApp, total=False):
-    # Depot id -> the platforms its oslist names, lower case. Only depots the
-    # cache ties to a platform are here: one with no oslist is for all of
-    # them, and an app with no such depot has no "depots" key at all.
+    # Depot id -> platforms its oslist names, lower case; a depot with no oslist is absent.
     depots: dict[str, tuple[str, ...]]
 
 
@@ -86,9 +24,7 @@ MAGIC_V2A = 0x0756442A          # one file per shard
 SHARD_DIRECTORY = "appinfo"     # under appcache/, beside the old appinfo.vdf
 SHARD_PATTERN = "appinfo_*.vdf"
 SHARD_HEADER = struct.Struct("<11I")
-# A directory entry up to its two strings. Only the first three fields are
-# used; the rest is spelled out because the next entry starts wherever this
-# one's strings end.
+# A directory entry up to its two strings; the next entry starts where those strings end.
 SHARD_ENTRY = struct.Struct("<3I 3I Q B 20s 3I B 3I")
 RECORD_SHA1 = 20                # in front of every app's tree in a shard
 
@@ -122,15 +58,9 @@ class AppInfo:
         self.strings: list[str] = []
         self.apps: dict[str, AppMeta] = {}
 
-    # -- primitives ---------------------------------------------------------
     @staticmethod
     def _cstr(b, i, end=None):
-        """Text up to the next NUL, which must arrive before `end`.
-
-        Bounded because these strings sit inside a record whose length the
-        container declares: unbounded, a final node with no terminator of its
-        own would run on into the next app's section and hand back its value.
-        """
+        """Text up to the next NUL, which must arrive before `end`, the end of the record."""
         limit = len(b) if end is None else min(end, len(b))
         j = b.find(b"\x00", i, limit)
         if j < 0:
@@ -148,27 +78,18 @@ class AppInfo:
             return name, i + 4
         return self._cstr(b, i, end)
 
-    # -- one app's binary VDF ----------------------------------------------
     MAX_DEPTH = 64
 
     @staticmethod
     def _keep(found, tail, depth, value):
-        """Record a value, preferring the shallowest path that named it.
-
-        appinfo/common/name and appinfo/extended/common/name have the same
-        tail; the canonical one is the one nearer the root, and taking
-        whichever comes last would let a deeper table shadow it.
-        """
+        """Record a value, preferring the shallowest path that named it."""
         best = found.get(tail)
         if best is None or depth < best[0]:
             found[tail] = (depth, value)
 
     @staticmethod
     def _skip_widestring(b, i, end):
-        # UTF-16, so the terminator is a NUL pair an even number of bytes from
-        # the start of the value. Searching for any NUL pair finds the one
-        # straddling the last character's high byte and the terminator, which
-        # misaligns every type tag after it and costs the whole app.
+        # UTF-16: the terminator is a NUL pair at an even offset from the start of the value.
         j = i
         while j + 2 <= end and b[j:j + 2] != b"\x00\x00":
             j += 2
@@ -183,12 +104,7 @@ class AppInfo:
         return struct.unpack_from(fmt, b, i)[0]
 
     def _walk(self, b, i, end, want, path=()):
-        """Collect the values named in `want`, given as tuples of keys.
-
-        Returns ({tail: (depth, value)}, next_index). Every node of the app is
-        visited: the tree has to be walked to its end anyway to find where the
-        next one starts.
-        """
+        """Collect the values named in `want`; returns ({tail: (depth, value)}, next_index)."""
         if len(path) > self.MAX_DEPTH:
             raise ValueError("binary vdf nested past any sensible depth")
         found = {}
@@ -199,9 +115,7 @@ class AppInfo:
                 return found, i
             name, i = self._key(b, i, end)
             here = path + (name.lower(),)
-            # Each app's payload is wrapped in a root "appinfo" table, so the
-            # full path is appinfo/common/name. Match on the tail so the
-            # wrapper (and any future one) does not have to be spelled out.
+            # Match on the last two keys so the root "appinfo" wrapper need not be spelled out.
             tail = here[-2:]
             if t == BIN_NONE:
                 sub, i = self._walk(b, i, end, want, here)
@@ -212,8 +126,7 @@ class AppInfo:
                 if tail in want:
                     self._keep(found, tail, len(here), val)
                 elif tail == ("config", "oslist") and here[-4:-3] == ("depots",):
-                    # depots/<depot id>/config/oslist: the one place Steam
-                    # says which platform a depot's files are for.
+                    # depots/<depot id>/config/oslist says which platform a depot is for.
                     self._keep(found, ("depots", here[-3]), len(here), val)
             elif t == BIN_WIDESTRING:
                 i = self._skip_widestring(b, i, end)
@@ -228,20 +141,12 @@ class AppInfo:
                                self._number(b, i, end, "<q", 8))
                 i += 8
             else:
-                # Unknown node type: the rest of this app cannot be trusted,
-                # so give up on it rather than walking into nonsense.
+                # An unknown node type makes the rest of this app untrustworthy.
                 raise ValueError(f"unknown binary vdf type 0x{t:02x}")
         return found, i
 
-    # -- the container ------------------------------------------------------
     def load(self) -> "AppInfo":
-        """Parse the cache: one appinfo.vdf, or a directory of shards.
-        OSError if it cannot be read, ValueError if it can be read but is not
-        an app cache this understands.
-
-        struct raises its own error type, which is neither, so a caller
-        catching (OSError, ValueError) still crashed on a truncated file.
-        """
+        """Parse one appinfo.vdf or a directory of shards; ValueError when it is malformed."""
         try:
             if self.path.is_dir():
                 return self._load_shards()
@@ -275,12 +180,7 @@ class AppInfo:
         return self
 
     def _read_app(self, b, appid, off, end):
-        """Store what one app's tree says. Returns where the tree ended, or
-        None when it could not be walked: one bad app must not lose the rest.
-
-        With no appid from the container, the tree's own appinfo/appid names
-        the app.
-        """
+        """Store one app's fields; returns where its tree ended, or None if it cannot be walked."""
         try:
             walked, after = self._walk(b, off, end, WANTED)
             found = {k: v[1] for k, v in walked.items()}
@@ -296,8 +196,7 @@ class AppInfo:
     def _read_string_table(self, b, i):
         table_off = struct.unpack_from("<q", b, i)[0]
         i += 8
-        # The offset is signed on the wire, and a negative one would be read
-        # from the end of the buffer instead of raising.
+        # The offset is signed, and a negative one would index from the end of the buffer.
         if not 16 <= table_off <= len(b) - 4:
             raise ValueError("string table offset outside the file")
         count = struct.unpack_from("<I", b, table_off)[0]
@@ -305,9 +204,7 @@ class AppInfo:
         return i
 
     def _strings(self, b, pos, end, count):
-        # One byte per string is the floor, so a count larger than the bytes
-        # that remain cannot be honest. Without this a declared count of
-        # 2^32-1 allocates until it runs out.
+        # Each string takes at least one byte, so a count above the bytes left is rejected.
         if count > end - pos:
             raise ValueError("string table count exceeds its bytes")
         strings = []
@@ -316,12 +213,8 @@ class AppInfo:
             strings.append(sv)
         return strings
 
-    # -- the container, one file per shard ---------------------------------
     def _load_shards(self):
-        """Read every shard in the directory. A shard that cannot be read or
-        understood loses its own apps and no others; with not one usable
-        shard there is no cache here.
-        """
+        """Read every shard in the directory; a bad shard loses only its own apps."""
         usable = 0
         for shard in sorted(self.path.glob(SHARD_PATTERN)):
             try:
@@ -346,8 +239,7 @@ class AppInfo:
         if end > len(b):
             raise ValueError("shard sections run past the end of the file")
         self.magic = magic
-        # Keys are indices into this shard's own table, so the table read for
-        # the previous shard must not outlive it.
+        # Keys index this shard's own string table, so the previous shard's table is replaced.
         self.strings = self._strings(b, table, data, string_count)
         entries = self._shard_directory(b, directory, table, count, data_size)
         if entries is None:
@@ -358,21 +250,13 @@ class AppInfo:
             self._read_app(b, appid, start + RECORD_SHA1, start + size)
 
     def _shard_directory(self, b, i, end, count, data_size):
-        """[(appid, offset, size)] from a shard's directory, or None when the
-        directory is not laid out as SHARD_ENTRY says.
-
-        The fields past the first three were named by looking at two caches,
-        not from a specification. An entry that does not fit, a record placed
-        outside the data, or bytes left over all mean the guess is wrong for
-        this file, and then no entry of it can be trusted.
-        """
+        """[(appid, offset, size)] from a shard's directory, or None if SHARD_ENTRY does not fit."""
         entries = []
         try:
             for _ in range(count):
                 appid, offset, size = SHARD_ENTRY.unpack_from(b, i)[:3]
                 i += SHARD_ENTRY.size
-                # Bounded by the directory, so an entry that starts too near
-                # its end to fit stops here, whatever the count said.
+                # Bounded by the directory, so an entry too near its end to fit stops here.
                 _text, i = self._cstr(b, i, end)
                 _text, i = self._cstr(b, i, end)
                 if size < RECORD_SHA1 or offset + size > data_size:
@@ -383,11 +267,7 @@ class AppInfo:
         return entries if i == end else None
 
     def _read_back_to_back(self, b, i, end):
-        """Read a shard's apps without its directory. They follow one another
-        with nothing between, each tree ends itself, and each names its app,
-        so the walk needs nothing else. It stops at the first tree it cannot
-        walk: where the next one starts is then unknown.
-        """
+        """Read a shard's apps without its directory, up to the first tree that cannot be walked."""
         while i is not None and i + RECORD_SHA1 < end:
             i = self._read_app(b, None, i + RECORD_SHA1, end)
 
@@ -395,9 +275,7 @@ class AppInfo:
     def _app_metadata(found) -> "AppMeta | None":
         """The stored fields for one app, or None when it has no text name."""
         nm = found.get(("common", "name"))
-        # Only text is a name. A number here is the file saying something this
-        # reader does not understand, and storing it verbatim handed the
-        # launcher an appid mapped to an int.
+        # Only non-empty text is a name.
         if not (isinstance(nm, str) and nm):
             return None
         release_date = (
@@ -412,9 +290,7 @@ class AppInfo:
         kind = found.get(("common", "type"))
         meta: AppMeta = {
             "name": nm,
-            # Anything but text is no type at all. Calling .lower() on it
-            # raised, and the blanket handler below then lost the whole app
-            # over one odd field.
+            # Anything but text is no type at all.
             "type": kind.lower() if isinstance(kind, str) else "",
             "release_date": release_date,
         }
@@ -432,11 +308,8 @@ class AppInfo:
             meta["depots"] = depots
         return meta
 
-    # -- convenience --------------------------------------------------------
     def names(self, types: tuple[str, ...] = ("game",)) -> dict[str, str]:
-        """{appid: name} filtered by app type. Steam marks DLC, demos, tools,
-        soundtracks and videos distinctly, and a games list should not be
-        padded with them."""
+        """{appid: name} filtered by app type, so DLC, demos and tools stay out of a games list."""
         return {a: v["name"] for a, v in self.apps.items()
                 if not types or v["type"] in types}
 
@@ -449,13 +322,7 @@ class AppInfo:
 
 
 def load_appinfo(steam_root: str | Path) -> "AppInfo | None":
-    """Parse the app cache under a Steam installation, or None.
-
-    The directory of shards is tried first: a client that writes it has
-    stopped writing appinfo.vdf, so a file still lying beside it is the older
-    of the two. The file is read when there is no directory, or none of it
-    can be read.
-    """
+    """Parse the app cache under a Steam installation, shard directory first, or None."""
     appcache = Path(steam_root) / "appcache"
     for path, present in ((appcache / SHARD_DIRECTORY, Path.is_dir),
                           (appcache / "appinfo.vdf", Path.is_file)):
@@ -466,8 +333,7 @@ def load_appinfo(steam_root: str | Path) -> "AppInfo | None":
         except (OSError, ValueError):
             continue  # unreadable, or not a cache this understands
         except Exception as error:
-            # A parser bug: the other layout is still tried, and the game
-            # list does not crash, but it is said once.
+            # A parser bug is reported and the other layout is still tried.
             print(f"winsteam: {path} could not be parsed "
                   f"({type(error).__name__}: {error})", file=sys.stderr)
             continue

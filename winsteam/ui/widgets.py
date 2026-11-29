@@ -1,9 +1,4 @@
-"""Reusable Qt Widgets used by WinSteam's settings surfaces.
-
-These small components keep layout, wrapping, palette, and confirmation
-behavior in one place.  Settings pages compose them and contain no painting or
-screen-geometry policy of their own.
-"""
+"""Reusable Qt Widgets used by WinSteam's settings surfaces."""
 from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt, QTimer
@@ -27,9 +22,7 @@ def clear_layout(layout: QLayout) -> None:
         item = layout.takeAt(0)
         widget = item.widget() if item is not None else None
         if widget is not None:
-            # Unparented first: deleteLater only queues the deletion, so
-            # until the event loop runs again the old rows are still
-            # painted, over whatever has replaced them.
+            # Unparented first: deleteLater only queues the deletion.
             widget.setParent(None)  # type: ignore[call-overload]
             widget.deleteLater()
 
@@ -77,8 +70,7 @@ class CommandRow(QWidget):
     def _copy(self):
         QGuiApplication.clipboard().setText(self.command)
         self.btn.setText("Copied")
-        # Owned by the button: a re-check deletes these rows, and a timer that
-        # outlived one would call setText on a destroyed widget and abort.
+        # Owned by the button, so the timer cannot outlive a deleted row.
         timer = QTimer(self.btn)
         timer.setSingleShot(True)
         timer.timeout.connect(lambda: self.btn.setText("Copy"))
@@ -227,10 +219,7 @@ def apply_screen_aware_size(dialog) -> None:
         dialog.resize(920, 760)
         return
     available = screen.availableGeometry().size()
-    # The desktop has the last word. Clamping up to a minimum after taking a
-    # fraction of the available space made the dialog wider than the screen on
-    # anything narrower than about 830 pixels, which is the opposite of what
-    # this is for.
+    # The desktop has the last word: the available size caps the minimum too.
     width = min(980, max(680, int(available.width() * 0.82)), available.width())
     height = min(820, max(540, int(available.height() * 0.86)),
                  available.height())
@@ -273,9 +262,7 @@ class WarningConfirmationDialog(QDialog):
         save = QPushButton(accept_text, self)
         buttons.addButton(save, QDialogButtonBox.ButtonRole.AcceptRole)
         cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
-        # Set after both are added: adding an accept-role button re-marks it
-        # as the default, so doing this earlier is silently undone and Return
-        # acknowledges the warning.
+        # Set after both are added: adding an accept-role button re-marks it as the default.
         save.setDefault(False)
         save.setAutoDefault(False)
         cancel.setDefault(True)
@@ -293,22 +280,7 @@ class WarningConfirmationDialog(QDialog):
 def choose_gpu_alignment(parent, interface_gpu, game_gpu,
                          game_gpu_pinned_away=False,
                          can_move_interface=True) -> str:
-    """Choose which conflicting GPU selection should become authoritative.
-
-    Returns "use_interface_for_game", "use_game_for_interface" or "cancel".
-
-    game_gpu_pinned_away: Steam's Flatpak overrides send rendering to another
-    GPU than the game's. Giving the interface the game's GPU would then put
-    a GPU into the settings that neither the interface nor the game is drawn
-    on, and the launch would warn that the overrides win. That answer is not
-    offered then, and the text says why.
-
-    can_move_interface: False where the caller cannot give the interface
-    the game's GPU (winsteam-game.sh, through `winsteam_gpu.py confirm`: the
-    session it starts keeps the interface GPU of the settings). The answer
-    is not offered then either, and the text says where that is changed:
-    a button there could only do what Cancel does.
-    """
+    """Ask which GPU choice wins: "use_interface_for_game", "use_game_for_interface" or "cancel"."""
     dialog = QMessageBox(parent)
     dialog.setWindowTitle("GPU settings do not match")
     dialog.setIcon(QMessageBox.Icon.Warning)
@@ -357,17 +329,14 @@ def choose_gpu_alignment(parent, interface_gpu, game_gpu,
 
 
 def config_not_saved(parent, error: Exception) -> None:
-    """Say that write_config raised, for a window that then stops where it
-    is. The file is replaced in one step, so it holds what it held before."""
+    """Say that write_config raised; the file is replaced in one step, so it holds what it held."""
     QMessageBox.warning(parent, "Could not save settings",
                         f"{config_path()} was not changed:\n{error}")
 
 
 def confirm_launch_anyway(parent, title: str, text: str, informative: str,
                           details: str = "") -> bool:
-    """A warning that asks whether to launch anyway, with Cancel as the
-    default and the escape route. True only when the launch button is
-    clicked."""
+    """A warning that asks whether to launch anyway, Cancel as the default; True only for launch."""
     dialog = QMessageBox(parent)
     dialog.setWindowTitle(title)
     dialog.setIcon(QMessageBox.Icon.Warning)
@@ -386,26 +355,14 @@ def confirm_launch_anyway(parent, title: str, text: str, informative: str,
 
 
 def confirm_hdr_outputs(parent, problems) -> bool:
-    """Ask before launching with HDR ticked for an output that cannot be
-    switched. True to launch anyway."""
+    """Confirm a launch with HDR ticked for an output that cannot be switched; True to launch."""
     return confirm_launch_anyway(
         parent, "HDR will not be switched on", "\n\n".join(problems),
         "Untick it under HDR output, or launch anyway.")
 
 
 def choose_close_action(parent, starting=None) -> str:
-    """Ask what to do when the launcher closes before Steam.
-
-    Returns "close", "force" or "cancel".
-
-    starting: None while Windows Steam runs. For a launch of this window
-    still coming up, with no process of the prefix there yet, the name of
-    the game it starts, or "" for the client on its own: "still running
-    under Proton" would be untrue then, with no client anywhere. And
-    Force Kill is not offered then: winsteam-stop.sh stops the wrapper and
-    the prefix, and a launch that has not started the wrapper yet goes on
-    and starts the client after it (tests/test_stop_scope.py).
-    """
+    """Ask what to do when the launcher closes before Steam: "close", "force" or "cancel"."""
     dialog = QMessageBox(parent)
     dialog.setIcon(QMessageBox.Icon.Warning)
     if starting is None:

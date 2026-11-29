@@ -32,10 +32,7 @@ ARCHIVE_MEMBERS = {
     "License.txt": "License.txt",
 }
 MARKER_NAME = ".winsteam-dxwrapper.json"
-# The conversion switches this module owns. They are decided by the mode, not
-# by a stored setting, so they are dropped on the way in and on the way out;
-# one list for both directions, because a setting that renders but does not
-# parse silently turns the conversion off in the mode that requires it.
+# Conversion switches decided by the mode, so they are dropped on both parse and render.
 MANAGED_COMPATIBILITY_KEYS = frozenset({
     "Dd7to9", "D3d8to9", "EnableD3d9Wrapper",
 })
@@ -80,11 +77,7 @@ def _config_key(section: str, name: str) -> str:
 def _ini_lines(
     text: str,
 ) -> "Iterator[tuple[int, str, str | None, str]]":
-    """Walk the INI once, yielding (line, section, name, value) per setting.
-
-    name is None for a line that is not a key=value setting inside a section,
-    which is what parse_ini skips and parse_ini_issues reports.
-    """
+    """Yield (line, section, name, value) per INI line; name is None for a non-setting line."""
     section = ""
     for line_number, line in enumerate((text or "").splitlines(), 1):
         stripped = line.strip()
@@ -137,13 +130,7 @@ def parse_ini_issues(text: str) -> list[ConfigIssue]:
 
 
 def _ini_value(value: str) -> str:
-    """One INI value, normalised. Raises ValueError for one that cannot be
-    written as a single setting.
-
-    The file has no escaping, so a value carrying a line break comes back as
-    two settings and one starting with "[" comes back as a section header:
-    either lets a stored value write dxwrapper configuration of its own.
-    """
+    """One normalised INI value; raises ValueError for a line break or a leading "["."""
     text = value.strip()
     if any(character in value for character in "\r\n"):
         raise ValueError("a dxwrapper value cannot contain a line break")
@@ -164,17 +151,12 @@ def render_ini(values: Mapping[str, str], mode: str | None = None) -> str:
     elif mode == "d3d8":
         sections["Compatibility"].append(("D3d8to9", "1"))
     if mode in {"ddraw", "d3d8"}:
-        # Older dxwrapper releases implicitly enable their D3D9 API hook when
-        # options such as FullscreenWindowMode are active. That hook replaces
-        # Direct3DCreate9 before Steam can wrap it, so the overlay never sees
-        # the translated device. The converter still calls D3D9 without it.
+        # The D3D9 API hook replaces Direct3DCreate9 before Steam can wrap it, so it stays off.
         sections["Compatibility"].append(("EnableD3d9Wrapper", "0"))
     for key, value in values.items():
         prefix, separator, remainder = key.partition(".")
         section, nested, name = remainder.partition(".")
-        # The section itself has to be there: testing only the separator let a
-        # key with an empty section write a "[]" header, which is then dropped
-        # on re-read and leaves a bogus section behind.
+        # An empty section would write a "[]" header that is dropped on re-read.
         if prefix != "dxwrapper" or not separator or not section or not name:
             continue
         if section == "Compatibility" and name in MANAGED_COMPATIBILITY_KEYS:
@@ -217,11 +199,7 @@ def ensure_d3d8_backend(
                 Path(prefix) / "drive_c" / "windows" / destination_arch / name
             )
             if destination.exists():
-                # Existence is enough here: nothing installs a non-DXVK
-                # d3d9.dll into the prefix any more (the D7VK overlay now
-                # composites in D7VK's Vulkan present path instead of swapping
-                # the backend), and Proton rewrites these copies from its own
-                # DXVK at every session start.
+                # Existence is enough: Proton rewrites these copies at every session start.
                 continue
             if not source.is_file():
                 raise FileNotFoundError(source)
@@ -267,10 +245,7 @@ def prepare(
     mode: str = "ddraw",
     cache_root: str | Path | None = None,
 ) -> str:
-    """Stage dxwrapper and use Proton's selected 32-bit DXVK backend.
-
-    The dxwrapper runtime comes from cache_root, or env.cache when None.
-    """
+    """Stage dxwrapper from cache_root (env.cache when None) for Proton's 32-bit DXVK backend."""
     target = Path(target)
     conflicts = conflicting_files(target, mode)
     if conflicts:
@@ -288,10 +263,7 @@ def prepare(
     if missing:
         raise FileNotFoundError(missing[0])
     target.mkdir(parents=True, exist_ok=True)
-    # App-local d3d9.dll files are not hooked by Steam's D3D9 overlay. Remove
-    # only a copy recorded by an older WinSteam marker. A game-owned file was
-    # rejected above and is never deleted here. Proton supplies the selected
-    # standard, Sarek, or low-latency DXVK build through its system DLL path.
+    # Steam's overlay does not hook an app-local d3d9.dll, so a copy WinSteam recorded is removed.
     wanted = set(sources) | {"dxwrapper.ini"}
     for name in _owned_files(target) - wanted:
         (target / name).unlink(missing_ok=True)
@@ -337,9 +309,7 @@ def cleanup(game_root: str | Path) -> tuple[Path, ...]:
             else:
                 preserved.append(path)
                 kept_here = True
-        # The marker is the only record that WinSteam put anything here. While
-        # something it names is still on disk, removing it would leave those
-        # files behind with nothing to say where they came from.
+        # The marker stays while a file it names is still on disk, as the only record of its origin.
         if not kept_here:
             marker.unlink(missing_ok=True)
     return tuple(preserved)

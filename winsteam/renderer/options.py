@@ -1,9 +1,4 @@
-"""Renderer-specific compatibility options supported by the installed stack.
-
-The keys come from the local D7VK, DXVK, VKD3D-Proton, and Wine-Wineland
-sources.  WinSteam keeps them in separate per-game, per-renderer files and
-adapts each family to the configuration mechanism that renderer reads.
-"""
+"""Renderer-specific compatibility options supported by the installed stack."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -24,15 +19,10 @@ Adapter = Literal[
 ]
 MAX_RATE = 1000
 
-# A Vulkan layer runs under anything that ends up producing Vulkan frames, so
-# its settings have to be reachable from every renderer whose enable switch is
-# offered. Scoping them to native Vulkan alone let a DirectX game switch the
-# layer on and then gave it nowhere to configure the effect chain.
+# A Vulkan layer runs under every renderer that produces Vulkan frames, so its settings do too.
 VULKAN_LAYER_RENDERERS = "d7vk dxwrapper d3d8 d3d9 dxvk vkd3d vulkan"
 
-# Engine names as a player would recognise them. The label is the API and
-# nothing else -- what it implies belongs in the note underneath, not in a
-# dropdown entry people have to read twice.
+# Engine names as a player would recognise them: the API and nothing else.
 RENDERER_LABELS = {
     "d7vk": "DirectX 3-7",
     "dxwrapper": "DirectX 1-7 through dxwrapper",
@@ -167,12 +157,7 @@ RENDERER_OPTIONS: tuple[RendererOption, ...] = (
     _option("wined3d.MaxShaderModelPS", "Maximum pixel shader model", "Limits the pixel shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
     _option("wined3d.MaxShaderModelCS", "Maximum compute shader model", "Limits the compute shader model exposed to the game.", "opengl", kind="int", adapter="wined3d", minimum=0, maximum=6),
 
-    # DXVK's HUD. DXVK reads DXVK_HUD in place of any dxvk.hud line in a
-    # configuration file, so these compose into that variable rather than into
-    # dxvk.conf: WinSteam overrides the plain DXVK_HUD=1 with the elements
-    # chosen here, and only when some were chosen. One output, no precedence
-    # to lose. They appear once the DXVK_HUD switch is on, which is what makes
-    # the override something the user asked for.
+    # DXVK's HUD elements compose into DXVK_HUD, which DXVK reads in place of dxvk.hud.
     _option("dxvk.hud.fps", "Frame rate", "Shows the current frame rate.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
     _option("dxvk.hud.frametimes", "Frame time graph", "Shows a frame time graph.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
     _option("dxvk.hud.gpuload", "GPU load", "Shows estimated GPU load. May be inaccurate.", "d7vk dxwrapper d3d8 d3d9 dxvk", adapter="dxvk_hud", requires_any_environment=frozenset({"DXVK_HUD"})),
@@ -192,9 +177,7 @@ RENDERER_OPTIONS: tuple[RendererOption, ...] = (
     _option("dxvk.hud.scale", "HUD scale", "Scales the overlay by this factor.", "d7vk dxwrapper d3d8 d3d9 dxvk", kind="float", adapter="dxvk_hud", minimum=0.25, maximum=4.0, requires_any_environment=frozenset({"DXVK_HUD"})),
     _option("dxvk.hud.opacity", "HUD opacity", "Overlay opacity, with 1.0 fully opaque.", "d7vk dxwrapper d3d8 d3d9 dxvk", kind="float", adapter="dxvk_hud", minimum=0.1, maximum=1.0, requires_any_environment=frozenset({"DXVK_HUD"})),
 
-    # vkBasalt reads its own vkBasalt.conf, so these are real configuration
-    # rather than environment variables. Keys and accepted values were read
-    # out of the shipped libvkbasalt.so.
+    # vkBasalt reads its own vkBasalt.conf, so these are configuration, not environment variables.
     _option("vkbasalt.effects", "Effect chain", "Colon-separated effects to run, in order: cas, fxaa, smaa, dls, deband, lut.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
     _option("vkbasalt.enableOnLaunch", "Start with effects on", "Applies the effect chain from the first frame instead of waiting for the toggle key.", VULKAN_LAYER_RENDERERS, adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
     _option("vkbasalt.toggleKey", "Toggle key", "Key that turns the effect chain on and off in game. vkBasalt uses Home when this is unset.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
@@ -219,10 +202,7 @@ RENDERER_OPTIONS: tuple[RendererOption, ...] = (
     _option("vkbasalt.reshadeTexturePath", "ReShade texture path", "Directory vkBasalt searches for ReShade textures.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
     _option("vkbasalt.reshadeIncludePath", "ReShade include path", "Directory vkBasalt searches for ReShade includes.", VULKAN_LAYER_RENDERERS, kind="text", adapter="vkbasalt", requires_any_environment=frozenset({"ENABLE_VKBASALT"})),
 
-    # OptiScaler keeps its settings in OptiScaler.ini inside the prefix.
-    # protonfixes rewrites that file from PROTON_OPTISCALER_CONFIG and ignores
-    # any option the shipped ini does not already contain, so these are the
-    # curated few rather than the whole file.
+    # protonfixes ignores options the shipped OptiScaler.ini lacks, so these are a curated few.
     _option("optiscaler.Upscalers.Dx11Upscaler", "DirectX 11 upscaler", "Upscaler OptiScaler substitutes for a DirectX 11 game.", "dxvk", kind="choice", adapter="optiscaler", choices=("auto", "fsr22", "fsr31", "xess", "xess_12", "fsr21_12", "fsr22_12", "ffx_12", "dlss"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
     _option("optiscaler.Upscalers.Dx12Upscaler", "DirectX 12 upscaler", "Upscaler OptiScaler substitutes for a DirectX 12 game.", "vkd3d", kind="choice", adapter="optiscaler", choices=("auto", "xess", "fsr21", "fsr22", "ffx", "dlss"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
     _option("optiscaler.Upscalers.VulkanUpscaler", "Vulkan upscaler", "Upscaler OptiScaler substitutes for a native Vulkan game.", "vulkan", kind="choice", adapter="optiscaler", choices=("auto", "fsr21", "fsr22", "ffx", "xess", "fsr21_12", "ffx_12", "dlss"), requires_any_environment=frozenset({"PROTON_USE_OPTISCALER"})),
@@ -810,10 +790,7 @@ d3d11.cachedDynamicResources d3d11.maxFeatureLevel d3d8.forceVsDecl d3d9.customD
 d3d9.customVendorId d3d9.floatEmulation d3d9.forceAspectRatio ddraw.emulateFSAA ddraw.legacyPresentGuard
 dxgi.customDeviceDesc dxgi.customDeviceId dxgi.customVendorId dxvk.deviceFilter dxvk.framePace
 """)
-# dxvk.hud is deliberately absent. It writes the same config key as the
-# dxvk.hud.* checkboxes above, and DXVK keeps only the last dxvk.hud line in a
-# file, so offering both meant the free-text box and the checkboxes silently
-# overwrote each other. Saved values are migrated in read_renderer_config.
+# dxvk.hud is absent from the text keys: it writes the same key as the dxvk.hud.* checkboxes.
 SAREK_MISSING_KEYS = _names("""
 d3d11.clampNegativeLodBias d3d11.disableDirectImageMapping d3d11.forceComputeUavBarriers d3d11.forceSampleRateShading
 d3d11.reproducibleCommandStream d3d11.samplerLodBias d3d9.clampNegativeLodBias d3d9.countLosableResources
@@ -958,12 +935,7 @@ def option_available(
     sarek: bool,
     environment: Mapping[str, str] | None,
 ) -> bool:
-    """Whether the editor offers this option and activation writes it.
-
-    The option has to belong to the renderer, the DXVK build has to read it
-    (Sarek lacks some options and has some of its own), and the environment
-    has to switch on what it needs and nothing that blocks it.
-    """
+    """Whether the renderer, the DXVK build and the environment all let this option be read."""
     return (
         renderer in option.renderers
         and (not sarek or option_supported_by_sarek(option))
@@ -1007,8 +979,7 @@ def option_supported_by_environment(
 
 
 def environment_enabled(value: str | None) -> bool:
-    """Whether an environment switch is on: set, and not one of the
-    spellings of off."""
+    """Whether an environment switch is on: set, and not one of the spellings of off."""
     return value is not None and value.strip().lower() not in {
         "",
         "0", "false", "no", "off", "disable", "disabled", "none",

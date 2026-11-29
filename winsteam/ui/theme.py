@@ -1,9 +1,4 @@
-"""Adaptive, semantic colour themes for every WinSteam surface.
-
-Widgets ask for roles such as ``accent`` or ``warning``.  Source colours live
-only in this module, which keeps presentation code independent of a specific
-palette and lets Qt's desktop palette remain the default.
-"""
+"""Adaptive, semantic colour themes for every WinSteam surface; source colours live only here."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -64,18 +59,14 @@ class Theme:
     colors: Mapping[str, str]
 
     def __post_init__(self):
-        # Frozen means the fields cannot be rebound; the dict behind one could
-        # still be written to, and it is handed out process-wide by
-        # current_theme(), so one caller's edit would reach every widget.
+        # Frozen only stops rebinding; the proxy stops a caller's edit of the shared dict.
         object.__setattr__(self, "colors", MappingProxyType(dict(self.colors)))
 
     def __getitem__(self, role):
         return self.colors[role]
 
 
-# Canonical source palettes. Rosé Pine uses Dawn for light and Moon for dark.
-# Catppuccin uses Latte for light and Mocha for dark, matching the selector
-# combinations formerly documented by Jessica Journals.
+# Canonical source palettes: Rose Pine uses Dawn and Moon, Catppuccin uses Latte and Mocha.
 _SOURCES = {
     ("rose-pine", "dark"): {
         "background": "#232136", "background_deep": "#191724",
@@ -163,9 +154,7 @@ _active_theme: Theme | None = None
 _system_palette: QPalette | None = None
 _theme_config = dict(THEME_DEFAULTS)
 
-# Callbacks run after a theme is applied. Registration keeps the dependency
-# pointing downward: winsteam.ui.icons subscribes instead of being imported
-# here.
+# Run after a theme is applied; winsteam.ui.icons subscribes so this module need not import it.
 _theme_listeners: list[Callable[[QApplication], None]] = []
 
 
@@ -175,13 +164,7 @@ def on_theme_applied(callback: Callable[[QApplication], None]) -> None:
 
 
 def theme_preferences(config: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The appearance settings, with anything unrecognised replaced.
-
-    Every value is checked, not just the accent. The settings combos fall back
-    to their first entry for a value they cannot show, so a rule that let one
-    of the others through unchecked meant two answers for one stored setting,
-    and Cancel could re-apply a value the window never presented.
-    """
+    """The appearance settings, with anything unrecognised replaced by its default."""
     values = dict(THEME_DEFAULTS)
     if config:
         values.update({key: str(config.get(key, default)) for key, default in values.items()})
@@ -221,18 +204,14 @@ def _system_colors(palette: QPalette, mode: str) -> dict[str, str]:
         "border_strong": _hex(palette.color(role.Dark)),
         "text": _hex(palette.color(role.WindowText)),
         "text_strong": _hex(palette.color(role.Text)),
-        # Secondary text, not disabled text. The Disabled group is deliberately
-        # hard to read -- 1.6:1 with Qt's stock palette -- and this role is
-        # used for live captions, placeholders and hints.
+        # Secondary text, not disabled text: the Disabled group is too faint for live captions.
         "muted": _mix(_hex(palette.color(role.WindowText)),
                       _hex(palette.color(role.Window)), 0.35),
         "accent": _hex(palette.color(role.Highlight)),
         "blue": _hex(palette.color(role.Link)),
         "mauve": _hex(palette.color(role.LinkVisited)),
     }
-    # The desktop's own palette decides the surfaces, so it has to decide the
-    # status hues as well. Taking these from the requested mode instead put
-    # dark-mode hues on a light desktop, at 2:1 against the background.
+    # The desktop palette decides the surfaces, so it decides the status hues as well.
     fallback = _SOURCES[("winsteam", "dark" if _system_is_dark(palette) else "light")]
     for name in ("rose", "teal", "green", "peach", "red", "warning", "unknown", "success", "danger"):
         result[name] = fallback[name]
@@ -240,7 +219,7 @@ def _system_colors(palette: QPalette, mode: str) -> dict[str, str]:
 
 
 def _relative_luminance(value) -> float:
-    """WCAG relative luminance, which is what contrast is measured from."""
+    """WCAG relative luminance, the input to a contrast ratio."""
     channels = []
     for component in QColor(value).getRgbF()[:3]:
         channels.append(component / 12.92 if component <= 0.04045
@@ -257,13 +236,7 @@ def contrast_ratio(one, other) -> float:
 
 
 def _contrast_text(background) -> str:
-    """Black or white, whichever is genuinely easier to read on this colour.
-
-    HSL lightness picks the worse of the two for saturated colours: it puts
-    white on the green accent at 2.6:1 where black would give 7.8:1, and it
-    made "High contrast" lower the contrast of body text on a mid-grey
-    desktop.
-    """
+    """Black or white, whichever has the higher contrast ratio on this colour."""
     return ("#000000"
             if contrast_ratio("#000000", background)
             >= contrast_ratio("#ffffff", background)
@@ -271,8 +244,7 @@ def _contrast_text(background) -> str:
 
 
 def _readable(colour, background, toward, minimum: float) -> str:
-    """`colour` moved toward `toward` until it clears `minimum` against the
-    background, or as close as `toward` itself can get."""
+    """`colour` moved toward `toward` until it clears `minimum` against the background."""
     if contrast_ratio(colour, background) >= minimum:
         return _hex(colour)
     for step in range(1, 21):
@@ -314,8 +286,7 @@ def resolve_theme(config: Mapping[str, str] | None = None,
     colors["accent_text"] = _contrast_text(colors["accent"])
     colors["selection"] = colors["accent"]
     colors["selection_text"] = colors["accent_text"]
-    # Secondary text has to clear the ordinary body-text minimum, and a
-    # contour has to clear the non-text one, whatever the source palette says.
+    # Secondary text has to clear the body-text minimum and a contour the non-text one.
     colors["muted"] = _readable(colors["muted"], colors["background"],
                                 colors["text"], 4.5)
     colors["border"] = _readable(colors["border"], colors["background"],
@@ -347,8 +318,7 @@ def current_theme() -> Theme:
 
 
 def reset_theme() -> None:
-    """Forget the resolved theme, the captured desktop palette and the saved
-    preferences, so the next caller resolves from scratch."""
+    """Forget the resolved theme, the captured desktop palette and the saved preferences."""
     global _active_theme, _system_palette, _theme_config
     _active_theme = None
     _system_palette = None

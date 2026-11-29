@@ -1,10 +1,4 @@
-"""Validate game environment settings against the installed Wineland stack.
-
-The catalogue is based on the installed proton-salkim launcher and the modules
-it imports, its DXVK and vkd3d binaries, and the Wine-Wineland source used by
-WinSteam.  A name being known does not mean it is useful for every renderer or
-GPU.
-"""
+"""Validate game environment settings against the installed Wineland stack."""
 
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -42,8 +36,7 @@ from winsteam.game_env.catalog import (
 
 
 EnvSource = Literal["global", "game", "sandbox"]
-# Validation also accepts "no renderer selected", which the shared
-# vocabulary deliberately does not contain.
+# Validation also accepts "no renderer selected", which the shared vocabulary lacks.
 Renderer = RendererName | Literal[""]
 VALID_RENDERERS = ALL_RENDERERS | {""}
 VALID_SOURCES = frozenset(get_args(EnvSource))
@@ -79,27 +72,11 @@ class EnvIssue:
 
 @dataclass(frozen=True)
 class GameGpu:
-    """What the GPU profile does for the game GPU that is selected.
-
-    exports  the variables WinSteam sets for that GPU
-    agrees   whether a value the sandbox sets for a GPU variable still leaves
-             the game on that GPU
-
-    The sandbox check needs both to tell an override that beats the choice
-    from one that says the same thing. Without them it would report every GPU
-    variable in the user's Flatpak overrides, so a game set to the very card
-    the overrides pin would raise "Environment settings need attention" at
-    every Play (seen for five pins that all named the selected card).
-    The launcher fills this in from winsteam.gpu; nothing here asks the
-    machine.
-    """
+    """What the GPU profile does for the selected game GPU: its exports and what agrees with it."""
 
     exports: Mapping[str, str] = field(default_factory=dict)
     agrees: Callable[[str, str], bool] = lambda _key, _value: False
-    # A GPU profile script (WINSTEAM_GPU_TOOL) rewrites the overrides' GPU
-    # variables for each game at launch, so what they hold when the window
-    # looks says nothing about this game: the two GPU findings below are
-    # off. The other sandbox findings stand.
+    # A GPU profile script rewrites the GPU variables per game, so the two GPU findings are off.
     scripted: bool = False
 
 
@@ -153,8 +130,7 @@ def _is_known(key: str) -> bool:
 
 
 def _is_enabled(value: str) -> bool:
-    # FALSE_VALUES deliberately includes the "never"/"stock" upgrade sentinels
-    # that the renderer gating's environment_enabled does not treat as off.
+    # FALSE_VALUES also holds the "never" and "stock" upgrade sentinels.
     return value.strip().lower() not in FALSE_VALUES
 
 
@@ -291,9 +267,7 @@ def _validate_renderer_family(
     key = entry.key
     dxvk_renderers = {"d7vk", "dxwrapper", "d3d8", "d3d9", "dxvk"}
     if key == "PROTON_DXVK_D3D8":
-        # It has a rule of its own that says something more specific. Letting
-        # the family rule run as well reported one setting twice, with two
-        # different reasons, which no deduplication can collapse.
+        # Its own rule says something more specific, so the family rule skips it.
         return
     if key == "PROTON_DXVK_SAREK" and renderer not in dxvk_renderers:
         collector.add(
@@ -379,9 +353,7 @@ def _validate_renderer_special(
     for rule in _RENDERER_SPECIAL_RULES:
         if rule.matches(key) and renderer not in rule.allowed:
             collector.add(entry, CONFLICT, rule.title, rule.reason(key, target))
-    # The D7VK ddraw build is a narrower fork than DXVK and carries its own
-    # logging names. SHARED_DXGI members are left out because the DXGI rule
-    # above already says the same thing about them.
+    # SHARED_DXGI members are left out because the DXGI rule above already covers them.
     if renderer == "d7vk" and key in D7VK_UNSUPPORTED and key not in SHARED_DXGI:
         collector.add(
             entry,
@@ -430,29 +402,17 @@ def _validate_offered_renderer(
     renderer: Renderer,
     collector: _IssueCollector,
 ) -> None:
-    """Warn using the very set that decides whether the switch is offered.
-
-    The curated options already carry the renderers each variable reaches, and
-    the editor greys a switch out and promises a launch warning when the
-    selected renderer is not among them. Deriving the warning from that same
-    set is what makes the promise true. Read off a second hand-written list, it
-    drifts, and a greyed-out switch such as ENABLE_VKBASALT or ENABLE_HDR_WSI
-    then reports nothing at all.
-    """
+    """Warn from the same renderer set that decides whether the switch is offered."""
     option = OPTION_BY_KEY.get(entry.key)
     if option is None or option.renderers >= ALL_RENDERERS:
         return
     if renderer in option.renderers:
         return
-    # Turning a switch off on a renderer that never read it changes nothing
-    # and asks for nothing, so it is not worth a warning. A switch whose whole
-    # purpose is the off state, such as disabling a cache that is on by
-    # default, is a real request and still is.
+    # Turning off a switch this renderer never read changes nothing, unless off is its purpose.
     if _is_enabled(option.value) and not _is_enabled(entry.value):
         return
     excluded = ALL_RENDERERS - option.renderers
-    # Name whichever side is shorter. Spelling out seven allowed renderers to
-    # say one is missing buries the answer in the list.
+    # Name whichever side is shorter.
     if len(option.renderers) <= len(excluded):
         scope = "is only read by " + _join_renderers(option.renderers)
     else:
@@ -477,9 +437,7 @@ def _validate_renderer_rule(
     _validate_renderer_family(entry, renderer, collector)
     _validate_renderer_special(entry, renderer, collector)
     if len(collector.issues) == before:
-        # Only when nothing more specific was said. The family and build rules
-        # name the reason; this one is the catch-all that guarantees no
-        # restricted switch can be silent.
+        # The catch-all runs only when no more specific rule has reported the entry.
         _validate_offered_renderer(entry, renderer, collector)
 
 
@@ -517,10 +475,9 @@ def _validate_value_rule(entry: EnvEntry, collector: _IssueCollector) -> None:
 
 
 VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
-# protonfixes/optiscaler_nightly.py: "nightly", or one nightly by its date.
+# protonfixes accepts "nightly", or one nightly by its date.
 NIGHTLY_PATTERN = re.compile(r"nightly(?:-[0-9]{8})?")
-# proton:1967-1991. The level has to be one of the five presets or Proton
-# writes no DXVK_HUD at all; whatever follows the first comma is passed on.
+# The level must be one of the five presets or Proton writes no DXVK_HUD at all.
 PROTON_HUD_PATTERN = re.compile(r"(?:0|[1-5](?:,.*)?)")
 AUDIO_DRIVERS = frozenset({"pipewire", "pulse", "alsa"})
 VIDEO_ORIENTATIONS = frozenset({
@@ -540,12 +497,7 @@ def _validate_upgrade_value(
     value: str,
     collector: _IssueCollector,
 ) -> None:
-    """The OptiScaler switch doubles as a request for one release.
-
-    protonfixes reads it with get_version(), which treats anything other than
-    0 or 1 as the version to download, so an accidental word here does not
-    fail: it quietly fetches whatever the manifest lists last.
-    """
+    """Check the OptiScaler switch, whose value is also the version protonfixes downloads."""
     if entry.key not in VERSIONED_UPGRADES:
         return
     if value in {"0", "1", "default"} or VERSION_PATTERN.fullmatch(value):
@@ -553,9 +505,7 @@ def _validate_upgrade_value(
     if NIGHTLY_PATTERN.fullmatch(value):
         return
     if value.startswith("nightly-"):
-        # The same test optiscaler_nightly.is_nightly() makes. Its resolve()
-        # then raises on a tag that is not eight digits, so this one fails
-        # outright instead of falling back.
+        # Proton refuses a nightly tag that is not eight digits, so this fails outright.
         collector.add(
             entry,
             CONFLICT,
@@ -667,8 +617,7 @@ _VALUE_LIST_RULES = (
 
 
 def _is_cursor_scale(value: str) -> bool:
-    # winewayland.drv get_cursor_size(): strtod over the whole string, finite,
-    # and from 0.25 through 8. Anything else is logged and read as 1.
+    # winewayland.drv reads a finite number from 0.25 through 8 and treats anything else as 1.
     try:
         scale = float(value)
     except ValueError:
@@ -676,9 +625,7 @@ def _is_cursor_scale(value: str) -> bool:
     return math.isfinite(scale) and 0.25 <= scale <= 8.0
 
 
-# Value grammars of the switches the salkim builds added. The first three are
-# compared against the exact string "1" by their readers, so a "true" or a
-# version number reads as off without a word.
+# The first three are compared with the exact string "1", so "true" reads as off.
 _SALKIM_VALUE_RULES = (
     _ValueRule(
         lambda key: key == "PROTON_UPSCALER_UPGRADE",
@@ -901,8 +848,7 @@ def _validate_wined3d_option(
     collector: _IssueCollector,
 ) -> None:
     if name in dword_names:
-        # A DWORD, so it cannot be negative: the registry has no way to store
-        # one, and WineD3D reads whatever it finds as unsigned.
+        # A DWORD cannot be negative: WineD3D reads whatever it finds as unsigned.
         number = _parse_integer(value)
         if number is None or number < 0:
             collector.add(entry, CONFLICT, "Invalid value", f"{name} needs a whole number of zero or more, optionally written in hexadecimal as 0xNN.")
@@ -932,8 +878,7 @@ def _validate_wined3d_memory(
     value: str,
     collector: _IssueCollector,
 ) -> None:
-    # Parsed the way every other number in this file is, so that 0x400 is a
-    # number here as much as it is in VideoPciDeviceID.
+    # Parsed like every other number in this file, so 0x400 is a number here too.
     memory = _parse_integer(value)
     if memory is None or memory <= 0:
         collector.add(entry, CONFLICT, "Invalid value", "VideoMemorySize needs a positive whole number of MiB.")
@@ -1006,8 +951,7 @@ def _validate_duplicates(
     by_key: dict[str, list[EnvEntry]],
     collector: _IssueCollector,
 ) -> None:
-    # A later per-game assignment wins over the global value. Preserve every
-    # occurrence so a disagreement is visible instead of being hidden in a dict.
+    # Every occurrence is kept so a disagreement between global and game values is visible.
     for key, matching in by_key.items():
         if len({entry.value for entry in matching}) <= 1:
             continue
@@ -1104,12 +1048,7 @@ def _validate_nvapi_conflicts(
 
 
 def _needs_nvapi(key: str) -> bool:
-    """Whether a variable needs the NVAPI path to be there at all.
-
-    PROTON_FORCE_NVAPI belongs here as much as any DLSS option does. Left out,
-    hiding the NVIDIA GPU alongside it produced no warning, while the sibling
-    Sarek rule flagged the same pairing.
-    """
+    """Whether a variable needs the NVAPI path to be there at all."""
     return (
         key in {"DXVK_ENABLE_NVAPI", "PROTON_FORCE_NVAPI"}
         or key.startswith("DXVK_NVAPI_")
@@ -1146,8 +1085,7 @@ def _validate_sarek_active(sarek, active, effective, collector):
         reason = "PROTON_DXVK_SAREK is built from the DXVK async branch, which should not be used with anti-cheat or multiplayer games. This environment also asks for an anti-cheat runtime. Turn Sarek off for this game."
         _report_all(sarek, anticheat, "Sarek anti-cheat warning", reason, collector)
 
-    # Every assignment, not only the enabled ones: a build with no reader for
-    # the name ignores "0" as thoroughly as it ignores "1".
+    # Every assignment counts: a build with no reader ignores "0" as much as "1".
     unsupported = sorted(
         (entry for key, entry in effective.items() if key in SAREK_UNSUPPORTED),
         key=lambda entry: entry.key,
@@ -1205,9 +1143,7 @@ def _sarek_d7vk_limitations(config: str) -> list[str]:
     return limitations
 
 
-# The Steam Input machinery, all of it read by winebus. Proton deletes these
-# whenever it turns Steam Input off, so they are the things that quietly stop
-# meaning anything.
+# Steam Input names read by winebus; Proton deletes them when it turns Steam Input off.
 STEAM_INPUT_NAMES = frozenset({
     "PROTON_EMULATE_STEAMINPUT", "PROTON_SPOOF_STEAMINPUT_VIDPID",
     "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
@@ -1223,11 +1159,7 @@ def _validate_sdl_input_override(
     collector: _IssueCollector,
 ) -> None:
     """Report the settings Proton assigns over once SDL input is selected."""
-    # PROTON_ENABLE_HIDRAW is deliberately not reported against this path.
-    # Proton does set PROTON_DISABLE_HIDRAW=1 here, but running a real
-    # controller through the prefix with +hid tracing showed every one of its
-    # interfaces still created as is_hidraw 1, with and without the SDL path.
-    # There is no measured breakage to warn about, so there is no warning.
+    # PROTON_ENABLE_HIDRAW is not reported against this path: it has no known breakage.
     raw = effective.get("PROTON_DISABLE_HIDRAW")
     if raw and not _is_enabled(raw.value):
         reason = (
@@ -1286,24 +1218,7 @@ def _validate_controller_conflicts(
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
-    """Which controller path actually runs, and what it silently switches off.
-
-    Selecting SDL input assigns over the other controller settings, so nothing
-    set here survives it:
-
-        if "sdlinput" in self.compat_config:
-            self.env["PROTON_DISABLE_HIDRAW"] = "1"
-            self.env["PROTON_NO_STEAMINPUT"] = "1"
-            del SDL_GAMECONTROLLER_IGNORE_DEVICES
-            if not PROTON_EMULATE_STEAMINPUT:
-                del SteamVirtualGamepadInfo
-                del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
-
-    The native Wayland driver is not a second such path. salkim has defaulted
-    PROTON_NO_STEAMINPUT to 0 under it since
-    cachyos-wineland-11.0-20260713.3 (proton:2344), so Steam Input is on under
-    both Display backends unless it is switched off here.
-    """
+    """Report the controller path that runs and the settings it silently switches off."""
     sdl = next(
         (active[key] for key in sorted(SDL_INPUT_NAMES) if key in active), None
     )
@@ -1333,9 +1248,7 @@ def _validate_controller_conflicts(
         )
 
 
-# Variables whose only job is to switch on an implicit Vulkan layer. Each is
-# useless on its own: if nothing on the machine declares the layer, setting the
-# variable changes nothing at all and the setting looks applied.
+# Variables that only switch on an implicit Vulkan layer; without the layer they do nothing.
 LAYER_SWITCHES = {
     "ENABLE_VKBASALT": "vkBasalt",
     "ENABLE_VKSUMI": "vkSumi",
@@ -1350,12 +1263,7 @@ def _validate_missing_layers(
     collector: _IssueCollector,
     installed_layers: Container[str] | None,
 ) -> None:
-    """A layer switched on where no layer is installed.
-
-    The caller decides what is installed, because that is a filesystem
-    question and this module answers configuration questions. None means it
-    could not be determined, which stays silent rather than guessing.
-    """
+    """Report a layer switched on where none is installed; None means unknown and is silent."""
     if installed_layers is None:
         return
     for key, label in sorted(LAYER_SWITCHES.items()):
@@ -1392,9 +1300,7 @@ def _validate_prerequisites(
     }.intersection(active):
         collector.add(frame_pace, CONFLICT, "Missing prerequisite", "DXVK_FRAME_PACE is implemented by the low latency DXVK and Sarek builds. Add PROTON_DXVK_LOWLATENCY=1 or PROTON_DXVK_SAREK=1, or remove this pacing option.")
 
-    # upscalers/fsr.py: the frame generation switch is only passed on to Wine
-    # once an FSR provider is active, and a provider comes from the upgrade
-    # switch, from OptiScaler, or from a path given by hand.
+    # Frame generation reaches Wine only once an FSR provider is active.
     mlfg = active.get("PROTON_MLFG_UPGRADE")
     if mlfg and not {
         "PROTON_UPSCALER_UPGRADE", "PROTON_USE_OPTISCALER",
@@ -1441,14 +1347,7 @@ def _validate_sync_conflicts(
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
-    """The PROTON_NO_* switches and their wine aliases are one setting each.
-
-    Written with opposite intent they do not both apply: Proton sets its own
-    value last, so the wine variable is discarded without a word. The intent
-    is read from the effective value of each, on or off: PROTON_NO_ESYNC on
-    with WINEESYNC on is opposite, and so is PROTON_NO_ESYNC off with
-    WINEESYNC off.
-    """
+    """Report a PROTON_NO_* switch and its wine alias set to opposite intents."""
     pairs = (
         ("PROTON_NO_ESYNC", "WINEESYNC", "esync"),
         ("PROTON_NO_FSYNC", "WINEFSYNC", "fsync"),
@@ -1461,8 +1360,7 @@ def _validate_sync_conflicts(
             continue
         if not disable.value.strip() or not enable.value.strip():
             continue        # a blank value states no intent
-        # One on and the other off is the same intent: the primitive off, or
-        # the primitive on. Only the same switch position on both disagrees.
+        # One on and the other off is the same intent; only the same position on both disagrees.
         if _is_enabled(disable.value) != _is_enabled(enable.value):
             continue
         reason = (
@@ -1514,14 +1412,7 @@ def _validate_upscaler_info_watermarks(active, collector):
 
 
 def _validate_proton_hud(active, effective, collector):
-    """PROTON_HUD is a shorthand for DXVK_HUD, and loses to the real thing.
-
-        if "DXVK_HUD" not in self.env and hud_level in hud_presets:
-            self.env["DXVK_HUD"] = hud_presets[hud_level]         # proton:1988
-
-    A DXVK_HUD that is set at all, even to 0, keeps the preset from being
-    written.
-    """
+    """Report PROTON_HUD set alongside DXVK_HUD, which keeps the preset from being written."""
     preset = active.get("PROTON_HUD")
     hud = effective.get("DXVK_HUD")
     if preset and hud:
@@ -1530,7 +1421,7 @@ def _validate_proton_hud(active, effective, collector):
 
 
 def _validate_bundled_radv(active, effective, collector):
-    """mesa.py:139: the bundled driver is not selected over an explicit one."""
+    """Report PROTON_RADV set alongside explicit drivers, which Proton keeps instead."""
     radv = active.get("PROTON_RADV")
     added = effective.get("VK_ADD_DRIVER_FILES")
     if radv and added:
@@ -1563,11 +1454,7 @@ def _validate_feature_conflicts(
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
-    """Relations the upstream documentation states but the names do not show.
-
-    Each of these is a pair that reads as fine on its own and quietly does
-    nothing, or does something else, once the other half is present.
-    """
+    """Report pairs that read as fine alone and do nothing once the other half is present."""
     _validate_wow64_nvidia_libs(active, collector)
     _validate_upscaler_info_watermarks(active, collector)
     _validate_proton_hud(active, effective, collector)
@@ -1582,24 +1469,16 @@ def _validate_default_values(
     effective: dict[str, EnvEntry],
     collector: _IssueCollector,
 ) -> None:
-    """Assignments that restate what the installed stack already does.
-
-    Worth saying out loud rather than leaving alone: a switch that repeats the
-    default reads as "this is on because I turned it on", which is exactly the
-    misreading that leads someone to set the wrong half of a pair.
-    """
+    """Report assignments that restate what the installed stack already does."""
     for key, entry in effective.items():
         default = DEFAULT_VALUES.get(key)
         if default is None or default.lower() != entry.value.strip().lower():
             continue
         if key in APP_MANAGED_NAMES:
-            # Already reported against the control that owns the setting, and
-            # that message asks for the same edit.
+            # Already reported against the control that owns the setting.
             continue
         if key == "WINEDEBUG" and "PROTON_LOG" in effective:
-            # Not inert in this combination: Proton picks its logging channels
-            # with setdefault, so an explicit -all beats them. The logging
-            # conflict rule says that, and says it more usefully.
+            # Not inert with PROTON_LOG: an explicit -all beats the channels Proton picks.
             continue
         collector.add(
             entry,
@@ -1630,9 +1509,7 @@ def _validate_audio_driver_conflicts(
             ) + f"WINE_AUDIO_DRIVER is {driver.value!r}. Wine follows the driver list, so these two disagree about which driver the game gets."
             collector.add(pipewire, CONFLICT, "Audio driver conflict", reason)
             collector.add(driver, CONFLICT, "Audio driver conflict", reason)
-    # mmdevapi walks the list and keeps the first driver that starts. pipewire
-    # and pulse both start on a normal desktop, so alsa is only reached when it
-    # is named first.
+    # mmdevapi keeps the first driver that starts, so alsa is only reached when named first.
     alsa_first = named[0] == "alsa" if named else False
     for key in ("WINEALSA_CHANNELS", "WINEALSA_SPATIAL"):
         entry = effective.get(key)
@@ -1684,8 +1561,7 @@ def _validate_active_conflicts(
         config_entry.value,
         re.IGNORECASE,
     )
-    # DXVK_ASYNC is not checked here: no installed DXVK build reads it, so it
-    # is reported once, as a retired name, and not twice.
+    # DXVK_ASYNC is not checked here: it is reported once, as a retired name.
     if low_latency and config_entry is not None and config_enables_async:
         reason = "PROTON_DXVK_LOWLATENCY forces DXVK async compilation off. Remove the dxvk.enableAsync=True setting so the environment does not request both behaviors."
         collector.add(low_latency, CONFLICT, "DXVK compilation conflict", reason)
@@ -1729,24 +1605,7 @@ def _validate_nvapi_gpu(
     collector: _IssueCollector,
     gpu_vendor: str,
 ) -> None:
-    """Turning NVAPI on for a GPU that is not NVIDIA.
-
-    Not an outright mistake: DXVK-NVAPI can be pointed at another driver with
-    DXVK_NVAPI_ALLOW_OTHER_DRIVERS, and that variable is what tells a
-    deliberate choice apart from a setting copied off an NVIDIA machine. So
-    the warning is raised only when nothing here asks for that.
-
-    PROTON_FORCE_NVAPI is deliberately not checked. It is the switch whose
-    whole purpose is answering for a non-NVIDIA GPU, and Proton implements it
-    by setting exactly the escape hatch this rule looks for:
-
-        if "forcenvapi" in self.compat_config:
-            self.env["DXVK_NVAPI_ALLOW_OTHER_DRIVERS"] = "1"
-            self.env["DXVK_NVAPI_DRIVER_VERSION"] = "99999"
-            self.env["WINE_HIDE_AMD_GPU"] = "1"
-
-    Warning about it told the user to add a variable the option already adds.
-    """
+    """Report NVAPI turned on for a non-NVIDIA GPU unless another driver may answer for it."""
     vendor = gpu_vendor.lower()
     if vendor in ("", "nvidia"):
         return
@@ -1768,12 +1627,7 @@ def _validate_nvapi_gpu(
 
 def _how_to_undo(names: Sequence[str],
                  sandbox: SandboxEnvironment) -> str:
-    """Where to remove these, which is a file rather than a command.
-
-    flatpak override has no inverse for an [Environment] entry: --unset-env
-    adds the name to unset-environment, which erases the variable rather than
-    releasing it. So the advice is the file, not a command line.
-    """
+    """Where to remove these: a file, because flatpak override has no inverse for an entry."""
     files = sorted({
         sandbox.origin_path.get(name, "") for name in names
     } - {""})
@@ -1806,16 +1660,7 @@ def _validate_sandbox(
     collector: _IssueCollector,
     game_gpu: "GameGpu | None" = None,
 ) -> None:
-    """What the Flatpak sandbox does to these variables on the way in.
-
-    WinSteam exports them on the host and lets flatpak run carry them across,
-    so anything the sandbox assigns or unsets replaces the value chosen here
-    without appearing anywhere in this window.
-
-    One reason per group, not per variable. The panel shows every reason a
-    group carries, and a paragraph per variable pushed the later ones off the
-    bottom of the box: seven findings, three of them readable.
-    """
+    """Report what the Flatpak sandbox does to these variables, one reason per group."""
     if sandbox is None:
         return
     _report_sandbox_removed(effective, sandbox, collector)
@@ -1866,11 +1711,7 @@ def _report_sandbox_overridden(effective, sandbox, collector):
         )
 
 
-# The variables WinSteam sets for itself rather than through this editor never
-# appear in `effective`, so erasing one of them in the sandbox silently stops
-# the chosen game GPU from reaching the game. Which ones those are depends on
-# the GPU: told the game's (game_gpu), only a name WinSteam exports for it is
-# a finding. Not told, every GPU name is.
+# WinSteam's own GPU variables never appear in `effective`; with game_gpu only its exports count.
 def _report_sandbox_managed_cleared(effective, sandbox, collector,
                                     game_gpu=None):
     if game_gpu is not None and game_gpu.scripted:
@@ -1897,9 +1738,7 @@ def _report_sandbox_managed_cleared(effective, sandbox, collector,
         )
 
 
-# A GPU variable the sandbox sets beats the profile only when it steers
-# somewhere else. Told the game's GPU, a pin that leaves the game on it is not
-# a finding: the overrides and the profile say the same thing.
+# A GPU variable the sandbox sets is a finding only when it steers away from the game's GPU.
 def _report_sandbox_managed_forced(effective, sandbox, collector,
                                    game_gpu=None):
     if game_gpu is not None and game_gpu.scripted:
@@ -1965,12 +1804,7 @@ def validate_environment(
     installed_layers: Container[str] | None = None,
     game_gpu: "GameGpu | None" = None,
 ) -> list[EnvIssue]:
-    """Return precise issues for a combined global and per-game environment.
-
-    `game_gpu` is what the GPU profile does for the selected game GPU. With
-    it the sandbox check reports only the GPU overrides that beat that
-    choice; without it, every one.
-    """
+    """Return issues for a combined environment; game_gpu narrows the sandbox GPU findings."""
     if renderer not in VALID_RENDERERS:
         raise ValueError(f"unsupported renderer: {renderer!r}")
     collector = _IssueCollector()

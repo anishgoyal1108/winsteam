@@ -1,9 +1,4 @@
-"""Presentation-only pieces of the launcher window.
-
-Kept out of winsteam_launcher.py for the same reason wizard_ui.py sits beside
-the wizard: the widget-building and image helpers have no launcher state to
-reach for, so separating them keeps the QMainWindow file to behaviour.
-"""
+"""Presentation-only pieces of the launcher window."""
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel
@@ -15,8 +10,7 @@ from winsteam.ui.theme import set_tone
 
 def art_icon(appid: str | int, w: int = 88, h: int = 41, dim: bool = False,
              warning: bool = False) -> QIcon | None:
-    """List thumbnail, or None. Read straight from the Steam client's own
-    image cache on disk, so it is instant and works offline."""
+    """List thumbnail read from the Steam client's image cache on disk, or None."""
     try:
         p = art_module.art_path(appid, "header")
         if not p:
@@ -27,8 +21,7 @@ def art_icon(appid: str | int, w: int = 88, h: int = 41, dim: bool = False,
         pm = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio,
                        Qt.TransformationMode.SmoothTransformation)
         if dim:
-            # Darken and fade rather than grey out: keeps the art recognisable
-            # while making "not runnable yet" obvious at a glance.
+            # Faded, not greyed out, so the art stays recognisable.
             faded = QPixmap(pm.size())
             faded.fill(Qt.GlobalColor.transparent)
             pt = QPainter(faded)
@@ -47,12 +40,7 @@ def art_icon(appid: str | int, w: int = 88, h: int = 41, dim: bool = False,
 
 
 class Toast(QFrame):
-    """A short-lived message in the corner of the window.
-
-    Replaces the status bar, which spent most of its life empty and the rest
-    showing text nobody was looking at. A toast appears where the eye already
-    is, says one thing, and leaves.
-    """
+    """A short-lived message in the corner of the window."""
 
     def __init__(self, parent):
         super().__init__(parent)

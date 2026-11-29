@@ -1,11 +1,4 @@
-"""Hand a directory to whatever file manager the desktop already uses.
-
-WinSteam should not have an opinion about which one that is. A KDE session
-wants Dolphin, GNOME wants Nautilus, and a user who has set something else
-wants that. All three are answered by asking the desktop rather than by
-looking for known binaries, which is why there is no list of file managers
-here.
-"""
+"""Hand a directory to whatever file manager the desktop already uses."""
 
 import os
 import shutil
@@ -13,12 +6,7 @@ import subprocess
 from pathlib import Path
 
 
-# Tried in order, and the order is the point. xdg-open is the freedesktop
-# standard every desktop routes inode/directory through, so it honours a user
-# who changed their default. gio is the same question asked of GLib, for a
-# system without xdg-utils installed. The D-Bus interface is last because it
-# needs a file manager that is running or activatable, but it is the only one
-# that works when neither helper binary is present.
+# Tried in order: xdg-open honours the user's default, gio needs no xdg-utils, D-Bus needs neither.
 def _openers(directory: str) -> list[tuple[str, list[str]]]:
     return [
         ("xdg-open", ["xdg-open", directory]),
@@ -35,12 +23,7 @@ def _openers(directory: str) -> list[tuple[str, list[str]]]:
 
 
 def open_directory(path, spawn=None) -> tuple[bool, str]:
-    """Open one directory in the desktop's file manager.
-
-    Returns (opened, message). The message is empty on success and says what
-    to do about it otherwise, because a button that silently does nothing is
-    the same as a button that is broken.
-    """
+    """Open one directory in the desktop's file manager; returns (opened, message for the user)."""
     spawn = spawn or _spawn
     if path is None:
         return False, "WinSteam does not know where this game is installed."
@@ -70,12 +53,7 @@ def open_directory(path, spawn=None) -> tuple[bool, str]:
 
 
 def _spawn(command: list[str]) -> None:
-    """Start the file manager detached, so it outlives WinSteam.
-
-    Without a new session it is a child of the launcher: closing WinSteam
-    takes the file manager's window with it, and a file manager that opens on
-    an already-open window returns immediately and looks like a failure.
-    """
+    """Start the file manager detached, so it outlives WinSteam."""
     subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,

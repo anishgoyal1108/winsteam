@@ -37,16 +37,7 @@ def config_root() -> Path:
 
 
 def active_config_root() -> Path:
-    """Where the files a *running game* has to open are written.
-
-    Deliberately not beside the saved settings. The launcher runs on the host,
-    the game runs inside the Steam Flatpak, and the sandbox cannot read
-    ~/.config: measured by opening a written file from inside the sandbox, a
-    DXVK_CONFIG_FILE or VKBASALT_CONFIG_FILE pointing there is a path the game
-    fails to open, and both renderers fall back to their own defaults without
-    saying anything. winsteam-setup.sh grants the prefix root to the sandbox,
-    so a file written under it is one the game can actually read.
-    """
+    """Where files a running game opens are written: under the prefix root the sandbox can read."""
     return Path(env.prefix_root) / "renderers"
 
 
@@ -166,10 +157,7 @@ def read_renderer_config(
     return _migrate_hud_string(values)
 
 
-# A saved dxvk.hud string is the free-text form of the HUD; the editor has a
-# checkbox per element. Both use the same config key, and DXVK keeps only the
-# last dxvk.hud line in a file, so a saved string is expanded into the
-# per-element keys instead of being dropped or fought over.
+# A saved dxvk.hud string is expanded into the per-element keys the editor has checkboxes for.
 HUD_SETTING_KEYS = frozenset({"scale", "opacity"})
 
 
@@ -596,9 +584,7 @@ def _adapter_environment_issues(
     environment: Mapping[str, str],
 ) -> list[ConfigIssue]:
     issues = []
-    # Every option here writes a configuration file or a config string of
-    # its own, so the overlap that matters is with the variable that carries
-    # that configuration, not with a same-named environment switch.
+    # Each option writes its own configuration, so the overlap that matters is with its variable.
     family_variables = {
         "vkd3d_flag": "VKD3D_CONFIG",
         "wined3d": "WINE_D3D_CONFIG",
@@ -670,17 +656,7 @@ def write_renderer_config(
     values: Mapping[str, str],
     root: str | Path | None = None,
 ) -> Path:
-    """Save a game's settings for one renderer, and return where they go.
-
-    A profile with nothing in it has no file. Every Play saves, so writing
-    the two header lines regardless would leave a renderers/<appid>/
-    directory that says nothing for every game ever started. A profile
-    that has just lost its last setting loses its file with it: left behind,
-    the file would go on saying what the editor no longer shows.
-
-    A profile that is there but cannot be read raises OSError: rewritten
-    from nothing, it would lose the lines it keeps, or its file.
-    """
+    """Save a game's settings for one renderer and return the path; an empty profile has no file."""
     path = renderer_config_path(appid, renderer, root)
     if renderer == "dxwrapper":
         backend = dxwrapper_backend_path(appid, root)
@@ -729,9 +705,7 @@ def write_renderer_config(
 
 
 def _refuse_unreadable(*paths: Path) -> None:
-    """Raise OSError for a profile file that is there but cannot be read.
-    The editor shows such a file as empty, so a save would replace it with
-    the editor's values, or remove it."""
+    """Raise OSError for a profile file that exists but cannot be read."""
     for path in paths:
         try:
             with path.open("rb"):
@@ -741,8 +715,7 @@ def _refuse_unreadable(*paths: Path) -> None:
 
 
 def _discard_empty_profile(*paths: Path) -> None:
-    """Remove the files of a profile that holds nothing, and the game's
-    directory when that leaves it empty."""
+    """Remove the files of an empty profile, and the game's directory when that empties it."""
     for path in paths:
         try:
             path.unlink()
@@ -771,13 +744,7 @@ def supported_renderer_values(
     sarek: bool = False,
     selected_environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Only the settings this renderer, DXVK build and environment can read.
-
-    option_available is the one definition of "supported": the editor offers
-    what it allows (through options_for_renderer) and activation writes only
-    what it allows. When those two disagree, a setting the user cannot see
-    is still reaching the game, which is the failure this exists to prevent.
-    """
+    """Only the settings this renderer, DXVK build and environment can read."""
     supported = {}
     for key, value in values.items():
         option = OPTION_BY_KEY.get(key)
@@ -789,12 +756,7 @@ def supported_renderer_values(
 
 
 def _discard_stale(path: Path) -> None:
-    """Remove a materialized file nothing points at any more.
-
-    Leaving it behind is how a game ends up reading a configuration the editor
-    stopped showing: the file still says one thing while the environment no
-    longer names it.
-    """
+    """Remove a materialized file nothing points at, so no game reads a stale configuration."""
     try:
         path.unlink()
     except OSError:
@@ -847,13 +809,7 @@ def _route_config_adapter(key, value, option, out: "_AdapterOutput") -> None:
 
 @dataclass(frozen=True)
 class ConfigRoots:
-    """Where activation reads from and writes to.
-
-    game    the game's install dir, for its own bundled dxvk.conf
-    source  where the saved per-game config lives (default: config_root)
-    active  where the materialized active files go (default: source, or the
-            sandbox-readable active_config_root)
-    """
+    """The game, source and active roots that activation reads from and writes to."""
 
     game: str | Path | None = None
     source: str | Path | None = None
@@ -870,9 +826,7 @@ def write_active_renderer_config(
     """Materialize the selected config and return renderer environment values."""
     game_root = roots.game
     root = roots.source
-    # An explicit source means "keep everything under here", which is what a
-    # caller wanting a self-contained tree asks for. Only the default case
-    # goes looking for somewhere the sandbox can read.
+    # An explicit source keeps everything under it; only the default looks for a sandbox path.
     active_root = roots.active if roots.active is not None else (
         root if root is not None else active_config_root())
     supported = supported_renderer_values(
@@ -894,28 +848,18 @@ def write_active_renderer_config(
         _route_config_adapter(key, value, OPTION_BY_KEY[key], out)
 
     if out.hud_elements or out.hud_settings:
-        # DXVK reads DXVK_HUD in place of any dxvk.hud line, and the two use
-        # the same syntax, so the chosen elements are written straight into the
-        # variable. WinSteam appends this after the game's own environment, so
-        # it replaces the plain DXVK_HUD=1 the switch sets. Nothing is written
-        # when nothing was chosen, which leaves that switch to mean what DXVK
-        # says it means: devinfo and fps.
-        # scale or opacity with no elements would draw an empty overlay, so
-        # DXVK's own "1" shorthand stands in for the default pair.
+        # DXVK reads DXVK_HUD in place of dxvk.hud; "1" stands in when only scale or opacity is set.
         environment["DXVK_HUD"] = ",".join(
             (out.hud_elements or ["1"]) + out.hud_settings
         )
 
-    # An active file beside the saved settings is out of the game's reach
-    # and stale by definition, so it goes.
+    # An active file beside the saved settings is out of the game's reach, so it is removed.
     for name in ("active-dxvk", "active-vkbasalt", "active-vksumi"):
         legacy = renderer_config_path(appid, name, root)
         if legacy != active_config_path(appid, name, active_root):
             _discard_stale(legacy)
 
-    # Each layer only reads a file. Writing a per-game one and pointing the
-    # variable at it keeps these settings out of the user's own config, which
-    # every other game would inherit.
+    # Each layer reads a per-game file named by its variable; the user's own config is untouched.
     def materialize(name, lines, variable):
         active = active_config_path(appid, name, active_root)
         if lines:
@@ -932,7 +876,6 @@ def write_active_renderer_config(
     materialize("active-vkbasalt", out.vkbasalt_lines, "VKBASALT_CONFIG_FILE")
     materialize("active-vksumi", out.vksumi_lines, "VKSUMI_CONFIG_FILE")
     if out.optiscaler_parts:
-        # protonfixes edits OptiScaler.ini inside the prefix from this string,
-        # and ignores any option the shipped ini does not already have.
+        # protonfixes edits OptiScaler.ini from this string and ignores options the ini lacks.
         environment["PROTON_OPTISCALER_CONFIG"] = ";".join(out.optiscaler_parts)
     return environment
