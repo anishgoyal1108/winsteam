@@ -13,7 +13,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
-from winsteam.ui.icons import system_icon
 from winsteam.ui.widgets import choose_close_action, confirm_hdr_outputs
 
 
@@ -287,9 +286,6 @@ class CloseBehaviorTests(unittest.TestCase):
 
         self.assertFalse(button.enabled)
         self.assertIn("No running", button.tooltip)
-
-    def test_force_button_uses_installed_system_icon(self):
-        self.assertFalse(system_icon("process-stop").isNull())
 
     def test_stop_status_detects_prefix_processes(self):
         with tempfile.TemporaryDirectory() as directory:

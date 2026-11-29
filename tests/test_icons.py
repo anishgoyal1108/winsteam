@@ -284,6 +284,34 @@ class SystemIconTests(IconTestCase):
         first = system_icon("winsteam-test-cache-probe")
         self.assertIs(system_icon("winsteam-test-cache-probe"), first)
 
+    def pack(self, *names):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for name in names:
+            (Path(directory.name) / name).write_text(FILL_ICON)
+        return patch.object(winsteam.ui.icons, "ICON_PACK_DIRS",
+                            (Path(directory.name),))
+
+    def test_a_name_the_theme_lacks_is_taken_from_an_installed_pack(self):
+        with self.pack("winsteam-test-pack-probe.svg"):
+            self.assertFalse(system_icon("winsteam-test-pack-probe").isNull())
+
+    def test_a_pack_that_only_has_the_symbolic_file_is_used_too(self):
+        with self.pack("winsteam-test-symbolic-probe-symbolic.svg"):
+            self.assertFalse(
+                system_icon("winsteam-test-symbolic-probe").isNull())
+
+    def test_without_a_theme_or_a_pack_the_icon_is_empty(self):
+        with self.pack():
+            self.assertTrue(system_icon("winsteam-test-absent-probe").isNull())
+
+    def test_the_packs_looked_in_are_the_breeze_and_adwaita_action_folders(self):
+        self.assertEqual(
+            [str(path) for path in winsteam.ui.icons.ICON_PACK_DIRS],
+            ["/usr/share/icons/breeze-dark/actions/16",
+             "/usr/share/icons/breeze/actions/16",
+             "/usr/share/icons/Adwaita/symbolic/actions"])
+
 
 class ThemedWidgetPropertyTests(IconTestCase):
     def test_a_button_records_what_it_asked_for(self):

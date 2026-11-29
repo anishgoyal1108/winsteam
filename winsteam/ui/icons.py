@@ -20,6 +20,13 @@ _ICON_CACHE: dict[tuple[str, int, str | None], QIcon] = {}
 _SYSTEM_ICON_CACHE: dict[str, QIcon] = {}
 
 
+ICON_PACK_DIRS = (
+    Path("/usr/share/icons/breeze-dark/actions/16"),
+    Path("/usr/share/icons/breeze/actions/16"),
+    Path("/usr/share/icons/Adwaita/symbolic/actions"),
+)
+
+
 def system_icon(name: str) -> QIcon:
     """Load an icon from the desktop theme with installed-pack fallbacks."""
     if name in _SYSTEM_ICON_CACHE:
@@ -27,13 +34,8 @@ def system_icon(name: str) -> QIcon:
 
     icon: QIcon = QIcon.fromTheme(name)
     if icon.isNull():
-        roots = (
-            Path("/usr/share/icons/breeze-dark/actions/16"),
-            Path("/usr/share/icons/breeze/actions/16"),
-            Path("/usr/share/icons/Adwaita/symbolic/actions"),
-        )
         filenames = (f"{name}.svg", f"{name}-symbolic.svg")
-        for root in roots:
+        for root in ICON_PACK_DIRS:
             for filename in filenames:
                 path = root / filename
                 if path.is_file():
