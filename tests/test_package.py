@@ -90,5 +90,18 @@ class PatchSourceTests(unittest.TestCase):
         self.assertEqual(carrying, [])
 
 
+class ReadmePictureTests(unittest.TestCase):
+    def test_every_local_picture_exists_and_is_no_theme_template(self):
+        readme = (ROOT / "README.md").read_text()
+        local = [src for src in re.findall(r'(?:src|srcset)="([^"]+)"', readme) if "://" not in src]
+
+        self.assertGreaterEqual(len(local), 4)
+        for src in local:
+            with self.subTest(picture=src):
+                self.assertTrue((ROOT / src).is_file())
+                if src.endswith(".svg"):
+                    self.assertNotIn("{{", (ROOT / src).read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

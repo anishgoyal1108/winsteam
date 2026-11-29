@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 150" width="552" height="150"
+     role="img" aria-label="WinSteam">
+  <title>WinSteam</title>
+  <desc>A game controller above Linux and Windows badges beside the WinSteam wordmark.</desc>
+
+  <defs>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22303f"/>
+      <stop offset="1" stop-color="#16202d"/>
+    </linearGradient>
+    <linearGradient id="wordA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#66c0f4"/>
+      <stop offset="1" stop-color="#66c0f4"/>
+    </linearGradient>
+    <linearGradient id="wordB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c7d5e0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- triforce mark: game controller, Tux and Windows -->
+  <g>
+    <path d="M78 20 L134 116 L22 116 Z" fill="none" stroke="#61798c"
+          stroke-width="2.5" stroke-linejoin="round" opacity="0.65"/>
+
+    <!-- Game controller. The same drawing as winsteam-mark.svg, from
+         kevinkace's controller gist (021f85fb715076d5b5a62bbd3cbe61df), scaled
+         by 0.149 from its 500x500 art board. The nexus button is left out on
+         purpose, and the face buttons keep their positions but not their
+         branded colours. See winsteam-mark.svg for the reasoning. -->
+    <g transform="translate(78,42)">
+      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
+      <g transform="scale(0.149) translate(-250,-249.9)">
+        <g fill="none" stroke="#66c0f4" stroke-width="12"
+           stroke-linecap="round" stroke-linejoin="round">
+          <path d="M351,172.4c-1-2.6-3.1-4.6-5.7-5.5l-32.5-12.3c-5.5-2.1-11.5-1.7-16.7,1l-8.4,4.4h-75.4l-8.3-4.4
+		c-5.2-2.7-11.3-3.1-16.7-1l-32.6,12.3c-2.6,1-4.7,3-5.7,5.5l-2.5,6.2v34.4h207v-34.3L351,172.4z"/>
+          <path d="M360,184.4c-1.3-2.8-3.7-4.9-6.6-5.9l-38.3-12.8c-6-2-12.5-0.2-16.7,4.5L278.5,193
+		c-1.2,1.4-3,2.2-4.9,2.3h-47.2c-1.9,0-3.7-0.8-4.9-2.3l-19.9-22.9c-4.1-4.7-10.7-6.5-16.7-4.5l-38.3,12.8c-2.9,1-5.3,3.1-6.6,5.9
+		c-11.7,25-66.2,148.8-9.9,162c3.4,0.8,7-0.2,9.5-2.8l40.5-40.5c3.5-3.5,8.3-5.5,13.3-5.5h113.2c5,0,9.8,2,13.3,5.5l40.5,40.5
+		c2.5,2.5,6.1,3.5,9.5,2.8C426.3,333.2,371.7,209.5,360,184.4z"/>
+          <circle cx="177" cy="211.6" r="22.2"/>
+          <circle cx="289" cy="256.2" r="22.2"/>
+          <path d="M226.1,252.9h-6.9V246c0-3.3-2.7-6.1-6.1-6.1c-3.3,0-6.1,2.7-6.1,6.1v6.9h-6.9
+		c-3.3,0-6.1,2.7-6.1,6.1c0,3.3,2.7,6.1,6.1,6.1h6.9v6.9c0,3.3,2.7,6.1,6.1,6.1c3.3,0,6.1-2.7,6.1-6.1V265h6.9
+		c3.3,0,6.1-2.7,6.1-6.1C232.1,255.6,229.4,252.9,226.1,252.9C226.1,252.9,226.1,252.9,226.1,252.9L226.1,252.9z"/>
+        </g>
+        <g fill="#66c0f4" stroke="none">
+          <circle cx="177" cy="211.6" r="9.1"/>
+          <circle cx="289" cy="256.2" r="9.1"/>
+          <circle cx="323" cy="191.5" r="10"/>
+          <circle cx="343.1" cy="211.6" r="10"/>
+          <circle cx="323" cy="231.8" r="10"/>
+          <circle cx="302.9" cy="211.7" r="10"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- Tux (bottom left) -->
+    <g transform="translate(44,104)">
+      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
+      <ellipse cx="-7.2" cy="17" rx="6.6" ry="3.4" fill="#f5a623"
+               transform="rotate(-12 -7.2 17)"/>
+      <ellipse cx="7.8" cy="17" rx="6.6" ry="3.4" fill="#f5a623"
+               transform="rotate(12 7.8 17)"/>
+      <path d="M0 -18 C10.8 -18 15.6 -8.4 15.6 1.2 C15.6 10.8 9.6 15.6 0 15.6
+               C-9.6 15.6 -15.6 10.8 -15.6 1.2 C-15.6 -8.4 -10.8 -18 0 -18 Z"
+            fill="#0f171e"/>
+      <path d="M0 -6 C7.2 -6 10.8 0 10.8 5.4 C10.8 10.8 6 14.4 0 14.4
+               C-6 14.4 -10.8 10.8 -10.8 5.4 C-10.8 0 -7.2 -6 0 -6 Z"
+            fill="#ffffff"/>
+      <circle cy="-13.2" r="10.1" fill="#0f171e"/>
+      <ellipse cx="-3.4" cy="-14.4" rx="3" ry="3.6" fill="#ffffff"/>
+      <ellipse cx="3.4" cy="-14.4" rx="3" ry="3.6" fill="#ffffff"/>
+      <circle cx="-3.1" cy="-13.9" r="1.4" fill="#0f171e"/>
+      <circle cx="3.1" cy="-13.9" r="1.4" fill="#0f171e"/>
+      <path d="M-3.8 -7.9 L3.8 -7.9 L0 -4.1 Z" fill="#f5a623"/>
+    </g>
+
+    <!-- Windows (bottom right) -->
+    <g transform="translate(112,104)">
+      <circle r="30" fill="url(#badge)" stroke="#66c0f4" stroke-width="2.5"/>
+      <g fill="#66c0f4">
+        <path d="M-15 -10.3 L-1.4 -12.5 L-1.4 -1.1 L-15 -1.1 Z"/>
+        <path d="M1.2 -12.9 L15.1 -15.1 L15.1 -1.1 L1.2 -1.1 Z"/>
+        <path d="M-15 1.1 L-1.4 1.1 L-1.4 12.5 L-15 10.3 Z"/>
+        <path d="M1.2 1.1 L15.1 1.1 L15.1 15.1 L1.2 12.9 Z"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- wordmark: one text element with tspans, so the renderer computes the
+       advance between the words instead of relying on a guessed x offset -->
+  <g font-family="'DejaVu Sans','Liberation Sans','Segoe UI',Helvetica,Arial,sans-serif"
+     font-size="64" font-weight="bold" letter-spacing="1">
+    <text x="166" y="98" textLength="369"
+          lengthAdjust="spacingAndGlyphs">
+      <tspan fill="url(#wordA)">Win</tspan><tspan fill="url(#wordB)">Steam</tspan>
+    </text>
+  </g>
+  <rect x="168" y="110" width="367" height="4" rx="2" fill="#66c0f4" opacity="0.5"/>
+</svg>

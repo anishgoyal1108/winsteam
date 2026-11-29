@@ -1,10 +1,11 @@
-<p align="center"><img src="winsteam-logo.svg" width="440" alt="WinSteam"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo-light.svg" width="440" alt="WinSteam"></picture></p>
 
 WinSteam runs the **Windows** Steam client on Linux, natively on Wayland, with the Steam overlay and Steam Input working. A native Wayland session has less input delay and more frames than XWayland, and until now it cost you both. Big Picture works too, with the overlay inside it.
 
 It is also one launcher for the Wine compatibility layers and tools a game needs. Each game gets its own renderer (DXVK, vkd3d-proton, D7VK, dxwrapper, native Vulkan or OpenGL), GPU, HDR monitor, GameMode, MangoHud, vkBasalt, vkSumi, upscaler and low-latency switches, launch arguments and hooks, all checked against the [proton-salkim](https://github.com/nanomatters/proton-salkim) build and the Steam Linux Runtime it runs on.
 
 [![WinSteam: A Better Way to Run Games on Wayland?](https://img.youtube.com/vi/bI54wG2o8D8/maxresdefault.jpg)](https://www.youtube.com/watch?v=bI54wG2o8D8)
+<p align="center"><img src="assets/launcher.png" width="900" alt="The WinSteam launcher"><br><img src="assets/wizard-welcome.png" width="820" alt="The setup wizard"></p>
 
 ## What you get
 - **A setup wizard.** It downloads a measured proton-salkim build, patches it, creates the prefix, installs Windows Steam and adopts your library without a new download.
