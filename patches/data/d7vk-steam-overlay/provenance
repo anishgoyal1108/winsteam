@@ -1,7 +1,4 @@
-# Provenance of ddraw.dll, the D7VK loader-order build.
-# 40-d7vk-steam-overlay.sh sources this file; PAYLOAD_SHA256 and
-# D7VK_BASE_COMMIT are load-bearing, the rest is the rebuild recipe.
-# A payload rebuilt for a newer D7VK updates this file, never the script.
+# What ddraw.dll was built from; 40-d7vk-steam-overlay.sh sources it for PAYLOAD_SHA256 and D7VK_BASE_COMMIT.
 D7VK_BASE_COMMIT=ff123cb08ff1fcf6575a6ef8fb79d824a84e56c4
 D7VK_HEAD_COMMIT=3f280958f7290a34b8c6ebf74bd3f6be63be1975
 D7VK_DESCRIBE=v2.3-2-g3f280958f
@@ -9,33 +6,11 @@ D7VK_REMOTE=https://github.com/WinterSnowfall/d7vk.git
 D7VK_PATCHES='source/d7vk-vulkan-loader-order.patch source/d7vk-present-log.patch'
 PAYLOAD_SHA256=3cc10123dd134fad3ee1dcb12ee138c5eeee1a0b48a23c1ce95fd1964e008355
 BUILT=2026-11-26
-# Built standalone (no Proton tree, no container) with D7VK's own release
-# recipe -- the meson invocation of its package-release.sh for the 32-bit
-# target -- from a fresh clone of D7VK_REMOTE at D7VK_BASE_COMMIT (v2.3, the
-# D7VK of proton wineland-11.0-20261124) with submodules, on a local branch
-# winsteam-present-log carrying the two patches as two commits (git am of the
-# loader-order patch, then the present-log diff); D7VK_HEAD_COMMIT is that
-# local branch head and exists only in BUILD_TREE. Its abbreviation is
-# compiled into the DLL as the version string (D7VK_DESCRIBE), so a rebuild
-# from a different local commit gives different bytes.
+# Built standalone with D7VK's release recipe for the 32-bit target, on a local branch with the two patches.
 BUILD_TREE='~/build-wineland/d7vk-v2.3 (git clone --recurse-submodules, branch winsteam-present-log)'
 BUILD_OUTPUT='~/build-wineland/d7vk-v2.3-out/x32/ddraw.dll'
 BUILD_ENV='SOURCE_DATE_EPOCH=1790631451'
 BUILD_CONFIGURE='meson setup --cross-file build-win32.txt --buildtype release --prefix ~/build-wineland/d7vk-v2.3-out --strip --bindir x32 --libdir x32 -Db_ndebug=if-release -Dbuild_id=false -Denable_dxgi=false -Denable_d3d8=false -Denable_d3d10=false -Denable_d3d11=false ~/build-wineland/d7vk-v2.3-out/build.32'
 BUILD_MAKE='ninja -C ~/build-wineland/d7vk-v2.3-out/build.32 install'
 BUILD_TOOLCHAIN='i686-w64-mingw32-gcc 16.2.0 (Arch mingw-w64-gcc 16.2.0-2.1, posix threads), mingw-w64-crt 14.0.0-1 (UCRT), binutils 2.47, meson 1.12.1, ninja 1.13.2, glslang 16.6.0'
-# SOURCE_DATE_EPOCH is the committer time of D7VK_BASE_COMMIT and becomes the
-# PE timestamp. Re-verified on 2026-11-26: a second from-scratch build in a
-# different output directory hashed to PAYLOAD_SHA256.
-#
-# Against the stock ddraw.dll of that proton build (which the Proton SDK
-# container links against msvcrt.dll with win32 threads) this payload differs
-# in its C runtime only: it imports the UCRT api-ms-win-crt-* sets, which wine
-# resolves to its builtin ucrtbase.dll, as the v2.0 payload did. The other
-# imported DLLs and the export table (names and ordinals) are the same, and
-# neither file imports d3d9.dll -- D7VK links its D3D9 backend statically.
-#
-# History: the payload before this one was D7VK v2.0
-# (base d849777d4a18b8f697d00ddccf4e9adecbde1038, v2.0-2-gde4023ed5,
-# sha256 b090d60cf3cec32473e7d35c24139fcc88923dc672273626ca15a002eff0b928),
-# built inside the proton-cachyos tree for wineland-11.0-20260713.*.
+# SOURCE_DATE_EPOCH is the committer time of D7VK_BASE_COMMIT and becomes the PE timestamp.

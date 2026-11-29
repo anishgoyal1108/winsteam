@@ -1,8 +1,4 @@
-# Provenance of win32u.so and winewayland.so, the cross-GPU presentation
-# build of two Wine unix libraries: what they were built from and how.
-# 30-wine-cross-gpu-cef.sh reads the two checksums from this file and
-# refuses a payload that does not match them; a rebuilt payload updates them
-# here and nowhere else.
+# What win32u.so and winewayland.so were built from; 30-wine-cross-gpu-cef.sh reads the two checksums here.
 PAYLOAD_BUILT_AGAINST=wineland-11.0-20261124
 WINE_REMOTE=https://github.com/nanomatters/wine-salkim.git
 WINE_BASE_COMMIT=3309deb92404c9155016436e1d3fac141d5838b2
@@ -13,20 +9,8 @@ WINEWAYLAND_SHA256=fe2b78e00861c3d8d4845bb27066ee35cdb0ad0e4d6ec32a427d8cd9aea4e
 BUILT=2026-11-26
 SDK_IMAGE=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:4.0.20260714.251823-1
 CFLAGS='-mcmodel=small -O3 -march=nocona -mtune=core-avx2 -pipe -mfpmath=sse -fwrapv -fno-strict-aliasing -ffunction-sections -fdata-sections -fno-omit-frame-pointer'
-# WINE_BASE_COMMIT is the wine submodule of proton-salkim at the tag; the
-# base is the release's own source, with nothing but the patches on top
-# (WINE_HEAD_COMMIT is the local branch head and exists only in the build
-# tree). Built in the Steam Runtime SDK container the release itself uses,
-# with the release's flags for its generic x86_64 variant, so the libraries
-# run on every CPU either variant runs on:
-#   dlls/winevulkan/make_vulkan -x vk.xml -X video.xml; tools/make_specfiles
-#   autoreconf -fi; tools/make_requests
-#   configure --host=x86_64-linux-gnu --with-mingw=gcc --enable-build-id \
-#     --disable-tests --with-x --with-wayland --without-oss \
-#     --enable-archs=x86_64,i386 --enable-win64
-#   make dlls/win32u/win32u.so dlls/winewayland.drv/winewayland.so
-# The container lacks libxkbregistry: link against the copies the release
-# ships (files/lib/x86_64-linux-gnu/libxkb*.so*, libxml2.so*) with the
-# xkbcommon 1.13.2 headers. A control build of the unpatched source this way
-# has the same exported and imported symbols and the same DT_NEEDED entries
-# as the release's two libraries.
+# WINE_BASE_COMMIT is the wine submodule of the release; WINE_HEAD_COMMIT exists only in the build tree.
+BUILD_PREPARE='dlls/winevulkan/make_vulkan -x vk.xml -X video.xml; tools/make_specfiles; autoreconf -fi; tools/make_requests'
+BUILD_CONFIGURE='configure --host=x86_64-linux-gnu --with-mingw=gcc --enable-build-id --disable-tests --with-x --with-wayland --without-oss --enable-archs=x86_64,i386 --enable-win64'
+BUILD_MAKE='make dlls/win32u/win32u.so dlls/winewayland.drv/winewayland.so'
+BUILD_LIBRARIES='libxkb*.so* and libxml2.so* of the release (files/lib/x86_64-linux-gnu) with the xkbcommon 1.13.2 headers'

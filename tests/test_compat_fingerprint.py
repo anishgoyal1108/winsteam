@@ -967,6 +967,8 @@ class ShippedDataTests(unittest.TestCase):
             # The module reads the provenance and holds no checksum of its own.
             self.assertIn(f"provenance_value {key}", module)
         self.assertIsNone(re.search(r"\b[0-9a-f]{64}\b", module))
+        for key in ("SDK_IMAGE", "CFLAGS", "BUILD_PREPARE", "BUILD_CONFIGURE", "BUILD_MAKE", "BUILD_LIBRARIES"):
+            self.assertTrue(values.get(key, "").strip("'"), key)
         listed = values["WINE_PATCHES"].strip("'").split()
         self.assertTrue(listed)
         for relative in listed:
