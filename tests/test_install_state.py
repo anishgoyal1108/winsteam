@@ -71,8 +71,7 @@ class InstallStateTests(unittest.TestCase):
         self.assertEqual(state, "ready")
 
     def test_the_banner_walks_the_install_tree_once(self):
-        # State and reason come from one walk: a tree with no .exe and no
-        # manifest was walked once for the state and again for the reason.
+        # State and reason come from one walk of the tree.
         with tempfile.TemporaryDirectory() as directory:
             library = Path(directory) / "steamapps"
             (library / "common" / "Example Game").mkdir(parents=True)
@@ -270,9 +269,7 @@ def write_tree(library, installdir, files=("game.exe",)):
 
 
 class SharedLibraryMarkTests(unittest.TestCase):
-    """The library is shared with the Linux Steam client, and each client
-    marks the other's installs "update required" when it logs on. The flag
-    alone refused seventeen startable games after one Linux-client run."""
+    """A client marks the other's installs "update required"; that flag alone refuses nothing."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -284,8 +281,7 @@ class SharedLibraryMarkTests(unittest.TestCase):
             return games_module.install_verdict(installdir)
 
     def test_another_clients_mark_on_intact_windows_files_is_ready(self):
-        # As the Linux client left Half-Life on 2026-11-27: flag 6, the
-        # build it has is the build it wants, LauncherPath gone.
+        # Flag 6, the build it has is the build it wants, and no LauncherPath.
         write_state(self.library, "Game", 6, build="15961492",
                     target="15961492")
         write_tree(self.library, "Game")
@@ -308,8 +304,7 @@ class SharedLibraryMarkTests(unittest.TestCase):
                          ("needs-update", games_module.REASON_LINUX_FILES))
 
     def test_the_mark_stays_ready_after_the_windows_client_rewrote_it(self):
-        # Half-Life after the next Windows-client start: the flag is still
-        # 6, and the file is the Windows client's own again.
+        # The flag is still 6 and the file is the Windows client's own again.
         write_state(self.library, "Game", 6, build="15961492",
                     target="15961492", launcher_path=WINDOWS_CLIENT)
         write_tree(self.library, "Game")
@@ -338,8 +333,7 @@ class SharedLibraryMarkTests(unittest.TestCase):
                     ("needs-update", games_module.REASON_UNFINISHED))
 
     def test_a_game_the_other_client_emptied_says_its_files_are_gone(self):
-        # The Longest Journey after the Linux client: flag 4, no depot,
-        # SizeOnDisk 0, two files of WinSteam's own left in the tree.
+        # Flag 4, no depot, SizeOnDisk 0, and two files of WinSteam's own left in the tree.
         write_state(self.library, "Game", 4, size="0")
         write_tree(self.library, "Game", ["dxvk.conf", "winsteam.log"])
 
@@ -417,17 +411,14 @@ def cached(depots=None, appid="123"):
     return {appid: app}
 
 
-# Terraria's depots, as the app cache has them.
+# Depot ids for each platform, as the app cache has them.
 WINDOWS_DEPOT, LINUX_DEPOT, MAC_DEPOT = "105601", "105602", "105603"
 PLATFORMS = {WINDOWS_DEPOT: ("windows",), LINUX_DEPOT: ("linux",),
              MAC_DEPOT: ("macos",)}
 
 
 class InstalledPlatformTests(unittest.TestCase):
-    """The Linux client switches a game it was told was played lately to its
-    Linux build (Terraria, at every logon). That build ships an .exe, the
-    manifest says "fully installed", and nothing in the file says the depot
-    is a Linux one. The app cache does."""
+    """A Linux build can ship an .exe; only the app cache says which platform a depot is for."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -481,8 +472,7 @@ class InstalledPlatformTests(unittest.TestCase):
                                  ("ready", ""))
 
     def test_a_depot_the_cache_does_not_tie_to_a_platform_says_nothing(self):
-        # Content for every platform has no oslist, and a depot of another
-        # app's (a DLC, a shared runtime) may not be listed at all.
+        # Content for every platform has no oslist, and another app's depot may not be listed.
         write_state(self.library, "Game", 4, depots=["731", "228988"])
         write_tree(self.library, "Game")
 
@@ -498,7 +488,6 @@ class InstalledPlatformTests(unittest.TestCase):
     MAC_FILES = ("needs-update", games_module.REASON_MAC_FILES)
 
     def test_a_depot_for_macos_alone_is_said_to_be_macos_files(self):
-        # The Linux-files text named the wrong platform for it.
         write_state(self.library, "Game", 4, depots=[MAC_DEPOT])
         write_tree(self.library, "Game")
 
@@ -511,8 +500,7 @@ class InstalledPlatformTests(unittest.TestCase):
         self.assertEqual(self.verdict(cached(PLATFORMS)), self.MAC_FILES)
 
     def test_anything_but_macos_alone_is_linux_files(self):
-        # Linux beside macOS, a depot for both, or a platform with no text
-        # of its own: the library is shared with Linux Steam.
+        # Linux beside macOS, a depot for both, or a platform with no text of its own.
         cases = (([LINUX_DEPOT, MAC_DEPOT], PLATFORMS),
                  (["7"], {"7": ("macos", "linux")}),
                  (["7"], {"7": ("haiku",)}))
@@ -630,8 +618,7 @@ class ManifestFieldTests(unittest.TestCase):
 
 
 class UpdateTextTests(unittest.TestCase):
-    """One sentence per reason: "let Windows Steam update it" is only advice
-    when it says what Windows Steam will do."""
+    """Each reason has its own sentence that says what Windows Steam will do."""
 
     REASONS = ("REASON_LINUX_FILES", "REASON_MAC_FILES", "REASON_NEW_BUILD",
                "REASON_UNFINISHED", "REASON_NO_FILES")

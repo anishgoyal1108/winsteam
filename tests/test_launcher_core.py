@@ -55,8 +55,7 @@ def make_tree(library, installdir, files=("game.exe",)):
 
 
 class ConfRoundTripTests(unittest.TestCase):
-    """The config file is edited line-wise, so a save has to leave everything
-    it does not own -- comments, blank lines, foreign keys -- untouched."""
+    """A save leaves everything it does not own untouched: comments, blank lines, foreign keys."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -195,8 +194,7 @@ class ConfRoundTripTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(stored[key], value)
 
-        # Saving the same values again must be a no-op on disk, otherwise the
-        # file grows or reshuffles every time a game is opened and saved.
+        # Saving the same values again must not change the file on disk.
         reloaded.put("123", awkward)
         reloaded.save()
         self.assertEqual(self.path.read_text(), first_text)
@@ -358,9 +356,7 @@ class LibraryScanTests(unittest.TestCase):
         self.assertEqual(set(games), {"220"})
 
     def test_a_tool_with_no_toolmanifest_is_still_not_a_game(self):
-        # Proton Experimental and the soldier runtime ship no toolmanifest.vdf
-        # anywhere in their trees, so the on-disk check cannot see them. The
-        # client's own appinfo type can.
+        # Some tools ship no toolmanifest.vdf, so only the client's appinfo type marks them.
         write_manifest(self.library, "1493710", "Proton Experimental",
                        "Proton - Experimental")
         make_tree(self.library, "Proton - Experimental", ["files/bin/wine"])
@@ -376,9 +372,7 @@ class LibraryScanTests(unittest.TestCase):
         self.assertEqual(set(games), {"220"})
 
     def test_an_app_steam_never_named_is_titled_from_the_appinfo_cache(self):
-        # Steam installs before it has the store metadata and leaves the
-        # placeholder in the manifest forever, so RimWorld sat in the list as
-        # "appid_294100".
+        # Steam leaves its placeholder name in a manifest written before the store metadata.
         write_manifest(self.library, "294100", "appid_294100", "RimWorld")
         metadata = {"294100": {"name": "RimWorld", "type": "game"}}
 
@@ -415,8 +409,7 @@ class LibraryScanTests(unittest.TestCase):
                          {"220": "Half-Life 2"})
 
     def test_an_installed_application_stays_in_the_library(self):
-        # Wallpaper Engine is type "application", not "game". It is installed
-        # and launchable, so the type filter must not reach for it.
+        # Type "application" is installed and launchable, so the type filter must keep it.
         write_manifest(self.library, "431960", "Wallpaper Engine",
                        "wallpaper_engine")
         metadata = {"431960": {"name": "Wallpaper Engine",
@@ -477,8 +470,7 @@ class LibraryScanTests(unittest.TestCase):
         with _patched_libraries([self.library]):
             games = launcher.all_games(metadata)
 
-        # The installed entry carries the install directory every state check
-        # needs, so it must not be replaced by the name-only owned entry.
+        # The installed entry carries the install directory every state check needs.
         self.assertEqual(games["220"], ("Half-Life 2", "Half-Life 2"))
         self.assertEqual(games["440"], ("Team Fortress 2", ""))
 
@@ -493,8 +485,7 @@ class LibraryScanTests(unittest.TestCase):
             patch.object(winsteam.appinfo, "load_appinfo",
                          side_effect=OSError("appinfo.vdf is unreadable")),
         ):
-            # A broken cache costs the not-installed half of the library and
-            # nothing else: the manifests still describe what is on disk.
+            # A broken cache costs only the not-installed half of the library.
             self.assertEqual(launcher.steam_game_metadata(), {})
             self.assertEqual(launcher.all_games(launcher.steam_game_metadata()),
                              {"220": ("Half-Life 2", "Half-Life 2")})
@@ -537,17 +528,14 @@ class LibraryScanTests(unittest.TestCase):
         ):
             metadata = launcher.steam_game_metadata()
 
-        # A client that has not fetched an app's depots yet has none to
-        # give; the first client that has them is the one believed.
+        # A client with no depots for an app gives none; the first that has them is believed.
         self.assertEqual(metadata["a"]["depots"], linux)
         self.assertEqual(metadata["b"]["depots"], windows)
         self.assertNotIn("depots", metadata["c"])
         self.assertEqual(metadata["d"]["depots"], linux)
 
     def test_the_whole_library_is_named_from_a_cache_of_shards(self):
-        # The client of 2026-11-26 keeps its app cache as a directory of
-        # shards. Read as the single file it replaced, the cache was "not
-        # there", and the launcher listed the installed games and no others.
+        # The client can keep its app cache as a directory of shards instead of a single file.
         from tests.test_appinfo import game
         from tests.test_appinfo_shards import Shard, depot
 
@@ -574,8 +562,7 @@ class LibraryScanTests(unittest.TestCase):
             metadata = launcher.steam_game_metadata()
             games = launcher.all_games(metadata)
 
-        # The installed game gets its title, the tool is dropped by its
-        # type, and the game that is owned and not installed is listed.
+        # The installed game gets its title, the tool is dropped, the uninstalled game is listed.
         self.assertEqual(games, {"220": ("Half-Life 2", "Half-Life 2"),
                                  "620": ("Portal 2", "")})
         self.assertEqual(metadata["620"]["depots"],
@@ -697,8 +684,7 @@ class InstallTreeTests(unittest.TestCase):
 
     def test_an_unreadable_manifest_does_not_stop_the_state_check(self):
         write_manifest(self.library, "220", "Half-Life 2", "Half-Life 2")
-        # A directory where a manifest should be: reading it raises, and the
-        # scan has to carry on to the manifest that does describe this game.
+        # A directory where a manifest should be: the read raises and the scan must carry on.
         (self.library / "appmanifest_999.acf").mkdir()
         make_tree(self.library, "Half-Life 2", ["hl2.exe"])
 
@@ -707,8 +693,7 @@ class InstallTreeTests(unittest.TestCase):
 
 
 class InstallStateNameTests(unittest.TestCase):
-    """The install states and the no-Windows-build sentinel cross module
-    boundaries by name, not as string literals each side spells."""
+    """Install states and the no-Windows-build sentinel cross modules by name, not as literals."""
 
     def test_the_states_are_the_values_of_their_type(self):
         from typing import get_args
@@ -841,8 +826,7 @@ class LastPlayedTests(unittest.TestCase):
         self.assertEqual(games_module._localconfig_last_played(path), {"220": 1111})
 
     def test_a_nested_block_in_an_app_entry_keeps_its_timestamp(self):
-        # The client sorts "cloud" and friends ahead of LastPlayed, and a
-        # sub-block can hold numeric keys of its own (playtime by day).
+        # A sub-block ahead of LastPlayed can hold numeric keys of its own.
         path = self.dir / "localconfig.vdf"
         path.write_text(
             '"UserLocalConfigStore"\n{\n'
@@ -871,8 +855,7 @@ class LastPlayedTests(unittest.TestCase):
     def test_the_newest_timestamp_across_clients_wins(self):
         first = self.dir / "flatpak"
         second = self.dir / "native"
-        # The newer stamp is in the client that is read first, so it has to
-        # survive the second client's older one.
+        # The newer stamp is in the client read first, so it must survive the older one.
         self.write_localconfig(first, {"220": 900, "440": 500})
         self.write_localconfig(second, {"220": 100})
 
@@ -891,8 +874,7 @@ class LastPlayedTests(unittest.TestCase):
 
 
 class SortOrderTests(unittest.TestCase):
-    # Deliberately mixed case: sorted by raw code point "Banana" would come
-    # first, which is not how a player reads the list.
+    # Mixed case on purpose: raw code point order would put "Banana" first.
     GAMES = {
         "1": ("Banana", ""),
         "2": ("apple", ""),
@@ -1042,8 +1024,7 @@ class SessionProbeTests(unittest.TestCase):
             self.assertTrue(launcher.linux_steam_running())
 
     def test_the_windows_client_probe_is_scoped_to_our_prefix(self):
-        # An empty /proc means nothing of ours is up; a foreign steam.exe in a
-        # different prefix must not be read as ours (see EnvClientProbeTests).
+        # An empty /proc means nothing of ours is up; a steam.exe in another prefix is not ours.
         import winsteam.env as env_mod
         with patch.object(env_mod, "PROC", self.dir):
             self.assertFalse(launcher.steam_client_running())
@@ -1059,10 +1040,7 @@ class SessionProbeTests(unittest.TestCase):
             self.assertEqual(launcher.session_appid(), "")
 
     def test_an_unwritten_prefix_is_never_reported_as_running(self):
-        # The probe lives in winsteam.env and reads that module's env and
-        # PROC, so those are the ones to replace: patching the launcher's
-        # reference left the scan pointed at the real prefix, and the test
-        # failed whenever a real WinSteam session happened to be running.
+        # The probe reads winsteam.env's own env and PROC, so those are the ones to replace.
         import winsteam.env as env_mod
         root = self.dir / "prefix-9999998"
         proc = self.dir / "proc" / "1"
@@ -1078,14 +1056,12 @@ class SessionProbeTests(unittest.TestCase):
 
 class GamesModuleSurfaceTests(unittest.TestCase):
     def test_the_process_probes_are_not_offered_by_the_games_module(self):
-        # They live in winsteam.env, and every caller imports them from
-        # there; winsteam.games neither uses nor passes one on.
+        # They live in winsteam.env, and every caller imports them from there.
         self.assertFalse(hasattr(games_module, "steam_client_running"))
 
 
 class ShellConfReaderParityTests(unittest.TestCase):
-    """winsteam-game.sh parses games.conf with awk; it must agree with
-    GamesConf on the cases a hand-edited file actually produces."""
+    """winsteam-game.sh parses games.conf with awk and must agree with GamesConf on edge cases."""
 
     AWK = None
 

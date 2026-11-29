@@ -590,9 +590,7 @@ class SystemEntryTests(SetupStagesTestCase):
 
 
 HANDLER_STUB = r"""
-# A desktop's answer: the default written for
-# a scheme, else WinSteam's entry when the user's folder has it claiming the
-# scheme, else the system's handler ($STUB_SYSTEM_HANDLER).
+# The default written for a scheme, else the WinSteam entry that claims it, else $STUB_SYSTEM_HANDLER.
 s=${3#x-scheme-handler/}
 case "$1" in
 query)

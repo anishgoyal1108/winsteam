@@ -144,9 +144,7 @@ def renderer_combo():
 
 
 def launcher_stand_in(**attrs):
-    """A stand-in window holding the state Launcher.__init__ declares, as
-    it declares it, with ATTRS on top. The widgets a method touches are
-    given by the test; bind() gives it the methods."""
+    """A stand-in window holding the state Launcher.__init__ declares, with ATTRS on top."""
     state = dict(
         current=None, proc=None, _auto_renderer="", _no_windows_build=False,
         _loading_renderer=False, _loading_game=False,
@@ -173,8 +171,7 @@ def bind(window, *names):
 
 
 def output_row(name, connected=True, hdr_capable=True, source="kde"):
-    """One display.Output as the desktop reported it. source "drm" is an
-    output the compositor did not report: one the desktop does not use."""
+    """One display.Output as the desktop reported it; source "drm" is one it does not use."""
     return launcher.display.Output(name=name, connected=connected,
                                    hdr_capable=hdr_capable, source=source)
 
@@ -208,8 +205,7 @@ class LauncherWidgetTest(unittest.TestCase):
 
 class ToastTests(LauncherWidgetTest):
     def make_toast(self, parent=True):
-        # Held on the test case: a toast whose parent is collected takes its
-        # timer down with it while the test is still running.
+        # Held on the test case: a toast whose parent is collected loses its timer mid-test.
         self.parent = QWidget() if parent else None
         if self.parent is not None:
             self.parent.resize(900, 600)
@@ -292,8 +288,7 @@ class LibraryListTests(LauncherWidgetTest):
         return [window.list.item(i) for i in range(window.list.count())]
 
     def test_each_game_is_judged_with_what_the_app_cache_says(self):
-        # install_verdict() can only tell a Linux build that ships an .exe
-        # from a Windows one with the depot platforms in the metadata.
+        # install_verdict() needs the depot platforms to tell a Linux build that ships an .exe.
         window = self.make_window({"220": ("Half-Life 2", "Half-Life 2")})
         window.game_metadata = {"220": {"name": "Half-Life 2", "type": "game",
                                         "release_date": 0,
@@ -684,8 +679,7 @@ class RefreshReloadsTests(LauncherWidgetTest):
         return window
 
     def test_the_open_game_is_reloaded_even_when_its_row_is_already_current(self):
-        # refill() re-selects with signals blocked, so setting the current
-        # item to the row that is already current emits nothing.
+        # refill() re-selects with signals blocked, so the already-current row emits nothing.
         window = self.make_window()
         window.list.setCurrentRow(1)
 
@@ -707,8 +701,7 @@ class RefreshReloadsTests(LauncherWidgetTest):
 
 
 class HdrOutputProblemsTests(unittest.TestCase):
-    """hdr_output_problems says what winsteam_hdr.py will skip, from the
-    rows the desktop reported."""
+    """hdr_output_problems says what winsteam_hdr.py will skip, from the rows reported."""
 
     def test_a_connected_output_without_hdr_support_is_named(self):
         problems = launcher.hdr_output_problems(
@@ -735,8 +728,7 @@ class HdrOutputProblemsTests(unittest.TestCase):
 
 
 class WarningBannerTests(LauncherWidgetTest):
-    # What the launcher read from the app cache; check_warnings() hands it
-    # to both questions it asks about the install.
+    # What the launcher read from the app cache, passed on by check_warnings().
     metadata = {"220": {"name": "Half-Life 2", "type": "game",
                         "release_date": 0,
                         "depots": {"221": ("windows",)}}}
@@ -824,8 +816,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertIn("none detected", window.warn.text())
 
     def test_an_output_with_nothing_plugged_into_it_is_called_out(self):
-        # The warning could never fire for a disconnected output: only for one
-        # that had disappeared from the list entirely.
+        # A disconnected output is warned about, not only one missing from the list.
         window = self.make_window(
             outputs=[output_row("DP-1"), output_row("HDMI-A-1", connected=False)])
 
@@ -878,8 +869,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertEqual(window.warn.text(), "")
 
     def ticking(self, loading=False, current="220"):
-        """A loaded, ready game on a desktop with a capture device's output,
-        nothing ticked."""
+        """A loaded, ready game on a desktop with a capture device's output, nothing ticked."""
         window = self.make_window(
             outputs=[output_row("DP-1"), output_row("HDMI-A-2", source="drm")])
         window.hdr = hdr_list([("DP-1", False), ("HDMI-A-2", False)])
@@ -888,17 +878,14 @@ class WarningBannerTests(LauncherWidgetTest):
         window._needs_update = window._not_installed = False
         bind(window, "_ticked_hdr_outputs", "_hdr_ticks_changed",
              "_show_warnings")
-        # Through a function: Qt cannot hold a method of a stand-in. That
-        # the real window makes this connection is checked where one is
-        # built (LauncherConstructionTests).
+        # Through a function: Qt cannot hold a method of a stand-in.
         window.hdr.itemChanged.connect(
             lambda item: window._hdr_ticks_changed(item))
         window._loading_game = loading
         return window
 
     def test_ticking_an_output_the_desktop_does_not_use_says_so_at_once(self):
-        """The warning was written when the game was loaded and never
-        again, so it only appeared after Save and a second look."""
+        """The warning is rewritten at the tick, not only when the game is loaded."""
         window = self.ticking()
 
         window.hdr.item(1).setCheckState(Qt.CheckState.Checked)
@@ -920,8 +907,7 @@ class WarningBannerTests(LauncherWidgetTest):
         self.assertEqual(window.warn.text(), "")
 
     def test_ticks_set_while_a_game_is_loading_are_left_to_the_load(self):
-        # The load writes the box itself, with the install state it has
-        # just worked out; a half-applied list must not write over it.
+        # The load writes the box itself; a half-applied list must not write over it.
         window = self.ticking(loading=True)
         window.warn.setText("from the load")
 
@@ -1152,11 +1138,9 @@ class EnvironmentTests(LauncherWidgetTest):
             _environment_entries=lambda: list(entries),
             _game_gpu_vendor=lambda: "nvidia",
             _game_gpu_profile=lambda: None,
-            # A native install, so nothing rewrites the environment on the way
-            # in. The sandbox findings have their own tests.
+            # A native install, so nothing rewrites the environment; the sandbox has its own tests.
             _sandbox_environment=SandboxEnvironment,
-            # Which layers are installed is a filesystem fact with its own
-            # tests; None means "not determined" and keeps this quiet.
+            # None means "not determined" and keeps the layer check quiet.
             _installed_layers=lambda: None,
         )
 
@@ -1181,8 +1165,7 @@ class EnvironmentTests(LauncherWidgetTest):
         self.assertIs(check.call_args.kwargs["game_gpu"], profile)
 
     def test_the_gpu_profile_says_whether_a_profile_script_runs(self):
-        # With a script the overrides' GPU variables are rewritten at
-        # launch, and the check is told so.
+        # With a script the overrides' GPU variables are rewritten at launch; the check is told.
         window = SimpleNamespace(
             gpu=SimpleNamespace(currentData=lambda: "card1"))
         for script, scripted in (("/home/me/gpu-profile.sh", True), ("", False)):
@@ -1637,8 +1620,7 @@ class CollectAndSaveTests(LauncherWidgetTest):
         self.assertEqual(window.toast.messages, [])
 
     def test_a_renderer_value_the_profile_cannot_hold_is_reported(self):
-        # render_ini refuses a dxwrapper value that would open a section of
-        # its own; that must stop Play like a failed write, not escape it.
+        # render_ini refuses a dxwrapper value that would open its own section; Play must stop.
         path = self.dir / "games.conf"
         window = self.make_window(conf=launcher.GamesConf(path))
         window.compatibility.save.side_effect = ValueError(
@@ -1787,15 +1769,13 @@ class LaunchGuardTests(LauncherWidgetTest):
         window._launch.assert_called_once_with()
 
     def test_launch_anyway_is_asked_once_for_both_kinds(self):
-        """The real dialog, answered Launch Anyway: one question, then the
-        launch (two questions in a row before)."""
+        """The real dialog, answered Launch Anyway: one question, then the launch."""
         import winsteam.ui.widgets as ui_widgets
         window, _env_issue, _renderer_issue = self.both_kinds_window()
         asked = []
 
         class AnsweredBox(QMessageBox):
-            """The stand-in window cannot parent a dialog: drop the parent,
-            and answer Launch Anyway instead of waiting for a click."""
+            """Drops the parent a stand-in window cannot be, and answers Launch Anyway unclicked."""
             def __init__(self, _parent=None):
                 super().__init__(None)
 
@@ -1895,9 +1875,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         self.assertIsNone(window.proc.env_extra)
 
     def test_the_launch_is_started_to_outlive_the_window(self):
-        """winsteam-game.sh's exit trap turns HDR off and puts the GPU
-        profile back. As a child on a pipe it was killed with the window
-        ("Close WinSteam Anyway") and the session went on without it."""
+        """Its exit trap turns HDR off and restores the GPU profile, so it outlives the window."""
         window = self.make_window()
 
         self.run_launch(window)
@@ -1972,8 +1950,7 @@ class LaunchCommandTests(LauncherWidgetTest):
         self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
 
     def test_a_client_running_on_its_own_offers_a_restart_too(self):
-        # "Launch Windows Steam", then Play: the session has no game's
-        # settings in it, and the launch script refuses that with rc 3.
+        # "Launch Windows Steam", then Play: the session holds no game's settings.
         window = self.make_window()
 
         _warning, question = self.run_launch(window, winsteam=True, session="")
@@ -2004,8 +1981,7 @@ class LaunchCommandTests(LauncherWidgetTest):
                          ("sh", [str(self.dir / "winsteam-game.sh"), "220"]))
         self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
 
-    # What the client's runner says once a restart ends that client
-    # ("exited", "[client exited normally after 56s]") is not the launch's.
+    # What the client's runner says once a restart ends that client is not the launch's.
     def test_an_accepted_restart_lets_the_clients_runner_go(self):
         for answer, session, gpu_restart, let_go in (
                 (QMessageBox.StandardButton.Yes, "", False, True),
@@ -2025,8 +2001,7 @@ class LaunchCommandTests(LauncherWidgetTest):
                 self.assertIs(window._client_runner.released, let_go)
 
     def test_the_old_clients_end_stays_out_of_the_launchs_run_log(self):
-        """A real runner following a stand-in client that says "exited" and
-        ends once the restart is under way."""
+        """A real runner follows a stand-in client that says "exited" and ends in the restart."""
         gate = self.dir / "gate"
         client = self.dir / "client.sh"
         client.write_text(f'echo up\nwhile [ ! -e "{gate}" ]; do sleep 0.02; done\n'
@@ -2156,9 +2131,7 @@ class ClientLaunchTests(LauncherWidgetTest):
         self.assertTrue(window.toast.messages)
 
     def test_the_clients_wrapper_is_started_to_outlive_the_window(self):
-        """It is what starts the client again when Steam asks to be
-        restarted, and Qt killed it with the window when it was a child on
-        a pipe."""
+        """The wrapper starts the client again when Steam asks to be restarted."""
         window = self.make_window()
         (self.dir / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
         del FakeRunner.instances[:]
@@ -2212,8 +2185,7 @@ class ClientLaunchTests(LauncherWidgetTest):
         dialog.return_value.exec.assert_called_once_with()
 
     def test_a_client_that_was_stopped_is_not_one_that_did_not_start(self):
-        # Force Kill, the question on closing, a game restarting the
-        # session, winsteam-stop.sh: each ends the wrapper with a signal.
+        # Force Kill, the close question, a game's restart and winsteam-stop.sh all signal it.
         window = self.make_window()
         window._client_runner = SimpleNamespace(ended_by_stop=True)
 
@@ -2265,8 +2237,7 @@ class OutputListTests(LauncherWidgetTest):
         self.assertEqual(window.hdr_backend, "kde")
 
     def test_a_connected_display_the_desktop_does_not_use_is_greyed(self):
-        # Plasma reported DP-1 and nothing else, so the HDR television on
-        # the other card is a capture device or someone else's monitor.
+        # The desktop reported DP-1 alone, so the other connected HDR output is not one it uses.
         import dataclasses
         window = self.make_window()
         shown = dataclasses.replace(self.output("DP-1"), source="kde")
@@ -2377,8 +2348,7 @@ class OutputListTests(LauncherWidgetTest):
         self.assertEqual(backend, "kde")
 
     def test_outputs_arriving_late_restore_the_current_games_hdr_choice(self):
-        # The compositor query runs off-thread; when it returns after a game is
-        # already selected, that game's saved HDR output must come back checked.
+        # When the query returns after a game is selected, its saved output comes back checked.
         window = bind(SimpleNamespace(
             hdr=QListWidget(), outputs=None, hdr_backend=None,
             current="220", _loading_game=False, _hdr_want=["DP-1"]),
@@ -2399,16 +2369,14 @@ class OutputListTests(LauncherWidgetTest):
 
         window._on_outputs_ready(([self.output("DP-1")], "kde"))
 
-        # DP-9 (the saved choice) is not force-added mid-load; only the queried
-        # DP-1 is listed, unchecked.
+        # DP-9 (the saved choice) is not force-added mid-load; only the queried DP-1 is listed.
         self.assertEqual(window.hdr.count(), 1)
         self.assertEqual(window.hdr.item(0).checkState(),
                          Qt.CheckState.Unchecked)
 
 
 class OfferedGpuTests(LauncherWidgetTest):
-    """What a game with no saved GPU opens on, and what the sandbox check is
-    told about the GPU that is selected."""
+    """What a game with no saved GPU opens on, and what the sandbox check is told of the GPU."""
 
     CONFIG = {"WINSTEAM_CEF_MODE": "gpu", "WINSTEAM_CEF_GPU": "0000:03:00.0"}
 
@@ -2439,7 +2407,6 @@ class OfferedGpuTests(LauncherWidgetTest):
         return [window.gpu.itemText(i) for i in range(window.gpu.count())]
 
     def test_the_row_it_opens_on_says_the_interface_chose_it(self):
-        # The row said nothing, beside the display card's note.
         window = self.make_window()
         config, interface, default = self.asking(
             Gpu(card="card2", vendor="nvidia"), why="interface")
@@ -2476,8 +2443,7 @@ class OfferedGpuTests(LauncherWidgetTest):
                 self.assertEqual(self.rows(window), ["card0", "card1", "card2"])
 
     def test_a_note_moves_when_the_offer_is_worked_out_again(self):
-        # After a refresh the overrides may name another card: the first
-        # row says nothing again, and only the new one has a note.
+        # After a refresh the overrides may name another card: only the new row has a note.
         window = self.make_window()
         config, interface, default = self.asking(
             Gpu(card="card2", vendor="nvidia"), why="interface")
@@ -2539,8 +2505,7 @@ class OfferedGpuTests(LauncherWidgetTest):
             window._select_stored_gpu("")
 
         self.assertEqual(window.gpu.currentData(), "card2")
-        # The interface is asked about with the settings on file, and its
-        # answer is what the offer is made from.
+        # The interface is asked about with the settings on file; the offer follows its answer.
         asked.assert_called_once_with(self.CONFIG)
         offered.assert_called_once_with("0000:03:00.0")
 
@@ -2887,8 +2852,6 @@ class PrefixGateTests(LauncherWidgetTest):
         self.assertTrue(window._gate_keep.isHidden())
 
     def test_after_a_reset_that_kept_the_client_the_gate_says_so(self):
-        # It said "No Windows Steam client was found yet" above a prefix
-        # holding one.
         window = self.make_window()
         window._gate_keep.setVisible(False)
 
@@ -2967,7 +2930,7 @@ class PrefixGateTests(LauncherWidgetTest):
         return cleared
 
     def test_closing_the_wizard_at_once_keeps_the_gate(self):
-        # A client in the prefix alone cleared it.
+        # A client in the prefix alone must not clear it.
         self.open_setup(installed=False).assert_not_called()
 
     def test_a_finished_install_ends_the_gate(self):
@@ -3169,8 +3132,7 @@ class UpdateNoticeTests(LauncherWidgetTest):
         self.assertEqual(window.toast.messages[0][2], "warn")
 
     def test_the_notice_names_where_the_update_is_installed(self):
-        # The launcher had an install dialog of its own that nothing opened;
-        # Settings' button is the way, and the notice names it.
+        # Settings' button installs the update, and the notice names it.
         window = SimpleNamespace(_update_tag="v9.1", toast=FakeToast())
 
         launcher.Launcher.show_wineland_update_notice(window)
@@ -3247,9 +3209,7 @@ class HdrAdviceTests(LauncherWidgetTest):
         return result, confirm
 
     def test_a_ticked_output_the_desktop_does_not_use_is_asked_about(self):
-        """Ticking a capture device's output and pressing Play went through
-        every other question and launched with nothing said; the game ran
-        in SDR."""
+        """Without the question the game would launch in SDR with nothing said."""
         window = self.make_window(["HDMI-A-1"], {})
         window.outputs = [output_row("DP-1"),
                           output_row("HDMI-A-1", source="drm")]
@@ -3322,12 +3282,7 @@ class HdrAdviceTests(LauncherWidgetTest):
         information.assert_not_called()
 
     def test_hdr_on_a_direct3d_game_without_the_variable_asks_nothing(self):
-        """HDR follows the desktop, so ticking the monitor is enough.
-
-        This used to offer DXVK_HDR=1 on every such launch. On the builds
-        WinSteam installs that variable is only the override that reports
-        HDR as enabled whatever the desktop says.
-        """
+        """Ticking the monitor is enough: the launch sets DXVK_HDR=1 itself."""
         for engine in ("dxvk", "vkd3d"):
             with self.subTest(engine=engine):
                 window = self.make_window(["DP-1"], {}, engine=engine)
@@ -3362,7 +3317,7 @@ class HdrAdviceTests(LauncherWidgetTest):
         self.assertTrue(result)
         message = information.call_args.args[2]
         self.assertIn("no HDR output is selected", message)
-        # It is described as the override it now is, not as a requirement.
+        # It is described as an override, not as a requirement.
         self.assertIn("whatever the desktop says", message)
         self.assertIn("a launch with a monitor ticked sets it itself", message)
         self.assertNotIn("HDR follows the desktop", message)
@@ -3386,13 +3341,7 @@ class HdrAdviceTests(LauncherWidgetTest):
         self.assertFalse(result)
 
     def test_a_missing_layer_is_named_instead_of_being_offered(self):
-        """Setting the variable would switch on a layer that is not there.
-
-        The old advice told everyone with an old driver to install
-        vk-hdr-layer and offered to set ENABLE_HDR_WSI=1 whether or not the
-        layer existed, so someone who already had it was told to install it,
-        and someone who did not got a setting that could never work.
-        """
+        """Setting the variable would switch on a layer that is not there."""
         window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
 
         result, question, warning = self.advise_warned(window)
@@ -3582,8 +3531,7 @@ class SettingsHandoffTests(LauncherWidgetTest):
         window.open_setup.assert_called_once_with()
 
     def test_a_save_or_a_reset_reloads_and_opens_no_wizard(self):
-        # A reset hands back nothing but the setup marker it wrote: the
-        # reload finds it and drops the window onto the gate.
+        # A reset leaves only the setup marker it wrote; the reload finds it and shows the gate.
         window = self.open_with(None)
         window.reload_env.assert_called_once_with()
         window.open_setup.assert_not_called()
@@ -3651,8 +3599,7 @@ class CompatibilityPanelTests(LauncherWidgetTest):
         window._update_environment_warnings.assert_called_once_with([])
 
     def test_sarek_set_to_none_reaches_the_panel_as_off(self):
-        # The launch reads none as off and prepares plain DXVK, so the
-        # editor must not offer the Sarek-only options either.
+        # The launch reads none as off and prepares plain DXVK, so no Sarek-only options show.
         window = self.make_window(
             [EnvEntry("PROTON_DXVK_SAREK", "none", "game", 0)]
         )
@@ -3820,11 +3767,7 @@ class OpenGameFolderTests(LauncherWidgetTest):
         )
 
     def test_the_tree_winsteam_uses_is_the_one_that_opens(self):
-        """Not the first library holding a folder of that name.
-
-        A game present in two libraries would otherwise open the copy the
-        launcher does not write its per-game files into.
-        """
+        """A game in two libraries opens the copy the launcher writes its per-game files into."""
         with (
             patch.object(launcher, "game_install_root",
                          return_value="/games/Game") as root,
@@ -3878,12 +3821,7 @@ class OpenGameFolderTests(LauncherWidgetTest):
 
 
 class InstallStateButtonTests(LauncherWidgetTest):
-    """A game that is not here has nothing to launch and no folder to open.
-
-    An update is different: the user can go and finish it, so that button
-    stays where it is and says what to do rather than disappearing and taking
-    the explanation with it.
-    """
+    """A game not installed hides both buttons; one needing an update keeps them and says why."""
 
     def probe(self, state):
         window = bind(launcher_stand_in(
@@ -3955,8 +3893,7 @@ class InstallStateButtonTests(LauncherWidgetTest):
         self.assertIn("no folder here", warned.call_args.args[2])
 
 class LauncherConstructionTests(LauncherWidgetTest):
-    """One real construction, so the builder methods and the stand-ins used
-    everywhere else cannot drift apart silently."""
+    """One real construction, so the builders and the stand-ins used elsewhere cannot drift."""
 
     def construct(self, unreadable=False, installed=None):
         conf = self.dir / "games.conf"
@@ -3973,8 +3910,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
                          return_value=dict(installed or {})),
             patch.object(launcher.display, "outputs", return_value=[]),
             patch.object(launcher.display, "backend", return_value="none"),
-            # The compositor query runs on a worker; keep it out of the
-            # build so it cannot spawn kscreen-doctor after the patches lift.
+            # Keeps the worker's compositor query out of the build so it starts no kscreen-doctor.
             patch.object(launcher.Launcher, "_start_output_load",
                          lambda self: None),
             patch.object(launcher.gpumod, "gpus", return_value=[]),
@@ -3997,9 +3933,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
         self.assertIn("directory", text.lower())
 
     def test_play_while_the_outputs_are_still_loading_asks_nothing_of_them(self):
-        """The compositor is asked on a worker. Until it answers, a game's
-        saved HDR output is listed as it was saved, and Play called it
-        missing from a desktop that had not been asked yet."""
+        """Until the compositor answers, Play does not call a saved HDR output missing."""
         window = self.construct()
         window._check_hdr_outputs(["DP-1"])
 
@@ -4072,8 +4006,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
         )
 
     def test_a_launch_from_an_earlier_window_is_followed_from_its_end(self):
-        """A stand-in winsteam-game.sh writing where a launch from the
-        launcher writes, named in session-owner."""
+        """A stand-in winsteam-game.sh writes the launch log and is named in session-owner."""
         import signal
         import subprocess
         import time
@@ -4196,8 +4129,7 @@ class LauncherConstructionTests(LauncherWidgetTest):
                 self.assertIsNotNone(getattr(window, name))
         self.assertEqual(window.conf.get("220"), {"NAME": "Half-Life 2"})
 
-        # The HDR list tells the window when a row is ticked: the warning
-        # under the title is rewritten from the ticks.
+        # The HDR list tells the window when a row is ticked, and the warning is rewritten.
         launcher.Launcher._apply_outputs(window, ([
             launcher.display.Output(name="DP-1", connected=True,
                                     hdr_capable=True, source="kde"),
