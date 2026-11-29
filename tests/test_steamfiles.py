@@ -101,8 +101,7 @@ TERRARIA = '''"AppState"
 
 
 class InstalledDepotsTests(unittest.TestCase):
-    """Which depots a manifest calls installed. The app cache says what
-    platform each is for; together they say whose build is on disk."""
+    """Which depots a manifest calls installed, and for which platform."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

@@ -1,11 +1,4 @@
-"""Every downloaded runtime and every cached answer lives in the one cache.
-
-The cache is env.cache: WINSTEAM_CACHE from the environment, then from the
-config file, then $XDG_CACHE_HOME/winsteam, then ~/.cache/winsteam, as in
-winsteam-env.sh. The launcher starts without winsteam-env.sh, so a helper
-that read only the environment put its files in ~/.cache/winsteam while the
-config named somewhere else.
-"""
+"""Every downloaded runtime and cached answer lives in env.cache, also without winsteam-env.sh."""
 
 import os
 import tempfile

@@ -1,15 +1,4 @@
-"""WinSteam's private copy of the Steam Linux Runtime.
-
-Proton starts through the runtime's _v2-entry-point. The only copy used to be
-the one in the Steam library, which is shared with the Windows client -- and
-the Windows client, finding an app with no Windows depots, "updates" it to
-nothing (8003 files deleted on 2026-11-26, _v2-entry-point among them). A
-session that did that was the last one that could start.
-
-So what is under test is the property that fixes it: a launch goes through a
-copy that lives outside steamapps/, and a gutted library copy is recognised
-as gutted instead of being trusted because the directory is still there.
-"""
+"""WinSteam's private copy of the Steam Linux Runtime, kept outside steamapps/."""
 
 import hashlib
 import os
@@ -45,9 +34,7 @@ def make_runtime(where, version="4.0.1", platform="steamrt4"):
 
 
 def gut(runtime):
-    """What the Windows client leaves: the directories, none of the files
-    that mattered. Measured: the platform directories survive, empty, and
-    pressure-vessel/ keeps a couple of stragglers."""
+    """Leave what the Windows client leaves: the directories, without the files that matter."""
     root = Path(runtime)
     (root / "_v2-entry-point").unlink()
     (root / "pressure-vessel" / "bin" / "pressure-vessel-wrap").unlink()
@@ -105,8 +92,7 @@ class HealthTests(RuntimeTestCase):
         self.assertEqual(self.healthy(make_runtime(self.library)), "yes")
 
     def test_a_runtime_the_windows_client_gutted_is_not(self):
-        # The directory is still there, with subdirectories in it. That is
-        # exactly the state "does it exist" used to wave through.
+        # The directory and its subdirectories are still there, so existence alone proves nothing.
         runtime = make_runtime(self.library)
         gut(runtime)
 
@@ -163,16 +149,13 @@ class SelectionTests(RuntimeTestCase):
         self.assertEqual(self.chosen(), str(self.library))
 
     def test_a_gutted_library_does_not_matter_once_the_private_copy_exists(self):
-        # The whole point: what the Windows client does to the library can no
-        # longer reach the runtime a launch uses.
         gut(make_runtime(self.library))
         make_runtime(self.private)
 
         self.assertEqual(self.chosen(), str(self.private))
 
     def test_the_private_copy_lives_outside_steamapps(self):
-        # Neither client's content system looks outside steamapps/, which is
-        # what makes the copy safe from both.
+        # Neither client's content system looks outside steamapps/, so the copy is safe from both.
         location = self.shell('printf %s "$WINSTEAM_RUNTIME_DIR"').stdout
 
         self.assertEqual(location, str(self.private))
@@ -228,8 +211,7 @@ class EnsureTests(RuntimeTestCase):
         self.assertEqual((self.private / "VERSIONS.txt").read_text(), before)
 
     def test_a_gutted_library_is_never_copied(self):
-        # With nothing usable locally and nothing reachable, the honest
-        # result is a failure -- not a private copy of the wreckage.
+        # Nothing usable locally or reachable is a failure, not a private copy of the wreckage.
         gut(make_runtime(self.library))
 
         result = self.runtime(
@@ -300,18 +282,12 @@ class EnsureTests(RuntimeTestCase):
 
 
 class InterruptedInstallTests(RuntimeTestCase):
-    """An install is staged beside the private copy, as a whole runtime.
-
-    Measured 2026-11-26 on the real one: a run stopped after the archive was
-    unpacked, or after the library's copy was made, left 700 MB under
-    `<runtime>.new.<pid>` for good; the next run used another name.
-    """
+    """An install is staged beside the private copy, as a whole runtime."""
 
     _published = EnsureTests._published
 
     def stop_after(self, command):
-        """PATH with a `command` that does its work and then ends the script
-        that called it, the way closing the launcher or Ctrl-C would."""
+        """PATH with a `command` that does its work and then ends the script that called it."""
         directory = self.home / "shim"
         directory.mkdir(exist_ok=True)
         shim = directory / command
@@ -371,8 +347,7 @@ class InterruptedInstallTests(RuntimeTestCase):
         self.assertEqual(self.beside_the_private_copy(), ["SteamLinuxRuntime_4"])
 
     def test_a_copy_moved_aside_by_a_killed_install_is_the_runtime(self):
-        # Killed between the two renames: nothing under the real name, the
-        # working copy under the other. Nothing else is reachable here.
+        # Killed between the two renames: the working copy sits under the other name.
         previous = Path(f"{self.private}.previous")
         make_runtime(previous, version="4.0.1")
 
@@ -411,11 +386,7 @@ class InterruptedInstallTests(RuntimeTestCase):
 
 
 class OfflineEnsureTests(RuntimeTestCase):
-    """With no private copy, no usable library copy and no network,
-    `ensure` installs an archive already in the cache when the checksums
-    fetched before verify it. The published directory is removed and the
-    address points at a port nothing listens on, so the cache is the only
-    place the runtime can come from."""
+    """With no private copy, library copy or network, `ensure` installs a verified cached one."""
 
     _published = EnsureTests._published
 
@@ -500,13 +471,7 @@ class StatusTests(RuntimeTestCase):
 
 
 class WhichRuntimeTests(RuntimeTestCase):
-    """Which runtime it is belongs to the configured build, not to WinSteam.
-
-    A Proton build names the runtime it starts through in toolmanifest.vdf.
-    The name used to be spelled out in four files, so a build that asked for
-    another runtime would have been started through the wrong one, and the
-    next runtime generation would have needed a code change in each.
-    """
+    """Which runtime it is belongs to the configured build, not to WinSteam."""
 
     TABLE = ROOT / "patches" / "steam-runtimes.tsv"
 
@@ -607,8 +572,7 @@ class WhichRuntimeTests(RuntimeTestCase):
         self.assertNotIn("runtime:", status.stdout)
 
     def test_a_new_generation_is_a_line_in_the_table(self):
-        # No code names it: the directory, the archive and the platform image
-        # all follow from the row.
+        # No code names it: the directory, the archive and the platform image follow from the row.
         channel = self.home / "repo" / "latest-container-runtime-depot"
         channel.mkdir(parents=True)
         source = make_runtime(self.home / "build" / "SteamLinuxRuntime_next",
@@ -638,9 +602,7 @@ class WhichRuntimeTests(RuntimeTestCase):
         self.assertEqual(self.python(**extra)[3], str(private))
 
     def test_a_derived_directory_is_derived_again_for_another_build(self):
-        # winsteam-update.sh installs a build, exports its name and runs
-        # winsteam-runtime.sh ensure: the child must not inherit the runtime
-        # of the build that was configured before.
+        # A child of winsteam-update.sh must not inherit the previously configured build's runtime.
         first, second = self.rows()[0], self.rows()[1]
         old = self.build("old-build", first[0])
         new = self.build("new-build", second[0])
@@ -690,8 +652,7 @@ class WhichRuntimeTests(RuntimeTestCase):
 
 
 class CallSiteTests(unittest.TestCase):
-    """Nothing may spell out the library's runtime path any more: every
-    launch has to go through the resolved directory."""
+    """Nothing may spell out the library's runtime path: a launch uses the resolved directory."""
 
     LAUNCHERS = ("run-winsteam-safe.sh", "winsteam-run-in-prefix.sh",
                  "install-prefix-graphics.sh", "winsteam-url-handler.sh",

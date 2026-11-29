@@ -1,10 +1,4 @@
-"""vet-launch-args.sh, the developer check of a game's launch arguments
-against the strings in its binaries.
-
-It split the list of binaries at spaces, and most game folders have one in
-their name ("Half-Life 2"): nothing was read, and every argument came out
-MISSING.
-"""
+"""vet-launch-args.sh checks a game's launch arguments against the strings in its binaries."""
 import shutil
 import subprocess
 import tempfile

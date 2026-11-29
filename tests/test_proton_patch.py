@@ -1,22 +1,4 @@
-"""patches/10-proton-native-steam.sh and the patch it applies.
-
-The patch edits Proton's launcher script so a real Windows Steam client
-survives being started through it. Two things about it have gone wrong in
-practice and are pinned here:
-
-  * what it must and must not contain (a debug hunk that dumped the whole
-    environment to a hard-coded home path shipped in 0.1), and
-  * what happens to a proton that already carries an OLDER version of the
-    patch. The module used to look for one marker line and call the job done,
-    so a WinSteam upgrade that added a hunk left every installed build on the
-    old set. 0.2.0 added one (the Vulkan overlay layer), which is how this
-    was found.
-
-The fixture is built from the patch itself: the pre-image of every hunk,
-wrapped in one raw string literal so the result is valid Python before and
-after patching (the module syntax-checks what it wrote). No copy of Proton's
-script is needed, and the fixture can never drift from the patch.
-"""
+"""patches/10-proton-native-steam.sh and its patch, on a fixture built from the patch."""
 
 import os
 import re
@@ -62,8 +44,7 @@ class PatchContentTests(unittest.TestCase):
                          if line.startswith("+") and not line.startswith("+++"))
 
     def test_it_carries_the_marker_everything_else_keys_on(self):
-        # The module's own check, tool auto-detection (winsteam-env.sh and
-        # winsteam/env.py) and winsteam_compat.works() all look for this line.
+        # The module, tool auto-detection and winsteam_compat.works() all look for this line.
         self.assertRegex(self.added(), MARKER)
 
     def test_it_has_the_four_functional_hunks(self):
@@ -86,11 +67,7 @@ class PatchContentTests(unittest.TestCase):
                 self.assertIn("PROTON_NATIVE_STEAM", hunk)
 
     def test_the_overlay_layer_is_only_left_enabled_for_native_steam(self):
-        # Upstream sets the variable to switch off the LINUX client's overlay
-        # when its Wayland bridge is off. The Windows client's layer manifest
-        # uses the same variable name, so under PROTON_NATIVE_STEAM setting it
-        # turns the Windows overlay off in native-Vulkan and D7VK games. The
-        # assignment has to survive for every other launch.
+        # The Windows overlay's manifest reads the same variable, so native Steam must not set it.
         hunk = next(h for h in self.hunks
                     if "DISABLE_VK_LAYER_VALVE_steam_overlay_1" in h)
         added = [l[1:] for l in hunk.splitlines() if l.startswith("+")]
@@ -101,8 +78,6 @@ class PatchContentTests(unittest.TestCase):
                       added[guard + 1])
 
     def test_it_has_no_debug_trace_and_no_machine_specific_path(self):
-        # 0.1 shipped a PROTON_TRACE_EXEC hunk that wrote the complete
-        # environment to a path under one user's home directory.
         self.assertNotIn("PROTON_TRACE_EXEC", self.text)
         self.assertNotIn("/home/", self.text)
         self.assertNotIn("env-dump", self.text)
@@ -128,9 +103,7 @@ class ModuleTestCase(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
 
     def older_module(self):
-        """The same module shipping the patch without its newest hunk -- the
-        overlay-layer one, added in 0.2.0 -- which is exactly what an
-        earlier WinSteam was."""
+        """The same module with the patch lacking its newest hunk, the overlay-layer one."""
         patches = self.tmp / "older" / "patches"
         (patches / "data").mkdir(parents=True)
         shutil.copy2(MODULE, patches)
@@ -235,8 +208,7 @@ class OlderPatchTests(ModuleTestCase):
         self.assertEqual(self.proton.read_text(), upgraded)
 
     def test_a_script_the_patch_does_not_fit_is_left_exactly_as_it_was(self):
-        # An older release's script: the launch check tries this at every
-        # start before it refuses, so it must leave nothing behind.
+        # The launch check tries this at every start, so a refusal must leave nothing behind.
         original = self.tool / "proton.orig"
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_overlay_1",
                       original.read_text())

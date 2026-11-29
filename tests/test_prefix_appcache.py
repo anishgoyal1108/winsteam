@@ -1,16 +1,4 @@
-"""A prefix's Steam/appcache is the prefix's own, never the Linux client's.
-
-Proton links <prefix>/drive_c/Program Files (x86)/Steam/appcache to the
-appcache of the Steam install it is told about whenever it creates a prefix.
-WinSteam then runs Valve's installer in that prefix, and the installer
-removes the appcache it finds. Measured 2026-11-26 in a sandbox, and on the
-developer's own Steam before that was understood: after `SteamSetup.exe /S`
-the LINUX client's appcache directory was gone and the link dangled.
-
-Nothing is installed here. The scripts run from a copy in which
-winsteam-run-in-prefix.sh is a stand-in that behaves as the two programs
-were seen to: wineboot leaves the link, the installer deletes through it.
-"""
+"""A prefix's Steam/appcache is the prefix's own, never the Linux client's."""
 
 import os
 import shutil
@@ -23,8 +11,7 @@ from tests.test_runtime import make_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 STEAM = Path("pfx") / "drive_c" / "Program Files (x86)" / "Steam"
-# wineboot: the prefix, and Proton's link. Anything else is the installer:
-# it removes whatever "appcache" leads to, then leaves a client behind.
+# wineboot makes Proton's link; the installer removes whatever "appcache" leads to.
 STAND_IN = """#!/bin/sh
 linux="$WINSTEAM_STEAM_ROOT/appcache"
 if [ "$1" = wineboot ]; then
@@ -104,8 +91,7 @@ class OwnAppcacheTests(AppcacheTestCase):
         self.assertLinuxCacheIntact()
 
     def test_a_link_to_nothing_becomes_a_directory_too(self):
-        # What the installer leaves: the Windows client would create the
-        # Linux client's appcache through it and move in.
+        # Through a dangling link the Windows client would create the Linux client's appcache.
         self.link(self.base / "gone")
 
         self.own_appcache()
@@ -134,8 +120,7 @@ class OwnAppcacheTests(AppcacheTestCase):
         self.assertFalse((self.prefix / STEAM).exists())
 
     def test_a_client_folder_with_no_appcache_gets_an_empty_one(self):
-        # What the installer leaves. With nothing there, Proton makes its
-        # link at the next start.
+        # With no appcache there, Proton makes its link at the next start.
         (self.prefix / STEAM).mkdir(parents=True)
         (self.prefix / STEAM / "Steam.exe").write_bytes(b"MZ")
 
@@ -186,8 +171,7 @@ class SetupTests(AppcacheTestCase):
                         result.stdout)
         self.assertLinuxCacheIntact()
         self.assertFalse(self.own.is_symlink())
-        # The installer took the directory away. It is back, or the first
-        # start is where Proton links it.
+        # An empty directory must be there, or Proton links it at the first start.
         self.assertTrue(self.own.is_dir())
         self.assertEqual(list(self.own.iterdir()), [])
 
@@ -209,7 +193,7 @@ class SetupTests(AppcacheTestCase):
 
 
 class LaunchTests(AppcacheTestCase):
-    """A prefix set up before the fix still holds the link."""
+    """A prefix that still holds Proton's link."""
 
     def setUp(self):
         super().setUp()
@@ -252,9 +236,7 @@ class LaunchTests(AppcacheTestCase):
         self.assertLinuxCacheIntact()
 
 
-# What Proton's own script does at every start (create_symlink): a link where
-# nothing is in the way, a link made again where one was, a real directory
-# left alone. Then the "client" writes its cache.
+# Proton at every start: links appcache unless a real directory is there.
 PROTON_AS_MEASURED = """#!/bin/sh
 # PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub
 a="$STEAM_COMPAT_DATA_PATH/pfx/drive_c/Program Files (x86)/Steam/appcache"
@@ -296,8 +278,7 @@ class FirstStartTests(LaunchTests):
         self.assertOwnCache()
 
     def test_the_stand_in_links_as_proton_does_when_nothing_owns_the_place(self):
-        # The stand-in on its own, so the two tests above cannot pass
-        # because it never links.
+        # Proves the stand-in links, so the tests above cannot pass because it never does.
         proton = self.steam / "compatibilitytools.d" / "a-build" / "proton"
         subprocess.run(
             ["sh", str(proton)], check=True, capture_output=True,

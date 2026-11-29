@@ -11,8 +11,7 @@ from unittest.mock import patch
 import winsteam.hid as hid
 
 
-# Report descriptors start with a Usage Page item followed by a Usage item.
-# 0x05 = one-byte Usage Page, 0x09 = one-byte Usage, 0x06 = two-byte Usage Page.
+# Descriptors start with a Usage Page item (0x05 or two-byte 0x06) and a Usage item (0x09).
 GAMEPAD = bytes([0x05, 0x01, 0x09, 0x05])
 MOUSE = bytes([0x05, 0x01, 0x09, 0x02])
 KEYBOARD = bytes([0x05, 0x01, 0x09, 0x06])
@@ -68,8 +67,7 @@ class _Sysfs:
 
 @contextlib.contextmanager
 def sysfs():
-    """A device tree of its own, and a module table of its own: without the
-    second, a test would read which products this machine's kernel knows."""
+    """A device tree and a module table of its own, so no test reads the host kernel's products."""
     with tempfile.TemporaryDirectory() as directory:
         tree = _Sysfs(Path(directory) / "devices")
         with patch.object(hid, "SYS_HID", tree.root), \
@@ -183,8 +181,7 @@ class GuessKindTests(unittest.TestCase):
 
     def test_an_unknown_generic_desktop_usage_gives_no_kind(self):
         with sysfs() as tree:
-            # 0x0E is a "system multi-axis controller"; not one of the classes
-            # this tool calls out.
+            # 0x0E is a system multi-axis controller, not one of the classes this tool calls out.
             node = tree.add(
                 "node", descriptor=bytes([0x05, 0x01, 0x09, 0x0E])
             )
@@ -193,8 +190,7 @@ class GuessKindTests(unittest.TestCase):
 
     def test_the_top_level_usage_wins_over_nested_control_usages(self):
         with sysfs() as tree:
-            # Usage Page (Generic Desktop), Usage (Mouse), Collection
-            # (Application), Usage (Pointer) -- the mouse is what matters.
+            # A mouse whose collection also holds Usage (Pointer): the mouse is what matters.
             node = tree.add("node", descriptor=bytes([
                 0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01,
             ]))
@@ -489,8 +485,7 @@ class MainTests(unittest.TestCase):
             self.assertEqual(json.loads(out), hid.devices())
 
     def test_the_json_form_is_valid_when_nothing_is_attached(self):
-        # Still valid JSON, and the same "nothing here" status the human form
-        # reports, so a caller can tell an empty bus from a listing.
+        # Valid JSON with the same "nothing here" status as the human form.
         with sysfs():
             code, out, _ = self._run(["winsteam_hid.py", "--json"])
 
@@ -619,9 +614,7 @@ class HidRootTests(unittest.TestCase):
                 self.assertEqual(hid.hid_root(), elsewhere)
 
 
-# Made-up devices throughout: the rule under test is "whatever the driver
-# handles", and a fixture carrying a real controller's ids would pass just as
-# well against a rule that listed them.
+# Made-up ids: a real controller's would also pass against a rule that listed them.
 PAD = ("0003:0000ABCD:00001001.0001", "0003:0000ABCD:00001001")
 PAD_TAG = "0xABCD/0x1001"
 OTHER = ("0003:00001111:00002222.0003", "0003:00001111:00002222")
@@ -730,8 +723,7 @@ class DriverProductsTests(unittest.TestCase):
 
 
 class RecordTypeTests(unittest.TestCase):
-    """HidDevice and RawHidAnswer are the shapes scan() and raw_hid() build,
-    which the --json output and Settings read."""
+    """HidDevice and RawHidAnswer are the shapes the --json output and Settings read."""
 
     def assertShape(self, record, kind):
         from typing import get_args, get_origin, get_type_hints
@@ -820,8 +812,7 @@ class RawHidTests(unittest.TestCase):
                          "every HID device, as configured")
 
     def test_products_the_driver_would_bind_follow_the_ones_plugged_in(self):
-        """A controller plugged in after the session started is judged
-        against the list the session started with."""
+        """A controller plugged in later is judged against the list the session started with."""
         with sysfs() as tree:
             tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
             tree.aliases(
@@ -836,8 +827,7 @@ class RawHidTests(unittest.TestCase):
         self.assertIn("2 more", hid.raw_hid_reason(answer))
 
     def test_every_entry_has_the_shape_wine_looks_for(self):
-        """Wine formats a device as 0x%04X/0x%04X and searches the list for
-        that text, so any other spelling matches nothing."""
+        """Wine formats a device as 0x%04X/0x%04X and searches the list for exactly that text."""
         with sysfs() as tree:
             tree.device("0003:000000AB:0000000C.0001",
                         "0003:000000AB:0000000C", "Short Ids",
@@ -849,8 +839,7 @@ class RawHidTests(unittest.TestCase):
                          "0x00AB/0x000C,0x00AB/0x000D")
 
     def test_a_list_wine_would_ignore_gives_up_unplugged_products_first(self):
-        """Wine's buffer is 1024 characters and a longer value is not cut
-        short but dropped whole, taking the plugged-in controller with it."""
+        """Wine drops a value over its 1024 characters whole, the plugged-in controller with it."""
         with sysfs() as tree:
             tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
             tree.aliases(*(
@@ -910,8 +899,7 @@ class RawListCommandTests(unittest.TestCase):
         self.assertTrue(lines[1])
 
     def test_a_config_as_the_settings_panel_wrote_it_still_gets_the_device(self):
-        """The panel writes WINSTEAM_HIDRAW= for nothing ticked. That line,
-        with no automatic switch beside it, is every existing config."""
+        """The panel writes WINSTEAM_HIDRAW= for nothing ticked and no automatic switch at all."""
         with sysfs() as tree:
             tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
             _, lines = self._run(config="WINSTEAM_HIDRAW=\n")
@@ -938,8 +926,7 @@ class RawListCommandTests(unittest.TestCase):
         self.assertEqual(on[0], PAD_TAG)
 
     def test_an_empty_variable_does_not_hide_the_config_file(self):
-        """winsteam-env.sh takes the file's value over an empty variable,
-        and a second reader that did not would disagree with it."""
+        """winsteam-env.sh takes the file's value over an empty variable, as this reader must."""
         with sysfs() as tree:
             tree.device(*PAD, "Some Pad", driver=hid.STEAM_INPUT_DRIVER)
             _, lines = self._run(

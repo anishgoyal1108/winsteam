@@ -18,12 +18,7 @@ from winsteam.game_env.validation import (EnvEntry, GameGpu,
 
 
 class ParseLayerTests(unittest.TestCase):
-    """Flatpak override files are key files, and empty means remove.
-
-    Measured against the installed Steam Flatpak: a host value for a name the
-    manifest sets to nothing does not arrive in the sandbox as an empty
-    string, it does not arrive at all.
-    """
+    """Flatpak override files are key files, and an empty value removes the name."""
 
     def test_an_environment_section_is_read_as_assignments(self):
         assigned, cleared = parse_layer(
@@ -117,9 +112,7 @@ class LayerOrderTests(unittest.TestCase):
         self.assertIn("home", labels[2])
 
     def test_the_installations_are_found_the_way_flatpak_finds_them(self):
-        # FLATPAK_SYSTEM_DIR and FLATPAK_USER_DIR are flatpak's own, and the
-        # user installation otherwise follows XDG_DATA_HOME. Reading fixed
-        # paths instead missed the overrides of anyone who had moved either.
+        # Flatpak reads FLATPAK_SYSTEM_DIR and FLATPAK_USER_DIR; XDG_DATA_HOME is the user fallback.
         def paths(**environment):
             cleared = {"FLATPAK_SYSTEM_DIR": "", "FLATPAK_USER_DIR": "",
                        "XDG_DATA_HOME": "", "HOME": "/home/someone"}
@@ -238,12 +231,7 @@ class MetadataTests(unittest.TestCase):
 
 
 class SandboxWarningTests(unittest.TestCase):
-    """The sandbox decides after WinSteam does, so the editor has to say so.
-
-    winsteam-game.sh exports on the host and lets flatpak run carry the value
-    across. Anything the sandbox assigns or unsets replaces that silently, and
-    nothing in the editor would otherwise show it.
-    """
+    """The sandbox assigns and unsets after WinSteam exports, so the editor has to say so."""
 
     def _check(self, text, sandbox):
         from winsteam.game_env.validation import parse_environment
@@ -323,11 +311,7 @@ class SandboxWarningTests(unittest.TestCase):
         self.assertEqual(issues, [])
 
     def test_a_group_carries_one_reason_however_many_variables(self):
-        """The panel prints every reason a group has, one after another.
-
-        A paragraph per variable pushed the later ones off the bottom of the
-        details box: seven findings reported, three of them readable.
-        """
+        """The panel prints every reason of a group, so one per variable hides the later ones."""
         names = ["MANGOHUD", "PROTON_LOG", "PROTON_ENABLE_WAYLAND", "WINEESYNC"]
         sandbox = SandboxEnvironment(
             {name: "1" for name in names}, frozenset(),
@@ -340,13 +324,7 @@ class SandboxWarningTests(unittest.TestCase):
         self.assertEqual(len({issue.reason for issue in issues}), 1)
 
     def test_the_advice_never_suggests_unset_env(self):
-        """It is not an undo. It is a stronger override.
-
-        --unset-env adds the name to unset-environment, so a variable the
-        sandbox merely forced becomes one the sandbox erases, and WinSteam can
-        no longer set it at all. Suggesting it turned three forced variables on
-        this machine into six erased ones.
-        """
+        """--unset-env makes the sandbox erase the variable, so WinSteam cannot set it at all."""
         names = ["MANGOHUD", "PROTON_LOG", "WINEESYNC"]
         sandbox = SandboxEnvironment(
             {name: "1" for name in names}, frozenset(),
@@ -409,14 +387,7 @@ class SandboxWarningTests(unittest.TestCase):
 
 
 class ManagedVariableBlindSpotTests(unittest.TestCase):
-    """The variables WinSteam sets for itself, not through the editor.
-
-    The first three checks compare the sandbox against what is in the editor,
-    so they can only see a name the user typed. MANGOHUD and PROTON_LOG were
-    caught because they were in global settings; MESA_VK_DEVICE_SELECT and
-    VK_DRIVER_FILES come from the GPU profile, never appear in that list, and
-    were erased in silence.
-    """
+    """Variables WinSteam sets for itself, such as the GPU profile's, are never in the editor."""
 
     GPU = ("MESA_VK_DEVICE_SELECT", "VK_DRIVER_FILES")
 
@@ -498,11 +469,7 @@ class ManagedVariableBlindSpotTests(unittest.TestCase):
         )
 
     def test_a_stock_manifest_default_is_not_turned_into_noise(self):
-        """MESA_GLSL_CACHE_DIR is cleared by the Steam Flatpak on every machine.
-
-        It only matters alongside PROTON_LOCAL_SHADER_CACHE, and warning about
-        it on every install would bury the findings that need acting on.
-        """
+        """Every Steam Flatpak clears MESA_GLSL_CACHE_DIR, so that alone is not a finding."""
         sandbox = SandboxEnvironment(
             {}, frozenset({"MESA_GLSL_CACHE_DIR"}),
             {"MESA_GLSL_CACHE_DIR": "the Steam Flatpak's own manifest"},
@@ -514,14 +481,7 @@ class ManagedVariableBlindSpotTests(unittest.TestCase):
 
 
 class GameGpuToldTests(unittest.TestCase):
-    """Told which GPU the game uses, the check reports the overrides that
-    beat that choice and not the ones that agree with it.
-
-    Untold, it reported every GPU variable in the overrides. A game set to
-    the card the overrides pin then raised "Environment settings need
-    attention" at every Play, for five pins that named its own card and two
-    cleared names WinSteam exports for no card (2026-11-27).
-    """
+    """Told the game's GPU, the check reports the overrides that beat it, not those that agree."""
 
     PINS = {
         "DRI_PRIME": "10de:2222",
@@ -619,10 +579,7 @@ class GameGpuToldTests(unittest.TestCase):
             ("Overridden by the Flatpak sandbox", key) for key in self.PINS})
 
     def test_with_a_profile_script_the_gpu_overrides_are_no_finding(self):
-        """The script rewrites the GPU variables of the overrides for
-        each game at launch. Every pin here steers elsewhere and every name
-        is one WinSteam exports, so only the flag can silence them; a
-        variable that is not the GPU's is still reported."""
+        """With a profile script only a variable that is not the GPU's is reported."""
         assigned = dict(self.PINS, MANGOHUD="1")
         game_gpu = GameGpu({key: "x" for key in self.CLEARED},
                            lambda key, value: False, scripted=True)
@@ -642,8 +599,7 @@ class GameGpuToldTests(unittest.TestCase):
                          set(self.PINS) | set(self.CLEARED) | {"MANGOHUD"})
 
     def test_the_nvidia_layer_switch_is_known_by_the_name_the_driver_reads(self):
-        """It was catalogued in capitals, which no driver reads and no
-        override file holds, so the pin was never listed."""
+        """The pin is listed under __VK_LAYER_NV_optimus, the spelling the driver reads."""
         sandbox = self.sandbox({"__VK_LAYER_NV_optimus": "NVIDIA_only"})
 
         issues = self._check(sandbox, None)

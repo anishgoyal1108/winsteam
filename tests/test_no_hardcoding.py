@@ -1,26 +1,4 @@
-"""Nothing shipped depends on a version or a piece of hardware by name.
-
-WinSteam was written, measured and debugged on one desktop, and its code kept
-picking up that desktop's particulars: a release tag in a message, a runtime
-name in four files, a USB product id deciding who is told about Steam Input.
-Each of those works here and is wrong somewhere else, or on the next release.
-
-So every literal of the shapes below, in the code the package installs, is
-one of three things:
-
-    read from the machine     nothing to write down, and nothing here
-    a pin in a data file      patches/compat-index.json, patches/compat-fingerprint,
-                              patches/steam-runtimes.tsv, a payload's
-                              provenance: not code, and not searched
-    a literal in code         has to be in ALLOWED below, with its reason
-
-ALLOWED is therefore the whole classification of what is left in code. A hit
-that is not listed fails, and so does a listed literal that is no longer
-there, so the list cannot drift into fiction.
-
-Comments and docstrings are not searched: they may, and should, say which
-release or which machine something was measured on.
-"""
+"""Nothing shipped names a version or a piece of hardware in code, unless ALLOWED lists it."""
 
 import io
 import re
@@ -60,9 +38,7 @@ SHAPES = {
     "USB id": re.compile(
         r"\b0x[0-9a-f]{4}/0x[0-9a-f]{4}\b|\b[0-9a-f]{4}:[0-9a-f]{4}\b"
         r"|\b(?:0x)?28de\b", re.I),
-    # Not a version or a device, and here for the same reason: which of two
-    # routes the cross-GPU payload takes depends on whether the machine lets
-    # the user open /dev/udmabuf, so nothing WinSteam says may promise one.
+    # The payload's route depends on whether the user may open /dev/udmabuf, so none is promised.
     "payload route": re.compile(r"udmabuf|zero[- ]copy", re.I),
 }
 
@@ -236,9 +212,7 @@ class NoHardcodingTests(unittest.TestCase):
                 self.assertGreater(len(reason.split()), 5)
 
     def test_the_prefix_app_id_is_never_spelled_out_where_it_is_exported(self):
-        # WINSTEAM_APPID names the prefix, and a second installation has
-        # another one. Two scripts exported the default as a number, so a
-        # link or a registry edit for that installation ran as the first.
+        # WINSTEAM_APPID names the prefix, and a second installation has another one.
         for path in shipped_files():
             if path.suffix != ".sh":
                 continue

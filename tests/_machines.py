@@ -1,30 +1,4 @@
-"""A machine other than the one the suite runs on, as a directory.
-
-WinSteam reads the hardware and the desktop from a handful of places: the
-DRM tree for cards and connectors, a compositor's own command for the outputs
-it drives, Flatpak's override files, the configured build's files, and the
-CPU's flag list. Every one of them can be pointed somewhere else, so a
-`Machine` lays those places out under a temporary directory and runs the
-real scripts and command lines against them.
-
-Nothing here is mocked inside WinSteam: the shell resolver starts the real
-GPU command line, which reads the tree. What is simulated is the machine.
-
-The seams, all of them environment variables or files:
-
-    WINSTEAM_SYS_DRM              cards and connectors (winsteam/gpu.py,
-                                  winsteam/display.py)
-    WINSTEAM_VULKAN_ICD_DIRS      where Vulkan driver manifests are
-    WINSTEAM_NVIDIA_VERSION_FILE  the NVIDIA kernel module's version file
-    WINSTEAM_CPUINFO              the CPU flags (winsteam-update.sh)
-    WINSTEAM_SYS_HID              HID devices (winsteam/hid.py)
-    WINSTEAM_MODULES_ALIAS        which products a kernel driver binds
-    FLATPAK_SYSTEM_DIR, HOME      Flatpak's override files
-    PATH                          which compositor tools exist, and what
-                                  they answer
-    XDG_CURRENT_DESKTOP, SWAYSOCK, HYPRLAND_INSTANCE_SIGNATURE
-                                  which desktop is running
-"""
+"""A simulated machine laid out as a directory that the real scripts run against."""
 
 import json
 import os
@@ -36,8 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
 FLATPAK_APP = "com.valvesoftware.Steam"
 
-# What upstream compiled into a winewayland that identifies the compositor
-# GPU by itself; patches/30-wine-cross-gpu-cef.sh looks for these bytes.
+# Bytes of a winewayland that identifies the compositor GPU by itself.
 NATIVE_MARKER = b"compositor main device PCI identity unavailable"
 
 # What patches/10-proton-native-steam.sh leaves in a proton script.
@@ -45,9 +18,7 @@ PATCHED_PROTON = (
     '#!/usr/bin/env python3\n'
     'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n')
 
-# The host commands the scripts under test need. The compositor tools are
-# deliberately not among them: a machine has the ones its fixture gives it,
-# whatever is installed on the machine running the suite.
+# Host commands the scripts need; compositor tools come only from a machine's fixture.
 HOST_TOOLS = (
     "sh", "python3", "awk", "sed", "grep", "head", "tail", "tr", "cut", "ls",
     "wc", "cat", "dirname", "basename", "sort", "cmp", "env", "mkdir", "rm",
@@ -56,8 +27,7 @@ HOST_TOOLS = (
     "od", "dd", "tar", "curl", "printf", "tee",
 )
 
-# A CTA-861 extension block whose HDR static metadata block lists the PQ
-# transfer function, after a base block: what an HDR monitor's EDID carries.
+# An HDR monitor's EDID: a CTA-861 block whose HDR static metadata lists PQ.
 EDID_SDR = bytes(128)
 EDID_HDR = bytes(128) + bytes(
     [0x02, 0x03, 0x08, 0x00, (7 << 5) | 3, 0x06, 0x05, 0x00]) + bytes(120)
@@ -91,7 +61,7 @@ class Machine:
                 (self.bin / name).symlink_to(found)
         self.cpu(CPU_FLAGS_V3)
 
-    # -- hardware ------------------------------------------------------------
+    # Hardware
     def gpu(self, card, vendor, device, slot, driver, boot=False):
         """A graphics card: vendor and device are PCI ids without 0x."""
         pci = self.devices / slot
@@ -142,8 +112,7 @@ class Machine:
                             f"p0000{product.upper()} {module}\n")
 
     def nvidia_driver(self, version="610.57.04"):
-        """The NVIDIA driver is installed: its Vulkan manifest and the
-        kernel module's version file exist."""
+        """The NVIDIA driver is installed: Vulkan manifest and module version file exist."""
         (self.icd / "nvidia_icd.json").write_text("{}\n")
         (self.base / "nvidia-version").write_text(
             f"NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  "
@@ -153,7 +122,7 @@ class Machine:
         (self.base / "cpuinfo").write_text(
             f"processor\t: 0\nflags\t\t: {flags}\n")
 
-    # -- desktop -------------------------------------------------------------
+    # Desktop
     def _tool(self, name, script):
         path = self.bin / name
         path.write_text("#!/bin/sh\n" + script)
@@ -203,7 +172,7 @@ class Machine:
         except OSError:
             return []
 
-    # -- Steam ---------------------------------------------------------------
+    # Steam
     def steam_flatpak(self, overrides=None):
         """Steam is the Flatpak, with these [Environment] overrides."""
         self.steam = (self.home / ".var" / "app" / FLATPAK_APP / ".local"
@@ -227,12 +196,7 @@ class Machine:
 
     def build(self, name="some-build", *, native=True, payload=False,
               runtime_appid=None):
-        """The configured Proton build.
-
-        native: its own winewayland identifies the compositor GPU, so it can
-        show an interface rendered on any GPU. payload: WinSteam's cross-GPU
-        libraries are installed in it.
-        """
+        """The configured Proton build: native winewayland or not, cross-GPU payload or not."""
         self.tool = self.steam / "compatibilitytools.d" / name
         unix = self.tool / "files" / "lib" / "wine" / "x86_64-unix"
         unix.mkdir(parents=True)
@@ -257,7 +221,7 @@ class Machine:
         """Lines of the user's ~/.config/winsteam/config."""
         self.config.update(settings)
 
-    # -- asking --------------------------------------------------------------
+    # Asking
     def environment(self, **extra):
         config = self.base / "winsteam-config"
         config.write_text("".join(
@@ -296,8 +260,7 @@ class Machine:
         return self.run("python3", "-B", str(ROOT / name), *args, **extra)
 
     def interface(self, **extra):
-        """How the Steam interface would be drawn: winsteam-cef.sh's own
-        report, as {mode, args, gpu, decision, flag, env}."""
+        """winsteam-cef.sh's report on the interface: {mode, args, gpu, decision, flag, env}."""
         result = self.script("winsteam-cef.sh", **extra)
         report = {"stderr": result.stderr, "rc": result.returncode}
         for line in result.stdout.splitlines():
@@ -306,9 +269,7 @@ class Machine:
         return report
 
     def settings_state(self, selector):
-        """What the Settings dialog is told about accelerating the interface
-        on this GPU: (acceleration can take effect, how the GPU relates to
-        the display). The Python half of what interface() resolves."""
+        """What Settings is told about accelerating the interface on this GPU."""
         result = self.run(
             "python3", "-B", "-c",
             "import sys; sys.path.insert(0, sys.argv[1])\n"
@@ -320,10 +281,7 @@ class Machine:
         return lines[0] == "1", lines[1]
 
     def play(self, card=None):
-        """What the launcher does with a game nobody has configured, by its
-        own methods on a stand-in window: (the card the game opens on, the
-        (category, variable) pairs the environment check raises at Play).
-        With `card`, the check is for a game moved to that card."""
+        """The card an unconfigured game opens on and what the environment check raises at Play."""
         result = self.run(
             "python3", "-B", "-c",
             "import sys; sys.path.insert(0, sys.argv[1])\n"
@@ -384,8 +342,7 @@ class Machine:
         return backend, capable
 
     def hdr_offer(self):
-        """The outputs the launcher offers an HDR switch for: connected,
-        HDR in the EDID, and part of the desktop where that can be told."""
+        """The outputs the launcher offers an HDR switch for."""
         offered = []
         for line in self.python("winsteam_hdr.py", "status").stdout.splitlines()[1:]:
             parts = line.split()
@@ -407,9 +364,7 @@ class Machine:
         return ""
 
     def raw_hid(self, **extra):
-        """What a session would pass to Windows as raw HID, resolved the way
-        the session script does it: through winsteam-env.sh, then
-        winsteam_hid.py raw-list. (value, reason)."""
+        """What a session would pass to Windows as raw HID: (value, reason)."""
         lines = self.shell(
             'python3 -B "$WINSTEAM_HOME/winsteam_hid.py" raw-list',
             **extra).split("\n")

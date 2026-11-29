@@ -159,8 +159,7 @@ class ConfirmAlignmentTests(GpuCliTestCase):
         return code
 
     def test_the_prompt_is_told_whether_the_overrides_beat_the_game_gpu(self):
-        # Asked about the game's selector (the second), passed on as the
-        # prompt's fourth argument.
+        # Asked about the game's selector (the second); the answer is the prompt's fourth argument.
         for pinned in (True, False):
             with self.subTest(pinned=pinned):
                 seen = []
@@ -236,8 +235,7 @@ class EnvTests(GpuCliTestCase):
         self.assertEqual(out, "")
 
     def test_nothing_to_change_exits_non_zero_and_prints_nothing(self):
-        # The shell wrappers use the exit code to decide whether to export
-        # anything, so "no change" must not look like an empty successful run.
+        # The shell wrappers export only on exit code 0, so "no change" must not look like success.
         for selector in ("auto", "default", ""):
             with self.subTest(selector=selector):
                 code, out = self.run_command("env", selector)
@@ -264,8 +262,7 @@ class EnvTests(GpuCliTestCase):
         self.assertNotIn("DRI_PRIME=", out)
 
     def test_the_printed_text_parses_back_into_the_same_assignments(self):
-        # The output is consumed by `export $(winsteam_gpu.py env ...)`, so it
-        # has to survive a plain whitespace split.
+        # The output feeds `export $(winsteam_gpu.py env ...)` and must survive a whitespace split.
         for selector in ("card0", "card1", "card2", "0", "1", "2",
                          "amd", "nvidia", "0000:01:00.0"):
             with self.subTest(selector=selector):
@@ -330,8 +327,7 @@ class ConfirmTests(GpuCliTestCase):
         self.assertEqual(self.run_command("confirm", "card0")[0], 2)
 
     def test_a_selector_that_names_no_gpu_is_reported_without_a_dialog(self):
-        # There is nothing to confirm if either side cannot be resolved, and
-        # this path must not reach the toolkit at all.
+        # With either side unresolved there is nothing to confirm, and the toolkit is never reached.
         for first, second in (("card9", "card0"), ("card0", "card9"),
                               ("auto", "card0"), ("card0", "auto")):
             with self.subTest(first=first, second=second):
@@ -367,9 +363,7 @@ class UsageTests(GpuCliTestCase):
 
 
 class CefResolveTests(GpuCliTestCase):
-    """cef-resolve: how the Steam interface is rendered, decided by
-    winsteam.compat and printed as shell assignments for winsteam-cef.sh
-    to eval."""
+    """cef-resolve prints winsteam.compat's rendering decision as shell assignments to eval."""
 
     NAMES = ["WINSTEAM_CEF_FLAG", "WINSTEAM_CEF_ENV", "WINSTEAM_CEF_RESOLVED",
              "WINSTEAM_CEF_DXVK_CONFIG", "WINSTEAM_CEF_CROSS_WHY"]
@@ -454,8 +448,7 @@ class CefResolveTests(GpuCliTestCase):
             "WINSTEAM_CEF_CROSS_WHY": ""})
 
     def test_the_gpu_module_loads_the_rule_only_for_this_verb(self):
-        # winsteam.compat imports this module, and the other verbs run on
-        # every client start: they do not load it.
+        # The other verbs run on every client start, so they must not load winsteam.compat.
         result = subprocess.run(
             [sys.executable, "-B", "-c",
              "import sys, winsteam.gpu\n"
@@ -488,8 +481,7 @@ class CurrentProfileTests(GpuCliTestCase):
         self.assertEqual(self.calls[0][0][-1], FLATPAK_APP)
 
     def test_a_steam_root_in_the_flatpak_data_is_read_as_flatpak(self):
-        # /usr/bin/winsteam-gpu sets only WINSTEAM_HOME: the backend is
-        # worked out from the Steam root, as winsteam-env.sh does.
+        # /usr/bin/winsteam-gpu sets only WINSTEAM_HOME, so the backend comes from the Steam root.
         root = (self.base / "home" / ".var/app/com.valvesoftware.Steam"
                 / ".local/share/Steam")
         (root / "steamapps").mkdir(parents=True)

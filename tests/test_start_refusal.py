@@ -1,15 +1,4 @@
-"""A start from outside the launcher asks the install state first.
-
-The launcher refuses Play for a game that is installed and cannot start yet.
-A desktop entry and `winsteam-game.sh APPID` did not ask: they started the
-session and handed the game to a client that could not run it. Now the
-launch script asks winsteam_games.py before it starts anything, and refuses
-with the launcher's text, rc 5.
-
-Every fixture holds a Windows executable in the game's tree, so the tree
-alone would call the game ready: only the manifest (or the app cache) can
-give a refusal.
-"""
+"""A start from outside the launcher asks the install state first."""
 
 import os
 import pty
@@ -82,8 +71,7 @@ class StartRefusalTests(unittest.TestCase):
         self.assertIn("newer build", self.refusal())
 
     def test_another_platforms_files_are_refused(self):
-        # Fully installed, an .exe in the tree: only the app cache's word on
-        # the depot says these are the Linux build's files.
+        # Only the app cache's word on the depot says these are the Linux build's files.
         write_game(self.library, flags="4", depots=["9001"])
         metadata = {APPID: {"depots": {"9001": ("linux",)}}}
 
@@ -114,8 +102,7 @@ class StartRefusalTests(unittest.TestCase):
 
 
 class TextTests(unittest.TestCase):
-    # The launcher's dialogs as they read before the texts moved to
-    # winsteam.games: Play says exactly what it said.
+    # The launcher's dialog texts, word for word.
     DIALOGS = {
         games.REASON_LINUX_FILES:
             "This game still has its Linux files, so Windows Steam cannot "
@@ -237,12 +224,7 @@ class GameNameTests(unittest.TestCase):
 
 
 class LaunchScriptTests(unittest.TestCase):
-    """The whole of winsteam-game.sh, with WINSTEAM_HOME a directory of
-    stand-ins: the real winsteam-env.sh and winsteam_games.py, and helpers
-    that only write down that they were called. A launch the gate lets
-    through reaches the stand-in wrapper, which ends it with rc 1.
-    winsteam_compat.py is there because winsteam.env reads build tags with
-    it."""
+    """The whole of winsteam-game.sh, with WINSTEAM_HOME a directory of stand-ins."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -354,8 +336,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertIn("refused: the install cannot start yet", self.log())
 
     def test_an_appid_that_is_not_a_number_is_a_usage_error(self):
-        # winsteam_games.py refuses it too, but by then the script would
-        # have taken its usage line for the game's name and gone on.
+        # The script refuses it itself, before it asks winsteam_games.py for the game's name.
         write_game(self.steam, flags="4")
 
         result = self.launch(appid="abc")
@@ -376,10 +357,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_a_started_client_gets_the_game_and_postlaunch_its_pid(self):
-        # The launch tail: PRELAUNCH, the rungameid dispatch, the pid hunt
-        # in the client's log and POSTLAUNCH. The wrapper stub becomes a
-        # stand-in client: this interpreter named steam.exe in the
-        # fixture's prefix, alive for four seconds; sleep is an instant exit.
+        # The wrapper stub becomes a stand-in client named steam.exe in the fixture's prefix.
         installdir = f"Fixture Game {uuid.uuid4().hex}"
         write_game(self.steam, flags="4", installdir=installdir)
         python = os.path.realpath(sys.executable)
@@ -445,9 +423,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertNotIn("install check", result.stderr + self.log())
         self.assertFalse((self.base / "notified").exists())
 
-    # The check itself failing says nothing about the game. It happened
-    # where winsteam_games.py could not import and an unfinished
-    # install started without a word. The start goes on, and says so.
+    # The check itself failing says nothing about the game: the start goes on, and says so.
     WARNING = ("WARNING: the install check for Fixture Game could not run "
                "(exit {rc}; see {log}). The game starts without it.\n")
 
@@ -495,9 +471,7 @@ class LaunchScriptTests(unittest.TestCase):
                 self.assertIn("run-winsteam-safe.sh ", self.calls())
                 self.assertNotIn("cannot start yet", result.stderr)
 
-    # No NAME= in the games file, and the messages name the game as
-    # Steam does. The manifest's name differs from the games file's here,
-    # so each message shows which one it took.
+    # The manifest's name differs from the games file's, so each message shows which one it took.
     def test_a_game_with_no_section_is_named_as_steam_names_it(self):
         (self.base / "games.conf").write_text("")
         write_game(self.steam, flags="2", name="Half-Life 2")

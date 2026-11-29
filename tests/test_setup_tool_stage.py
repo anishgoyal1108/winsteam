@@ -1,15 +1,4 @@
-"""Setup's "Installing the Proton build" stage: which build it asks for.
-
-Until 2026-11-26 a run that named no build asked for the one in
-patches/supported-tag. With two builds on the whitelist that became visible:
-a re-run of setup on an install that used the other one called the updater
-for the file's build ("installing requested release", which nobody had
-requested), and with the network down the re-run failed at "could not
-install the compat tool" although a working build was installed.
-
-The scripts run from a copy in which winsteam-update.sh is a stub that
-records how it was called and leaves behind what a real install would.
-"""
+"""Setup's "Installing the Proton build" stage: which build it asks for."""
 
 import os
 import shutil
@@ -115,8 +104,7 @@ class ToolStageTests(unittest.TestCase):
         self.assertEqual(self.configured(), "WINSTEAM_TOOL=found-on-disk")
 
     def test_the_line_is_added_below_what_the_config_already_holds(self):
-        # The wizard writes the prefix and the libraries before setup runs,
-        # and a file written by hand may not end its last line.
+        # A config written by hand may not end its last line.
         self.install("found-on-disk")
         self.config.write_text("# mine\nWINSTEAM_LIBRARIES=")
 

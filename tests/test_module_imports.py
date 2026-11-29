@@ -1,9 +1,4 @@
-"""Where the modules that were tidied take their imports from.
-
-Imports sit at the top of a module. A function-level import is kept only
-where KEPT gives its reason, which the module says beside it: an import
-cycle, Qt kept off a headless path, or an optional dependency.
-"""
+"""Imports sit at the top of a module; a function-level import needs a reason listed in KEPT."""
 import ast
 import os
 import subprocess
@@ -26,8 +21,7 @@ _QT_FOR_ONE_VERB = ("Qt for the one GUI verb (confirm); every other verb "
 _QT_FALLBACK = ("Qt is the fallback renderer behind rsvg-convert and "
                 "Inkscape, so a machine without PyQt6 still installs the icon")
 
-# (module, function, imported module): the deferrals that stay, each with
-# its reason. The module says the same beside the import.
+# (module, function, imported module): the deferrals that stay, each with its reason.
 KEPT = {
     ("winsteam/perms.py", "main", "winsteam.env"):
         "a caller replaces winsteam.env.env before main runs",
@@ -56,9 +50,7 @@ KEPT = {
 
 
 def function_imports(path):
-    """(function, imported module) for every import inside a function. A
-    `from winsteam import X` is winsteam.X, one entry per name, so the
-    package imports of one function are told apart."""
+    """(function, module) per import inside a function; `from winsteam import X` is winsteam.X."""
     tree = ast.parse((ROOT / path).read_text())
     found = []
     for function in ast.walk(tree):
@@ -136,8 +128,7 @@ class ModuleImportTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_every_import_inside_a_function_has_a_stated_reason(self):
-        """A shipped module imports at its top; a deferral is a KEPT entry,
-        and every KEPT entry is still an import where it says."""
+        """A shipped module imports at its top; a deferral is a KEPT entry that still exists."""
         found = set()
         for path in shipped_files():
             relative = path.relative_to(ROOT).as_posix()
@@ -147,8 +138,7 @@ class ModuleImportTests(unittest.TestCase):
         self.assertEqual(sorted(set(KEPT) - found), [])
 
     def test_the_display_module_loads_no_environment_validator(self):
-        """winsteam_hdr runs on every start and needs only the layer probe,
-        not the environment validator and its catalogues."""
+        """winsteam_hdr runs on every start and needs only the layer probe, not the validator."""
         result = subprocess.run(
             [sys.executable, "-B", "-c",
              "import sys, winsteam.display; "
@@ -162,8 +152,7 @@ class ModuleImportTests(unittest.TestCase):
 
 class SharedRecordImportTests(unittest.TestCase):
     def test_the_issue_record_is_imported_only_from_severity(self):
-        """Renderer configs and dxwrapper INI files report through one
-        ConfigIssue, defined in winsteam.severity; no module passes it on."""
+        """Every module imports ConfigIssue from winsteam.severity, where it is defined."""
         found = []
         for path in python_files():
             for node in ast.walk(ast.parse(path.read_text())):
@@ -178,8 +167,7 @@ class SharedRecordImportTests(unittest.TestCase):
         )
 
     def test_atomic_write_is_imported_only_from_its_own_module(self):
-        """The archive clients write through winsteam.atomicfile, as every
-        other writer does; no module passes the function on."""
+        """Every writer imports atomic_write from winsteam.atomicfile; no module passes it on."""
         found = []
         for path in python_files():
             for node in ast.walk(ast.parse(path.read_text())):
@@ -197,8 +185,7 @@ class SharedRecordImportTests(unittest.TestCase):
 
 class SingleDefinitionTests(unittest.TestCase):
     def test_a_main_guard_is_the_last_statement_of_its_module(self):
-        """Code below the guard is not defined when the module runs as a
-        script, so a guard in the middle runs against half a module."""
+        """Code below the guard is not defined when the module runs as a script."""
         guarded = 0
         for path in shipped_files():
             body = ast.parse(path.read_text()).body
@@ -211,8 +198,7 @@ class SingleDefinitionTests(unittest.TestCase):
         self.assertGreater(guarded, 1)
 
     def test_the_patched_proton_marker_is_compiled_in_one_module(self):
-        """The Python half reads winsteam_compat.PROTON_MARKER; the shell
-        scripts and the patch's own test keep their copies."""
+        """Python code reads winsteam_compat.PROTON_MARKER; shell scripts keep their own copies."""
         holders = [path.relative_to(ROOT).as_posix() for path in shipped_files()
                    if "bypassing (the )?builtin steam" in path.read_text()]
         self.assertEqual(holders, ["winsteam_compat.py"])

@@ -25,8 +25,7 @@ class ArtIconTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.header = Path(self._tmp.name) / "header.png"
-        # Steam's header art is 460 x 215; one solid colour, so every pixel
-        # of the thumbnail says what was done to it.
+        # Steam's header size in one solid colour, so every thumbnail pixel shows what was done.
         image = QImage(460, 215, QImage.Format.Format_ARGB32)
         image.fill(QColor(200, 30, 30))
         self.assertTrue(image.save(str(self.header)))
@@ -69,8 +68,7 @@ class ArtIconTests(unittest.TestCase):
 
         self.assertEqual(plain.alpha(), 255)
         self.assertAlmostEqual(faded.alpha(), round(255 * 0.35), delta=3)
-        # Faded, not greyed: the colour stays (premultiplied alpha rounds it
-        # by a step at most).
+        # Faded, not greyed: the colour stays, within the rounding of premultiplied alpha.
         for a, b in ((faded.red(), plain.red()), (faded.green(), plain.green()),
                      (faded.blue(), plain.blue())):
             self.assertAlmostEqual(a, b, delta=2)

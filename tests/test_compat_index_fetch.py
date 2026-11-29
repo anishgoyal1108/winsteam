@@ -1,26 +1,4 @@
-"""Fetching a newer compatibility index, and what is allowed to come of it.
-
-WinSteam ships a list of measured builds (patches/compat-index.json) and
-reads a newer one from an address, by default the same file on the default
-branch of its own repository. Run for real in a sandbox on 2026-11-26, the
-fetch as it was did five things these tests now keep out:
-
-  * a tag from the fetched copy was offered whatever it looked like: one with
-    a line break became two lines of `list --plain`, and `../../outside`
-    would have been a directory name;
-  * the fetched copy overruled the shipped one for good, with nothing saying
-    which patches it had been measured against. This release's own index
-    calls three builds incompatible that the previous one called supported,
-    and both are right, each for its own patches;
-  * the address was only read from the environment, never from the config
-    file;
-  * a transfer cut short left its half beside the cache;
-  * the two windows that asked did so on their own thread, for up to fifteen
-    seconds when nothing answered.
-
-No test here reaches the network: addresses are file:// paths or a server on
-127.0.0.1 that lives in the test.
-"""
+"""Fetching a newer compatibility index and what may come of it; no test reaches the network."""
 
 import http.server
 import json
@@ -59,8 +37,7 @@ def build(status="supported", epoch=1, reason=""):
 
 
 class _Feed(http.server.BaseHTTPRequestHandler):
-    """Serves the server's `body` at any path. The first path segment picks
-    a fault: missing, busy, page, cut, silent."""
+    """Serves the server's `body` at any path; the first path segment picks a fault."""
 
     def log_message(self, *_args):
         pass
@@ -108,8 +85,7 @@ class FeedCase(unittest.TestCase):
         server.asked = []
         server.silence = 6
         server.body = document({"fetched-new": build(epoch=20)}).encode()
-        # Polled often: shutdown() waits for the next poll, and half a second
-        # of that per test would be half a minute for this file.
+        # Polled often, because shutdown() waits for the next poll.
         thread = threading.Thread(target=server.serve_forever,
                                   kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
@@ -181,7 +157,7 @@ class TagShapeTests(unittest.TestCase):
 
 
 class PatchsetTests(unittest.TestCase):
-    """Which patches an index was measured against, as one short name."""
+    """Which patches an index was made for, as one short name."""
 
     def patches(self, tmp, patch_text="hunk one\n", commit="a" * 40,
                 fingerprints=("f" * 64,)):
@@ -196,9 +172,7 @@ class PatchsetTests(unittest.TestCase):
         return root
 
     def test_the_shipped_index_names_the_patches_that_ship_with_it(self):
-        # Fails when a patch changes and the index is left as it was: its
-        # verdicts were measured against the old patch. Measure the builds
-        # again (winsteam_compat.py index-add), which writes the new name.
+        # Fails when a patch changes and the index is not rebuilt with winsteam_compat.py index-add.
         self.assertEqual(PATCHSET, compat.patchset(ROOT / "patches"))
         self.assertEqual(compat.index_patchset(SHIPPED), PATCHSET)
 
@@ -273,8 +247,7 @@ class MergeTests(FeedCase):
         self.assertEqual(merged["shipped-bad"]["reason"], "its D7VK is older")
 
     def test_a_fetched_copy_for_other_patches_is_not_read_at_all(self):
-        # What a copy fetched before an upgrade is, and what the published
-        # index becomes for an install the patches have moved on from.
+        # A fetched copy made for other patches than this install's.
         self.fetched({"shipped-good": build("incompatible", 10, "re-tagged"),
                       "fetched-new": build(epoch=20)}, patchset=THEIRS)
 
@@ -352,7 +325,7 @@ class FetchTests(FeedCase):
                          ["/index.json", "/mirror/index.json"])
 
     def test_an_attempt_that_failed_counts_for_the_day(self):
-        # A machine that is offline tries once a day, not once per window.
+        # An offline machine tries once a day, not once per window.
         self.assertEqual(self.refresh("/missing/index.json")[0],
                          compat.UNREACHABLE)
         self.assertEqual(self.refresh("/missing/index.json")[0], compat.FRESH)
@@ -437,8 +410,7 @@ class FetchTests(FeedCase):
                      builds={"unnamed": build(epoch=99)}, patchset=[OURS])
 
     def test_more_than_a_megabyte_is_not_an_index(self):
-        # curl stops at the size the server announces; were it not
-        # announced, what arrived would be measured here.
+        # Either outcome: curl stops at the announced size, or the reader rejects what arrived.
         self.failing("/index.json", (compat.UNREACHABLE, compat.MALFORMED),
                      builds={"padded": build()},
                      padding="x" * (compat.INDEX_MAX_BYTES + 1))
@@ -617,8 +589,7 @@ class InfoTests(FeedCase):
 
 
 class ShellCase(unittest.TestCase):
-    """winsteam-update.sh against the real tree, with its own home, cache
-    and a directory standing in for GitHub."""
+    """winsteam-update.sh against the real tree, with its own home, cache and stand-in GitHub."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -693,8 +664,7 @@ class DefaultAddressTests(ShellCase):
         self.assertTrue((ROOT / "patches" / "compat-index.json").is_file())
 
     def test_a_process_started_by_a_script_is_handed_the_same_address(self):
-        # The python half works the default out for itself; a child that is
-        # handed one must be handed the same one.
+        # A child that is handed an address gets the same one the python half works out.
         environment = {key: value for key, value in os.environ.items()
                        if not key.startswith("WINSTEAM_")}
         environment["HOME"] = str(self.home)
@@ -925,8 +895,7 @@ class UpdaterFetchTests(ShellCase):
 
 
 class NothingOnTheWayToAGameTests(unittest.TestCase):
-    """The fetch belongs to the updater. Starting Steam or a game never
-    waits for it, because nothing on that path can start it."""
+    """Starting Steam or a game never waits for the fetch: nothing on that path can start it."""
 
     # Everything a launch goes through, from the desktop entry to the client.
     LAUNCH_PATH = ("run-winsteam-safe.sh", "winsteam-game.sh",
@@ -1000,8 +969,7 @@ class NothingOnTheWayToAGameTests(unittest.TestCase):
 
 
 class PythonHalfTests(unittest.TestCase):
-    """winsteam/compat.py: the wrapper the settings button uses, and which
-    copies the windows read."""
+    """winsteam/compat.py: the settings button's wrapper, and which copies the windows read."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1087,8 +1055,7 @@ class PythonHalfTests(unittest.TestCase):
                          ["shipped-good"])
 
     def test_the_reader_offers_only_what_its_callers_use(self):
-        # The status words, the bool refresh, the schema and the per-tag
-        # readers are winsteam_compat's; the reader passes none of them on.
+        # Status words, refresh, schema and per-tag readers stay in winsteam_compat.
         from winsteam import compat as reader
 
         for name in ("refresh", "SUPPORTED", "INCOMPATIBLE", "UNKNOWN",

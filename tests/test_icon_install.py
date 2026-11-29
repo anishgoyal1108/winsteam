@@ -495,8 +495,7 @@ class SourceOverrideTests(unittest.TestCase):
                              / "winsteam-mark.svg")
 
     def test_the_tree_the_environment_resolved_is_the_source(self):
-        # A WINSTEAM_HOME from the config file counts as one from the
-        # environment does; source_svg reads the resolved value.
+        # source_svg reads the resolved WINSTEAM_HOME, so one from the config file counts too.
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {}, clear=False):
             os.environ.pop("WINSTEAM_HOME", None)
@@ -543,8 +542,7 @@ class RenderVerificationTests(unittest.TestCase):
             self.assertFalse(icon._render_external(svg, png, 32))
 
     def test_a_stale_file_from_an_earlier_run_is_not_a_rendered_size(self):
-        # rsvg-convert exits 0 without touching the file; the previous
-        # rendering is still there and must not be counted as this one.
+        # rsvg-convert exits 0 without touching the file, so the previous rendering is still there.
         with self._workspace() as (svg, png):
             png.write_bytes(b"not a png either")
             with patch.object(

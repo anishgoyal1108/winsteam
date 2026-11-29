@@ -10,11 +10,7 @@ from winsteam.files import open_directory
 
 
 class OpenDirectoryTests(unittest.TestCase):
-    """Ask the desktop to open a folder, and say so when it cannot.
-
-    A button that silently does nothing reads as a broken button, so every
-    path out of here either starts something or explains itself.
-    """
+    """Ask the desktop to open a folder, and say so when it cannot."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -26,12 +22,7 @@ class OpenDirectoryTests(unittest.TestCase):
         self.calls.append(command)
 
     def test_the_desktop_default_is_asked_first(self):
-        """xdg-open, not a named file manager.
-
-        Looking for dolphin or nautilus by name would ignore a user who set
-        something else, and would pick the wrong one on a machine with both
-        installed.
-        """
+        """xdg-open, not a named file manager, so the user's own default is respected."""
         opened, message = open_directory(self.path, spawn=self._spawn)
 
         self.assertTrue(opened)

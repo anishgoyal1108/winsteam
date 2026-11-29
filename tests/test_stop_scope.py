@@ -1,23 +1,4 @@
-"""winsteam-stop.sh, run whole against stand-ins.
-
-
-The stop once signalled every run-winsteam-safe.sh on the machine,
-which is why the tests of tests/test_shell_scripts.py only ever ran one step
-of it. It now stops the wrapper that serves its own prefix, so the whole
-script runs here: every process it may touch is a stand-in started by the
-test, named like the real one, and placed in this test's prefix or in
-another one by its WINEPREFIX.
-
-- Stand-in wrappers are shell scripts named run-winsteam-safe.sh; they note
-  a TERM in a file and can start a child in a prefix.
-- Stand-in clients are Python processes that rename themselves (prctl
-  PR_SET_NAME) to steam.exe or wineserver, note a TERM, and leave when a
-  file appears. One can make itself undumpable, which makes its environment
-  unreadable to the same user.
-- WINSTEAM_HOME points at a directory with a stand-in URL handler, which
-  notes what it was asked and, when told to, has the client leave the way
-  steam://exit makes it leave.
-"""
+"""winsteam-stop.sh, run whole against stand-in wrappers, clients and URL handler."""
 
 import os
 import shutil
@@ -104,9 +85,7 @@ class StopTestCase(unittest.TestCase):
         self.addCleanup(self.reap)
 
     def reap(self):
-        """Every stand-in started in a session of its own, so its whole
-        group goes, grandchildren included: a wrapper's child outlived the
-        wrapper once and was a steam.exe left running on the machine."""
+        """Kill every stand-in's whole process group, grandchildren included."""
         for process in self.processes:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -257,10 +236,7 @@ while :; do sleep 0.1; done
 
 
 class ComingLaunchTests(StopTestCase):
-    """What Force Kill would do for a launch still coming up, before
-    any process of the prefix exists. The stop finds nothing to stop and
-    says so, and the launch goes on to start the client after it; that is
-    why the close question does not offer Force Kill then."""
+    """A stop during a launch still coming up finds nothing to stop, and the launch goes on."""
 
     def launch(self, take_session):
         directory = self.base / "launch"
@@ -293,8 +269,7 @@ class ComingLaunchTests(StopTestCase):
 
 
 class AskToExitTests(StopTestCase):
-    """The client is asked through steam://exit, never with a start,
-    and only a client that has not gone after that gets TERM."""
+    """The client is asked through steam://exit, never with a start; TERM only if it stays."""
 
     def test_a_client_that_leaves_when_asked_gets_no_signal(self):
         record = self.base / "client.rec"
@@ -345,8 +320,7 @@ class AskToExitTests(StopTestCase):
 
 
 class UnreadableTests(StopTestCase):
-    """A Windows Steam process of this user whose environment cannot be
-    read may be this prefix's, so the stop does not say it is stopped."""
+    """A Steam process whose environment cannot be read may be this prefix's: not called stopped."""
 
     def test_the_stop_says_it_cannot_tell(self):
         record = self.base / "hidden.rec"
@@ -385,8 +359,7 @@ class UnreadableTests(StopTestCase):
 
 
 class SessionNameTests(StopTestCase):
-    """Whose environment the session carried is nobody's once it is
-    stopped."""
+    """Whose environment the session carried is nobody's once it is stopped."""
 
     def test_a_stop_takes_the_name_away(self):
         (self.state / "session-appid").write_text("105600")
@@ -406,8 +379,7 @@ class SessionNameTests(StopTestCase):
 
 
 class NoColdStartTests(unittest.TestCase):
-    """The real URL handler, asked not to start a client, does not.
-    Its directory is a copy with a stand-in wrapper that notes a start."""
+    """The real URL handler, asked not to start a client, does not."""
 
     def test_nothing_is_started_and_it_says_so(self):
         with tempfile.TemporaryDirectory() as directory:

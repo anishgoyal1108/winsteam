@@ -80,12 +80,7 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        # Last of the clean-ups, after the patches below are undone. A save
-        # reloads env (write_config), which empties it; undoing the patches
-        # then puts back only the patched names, unresolved, and the next
-        # test's first read of any other name resolved this machine's own
-        # environment over that test's patches. Resolved before they are
-        # made, so that undoing each one puts its value back.
+        # Runs last: env is resolved before the patches so that undoing each puts its value back.
         self.addCleanup(env.reload)
         _ = env.home
 
@@ -124,12 +119,7 @@ class SettingsDialogTestCase(unittest.TestCase):
             ("extra_libraries", []),
             ("flatpak", False),
             ("state", self.root / "state"),
-            # The build list reads the compatibility index, whose fetched copy
-            # lives in the cache. Leaving it unpatched let the first access
-            # resolve the *real* environment, which quietly replaced every
-            # value above with this machine's own and turned an ordinary save
-            # into a modal "critical settings changed" dialog that never
-            # returned.
+            # The build list reads the compatibility index from the cache.
             ("cache", self.root / "cache"),
         ):
             self.enter(mock.patch.object(env, name, value))
@@ -137,14 +127,12 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.devices = []
         self.display = None
         self.hid = []
-        # Whether the cross-GPU CEF payload is installed in the configured
-        # build. Read from the fabricated tool otherwise, which has none.
+        # Whether the configured build has the cross-GPU CEF payload; the fabricated tool has none.
         self.cef_usable = True
         self.enter(mock.patch.object(
             dialog_module.compat_mod, "cef_gpu_usable",
             lambda *_args: self.cef_usable))
-        # How the saved interface GPU relates to the display. Asked of this
-        # machine's compositor otherwise.
+        # How the saved interface GPU relates to the display, instead of asking the compositor.
         self.cef_crossed = ""
         self.enter(mock.patch.object(
             dialog_module.compat_mod, "cef_cross_gpu_state",
@@ -180,7 +168,7 @@ class SettingsDialogTestCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return value
 
-    # -- fixtures ---------------------------------------------------------
+    # Fixtures
     def write_config(self, text):
         self.config_path.write_text(text)
 
@@ -221,7 +209,6 @@ class InstallationReportTests(SettingsDialogTestCase):
         self.assertIn("not found", texts)
 
     def test_where_linux_steams_tools_are_is_reported(self):
-        # The line Settings shows for it.
         with mock.patch.object(env, "steam_root", self.root / "Steam"), \
                 mock.patch.object(env, "tools_library_dir", self.root / "SteamLinuxTools"), \
                 mock.patch.object(dialog_module.tools_library, "summary",
@@ -247,8 +234,7 @@ class InstallationReportTests(SettingsDialogTestCase):
         self.assertIn(str(self.root / "Steam"), texts)
 
     def test_the_capitalised_client_spelling_also_counts_as_installed(self):
-        # SteamSetup.exe writes Steam.exe; wine does not care about case but
-        # the host filesystem does.
+        # SteamSetup.exe writes Steam.exe: wine ignores case but the host filesystem does not.
         self.steam_dir.mkdir(parents=True)
         (self.steam_dir / "Steam.exe").write_text("")
         dialog = self.build()
@@ -543,8 +529,7 @@ class EnvironmentSaveTests(SettingsDialogTestCase):
             "WINSTEAM_ALLOW_CUSTOM_ENV=0\n"
         )
         dialog = self.build()
-        # The dialog has to switch custom entries on by itself, otherwise
-        # simply opening settings and saving would delete them.
+        # The dialog switches custom entries on by itself, or opening and saving would delete them.
         self.assertTrue(dialog.environment_section.allow_custom.isChecked())
         dialog.save()
         stored = self.stored_config()
@@ -680,9 +665,7 @@ class AppearanceTests(SettingsDialogTestCase):
         self.assertEqual(self.applied, [saved])
 
     def test_a_retired_accent_is_presented_and_saved_the_same_way(self):
-        # The engine normalises the value it can no longer honour; the dialog
-        # must agree, so that opening settings and cancelling leaves the same
-        # look as opening settings and saving.
+        # The dialog normalises the value as the engine does, so cancel and save look the same.
         self.write_config(f"WINSTEAM_THEME_ACCENT={RETIRED_ACCENT}\n")
         dialog = self.build()
         expected = theme_preferences(
@@ -723,7 +706,6 @@ class GpuSaveTests(SettingsDialogTestCase):
         self.assertEqual(dialog.gpu_section.cross_note.text(), "")
 
     def test_the_frame_limit_round_trips(self):
-        # The interface's frame limit.
         self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=0000:02:00.0\n"
                           "WINSTEAM_CEF_FRAME_LIMIT=60\n")
         dialog = self.build()
@@ -777,9 +759,7 @@ class GpuSaveTests(SettingsDialogTestCase):
 
 
 class GpuUnavailableTests(SettingsDialogTestCase):
-    """On a Proton build the cross-GPU CEF payload does not fit, acceleration
-    cannot take effect. The dialog says so instead of offering a switch that
-    does nothing, and a save leaves the stored preference exactly as it was."""
+    """Without a fitting cross-GPU CEF payload the dialog says so and a save changes nothing."""
 
     def setUp(self):
         super().setUp()
@@ -841,8 +821,7 @@ class GpuUnavailableTests(SettingsDialogTestCase):
         self.assertEqual(self.stored_config()["WINSTEAM_CEF_FRAME_LIMIT"], "off")
 
     def test_a_save_keeps_a_gpu_the_picker_could_not_show(self):
-        # Not rewritten to a "stable selector", not dropped: nothing in this
-        # section was editable, so nothing in it is rewritten.
+        # Nothing in this section was editable, so nothing in it is rewritten.
         self.write_config("WINSTEAM_CEF_MODE=gpu\nWINSTEAM_CEF_GPU=card7\n")
         dialog = self.build()
         dialog.save()
@@ -1010,8 +989,7 @@ class LibraryTests(SettingsDialogTestCase):
         self.assertEqual(self.stored_config()["WINSTEAM_LIBRARIES"], stored)
 
     def test_the_detected_install_is_listed_but_never_written_back(self):
-        # It comes from the environment, not from the config, and writing it
-        # into WINSTEAM_LIBRARIES would mount it twice.
+        # It comes from the environment; written into WINSTEAM_LIBRARIES it would be mounted twice.
         detected = self.root / "Steam"
         detected.mkdir()
         with mock.patch.object(env, "steam_root", detected):
@@ -1082,8 +1060,7 @@ class ReviewTests(SettingsDialogTestCase):
         self.assertEqual(self.stored_config()["WINSTEAM_PREFIX_ROOT"], str(target))
 
     def assert_saved_as_root(self, below):
-        # env derives the prefix as <root>/pfx, so <root>/pfx saved as it
-        # was typed made the prefix <root>/pfx/pfx.
+        # env derives the prefix as <root>/pfx, so a typed <root>/pfx is saved as <root>.
         picked = self.root / "picked-9999998"
         (picked / "pfx" / "drive_c" / "Program Files (x86)" / "Steam").mkdir(
             parents=True)
@@ -1241,8 +1218,7 @@ class ProtonBuildTests(SettingsDialogTestCase):
 
 
 class ProtonBuildLoadingTests(SettingsDialogTestCase):
-    """The release list is the whitelist on disk, read while the dialog is
-    built: nothing is started and nothing is waited for."""
+    """The release list is the whitelist on disk, read while the dialog is built."""
 
     def setUp(self):
         super().setUp()

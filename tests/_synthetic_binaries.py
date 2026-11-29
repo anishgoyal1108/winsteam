@@ -1,12 +1,4 @@
-"""Minimal ELF and PE builders for the Wine ABI fingerprint tests.
-
-winsteam_compat.py reads two things out of a Proton tree: the .dynsym tables of
-the unix libraries, and the export table of win32u.dll with the syscall number
-each stub carries. Both are small, fixed-layout structures, so a whole tree can
-be assembled here in a few hundred bytes per file. That keeps the tests honest
-about the parsing -- they run the real reader over real headers -- without
-needing a 320 MB release on disk or in CI.
-"""
+"""Minimal ELF and PE builders for the Wine ABI fingerprint tests."""
 
 import struct
 
@@ -19,11 +11,7 @@ STT_FUNC = 2
 
 
 def build_elf_so(defined=(), undefined=()) -> bytes:
-    """An ELF64 shared object whose .dynsym says exactly this.
-
-    Nothing else about it is valid -- there is no code, no program header and
-    no relocation -- because nothing else is read.
-    """
+    """An ELF64 shared object whose .dynsym says exactly this; nothing else is valid."""
     names = [""] + list(defined) + list(undefined)
     offsets = {}
     dynstr = bytearray(b"\0")
@@ -77,13 +65,7 @@ def build_elf_so(defined=(), undefined=()) -> bytes:
 
 
 def build_syscall_dll(entries, dll_name="win32u.dll") -> bytes:
-    """A PE32+ whose exports are syscall stubs.
-
-    entries: sequence of (name, syscall_number). Each export points at the
-    `mov r10, rcx; mov eax, imm32; syscall; ret` shape the real win32u.dll
-    uses, because the immediate in that stub is the number the fingerprint
-    reads.
-    """
+    """A PE32+ whose exports are syscall stubs, from (name, syscall_number) entries."""
     entries = sorted(entries)
     file_align = 0x200
     sect_align = 0x1000

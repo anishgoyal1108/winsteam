@@ -97,8 +97,7 @@ class RuntimeRootTests(unittest.TestCase):
                 (base / name).write_bytes(b"x")
             self.assertTrue(dxwrapper.runtime_ready(root))
 
-            # Readiness must not survive the loss of any single member,
-            # otherwise a half-extracted cache is treated as installed.
+            # Losing any single member ends readiness, so a half-extracted cache is not installed.
             for name in names:
                 (base / name).unlink()
                 self.assertFalse(dxwrapper.runtime_ready(root), name)
@@ -134,8 +133,7 @@ class InstallRuntimeTests(unittest.TestCase):
                     f"payload:{destination}".encode(),
                     member,
                 )
-            # The stub DLLs live in a subdirectory inside the archive and must
-            # be flattened, not mirrored, into the cache.
+            # The stub DLLs sit in a subdirectory of the archive and are flattened into the cache.
             self.assertFalse((base / "Stub").exists())
 
     def test_a_ready_cache_is_never_downloaded_again(self):
@@ -857,8 +855,7 @@ class IniSafetyTests(unittest.TestCase):
 
 
 class DurableWriteTests(unittest.TestCase):
-    """winsteam.atomicfile, which every installer and settings writer uses
-    (the Vulkan runtime's copy of these tests went with it)."""
+    """winsteam.atomicfile, which every installer and settings writer uses."""
 
     def test_the_bytes_are_on_the_disk_before_the_rename(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -884,10 +881,7 @@ class DurableWriteTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o777, 0o644)
 
     def test_importing_it_loads_no_downloader(self):
-        # env.py writes the config through it, and must not pull the
-        # download and unpack modules in with it. Asked in a process of its
-        # own: this one has loaded both already. urllib.parse is not asked
-        # about: pathlib loads it on older Pythons.
+        # Asked in a fresh process: atomicfile must not import the download and unpack modules.
         result = subprocess.run(
             [sys.executable, "-B", "-c",
              "import sys, winsteam.atomicfile\n"

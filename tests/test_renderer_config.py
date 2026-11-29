@@ -66,9 +66,7 @@ class RendererConfigTests(unittest.TestCase):
             "d7vk", "dxwrapper", "d3d8", "d3d9", "opengl", "dxvk", "vkd3d",
         ):
             self.assertTrue(options_for_renderer(renderer), renderer)
-        # Native Vulkan has no renderer configuration of its own. Everything
-        # the tab can offer belongs to a layer, and a layer's settings only
-        # mean anything once its environment switch turns the layer on.
+        # Native Vulkan has no options of its own: a layer's appear once its switch turns it on.
         self.assertEqual(options_for_renderer("vulkan"), ())
         self.assertTrue(options_for_renderer(
             "vulkan", environment={"ENABLE_VKBASALT": "1"}
@@ -246,8 +244,7 @@ class RendererConfigTests(unittest.TestCase):
             self.assertIn("legacy text without equals", path.read_text())
 
     def test_a_profile_that_cannot_be_read_is_neither_rewritten_nor_removed(self):
-        # Read as empty, its hand-kept lines would be lost in the rewrite, and
-        # a save with no values would delete the file.
+        # Read as empty, its hand-kept lines would be lost in a rewrite or the file deleted.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "1" / "dxvk.conf"
             path.parent.mkdir()
@@ -263,8 +260,7 @@ class RendererConfigTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), before)
 
     def test_a_dxwrapper_profile_that_cannot_be_read_is_neither_replaced_nor_removed(self):
-        # The editor reads such a profile as empty, so Play saved the
-        # editor's values over it, or deleted both of its files.
+        # The editor reads such a profile as empty, so saving must not replace or delete its files.
         saved = {"dxwrapper.d3d9.EnableVSync": "True", "dxvk.deviceFilter": "RADV"}
         with tempfile.TemporaryDirectory() as directory:
             game = Path(directory) / "1"
@@ -307,9 +303,7 @@ class RendererConfigTests(unittest.TestCase):
             },
         )
 
-        # DXVK_HUD is deliberately absent: the Advanced tab writes that
-        # variable itself, so the switch and the tab are one setting rather
-        # than two copies of one.
+        # DXVK_HUD is absent on purpose: the Advanced tab writes that variable itself.
         self.assertEqual(
             {issue.key for issue in issues},
             {"DXVK_FRAME_RATE", "DXVK_HDR"},
@@ -380,10 +374,7 @@ class RendererConfigTests(unittest.TestCase):
             write_renderer_config("6310", "d7vk", {
                 "ddraw.emulateFrontBuffer": "True",
             }, directory)
-            # Both roots, not only the saved one: the active file is written
-            # under the wine prefix, and with that root left alone this test
-            # wrote renderers/6310/active-dxvk.conf into the real prefix of
-            # whoever ran the suite.
+            # Both roots are patched: the active file is written under the wine prefix.
             active = Path(directory) / "active"
             with patch(
                 "winsteam.renderer.config.config_root",
@@ -403,12 +394,7 @@ class RendererConfigTests(unittest.TestCase):
                          str(active / "6310" / "active-dxvk.conf"))
 
     def test_d7vk_keeps_its_managed_vulkan_loader(self):
-        # The D7VK overlay composites through Steam's Vulkan layer, which only
-        # the real Khronos loader staged as vulkan-1.dll inserts (module 40
-        # makes D7VK ask for that name first). So a loader WinSteam staged on
-        # an earlier launch is exactly what a D7VK launch needs: it stays,
-        # and the session is told to prefer it. An earlier seam removed it
-        # here; that seam is gone.
+        # Steam's Vulkan layer needs the loader staged as vulkan-1.dll, so a D7VK launch keeps it.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             executable, _loader = legacy_overlay_fixture(root)
@@ -416,9 +402,7 @@ class RendererConfigTests(unittest.TestCase):
             staged_loader.write_bytes(b"managed loader")
             (root / renderer_helper.MARKER).write_text("managed")
             with (
-                # prepare() also activates the game's saved renderer
-                # settings: read them from, and write the active file to,
-                # this directory instead of the real config and prefix.
+                # prepare() activates saved renderer settings: keep both roots in this directory.
                 patch(
                     "winsteam.renderer.config.config_root",
                     return_value=root / "saved",
@@ -582,13 +566,7 @@ class RendererConfigTests(unittest.TestCase):
         self.assertNotIn("dxvk.lowLatencyAllowCpuFramesOverlap", keys)
 
     def test_the_low_latency_tuning_controls_are_environment_variables(self):
-        """They moved out of the Advanced tab, which is for config files.
-
-        VKD3D_LOW_LATENCY_OFFSET and the LOW_LATENCY_LAYER_ switches are read
-        straight from the environment by the fork and the layer; neither has a
-        configuration file for the tab to write. They are offered in the
-        Environment section instead, with the same prerequisites.
-        """
+        """The fork and the layer read these from the environment; neither has a config file."""
         from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         for key in (
@@ -692,12 +670,7 @@ if __name__ == "__main__":
 
 
 class NativeConfigAdapterTests(unittest.TestCase):
-    """The Advanced tab writes configuration; the Environment section sets variables.
-
-    Every option here now lands in a file or a config string the renderer or
-    layer reads for itself. An option that was only ever an environment
-    variable had no business being in a tab that calls itself configuration.
-    """
+    """The Advanced tab writes configuration; the Environment section sets variables."""
 
     def test_no_renderer_option_is_a_bare_environment_variable(self):
         for option in RENDERER_OPTIONS:
@@ -721,12 +694,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
                 self.assertIn(option.adapter, carriers)
 
     def test_vkbasalt_settings_need_the_layer_to_be_switched_on(self):
-        """The layer is enabled by a variable, and that lives in Environment.
-
-        Writing a vkBasalt.conf for a layer nobody loaded is the same defect
-        in the other direction, so the options are gated rather than the
-        switch being written from two places.
-        """
+        """The layer is enabled by a variable in Environment, so its options are gated on it."""
         for option in RENDERER_OPTIONS:
             if option.adapter != "vkbasalt":
                 continue
@@ -759,12 +727,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
                 self.assertNotIn(".", name)
 
     def test_the_low_latency_layer_has_no_configuration_file_to_write(self):
-        """Checked against the shipped layer, not assumed.
-
-        libVkLayer_KORTHOS_LowLatency.so reads exactly three variables through
-        getenv and opens no config file, so there is nothing for the Advanced
-        tab to offer and all three belong in the Environment section.
-        """
+        """The layer reads only environment variables, so the Advanced tab offers nothing."""
         from winsteam.game_env.options import OPTION_BY_KEY as ENV_OPTION_BY_KEY
 
         low_latency = {
@@ -778,12 +741,7 @@ class NativeConfigAdapterTests(unittest.TestCase):
 
 
 class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
-    """What the editor will not show, the launcher must not pass.
-
-    Both halves matter. Filtering at activation alone leaves a stale file on
-    disk that still says the old thing; dropping in the editor alone leaves a
-    file written by an earlier version still being handed to the game.
-    """
+    """What the editor will not show, the launcher must not pass."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -820,12 +778,7 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
         self.assertIn("VKBASALT_CONFIG_FILE", with_layer)
 
     def test_an_active_file_is_removed_once_nothing_supports_it(self):
-        """The file is the thing the game reads, so it cannot outlive the setting.
-
-        Leaving it behind meant a directory that still described a
-        configuration the editor had stopped showing, and one hand-set
-        DXVK_CONFIG_FILE away from being read again.
-        """
+        """The file is the thing the game reads, so it cannot outlive the setting."""
         write_renderer_config(
             "9", "vulkan", {"vkbasalt.effects": "cas"}, self.config,
         )
@@ -872,11 +825,7 @@ class UnsupportedNeverReachesTheGameTests(unittest.TestCase):
 
 
 class OptionAvailableTests(unittest.TestCase):
-    """The one rule for whether a renderer option is offered and written.
-
-    Each case turns on one of its four parts with the other three holding,
-    so each part has to be there for the answer to come out right.
-    """
+    """The one rule for whether a renderer option is offered and written."""
 
     def available(self, key, renderer, sarek=False, environment=None):
         return option_available(OPTION_BY_KEY[key], renderer, sarek, environment)
@@ -905,9 +854,7 @@ class OptionAvailableTests(unittest.TestCase):
         self.assertTrue(self.available("dxvk.hud.fps", "d3d9", environment={"DXVK_HUD": "1"}))
 
     def test_the_editor_and_activation_keep_the_same_keys(self):
-        """options_for_renderer (the editor) and supported_renderer_values
-        (activation) answer from option_available alike, for every renderer,
-        both DXVK builds and every environment switch an option names."""
+        """The editor and activation answer from option_available alike, in every combination."""
         switches = sorted({
             name for option in RENDERER_OPTIONS
             for name in option.requires_any_environment | option.blocked_by_environment
@@ -928,20 +875,12 @@ class OptionAvailableTests(unittest.TestCase):
 
 
 class DxvkHudTests(unittest.TestCase):
-    """One output, so there is no precedence left to lose.
-
-    DXVK reads DXVK_HUD in place of any dxvk.hud line in a configuration file,
-    and both accept the same syntax. So the Advanced tab writes the variable
-    rather than the file: WinSteam appends its value after the game's own
-    environment, overriding the plain DXVK_HUD=1 the switch sets, and only
-    when the user actually chose something.
-    """
+    """The Advanced tab writes DXVK_HUD, which DXVK reads in place of any dxvk.hud line."""
 
     ON = {"DXVK_HUD": "1"}
 
     def test_every_hud_key_the_config_module_names_is_an_option(self):
-        # A filter that names a key no option has never matches anything,
-        # and hides that the option it was meant for is gone.
+        # A filter naming a key no option has never matches, and hides that the option is gone.
         tree = ast.parse(Path(c.__file__).read_text())
         named = {node.value for node in ast.walk(tree)
                  if isinstance(node, ast.Constant)
@@ -1052,13 +991,7 @@ class DxvkHudTests(unittest.TestCase):
 
 
 class LegacyHudStringTests(unittest.TestCase):
-    """The old free-text dxvk.hud box and the new checkboxes were one setting.
-
-    Both wrote the key dxvk.hud, and DXVK's parser uses insert_or_assign, so a
-    file holding both kept only the last line. Whichever control the user
-    reached for second silently erased the other. The text box is gone and
-    what it saved is migrated into the checkboxes on read.
-    """
+    """A saved free-text dxvk.hud line is migrated into the HUD checkboxes on read."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -1120,8 +1053,7 @@ class LegacyHudStringTests(unittest.TestCase):
             selected_environment={"DXVK_HUD": "1"},
         )
 
-        # The order the user saved is kept, because it is the order DXVK
-        # draws the elements in.
+        # The saved order is kept: it is the order DXVK draws the elements in.
         self.assertEqual(environment["DXVK_HUD"], "devinfo,fps")
 
     def test_a_file_without_a_hud_line_is_untouched(self):
@@ -1136,15 +1068,7 @@ class LegacyHudStringTests(unittest.TestCase):
 
 
 class ActiveConfigReachabilityTests(unittest.TestCase):
-    """The game has to be able to open what the launcher wrote.
-
-    The launcher runs on the host and the game runs inside the Steam Flatpak.
-    Reading a written file back from inside the sandbox showed that ~/.config
-    is not on its filesystem list, so a DXVK_CONFIG_FILE or VKBASALT_CONFIG_FILE
-    pointing at the saved-settings directory named a path the game could not
-    open, and both renderers fell back to their defaults in silence. The prefix
-    root is granted to the sandbox, so the active files belong under it.
-    """
+    """Active files live under the prefix root, which the Steam Flatpak sandbox can read."""
 
     def test_the_active_file_does_not_live_beside_the_saved_settings(self):
         self.assertNotEqual(

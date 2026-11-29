@@ -100,8 +100,7 @@ class ScoreTests(DetectCase):
             self.assertIn(marker, present)
 
     def test_a_library_only_folder_still_scores_above_zero(self):
-        # This is the case the scoring exists for: no userdata, no config, but
-        # unmistakably a Steam folder.
+        # No userdata and no config, but unmistakably a Steam folder.
         root = self.home / "Games"
         (root / "steamapps").mkdir(parents=True)
         hits, present = detect.score(root)
@@ -360,8 +359,7 @@ class DetectTests(DetectCase):
         self.assertEqual(found[0]["manifests"], 5)
 
     def test_one_install_reached_by_two_names_is_reported_once(self):
-        # ~/.steam/steam is normally a symlink to the real install, and would
-        # otherwise be offered as a second thing to migrate from.
+        # ~/.steam/steam is normally a symlink to the real install, not a second one to migrate.
         real = self.make_install(self.home / ".local/share/Steam",
                                  games=("Alpha",))
         (self.home / ".steam").mkdir(parents=True, exist_ok=True)

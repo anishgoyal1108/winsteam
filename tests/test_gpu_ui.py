@@ -72,8 +72,7 @@ class GpuUiTests(unittest.TestCase):
                 seen["text"] = dialog.informativeText()
                 seen["default"] = dialog.defaultButton().text()
                 seen["escape"] = dialog.escapeButton().text()
-            # A button that is not there must fail the test, not the
-            # interpreter: an exception in a slot aborts Qt.
+            # An exception in a slot aborts Qt, so a missing button is recorded and fails the test.
             button = next((b for b in dialog.buttons() if b.text() == label),
                           None)
             if button is None:
@@ -124,11 +123,7 @@ class GpuUiTests(unittest.TestCase):
                 self.assertNotIn("overrides", seen["text"])
 
     def test_a_game_gpu_the_overrides_beat_is_not_offered_to_the_interface(self):
-        # Steam's Flatpak overrides send the sandbox to another GPU than the
-        # game's (the answer once wrote the display GPU into the
-        # settings as the interface's, and nothing was drawn on it). The
-        # prompt keeps the answer that is true and says why the other is not
-        # there.
+        # The overrides send the sandbox to another GPU, so the prompt keeps the true answer only.
         seen = {}
         self.assertEqual(
             self.choose_gpu_alignment("Use Steam GPU for Game", True, seen),
@@ -152,9 +147,7 @@ class GpuUiTests(unittest.TestCase):
 
 
     def test_a_caller_that_cannot_move_the_interface_offers_only_the_game(self):
-        # winsteam_gpu.py confirm (winsteam-game.sh) cannot give the
-        # interface the game's GPU; the button was there and did what Cancel
-        # does. Said where it is changed instead.
+        # winsteam_gpu.py confirm cannot give the interface the game's GPU, so no button offers it.
         for pinned_away in (None, False):
             with self.subTest(pinned_away=pinned_away):
                 seen = {}

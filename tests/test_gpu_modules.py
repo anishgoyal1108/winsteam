@@ -16,12 +16,7 @@ INTEL = "0x8086"
 
 
 class DrmFixture:
-    """A throwaway /sys/class/drm plus the device tree its symlinks point into.
-
-    Real sysfs reaches a card's PCI identity through card<N>/device, which is a
-    symlink into /sys/devices; the code resolves that link to recover the slot,
-    so the fixture has to be built with real symlinks rather than plain files.
-    """
+    """A throwaway /sys/class/drm with real symlinks, since the code resolves card<N>/device."""
 
     def __init__(self, case):
         self.dir = tempfile.TemporaryDirectory()
@@ -135,8 +130,7 @@ class GpuEnumerationTests(unittest.TestCase):
         self.assertEqual([g.card for g in gpu.gpus()], ["card0"])
 
     def test_render_and_control_nodes_are_ignored(self):
-        # renderD128 and controlD64 live in the same directory but are not
-        # cards, and the card glob must not pick them up.
+        # renderD128 and controlD64 sit in the same directory but are not cards.
         self.drm.card("card0", AMD, slot="0000:03:00.0")
         (self.drm.root / "renderD128").mkdir()
         (self.drm.root / "controlD64").mkdir()
@@ -149,8 +143,7 @@ class GpuEnumerationTests(unittest.TestCase):
         self.assertEqual([g.card for g in gpu.gpus()], ["card1"])
 
     def test_a_card_with_no_vendor_attribute_is_skipped(self):
-        # Virtual devices such as vkms and vgem have no PCI vendor and cannot
-        # be steered with DRI_PRIME, so offering them would be a trap.
+        # Virtual devices such as vkms have no PCI vendor and cannot be steered with DRI_PRIME.
         self.drm.card("card0", vendor=None, device=None, slot="virtual0",
                       driver="vkms")
         self.drm.card("card1", AMD, slot="0000:03:00.0")
@@ -251,8 +244,7 @@ class DisplayGpuTests(unittest.TestCase):
         self.assertEqual(gpu.display_gpu().card, "card0")
 
     def test_a_connector_on_a_card_that_is_not_enumerable_is_skipped(self):
-        # A connector can belong to a virtual card with no PCI identity; the
-        # search has to keep going rather than returning nothing.
+        # A connector can belong to a virtual card with no PCI identity, and the search goes on.
         self.drm.card("card0", vendor=None, device=None, slot="virtual0",
                       driver="vkms")
         self.drm.card("card1", AMD, slot="0000:03:00.0")
@@ -270,9 +262,7 @@ class DisplayGpuTests(unittest.TestCase):
 
 
 class DrivesDisplayTests(unittest.TestCase):
-    """Whether a selected GPU is one the desktop is shown on. Asked of the
-    compositor where it can be, because a connected connector alone does not
-    say that: a render-only card can have a capture device plugged in."""
+    """Whether the desktop is shown on a GPU; a connected connector alone does not say that."""
 
     def setUp(self):
         self.drm = DrmFixture(self)
@@ -306,14 +296,12 @@ class DrivesDisplayTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_a_display_module_that_cannot_be_imported_is_not_no_compositor(self):
-        # A broken install is an error to see, not a desktop without a
-        # compositor: the cross-GPU rule would drop nothing on that answer.
+        # A broken install is an error to see, not a desktop without a compositor.
         import sys
         import winsteam
 
         self.compositor("DP-1")
-        # As in a process that has not imported it yet: neither the module
-        # nor the package's attribute for it is there to be found.
+        # As in a process that has not imported it: no module and no package attribute for it.
         loaded = winsteam.display
         self.addCleanup(setattr, winsteam, "display", loaded)
         del winsteam.display
@@ -330,8 +318,7 @@ class DrivesDisplayTests(unittest.TestCase):
                 gpu.compositor_gpus()
 
     def test_an_answer_with_no_output_list_means_no_compositor(self):
-        # kscreen-doctor -j printing "outputs": null: the real reader then
-        # iterates None. That is a desktop that did not answer, as before.
+        # kscreen-doctor -j printing "outputs": null is a desktop that did not answer.
         from winsteam import display
 
         with (patch.object(display, "backend", return_value="kde"),
@@ -348,9 +335,7 @@ class DrivesDisplayTests(unittest.TestCase):
         self.assertIs(gpu.drives_display("card1"), True)
 
     def test_which_outputs_are_the_desktops_is_display_s_rule(self):
-        """One rule, stated once. compositor_gpus() asks
-        display.desktop_outputs() with the outputs it read, and follows its
-        answer, here narrower than the compositor's own list."""
+        """compositor_gpus() follows display.desktop_outputs() even when it narrows the list."""
         from winsteam import display
 
         self.compositor("DP-1", "HDMI-A-2")
@@ -622,8 +607,7 @@ class EnvForTests(unittest.TestCase):
         self.assertEqual(gpu.env_for("nosuchvendor"), {})
 
     def test_mesa_cards_are_selected_by_their_pci_slot(self):
-        # DRI_PRIME=pci-<domain>_<bus>_<dev>_<fn> is what recent Mesa parses,
-        # and it stays unambiguous when two cards share a vendor.
+        # DRI_PRIME=pci-<domain>_<bus>_<dev>_<fn> stays unambiguous when two cards share a vendor.
         self.assertEqual(gpu.env_for("card0"),
                          {"DRI_PRIME": "pci-0000_01_00_0"})
         self.assertEqual(gpu.env_for("card2"),
@@ -668,8 +652,7 @@ class ProfileScriptTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = Path(self.dir.name)
-        # A config file of the test's own, empty unless a test writes it:
-        # the setting is read from there too, as winsteam-env.sh reads it.
+        # The setting is also read from this config file, empty unless a test writes it.
         self.config = self.root / "config"
         import winsteam.env
         self.env = winsteam.env.env
@@ -735,8 +718,7 @@ class ProfileScriptTests(unittest.TestCase):
 
 
 class SeamTests(unittest.TestCase):
-    """Where the hardware is read from can be named, so a tree that
-    describes another machine is read by the same code."""
+    """The tree the hardware is read from can be named, so another machine's tree reads the same."""
 
     def test_the_tree_can_be_pointed_elsewhere_from_the_environment(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -759,8 +741,7 @@ class DescribeTests(unittest.TestCase):
         self.drm = DrmFixture(self)
 
     def test_a_machine_with_no_gpus_says_so(self):
-        # It names the tree that was read, which is not /sys/class/drm when
-        # WINSTEAM_SYS_DRM (or this fixture) points somewhere else.
+        # The message names the tree that was read, which here is not /sys/class/drm.
         self.assertEqual(gpu.describe(), f"no GPUs found in {gpu.DRM}")
         self.assertNotEqual(gpu.DRM, Path("/sys/class/drm"))
 

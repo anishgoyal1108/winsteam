@@ -21,16 +21,14 @@ REAL_RUN = subprocess.run
 
 @contextlib.contextmanager
 def captured():
-    """Swallow the command output so the test log stays readable, and hand
-    both streams back for assertions."""
+    """Swallow the command output and hand both streams back for assertions."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         yield out, err
 
 
 def snapshot(root):
-    """Everything about a tree that a migration could plausibly disturb:
-    which paths exist, and for files their size, mtime and contents."""
+    """The paths of a tree and each file's size, mtime and contents, to detect any disturbance."""
     root = Path(root)
     state = {}
     for path in sorted(root.rglob("*")):
@@ -48,8 +46,7 @@ def snapshot(root):
 
 
 def localconfig(entries, extra_app_keys=()):
-    """A localconfig.vdf shaped the way the Linux client writes one: the apps
-    map is five levels deep and values are tab separated."""
+    """A localconfig.vdf as the Linux client writes one: apps five levels deep, tab separated."""
     body = []
     for appid, opts in entries:
         body.append(f'\t\t\t\t\t"{appid}"')
@@ -72,8 +69,7 @@ def localconfig(entries, extra_app_keys=()):
 
 
 def shortcuts_blob(names):
-    """A stand-in for the binary shortcuts.vdf: null terminated key/value
-    pairs with the string type tag in front of each one."""
+    """A stand-in for the binary shortcuts.vdf: null-terminated pairs behind a string type tag."""
     blob = b"\x00shortcuts\x00"
     for index, name in enumerate(names):
         blob += b"\x00" + str(index).encode() + b"\x00"
@@ -92,8 +88,7 @@ class FakeProc:
 
 
 def recording_run(calls, pgrep_rc=1, tool_rc=0, tool_stderr=""):
-    """Stand-in for subprocess.run that records argv and never spawns
-    anything. pgrep returns 1 (no match) unless a test says otherwise."""
+    """Records argv in place of subprocess.run and spawns nothing; pgrep defaults to no match."""
 
     def run(argv, *args, **kwargs):
         calls.append(list(argv))
@@ -105,8 +100,7 @@ def recording_run(calls, pgrep_rc=1, tool_rc=0, tool_stderr=""):
 
 
 class Fixture:
-    """A complete, throwaway Steam layout: a Linux install to migrate from
-    and a wine prefix holding the Windows client to migrate into."""
+    """A throwaway Steam layout: a Linux install to migrate from, a wine prefix to migrate into."""
 
     def __init__(self, base):
         self.base = Path(base)
@@ -139,8 +133,7 @@ class Fixture:
         return path
 
     def windows_login(self, steamid="4242"):
-        """The Windows client only writes its localconfig.vdf after a login;
-        launchopts --apply refuses to run before that has happened."""
+        """Write the localconfig.vdf a login leaves, without which launchopts --apply refuses."""
         path = self.steam_dir / "userdata" / str(steamid) / "config" / "localconfig.vdf"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(localconfig([]))
@@ -177,8 +170,7 @@ class MigrateTestCase(unittest.TestCase):
         proc = patch.object(migrate.subprocess, "run", recording_run(self.calls))
         proc.start()
         self.addCleanup(proc.stop)
-        # steam_client_running scans /proc directly; default it to "down" so
-        # the suite is deterministic, and let the tests that care override it.
+        # steam_client_running scans /proc, so it defaults to "down" here and tests override it.
         client = patch.object(migrate, "steam_client_running",
                               return_value=False)
         client.start()
@@ -203,8 +195,7 @@ class LinuxRootTests(MigrateTestCase):
         self.assertEqual(migrate.linux_root(), override)
 
     def test_override_is_returned_even_when_it_does_not_exist(self):
-        # The wizard hands over whatever the user pointed at; validation is
-        # the caller's job, not this accessor's.
+        # The accessor returns whatever the user pointed at; validation is the caller's job.
         os.environ["WINSTEAM_MIGRATE_FROM"] = "/nonexistent/steam"
         self.assertEqual(migrate.linux_root(), Path("/nonexistent/steam"))
 
@@ -272,8 +263,7 @@ class VdfLaunchOptsTests(MigrateTestCase):
         self.assertEqual(found, {"620": "-novid"})
 
     def test_empty_and_whitespace_only_launch_options_are_not_reported(self):
-        # An empty string is what Steam leaves behind after the user clears
-        # the field; it is not something to migrate.
+        # Steam leaves an empty string when the user clears the field; there is nothing to migrate.
         found = self.parse(
             localconfig([("10", ""), ("20", "   "), ("30", " \t "), ("40", "-x")])
         )
@@ -378,8 +368,7 @@ class SplitCommandTests(MigrateTestCase):
         )
 
     def test_halves_never_contain_the_placeholder_when_it_appears_once(self):
-        # The whole point of the split is that neither half can still carry a
-        # placeholder the Windows client would not understand.
+        # Neither half may carry a placeholder the Windows client would not understand.
         for options in (
             "%command%",
             "A=1 %command%",
@@ -792,8 +781,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.assertIn("wrote LaunchOptions for 0 game(s)", out.getvalue())
 
     def test_a_write_that_does_not_finish_is_reported_and_the_rest_go_on(self):
-        # The writer for 570 would succeed, but only after the migration has
-        # stopped waiting for it; 620 answers at once.
+        # The writer for 570 finishes only after the migration stops waiting; 620 answers at once.
         self.fx.launch_options(
             "11111111", [("570", "%command% -novid"), ("620", "%command% -w 800")]
         )
@@ -1479,8 +1467,7 @@ class MainTests(MigrateTestCase):
 
 
 class SafetyTests(MigrateTestCase):
-    """Guards that would catch a change turning a dry run into a real one, or
-    letting the tool reach outside the sandbox."""
+    """Guards against a dry run turning real and against the tool reaching outside the sandbox."""
 
     def build_everything(self):
         self.fx.dest_steamuser()
@@ -1561,8 +1548,7 @@ class SafetyTests(MigrateTestCase):
 
 
 def localconfig_with_nested_block(appid, opts):
-    """An app entry that holds a sub-block of its own, which is how the client
-    really writes them -- "cloud" sorts ahead of "LaunchOptions"."""
+    """An app entry with a sub-block of its own: "cloud" sorts ahead of "LaunchOptions" there."""
     return (
         '"UserLocalConfigStore"\n{\n'
         '\t"Software"\n\t{\n'
@@ -1663,8 +1649,7 @@ class CommandPlaceholderTests(unittest.TestCase):
     def test_a_repeated_placeholder_is_reported_rather_than_half_written(self):
         opts = "A=1 %command% -x %command% -y"
         leading, trailing = migrate.split_command(opts)
-        # Nothing may be written as LaunchOptions, and the whole value has to
-        # reach the caller so it can be shown to the user.
+        # Nothing is written as LaunchOptions; the whole value reaches the caller to show the user.
         self.assertEqual(trailing, "")
         self.assertEqual(leading, opts)
 
@@ -1702,8 +1687,7 @@ class QuotedEnvironmentTests(unittest.TestCase):
 
 
 class ClientRunningTests(unittest.TestCase):
-    """steam_client_running only counts a steam.exe in WinSteam's own wine
-    prefix, so a Steam running in another prefix is not mistaken for ours."""
+    """steam_client_running counts only a steam.exe in WinSteam's own wine prefix."""
 
     def setUp(self):
         import winsteam.env as env_mod
@@ -1720,8 +1704,7 @@ class ClientRunningTests(unittest.TestCase):
         (d / "environ").write_bytes(f"WINEPREFIX={wineprefix}\0".encode())
 
     def test_an_unscannable_proc_is_reported_as_running(self):
-        # Guessing "not running" would let the migration rewrite
-        # localconfig.vdf underneath a live client.
+        # Guessing "not running" lets the migration rewrite localconfig.vdf under a live client.
         with patch.object(self.env_mod, "PROC", self.proc / "gone"):
             self.assertTrue(migrate.steam_client_running())
 
@@ -1884,8 +1867,7 @@ class SteamuserLookupTests(MigrateTestCase):
 
 
 class RepeatedApplyTests(MigrateTestCase):
-    """A second --apply says what is already there and makes nothing new
-    of WinSteam's own earlier copies."""
+    """A second --apply says what is already there and makes no copies of WinSteam's own copies."""
 
     def shortcuts(self, steamid, names):
         path = self.fx.account(steamid) / "config" / "shortcuts.vdf"
@@ -1928,9 +1910,7 @@ class RepeatedApplyTests(MigrateTestCase):
         with captured():
             migrate.migrate_nonsteam(True)
         second = self.shortcuts("22222222", ["Second"])
-        # The account copied already comes first, so a run that stopped at it
-        # would leave the second one out (the folder's own order is the
-        # filesystem's).
+        # The account already copied comes first, so a run that stopped at it would skip the second.
         first_then_second = [self.fx.linux / "userdata" / "11111111",
                              self.fx.linux / "userdata" / "22222222"]
         with patch.object(migrate, "accounts", return_value=first_then_second), \

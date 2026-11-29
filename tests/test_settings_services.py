@@ -49,12 +49,7 @@ def completed(stdout="", stderr="", returncode=0):
 
 
 class ServiceTestCase(unittest.TestCase):
-    """Shared temp-directory scaffolding.
-
-    Everything the module reaches for -- the config file and the paths hanging
-    off the shared env object -- is redirected into a throwaway directory, so a
-    test never sees the real installation.
-    """
+    """Shared scaffolding: the config file and env paths are redirected into a temp directory."""
 
     @classmethod
     def setUpClass(cls):
@@ -65,14 +60,12 @@ class ServiceTestCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.tmp = Path(directory.name)
         self.config = self.tmp / "config" / "winsteam" / "config"
-        # Both: read_config and write_config resolve it in winsteam.env, and
-        # the backup and restore code here calls its own imported name.
+        # Both: winsteam.env reads and writes the config, services backs it up and restores it.
         for module in (services, winsteam.env):
             patcher = patch.object(module, "config_path", lambda: self.config)
             patcher.start()
             self.addCleanup(patcher.stop)
-        # No test may put a modal box on screen; one that does would wait for a
-        # click that never comes. Individual tests re-patch what they assert on.
+        # No test may put a modal box on screen: it would wait for a click that never comes.
         self.boxes = {}
         for name in ("question", "information", "warning", "critical", "exec"):
             box = patch.object(services.QMessageBox, name)
@@ -129,13 +122,8 @@ class ServiceTestCase(unittest.TestCase):
         return path
 
 
-# ---------------------------------------------------------------------------
-# config file
-# ---------------------------------------------------------------------------
 class ConfigFileCharacterizationTests(ServiceTestCase):
-    """The exact file write_config leaves behind, and what read_config makes
-    of the retired WINSTEAM_CEF_MODE spellings: pinned before the two moved
-    out of this Qt module into winsteam.env, and unchanged by the move."""
+    """The exact file write_config leaves, and how read_config reads retired CEF mode spellings."""
 
     def test_the_exact_bytes_an_update_leaves(self):
         self.config.parent.mkdir(parents=True)
@@ -244,8 +232,7 @@ class ReadConfigTests(ServiceTestCase):
         self.assertEqual(read_config(), {"WINSTEAM_LIBRARIES": ""})
 
     def test_a_repeated_key_takes_the_last_value_in_the_file(self):
-        # Matches how winsteam.env loads the same file, so the two halves of
-        # the tooling agree about what the config says.
+        # winsteam.env loads the same file the same way, so both agree about what the config says.
         self.write("A=first\nA=second\n")
 
         self.assertEqual(read_config(), {"A": "second"})
@@ -401,9 +388,6 @@ class RegisterPrefixTests(ServiceTestCase):
         )
 
 
-# ---------------------------------------------------------------------------
-# prefix discovery
-# ---------------------------------------------------------------------------
 class PrefixRegisteredTests(ServiceTestCase):
     def test_a_prefix_without_a_client_is_not_a_working_install(self):
         root = self.make_prefix(client=None)
@@ -427,9 +411,7 @@ class PrefixRegisteredTests(ServiceTestCase):
         self.assertTrue(windows_client_installed())
 
     def test_the_setup_exe_spelling_of_the_client_counts_too(self):
-        # SteamSetup.exe writes "Steam.exe"; Linux will not match that against
-        # "steam.exe", and reporting a working install as missing pushes the
-        # user back into the wizard.
+        # SteamSetup.exe writes "Steam.exe", which Linux does not match against "steam.exe".
         root = self.make_prefix(client="Steam.exe")
         self.make_env(
             steam_dir=root / "pfx" / "drive_c" / "Program Files (x86)" / "Steam"
@@ -520,9 +502,7 @@ class NormalizePrefixRootTests(ServiceTestCase):
         self.assertIn("pfx/drive_c", message)
 
     def test_a_bare_prefix_is_refused_with_advice_about_the_pfx_wrapper(self):
-        # A prefix built by something else may be <root>/drive_c with no pfx
-        # level. It is recognisably a prefix, so say so instead of claiming
-        # there is nothing there.
+        # <root>/drive_c with no pfx level is recognisably a prefix, so the message says so.
         bare = self.tmp / "bare-1"
         (bare / "drive_c").mkdir(parents=True)
 
@@ -580,11 +560,7 @@ class NormalizePrefixRootTests(ServiceTestCase):
         self.assertEqual(normalize_prefix_root(str(root)), (root, None))
 
 
-# ---------------------------------------------------------------------------
-# helper processes
-# ---------------------------------------------------------------------------
 class HelperProcessTests(ServiceTestCase):
-    # ---- hid_devices ----
     def test_hid_devices_returns_what_the_scanner_found(self):
         self.make_env()
         with patch("winsteam.hid.devices",
@@ -599,13 +575,8 @@ class HelperProcessTests(ServiceTestCase):
             self.assertEqual(hid_devices(), [])
 
 
-# ---------------------------------------------------------------------------
-# the pending environment handed to the permission checker
-# ---------------------------------------------------------------------------
 def real_env(case, steam_root, prefix_root, libraries=(), tag="v2", home=None):
-    """A real winsteam.env.Env for CASE, resolved from the environment the way
-    the Settings window's is, with a Proton build stamped TAG under
-    STEAM_ROOT, patched in as services.env."""
+    """A real winsteam.env.Env for CASE with a Proton build stamped TAG, patched into services."""
     if steam_root is not None:
         build = Path(steam_root) / "compatibilitytools.d" / "proton-test"
         build.mkdir(parents=True, exist_ok=True)
@@ -630,8 +601,7 @@ def real_env(case, steam_root, prefix_root, libraries=(), tag="v2", home=None):
 
 
 class PendingLibraryRootsTests(ServiceTestCase):
-    """The libraries the change review vets are the pending Env's own
-    library_roots, the same list the wizard checks."""
+    """The change review vets the pending Env's library_roots, the list the wizard checks."""
 
     def pending(self, libraries, steam_root="detected"):
         root = (self.make_library(self.tmp / "disk1" / "Steam")
@@ -666,8 +636,7 @@ class PendingLibraryRootsTests(ServiceTestCase):
         self.assertEqual(pending.library_roots, [Path("/disk2/Games")])
 
     def test_it_satisfies_everything_the_permission_checker_reads(self):
-        # The checker takes an env-like object; a missing attribute would only
-        # surface as a crash in the middle of the review dialog.
+        # The checker takes an env-like object; a missing attribute would crash the review dialog.
         library = self.make_library(self.tmp / "disk2" / "Games")
         _resolved, pending = self.pending([str(library)])
         requirements = winsteam_perms.requirements(pending)
@@ -680,9 +649,6 @@ class PendingLibraryRootsTests(ServiceTestCase):
         )
 
 
-# ---------------------------------------------------------------------------
-# library list editing
-# ---------------------------------------------------------------------------
 class LibraryListTests(ServiceTestCase):
     def setUp(self):
         super().setUp()
@@ -708,7 +674,6 @@ class LibraryListTests(ServiceTestCase):
             for i in range(self.dialog.lib_list.count())
         ]
 
-    # ---- load ----
     def test_the_detected_install_leads_the_list_and_carries_no_path(self):
         write_config({"WINSTEAM_LIBRARIES": str(self.disk2 / "Games")})
 
@@ -758,7 +723,6 @@ class LibraryListTests(ServiceTestCase):
 
         self.assertEqual(self.row_paths(), [str(self.disk2 / "Games")])
 
-    # ---- collect ----
     def test_only_user_added_folders_are_collected_for_the_config(self):
         self.dialog.load_libraries()
         self.add_row(self.disk2 / "Games")
@@ -783,7 +747,6 @@ class LibraryListTests(ServiceTestCase):
 
         self.assertEqual(self.row_paths(), ["", str(self.disk2 / "Games")])
 
-    # ---- row rendering ----
     def test_a_row_reports_the_drive_it_will_be_reached_through(self):
         self.dialog.load_libraries()
 
@@ -822,7 +785,6 @@ class LibraryListTests(ServiceTestCase):
 
         self.assertIn("1 folder(s)", self.dialog.lib_note.text())
 
-    # ---- add ----
     def test_adding_a_library_folder_stores_it_and_re_renders_the_list(self):
         library = self.make_library(self.disk2 / "Games")
         self.dialog.load_libraries()
@@ -908,7 +870,6 @@ class LibraryListTests(ServiceTestCase):
         self.assertEqual(self.row_paths(), [""])
         self.assertTrue(info.called)
 
-    # ---- delete ----
     def test_removing_a_selected_folder_drops_it_from_the_list(self):
         self.dialog.load_libraries()
         item = self.add_row(self.disk2 / "Games")
@@ -928,8 +889,7 @@ class LibraryListTests(ServiceTestCase):
         self.assertEqual(self.row_paths(), [""])
 
     def test_a_row_with_no_folder_behind_it_is_never_removed(self):
-        # Whatever put it there, a row carrying no path stands for the detected
-        # install, which the list must not lose.
+        # A row carrying no path stands for the detected install, which the list must not lose.
         self.dialog.load_libraries()
         item = self.add_row("")
         item.setSelected(True)
@@ -958,9 +918,6 @@ class LibraryListTests(ServiceTestCase):
         self.assertIn(str(self.disk2 / "Keep"), keep.text())
 
 
-# ---------------------------------------------------------------------------
-# the prefix being predicted against
-# ---------------------------------------------------------------------------
 class PendingPrefixTests(ServiceTestCase):
     def setUp(self):
         super().setUp()
@@ -988,8 +945,7 @@ class PendingPrefixTests(ServiceTestCase):
         self.assertEqual(self.dialog._pending_prefix_root(), root)
 
     def test_a_half_typed_path_is_used_as_typed(self):
-        # Nothing exists there yet, which is exactly the case while the user is
-        # still typing, and predicts "no drives mounted" rather than crashing.
+        # Nothing exists there while the user is still typing; it predicts "no drives mounted".
         self.dialog.prefix_edit.setText("/does/not/exist/yet")
 
         self.assertEqual(
@@ -1004,8 +960,7 @@ class PendingPrefixTests(ServiceTestCase):
         )
 
     def test_relabelling_is_skipped_before_the_library_list_exists(self):
-        # The slot fires on every keystroke, including while the dialog is
-        # still being assembled, and a raise from a Qt slot aborts the process.
+        # The slot fires on every keystroke, even while the dialog is being assembled.
         self.assertIsNone(self.dialog._prefix_changed("anything"))
 
         self.dialog.lib_list = None
@@ -1021,8 +976,7 @@ class PendingPrefixTests(ServiceTestCase):
             self.assertIsNone(self.dialog._prefix_changed())
 
     def test_pointing_at_another_prefix_re_renders_the_library_rows(self):
-        # Drive letters come out of the prefix's dosdevices, so the whole list
-        # has to be redrawn when the prefix changes, not just one row.
+        # Drive letters come from the prefix's dosdevices, so the whole list is redrawn.
         library = self.make_library(self.tmp / "disk2" / "Games")
         self.dialog.lib_list = QListWidget(self.dialog)
         self.dialog.lib_note = QLabel(self.dialog)
@@ -1129,9 +1083,6 @@ class PrefixFeedbackTests(ServiceTestCase):
         self.assertIn("pfx", warning.call_args.args[2])
 
 
-# ---------------------------------------------------------------------------
-# maintenance actions
-# ---------------------------------------------------------------------------
 class ResetTests(ServiceTestCase):
     def setUp(self):
         super().setUp()
@@ -1229,8 +1180,7 @@ class ResetConfirmationTests(ServiceTestCase):
         write_config({"WINSTEAM_PREFIX_ROOT": str(self.prefix)})
 
     def choose(self, label, answers, backup_ok=True):
-        """Click the scope button whose text contains `label`, then answer the
-        backup prompt and the confirmation in turn."""
+        """Click the scope button whose text contains `label`, then answer the prompts in turn."""
         remaining = list(answers)
         self.backup_calls = 0
 
@@ -1336,8 +1286,7 @@ class ResetConfirmationTests(ServiceTestCase):
         self.assertFalse(self.config.exists())
 
     def test_a_backup_that_is_not_written_stops_the_reset(self):
-        # Asking for a backup and then cancelling the save dialog must not go
-        # on to delete exactly what the user tried to preserve.
+        # Cancelling the save dialog must not go on to delete what the user tried to preserve.
         self.choose("settings", [QMessageBox.StandardButton.Yes],
                     backup_ok=False)
 
@@ -1355,8 +1304,7 @@ class ResetConfirmationTests(ServiceTestCase):
 
 
 class ResetMappingsTests(ServiceTestCase):
-    """The Proton mappings WinSteam wrote into the Linux client stay
-    through a reset, and so does their record; the reset says so."""
+    """WinSteam's Proton mappings in the Linux client stay through a reset, which says so."""
 
     SENTENCE = ("The Proton mappings WinSteam wrote into Linux Steam for 2 "
                 "game(s) stay too; after setup, \"Remove WinSteam's Proton "
@@ -1488,8 +1436,7 @@ class FirstTimeSetupStateTests(ServiceTestCase):
         self.assertFalse(services._setup_marker().exists())
 
     def test_naming_the_backup_and_the_stamp_are_single_tokens(self):
-        # parse_backup recovers the created stamp as one whitespace-delimited
-        # token, so the stamp must never contain a space.
+        # parse_backup recovers the stamp as one whitespace-delimited token, so it holds no space.
         self.assertNotIn(" ", services._backup_timestamp())
         name = services._default_backup_name()
         self.assertTrue(name.startswith("winsteam-backup-"))
@@ -1524,7 +1471,7 @@ class BackupPayloadTests(ServiceTestCase):
         self.assertEqual(backup_payload(), ("", ""))
 
     def test_a_file_that_is_there_but_cannot_be_read_raises(self):
-        # Read as "" it became a backup of nothing that said it was saved.
+        # Read as "" it would be a backup of nothing that says it was saved.
         for broken in (self.config, self.env.games_conf):
             with self.subTest(file=broken.name):
                 text = broken.read_text()
@@ -1547,8 +1494,7 @@ class BackupPayloadTests(ServiceTestCase):
                          "[400]\nNAME=Portal\n")
 
     def test_a_restored_file_ends_its_last_line(self):
-        # The shell half reads the settings a line at a time and never sees a
-        # last line that has no line break after it.
+        # The shell half reads settings a line at a time and misses a last line with no line break.
         target = self.tmp / "round.bak"
         backup_mod.write_backup(target, *backup_payload())
         before = (self.config.read_bytes(), self.env.games_conf.read_bytes())
@@ -1619,8 +1565,7 @@ class BackupDialogTests(ServiceTestCase):
         self.assertFalse(target.exists())
 
     def test_a_config_that_cannot_be_read_is_a_failed_backup(self):
-        # reset deletes the original after a True: it must not get one for a
-        # backup that holds nothing.
+        # reset deletes the original after a True, so an empty backup must not return one.
         target = self.tmp / "out.bak"
         self.config.unlink()
         self.config.mkdir()
@@ -1704,8 +1649,7 @@ class FirstTimeSetupHandoffTests(ServiceTestCase):
         self.assertIsNone(self.dialog.post_action)
 
     def test_a_reset_hands_back_only_the_setup_marker(self):
-        # The marker is the reset's handoff: the launcher's reload finds it
-        # and shows the setup gate. No second value says the same thing.
+        # The launcher's reload finds the marker and shows the setup gate; nothing else says so.
         self.env.state.mkdir(parents=True, exist_ok=True)
         self.assertFalse(services._setup_marker().exists())
         with patch.object(services.QMessageBox, "information"):
@@ -1715,8 +1659,7 @@ class FirstTimeSetupHandoffTests(ServiceTestCase):
 
 
 class RestoreHardeningTests(ServiceTestCase):
-    """A restored backup is untrusted input; it must not steer WinSteam's own
-    file locations or smuggle shell-executable config keys."""
+    """A restored backup is untrusted: it must not move WinSteam's files or carry shell-run keys."""
 
     def setUp(self):
         super().setUp()
@@ -1732,8 +1675,7 @@ class RestoreHardeningTests(ServiceTestCase):
         self.assertIn("WINSTEAM_LIBRARIES=/a:/b", kept)
 
     def test_sanitising_drops_a_shell_injection_key(self):
-        # winsteam-env.sh evaluates keys; a crafted key must never be written
-        # back to the config the shell then sources.
+        # winsteam-env.sh evaluates keys, so a crafted key must never reach the config it sources.
         evil = 'WINSTEAM_x:-}"$(touch /tmp/pwned)"z=1'
         kept = services._sanitize_settings(f"WINSTEAM_THEME=dark\n{evil}\n")
         self.assertIn("WINSTEAM_THEME=dark", kept)
@@ -1744,8 +1686,7 @@ class RestoreHardeningTests(ServiceTestCase):
         self.assertNotIn("PATH=/evil", kept)
 
     def test_restore_writes_games_to_the_trusted_path_not_a_redirected_one(self):
-        # A backup whose settings relocate WINSTEAM_GAMES_CONF must not make the
-        # games write land on an attacker-named file.
+        # Settings that relocate WINSTEAM_GAMES_CONF must not redirect the games write.
         redirect = self.tmp / "outside" / "victim"
         parsed = backup_mod.Backup(
             settings=f"WINSTEAM_GAMES_CONF={redirect}\n",
@@ -1919,13 +1860,7 @@ class LogViewerTests(ServiceTestCase):
 
 
 class WinelandSelectTests(ServiceTestCase):
-    """Selecting a version is a whitelist question, answered locally.
-
-    The dropdown offers only whitelisted builds, so the maintenance action no
-    longer asks GitHub anything: it reads the index, names the newest
-    whitelisted build, and preselects it. Releases that are unmeasured or
-    measured incompatible are simply not on the whitelist.
-    """
+    """Selecting a version is a whitelist question, answered locally from the index."""
 
     def setUp(self):
         super().setUp()
@@ -1975,7 +1910,7 @@ class WinelandSelectTests(ServiceTestCase):
         self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
 
     def test_the_answer_says_the_newest_is_selected_and_save_installs_it(self):
-        # It asked to replace the Proton version after selecting it.
+        # Selecting already chose it, so the text must not ask to replace the build.
         info, _warning = self.select(self.WHITELIST, "v1")
 
         text = info.call_args.args[2]
@@ -2003,8 +1938,7 @@ class WinelandSelectTests(ServiceTestCase):
         self.assertEqual(self.dialog.proton_combo.currentData(), "v3")
 
     def test_the_whitelist_orders_by_build_epoch_not_by_tag(self):
-        # Tags do not sort chronologically (".beta10" predates ".1"), so the
-        # newest build is the one with the largest recorded epoch.
+        # Tags do not sort chronologically, so the newest build is the one with the largest epoch.
         info, _ = self.select({"v2": {"status": "supported", "epoch": 9},
                                "v3": {"status": "supported", "epoch": 1}},
                               "v3")
@@ -2013,8 +1947,7 @@ class WinelandSelectTests(ServiceTestCase):
         self.assertEqual(self.dialog.proton_combo.currentData(), "v2")
 
     def test_an_incompatible_release_is_not_on_the_whitelist_at_all(self):
-        # Under the whitelist model there is nothing to warn about: a build
-        # measured incompatible is never offered in the first place.
+        # An incompatible build is never offered, so there is nothing to warn about.
         info, _ = self.select({"v3": {"status": "incompatible", "epoch": 3},
                                "v2": {"status": "supported", "epoch": 2}},
                               "v1")
@@ -2270,8 +2203,7 @@ class SelfUpdateTests(ServiceTestCase):
 
 
 class ProtonInstalledTextTests(unittest.TestCase):
-    """What a finished build install says. It said "The previous build
-    was kept for rollback", and there is no rollback."""
+    """What a finished build install says."""
 
     def test_the_replaced_build_is_named_with_where_it_stays(self):
         self.assertIn("v1, stays in its own folder",
@@ -2292,8 +2224,7 @@ class ProtonInstalledTextTests(unittest.TestCase):
 
 
 class StubRunner:
-    """Stands in for winsteam.logs.Runner: records the start and keeps
-    on_finished for the test to call."""
+    """Stands in for winsteam.logs.Runner: records the start and keeps on_finished for the test."""
 
     instances: list = []
 
@@ -2316,8 +2247,7 @@ class StubRunner:
 
 
 class ProtonInstallTests(ServiceTestCase):
-    """The install runs through Runner, not on the window's thread; how it
-    ended reaches the dialog through proton_install_ended."""
+    """The install runs through Runner, off the window's thread, and reports how it ended."""
 
     KEPT = "v2 was not installed, so v1 stays the Proton build in use."
 
@@ -2368,8 +2298,7 @@ class ProtonInstallTests(ServiceTestCase):
     def test_a_finished_install_says_so_and_keeps_nothing_back(self):
         self.choose()
 
-        # A quick run is not ok to Runner, which is made for the client:
-        # the exit code is what says the install worked.
+        # Runner, made for the client, does not call a quick run ok: the exit code says it worked.
         self.runner().finish(False, 0, 3.0, "")
 
         info = self.boxes["information"]
@@ -2430,8 +2359,7 @@ class ProtonInstallTests(ServiceTestCase):
         self.assertIsNone(QApplication.overrideCursor())
 
     def test_the_real_runner_reports_the_install_s_end(self):
-        """The stand-in above keeps Runner's on_finished shape; this runs
-        the real one against a script that fails as an updater would."""
+        """Runs the real Runner against a script that fails as an updater would."""
         self.env.home.mkdir(parents=True)
         (self.env.home / "winsteam-update.sh").write_text(
             'echo "no such release: $2"\nexit 3\n')
@@ -2517,9 +2445,6 @@ class LocalTagsTests(ServiceTestCase):
         self.assertEqual(self.dialog.local_tags(), {"proton-cachyos-10.0"})
 
 
-# ---------------------------------------------------------------------------
-# the review shown before risky settings are written
-# ---------------------------------------------------------------------------
 class ReviewCriticalChangesTests(ServiceTestCase):
     def setUp(self):
         super().setUp()
@@ -2616,7 +2541,7 @@ class ReviewCriticalChangesTests(ServiceTestCase):
         self.assertEqual(
             after.library_roots, [Path(self.steam_root), Path(library)]
         )
-        # ...and the real environment is untouched until the save goes through.
+        # The real environment is untouched until the save goes through.
         self.assertEqual(self.env.prefix_root, self.prefix)
 
     def test_the_review_is_handed_a_resolved_environment(self):
@@ -2632,8 +2557,7 @@ class ReviewCriticalChangesTests(ServiceTestCase):
         self.assertIsNot(after, self.env)
 
     def test_the_linux_only_tools_library_is_not_vetted_as_a_library(self):
-        # Env.library_roots leaves it out, as the wizard's check does; the
-        # review is handed the same list.
+        # Env.library_roots leaves it out, as the wizard's check does; the review gets that list.
         library = self.make_library(self.disk2 / "Games")
         tools = self.make_library(self.disk2 / "SteamLinuxTools")
         (tools / ".winsteam-linux-tools").write_text("")
@@ -2776,8 +2700,7 @@ class ConfigRoundTripTests(ServiceTestCase):
         self.config.parent.mkdir(parents=True, exist_ok=True)
         self.config.write_text("K=a\nOTHER=keep\nK=b\n")
         write_config({"K": "new"})
-        # read_config takes the last assignment, so a leftover duplicate would
-        # win over what was just written.
+        # read_config takes the last assignment, so a leftover duplicate would win.
         self.assertEqual(read_config()["K"], "new")
         self.assertEqual(read_config()["OTHER"], "keep")
         self.assertEqual(self.config.read_text().count("K="), 1)
@@ -2839,8 +2762,7 @@ class ConfigRoundTripTests(ServiceTestCase):
 
 
 class ReleaseListingTests(ServiceTestCase):
-    """The whitelist is read in this process from the index files on disk,
-    as winsteam-update.sh list --plain reads them; nothing is run."""
+    """The whitelist is read in this process from the index files on disk; nothing is run."""
 
     def setUp(self):
         super().setUp()

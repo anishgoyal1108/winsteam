@@ -1,5 +1,4 @@
-"""The parts of a pinned runtime the dxwrapper and Vulkan runtime modules share:
-whether its archive is unpacked, unpacking it once, and its command line."""
+"""Shared parts of a pinned runtime: its archive unpacked once and its command line."""
 
 import contextlib
 import io

@@ -341,8 +341,7 @@ class ArchiveContentsTests(unittest.TestCase):
                 runtime.install_runtime(directory)
 
     def test_the_two_installers_describe_their_archives_the_same_way(self):
-        # One module mapping member to destination and the other mapping
-        # destination to member reads alike and means the opposite.
+        # One table maps member to destination, the other destination to member; they read alike.
         import winsteam.renderer.dxwrapper as dxwrapper
 
         for table in (runtime.ARCHIVE_MEMBERS, dxwrapper.ARCHIVE_MEMBERS):

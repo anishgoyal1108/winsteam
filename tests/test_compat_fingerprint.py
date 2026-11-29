@@ -1,15 +1,4 @@
-"""The Wine ABI fingerprint that decides where the cross-GPU CEF payload fits.
-
-The module this covers replaced a release-tag comparison. That comparison was
-not merely strict, it was wrong in both directions for the same reason: a tag
-says nothing about the interfaces the payload actually crosses. It rejected
-sibling builds that are identical across every one of them -- which made
-first-time setup fail on any release but one -- and it would equally have
-accepted a re-tagged build that had moved them.
-
-So the tests below are mostly about *which differences are supposed to matter*:
-a renumbered syscall must change the verdict, and an unrelated library must not.
-"""
+"""The Wine ABI fingerprint that decides where the cross-GPU CEF payload fits."""
 
 import io
 import hashlib
@@ -32,9 +21,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import winsteam_compat as compat  # noqa: E402
 from _synthetic_binaries import build_elf_so, build_syscall_dll  # noqa: E402
 
-# A tree small enough to read at a glance, shaped like the real one: a few
-# syscalls, a win32u that exports something the other drivers import, and an
-# ntdll the payload draws on.
+# A small tree shaped like the real one: syscalls, win32u exports, an ntdll the payload uses.
 SYSCALLS = [("NtGdiCreateDIBSection", 4272), ("NtUserCreateWindowEx", 4971)]
 WIN32U_EXPORTS = ["NtUserCreateWindowEx", "client_surface_create",
                   "client_surface_present"]
@@ -42,14 +29,12 @@ NTDLL_EXPORTS = ["NtClose", "RtlAllocateHeap", "__wine_unix_call_dispatcher"]
 DRIVER_IMPORTS = ["client_surface_create", "malloc"]
 
 
-# What patches/10-proton-native-steam.sh leaves in a proton script, plus the
-# D7VK switch module 40 requires: a proton WinSteam's required patches fit.
+# A proton script WinSteam's required patches fit: module 10's result plus the D7VK switch.
 PATCHED_PROTON = (
     '#!/usr/bin/env python3\n'
     'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
     'if "d7vkddraw" in compat_config: pass\n')
-# Stock upstream today: it knows PROTON_NATIVE_STEAM, but has none of the
-# lines the module-10 patch hooks, so the patch cannot apply to it.
+# Stock upstream: it knows PROTON_NATIVE_STEAM but has none of the lines module 10 hooks.
 UNPATCHABLE_PROTON = (
     '#!/usr/bin/env python3\n'
     'if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1": pass\n'
@@ -63,10 +48,7 @@ def shipped_d7vk_commit():
 def make_tree(where, *, syscalls=None, win32u_exports=None, ntdll_exports=None,
               driver_imports=None, filler=b"", version="testing-1.0",
               proton=PATCHED_PROTON, d7vk=None):
-    """A Proton tree with only the files the measurements read: the four a
-    fingerprint needs, and the proton script and D7VK stamp works() needs.
-    By default the required patches fit it; pass proton=/d7vk= to break
-    that, or proton=None for a tree that is not a Proton build at all."""
+    """A Proton tree with only the files fingerprint() and works() read; patches fit by default."""
     tool = Path(where)
     unix = tool / compat.UNIX_DIR
     win = tool / compat.WIN_DIR
@@ -96,8 +78,7 @@ def make_tree(where, *, syscalls=None, win32u_exports=None, ntdll_exports=None,
 
 
 def make_native(tool):
-    """Turn a tree into one whose own winewayland identifies the compositor
-    GPU: the string upstream 915c504286 compiled into the real library."""
+    """Turn a tree into one whose own winewayland identifies the compositor GPU."""
     library = Path(tool) / compat.UNIX_DIR / "winewayland.so"
     library.write_bytes(library.read_bytes() + b"\0"
                         + compat.NATIVE_CROSS_GPU_MARKER + b"\n\0")
@@ -111,9 +92,7 @@ class FingerprintTests(unittest.TestCase):
         self.tmp = Path(directory.name)
 
     def test_two_builds_with_the_same_crossings_fingerprint_the_same(self):
-        # The whole point: a release that differs only where the payload never
-        # looks is the same build as far as the payload is concerned. The tag
-        # comparison called these two different and refused the second.
+        # A release that differs only where the payload never looks is the same build to it.
         a = make_tree(self.tmp / "a", version="cachyos-wineland-11.0-1-slr")
         b = make_tree(self.tmp / "b", version="cachyos-wineland-11.0-2rc-slr")
         (b / compat.UNIX_DIR / "winevulkan.so").write_bytes(
@@ -122,9 +101,7 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(compat.fingerprint(a), compat.fingerprint(b))
 
     def test_a_renumbered_syscall_is_a_different_build(self):
-        # The failure the check exists for. The PE side calls the unix side by
-        # number, so a build that renumbers one dispatches every later call to
-        # the wrong function -- and nothing about that is visible in a name.
+        # The PE side calls the unix side by number, so a renumbered syscall changes the verdict.
         a = make_tree(self.tmp / "a")
         b = make_tree(self.tmp / "b", syscalls=[
             ("NtGdiCreateDIBSection", 4272), ("NtUserCreateWindowEx", 4972)])
@@ -139,8 +116,7 @@ class FingerprintTests(unittest.TestCase):
         self.assertNotEqual(compat.fingerprint(a), compat.fingerprint(b))
 
     def test_a_new_demand_from_an_untouched_driver_is_a_different_build(self):
-        # winex11.so keeps its release build, so whatever it imports from
-        # win32u the payload has to provide.
+        # winex11.so keeps its release build, so the payload has to provide what it imports.
         a = make_tree(self.tmp / "a")
         b = make_tree(self.tmp / "b",
                       driver_imports=["client_surface_create",
@@ -155,9 +131,7 @@ class FingerprintTests(unittest.TestCase):
         self.assertNotEqual(compat.fingerprint(a), compat.fingerprint(b))
 
     def test_the_release_file_is_read_even_after_the_payload_replaced_it(self):
-        # A second run of setup sees the payload's own libraries in the tree.
-        # Fingerprinting those would compare the payload against itself and
-        # call every build compatible.
+        # Fingerprinting the payload's own libraries would call every build compatible.
         tool = make_tree(self.tmp / "a")
         before = compat.fingerprint(tool)
         win32u = tool / compat.UNIX_DIR / "win32u.so"
@@ -196,9 +170,7 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(fits, why)
 
     def test_another_release_measuring_the_same_surface_is_refused(self):
-        # wineland-11.0-20261119 and 20261124: one fingerprint, 33 Wine
-        # commits apart. The payload of the one in the other took 12 GB of
-        # memory a second and the Steam client never drew a window.
+        # One fingerprint under another release name is refused.
         tool = make_tree(self.tmp / "a")
         self._record(tool)
         sibling = make_tree(self.tmp / "b", version="a-different-tag")
@@ -282,8 +254,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(entry(sibling)["status"], "supported")
 
     def test_the_index_entry_type_is_what_an_entry_holds(self):
-        # IndexEntry is the shape read_index hands out and index_entry
-        # writes: the same keys, each with the type written.
+        # IndexEntry is the shape read_index hands out and index_entry writes.
         import typing
 
         entry = compat.index_entry(self.patches, {"fingerprint": "f" * 64}, 7)
@@ -321,8 +292,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn("fingerprint", why)
 
     def test_the_refusal_names_which_crossing_moved(self):
-        # "rebuild the payload" and "this is a different Wine generation" are
-        # different problems, and the breakdown is what tells them apart.
+        # The breakdown tells "rebuild the payload" apart from "a different Wine generation".
         tool = make_tree(self.tmp / "a")
         self._record(tool)
         subprocess.run([sys.executable, str(ROOT / "winsteam_compat.py"),
@@ -346,8 +316,7 @@ class CheckTests(unittest.TestCase):
         self._record(tool)
         payload = self.tmp / "payload"
         payload.mkdir()
-        # A payload that does not export what winex11.so imports resolves at
-        # load time and fails when a game first touches that path.
+        # A payload that lacks what winex11.so imports fails only when a game touches that path.
         (payload / "win32u.so").write_bytes(build_elf_so(
             defined=["client_surface_present"], undefined=["NtClose"]))
         (payload / "winewayland.so").write_bytes(build_elf_so(
@@ -408,8 +377,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("needs more arguments", err)
 
     def test_a_truncated_library_gives_no_verdict(self):
-        """Exit 2 is "could not be measured" to the patch module; exit 1
-        would read as "measured, and the payload does not fit"."""
+        """Exit 2 means "no verdict" to the patch module; exit 1 would read as "does not fit"."""
         for name, stub in (("header cut after the magic", b"\x7fELF"),
                            ("header cut before the section table",
                             b"\x7fELF\x02\x01" + bytes(26))):
@@ -479,8 +447,7 @@ class CommandLineTests(unittest.TestCase):
                          compat.patchset(ROOT / "patches"))
 
     def test_index_add_drops_what_was_measured_against_other_patches(self):
-        # An entry is a measurement, and it was taken with the patches the
-        # file names. Under another name it would be a claim nobody checked.
+        # An entry holds for the patches its file names, not under another name.
         tool = make_tree(self.tmp / "build")
         index = self.tmp / "index.json"
         index.write_text(json.dumps({
@@ -553,8 +520,7 @@ class CommandLineTests(unittest.TestCase):
                 self.assertEqual(out.strip(), expected)
 
     def test_index_status_of_a_build_with_no_index_at_all_is_unknown(self):
-        # Exit 0, not an error: an unmeasured release is the normal case, and
-        # the updater must not treat "no index" as a refusal.
+        # Exit 0: a release without an entry is the normal case, not a refusal.
         code, out, _err = self._main("index-status", "a-tag",
                                      str(self.tmp / "missing.json"))
 
@@ -562,8 +528,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(out.strip(), "unknown")
 
     def test_index_add_records_the_build_epoch_from_the_version_stamp(self):
-        # The epoch is what orders the whitelist: tags do not sort
-        # chronologically, so "newest" has to come from the release itself.
+        # The epoch orders the whitelist, since tags do not sort chronologically.
         tool = make_tree(self.tmp / "build")
         (tool / "version").write_text("1786619576 some-tag\n")
         index = self.tmp / "index.json"
@@ -594,9 +559,7 @@ class CommandLineTests(unittest.TestCase):
 
 
 class SameSurfaceOtherReleaseTests(unittest.TestCase):
-    """Module 30 and index-add, end to end, on two builds that measure the
-    same and are different releases. The real reader and the real module run
-    from a copy beside a small payload of their own."""
+    """Module 30 and index-add, end to end, on two releases with the same fingerprint."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -684,7 +647,6 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
         self.assertEqual(self._module("active", self.native).returncode, 1)
 
     def test_the_payload_already_in_another_release_is_an_error(self):
-        # Where the rule before this one put it: wineland-11.0-20261119.
         unix = self.sibling / compat.UNIX_DIR
         for name, data in self.payload.items():
             shutil.copy2(unix / name, unix / (name + ".winsteam-orig"))
@@ -701,9 +663,7 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
                 self.assertIn("reinstall this Proton build", result.stderr)
 
     def _leave_an_earlier_payload_in(self, tool, only=None):
-        """What the module 30 of an earlier WinSteam left in a build its
-        payload was built for: its own two libraries installed, the build's
-        kept beside them. Returns the build's own bytes."""
+        """Leave an earlier payload installed in a build; returns the build's own bytes."""
         unix = Path(tool) / compat.UNIX_DIR
         earlier = {
             "win32u.so": build_elf_so(
@@ -725,8 +685,7 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
         return {name: (unix / name).read_bytes() for name in self.payload}
 
     def test_an_earlier_payload_left_in_a_build_fails_the_check(self):
-        # The payload moved on to a newer release; this build still holds the
-        # one an earlier WinSteam installed.
+        # This build still holds the payload of an earlier release.
         self._leave_an_earlier_payload_in(self.sibling)
         before = self._libraries(self.sibling)
 
@@ -774,9 +733,7 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
                 self.assertEqual(self._libraries(tool), own)
 
     def test_what_the_build_can_do_is_read_after_its_own_library_is_back(self):
-        # The earlier payload here carries no marker; the build's own
-        # winewayland does. Asked before the libraries went back, the answer
-        # would be the software one.
+        # The earlier payload carries no marker and the build's own winewayland does.
         self._leave_an_earlier_payload_in(self.native)
         self.assertEqual(self._module("usable", self.native).returncode, 1)
 
@@ -789,8 +746,7 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
         self.assertEqual(self._module("usable", self.native).returncode, 0)
 
     def test_a_build_with_its_own_libraries_and_the_copies_is_left_alone(self):
-        # A build whose payload was taken out again by hand: the copies are
-        # still beside libraries that are the build's own.
+        # The payload was taken out by hand: the copies sit beside the build's own libraries.
         own = self._leave_an_earlier_payload_in(self.sibling, only="neither")
 
         self.assertEqual(self._module("check", self.sibling).returncode, 0)
@@ -815,8 +771,7 @@ class SameSurfaceOtherReleaseTests(unittest.TestCase):
         self.assertEqual(self._libraries(self.sibling), before)
 
     def test_the_release_it_was_built_for_gets_this_payload_over_an_earlier_one(self):
-        # The payload was rebuilt for the same release: the build is not
-        # stripped, it is brought up to date, and its own copies stay its own.
+        # A payload rebuilt for the same release is brought up to date, not stripped.
         own = self._leave_an_earlier_payload_in(self.built_for)
 
         self.assertEqual(self._module("check", self.built_for).returncode, 1)
@@ -921,8 +876,7 @@ class ShippedDataTests(unittest.TestCase):
                          compat.expected_fingerprints(ROOT / "patches")[0])
 
     def test_the_shipped_whitelist_offers_a_build(self):
-        # The newest whitelisted build is what a fresh setup installs, and
-        # nothing else names one: an empty whitelist installs nothing.
+        # A fresh setup installs the newest whitelisted build, so the whitelist is not empty.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
 
         offered = compat.whitelisted(index["builds"])
@@ -931,9 +885,7 @@ class ShippedDataTests(unittest.TestCase):
         self.assertGreater(index["builds"][offered[0]]["epoch"], 0)
 
     def test_the_build_the_cef_payload_was_made_for_is_recorded_as_fitting(self):
-        # A separate question from the whitelist since 0.2.0: the payload's
-        # own build still measures as fitting it, whether or not WinSteam's
-        # required patches still fit that build.
+        # The payload's own build fits it, whether or not the required patches fit that build.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
         tag = (ROOT / "patches" / "data" / "wine-cross-gpu-cef" /
                "built-against").read_text().strip()
@@ -949,28 +901,13 @@ class ShippedDataTests(unittest.TestCase):
         self.assertIn((entry["fingerprint"], tag),
                       compat.fitted_builds(ROOT / "patches"))
 
-    # Builds measured to accelerate the client UI on a GPU that is not driving
-    # the display with nothing replaced (WINSTEAM_CEF_FORCE_GPU=1, a window
-    # capture, the GPU process on the render GPU). A tag is added here when
-    # that was done for it, never because its tree carries the marker.
+    # Builds shown to accelerate the client UI unaided on a GPU that does not drive the display.
     NATIVE_CEF_GPU = {"wineland-11.0-20261124"}
-    # Builds whose cef_gpu is true because their winewayland carries the
-    # marker, without the measurement the set above asks for.
-    # wineland-11.0-20261119 measures the fingerprint of 20261124 and is not
-    # that release, so the payload does not go into it. Its client was
-    # started with the interface on a GPU on 2026-11-27, on its own two
-    # libraries: on the GPU the desktop is shown on it ran 50 s with the
-    # compositor at a median 6 %; forced onto the other GPU it presented
-    # from there and cost the compositor what 20261124's own libraries cost
-    # (2272 % in the second the watchdog stopped it), so there is no window
-    # capture and it stays out of the set above.
+    # Builds whose cef_gpu is true only because their winewayland carries the marker.
     MARKER_ONLY_CEF_GPU = {"wineland-11.0-20261119"}
 
     def test_cef_gpu_agrees_with_what_was_measured(self):
-        # True for a build the payload fits (a recorded fingerprint and the
-        # release it was recorded for), for one measured to do without it,
-        # and for one named above as carrying the marker unmeasured. Nothing
-        # else, and nothing unnamed.
+        # True for a build the payload fits and for the builds named above; nothing else.
         index = json.loads((ROOT / "patches" / "compat-index.json").read_text())
         fitted = compat.fitted_builds(ROOT / "patches")
 
@@ -996,8 +933,7 @@ class ShippedDataTests(unittest.TestCase):
              / "built-against").read_text().strip(), built)
 
     def test_the_patch_module_looks_for_the_same_marker(self):
-        # Two spellings, one in python and one in sh, because the module has
-        # to answer on every client start without starting python.
+        # Spelled in python and in sh, so the module answers without starting python.
         module = (ROOT / "patches" / "30-wine-cross-gpu-cef.sh").read_text()
 
         self.assertIn(
@@ -1005,9 +941,7 @@ class ShippedDataTests(unittest.TestCase):
             module)
 
     def test_the_payload_is_told_from_a_native_build_by_its_bytes(self):
-        # The payload is built from the release's own source, so it carries
-        # the marker a native build has. "Installed" is therefore a byte
-        # comparison (`active`, cef_payload_active), never the marker.
+        # The payload carries the marker too, so "installed" is a byte comparison, never the marker.
         payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
 
         self.assertIn(compat.NATIVE_CROSS_GPU_MARKER,
@@ -1030,8 +964,7 @@ class ShippedDataTests(unittest.TestCase):
                           ("winewayland.so", "WINEWAYLAND_SHA256")):
             digest = hashlib.sha256((payload / name).read_bytes()).hexdigest()
             self.assertEqual(values[key], digest)
-            # Recorded once: the module reads the provenance and holds no
-            # checksum of its own to drift from it.
+            # The module reads the provenance and holds no checksum of its own.
             self.assertIn(f"provenance_value {key}", module)
         self.assertIsNone(re.search(r"\b[0-9a-f]{64}\b", module))
         listed = values["WINE_PATCHES"].strip("'").split()
@@ -1052,9 +985,7 @@ class ShippedDataTests(unittest.TestCase):
                 self.assertEqual(len(entry["fingerprint"]), 64)
 
     def test_an_index_the_watcher_writes_is_one_the_dropdowns_can_read(self):
-        # The round trip that matters: CI writes entries with index-add and the
-        # build dropdowns read them. Nothing else guarantees the two agree
-        # about the shape of the file or the schema stamped on it.
+        # index-add writes the entries and the build dropdowns read them.
         from winsteam import compat as index_reader
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1068,10 +999,7 @@ class ShippedDataTests(unittest.TestCase):
 
             entries = index_reader.merge_indexes([index])
 
-        # The synthetic tree takes WinSteam's required patches, so it is
-        # whitelisted -- and it is not the build the CEF payload was made
-        # for, so that capability is recorded as absent. What is under test
-        # is that both verdicts survive the trip, separately.
+        # Whitelisted and not the payload's build: both verdicts survive the trip, separately.
         self.assertEqual(compat.status_of(entries, "a-measured-tag"),
                          "supported")
         self.assertIn("a-measured-tag", index_reader.whitelisted(entries))
@@ -1092,8 +1020,7 @@ class ShippedDataTests(unittest.TestCase):
 
             entries = index_reader.merge_indexes([index])
 
-        # The payload still does not fit it, and that is said in words the
-        # other two outcomes do not use.
+        # The payload does not fit it, in words the other two outcomes do not use.
         self.assertIn("payload was not built for it", written.stdout)
         self.assertIs(compat.cef_gpu_of(entries, "a-native-tag"), True)
 
@@ -1137,9 +1064,7 @@ class IndexReaderTests(unittest.TestCase):
         patcher = patch.dict(os.environ, {
             "WINSTEAM_HOME": str(home),
             "WINSTEAM_CACHE": str(cache or (self.tmp / "cache")),
-            # Somewhere with nothing behind it unless the test names one:
-            # the fetched copy is read (it is not with the fetch off), and
-            # nothing replaces it.
+            # An address with nothing behind it, unless the test names one.
             "WINSTEAM_COMPAT_INDEX_URL":
                 address or (self.tmp / "nothing-published.json").as_uri(),
         })
@@ -1206,9 +1131,7 @@ class IndexReaderTests(unittest.TestCase):
         self.assertEqual(reader.whitelisted(index), [])
 
     def test_the_whitelist_holds_only_supported_builds_newest_first(self):
-        # The whitelist is what the dropdowns offer, so it must exclude
-        # everything not measured supported and order by the recorded build
-        # epoch: tags do not sort chronologically (".beta10" predates ".1").
+        # The whitelist holds only supported builds, ordered by recorded epoch, not by tag.
         from winsteam import compat as reader
 
         index = {"newest": {"status": "supported", "epoch": 300},
@@ -1221,8 +1144,7 @@ class IndexReaderTests(unittest.TestCase):
                          ["newest", "middle", "older"])
 
     def test_an_entry_without_an_epoch_sorts_last_rather_than_crashing(self):
-        # Entries written before epochs existed (or by hand) still list; they
-        # just cannot claim to be newest.
+        # Entries without an epoch still list; they cannot claim to be newest.
         from winsteam import compat as reader
 
         index = {"dated": {"status": "supported", "epoch": 5},
@@ -1273,9 +1195,7 @@ class IndexReaderTests(unittest.TestCase):
             self.assertTrue(reader.cef_gpu_usable(tool))
 
     def test_the_waiver_is_read_from_the_config_file_as_the_shell_reads_it(self):
-        # winsteam-env.sh exports every WINSTEAM_* line of the config file;
-        # a variable in the environment beats the file, and an empty one
-        # counts as unset.
+        # A variable in the environment beats the config file, and an empty one counts as unset.
         from winsteam import compat as reader
         from winsteam import gpu
         from winsteam.env import env
@@ -1289,8 +1209,7 @@ class IndexReaderTests(unittest.TestCase):
                                     ({"WINSTEAM_CEF_FORCE_GPU": "0"}, False)):
             with (self.subTest(environment=environment),
                   patch.dict(os.environ, {"WINSTEAM_CONFIG": str(config),
-                                          # This build, not one a Steam
-                                          # root on the machine holds.
+                                          # This build, not one from a Steam root on the host.
                                           "WINSTEAM_COMPAT_DIR": str(tool.parent),
                                           "WINSTEAM_TOOL": tool.name,
                                           **environment}),
@@ -1315,7 +1234,6 @@ class IndexReaderTests(unittest.TestCase):
             self.assertTrue(reader.cef_gpu_usable(tool))
 
     def test_big_picture_has_no_rule_of_its_own(self):
-        # The Python spelling of the rule went with the shell one.
         from winsteam import compat as reader
 
         self.assertFalse(hasattr(reader, "cef_big_picture_software"))
@@ -1367,8 +1285,7 @@ class IndexReaderTests(unittest.TestCase):
             # Steam's Flatpak overrides send it elsewhere whatever is picked.
             self.assertEqual(reason(True, pinned=True), reader.PINNED_ELSEWHERE)
             self.assertEqual(reason(False, pinned=True), reader.OFF_DISPLAY)
-            # The installed payload carries the frames across: nothing is
-            # dropped, and the state says how they get to the screen.
+            # The installed payload carries the frames across, so nothing is dropped.
             self.assertEqual(reason(False, payload=True), reader.BRIDGED)
             self.assertEqual(reason(True, pinned=True, payload=True),
                              reader.BRIDGED)
@@ -1414,8 +1331,7 @@ class IndexReaderTests(unittest.TestCase):
         self.assertEqual(compat.status_of(reader.load_index(), "fetched"),
                          "supported")
 
-        # The same address now sends something else. Asked again because it
-        # is told to: left alone it would wait out the day.
+        # The same address now sends something else, and the forced refresh asks again.
         good.write_text("<html>not an index</html>")
         self.assertNotIn(reader.refresh_outcome(force=True)[0], compat.INDEX_OK)
 
@@ -1425,9 +1341,7 @@ class IndexReaderTests(unittest.TestCase):
 
 
 class PatchModuleTests(unittest.TestCase):
-    """The shell module never installs the payload on anything short of a
-    match -- and a build it does not fit is skipped, not failed, because
-    WinSteam runs without the payload (the client UI renders in software)."""
+    """The shell module installs the payload only on a match; a build it does not fit is skipped."""
 
     def _run(self, mode, target):
         return subprocess.run(
@@ -1439,8 +1353,7 @@ class PatchModuleTests(unittest.TestCase):
         return {name: (unix / name).read_bytes() for name in compat.REPLACED}
 
     def test_a_build_that_cannot_be_measured_is_an_error(self):
-        # Not a Proton tree at all. "Does not fit" is a measurement; this is
-        # the absence of one, and it must not pass as a skip.
+        # Not a Proton tree: the absence of a verdict must not pass as a skip.
         for mode in ("apply", "check"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 result = self._run(mode, tmp)
@@ -1449,9 +1362,7 @@ class PatchModuleTests(unittest.TestCase):
                 self.assertIn("could not be measured", result.stderr)
 
     def test_a_missing_fingerprint_reader_refuses_rather_than_patches_blind(self):
-        # Swapping the libraries in on the assumption that a build is fine is
-        # the one outcome worse than refusing a good one. Run from a copy of
-        # the module with no python beside it and no WINSTEAM_HOME to find any.
+        # Run from a copy of the module with no python beside it and no WINSTEAM_HOME.
         with tempfile.TemporaryDirectory() as tmp:
             elsewhere = Path(tmp) / "elsewhere" / "patches"
             payload = elsewhere / "data" / "wine-cross-gpu-cef"
@@ -1485,8 +1396,7 @@ class PatchModuleTests(unittest.TestCase):
                     "skipped: cross-GPU CEF payload does not fit "
                     "wineland-11.0-99999999; Steam UI will use software CEF",
                     result.stdout)
-                # Names what the payload was built against, for whoever has
-                # to rebuild it.
+                # Names what the payload was built against, for whoever has to rebuild it.
                 self.assertIn(
                     (ROOT / "patches" / "data" / "wine-cross-gpu-cef" /
                      "built-against").read_text().strip(), result.stdout)
@@ -1508,8 +1418,7 @@ class PatchModuleTests(unittest.TestCase):
                 self.assertIn("not installed: the cross-GPU CEF payload was "
                               "not built for wineland-11.0-99999999",
                               result.stdout)
-                # Not "not needed": without the payload such a build keeps
-                # acceleration to a GPU the desktop is shown on.
+                # Without the payload such a build accelerates only on a GPU that shows the desktop.
                 self.assertNotIn("not needed", result.stdout)
                 self.assertIn("a GPU the desktop is shown on", result.stdout)
                 self.assertNotIn("software CEF", result.stdout)
@@ -1580,10 +1489,7 @@ class PatchModuleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
     def test_the_payload_found_in_a_build_it_does_not_fit_is_an_error(self):
-        # However it got there, it must not pass quietly: those are two Wine
-        # libraries from another ABI sitting in the tree. The release's own
-        # copies are kept beside them, as the module leaves them, so the
-        # tree still measures as the mismatch it is.
+        # Payload libraries in a build they do not fit must not pass quietly.
         with tempfile.TemporaryDirectory() as tmp:
             tool = make_tree(Path(tmp) / "build")
             payload = ROOT / "patches" / "data" / "wine-cross-gpu-cef"
@@ -1599,10 +1505,7 @@ class PatchModuleTests(unittest.TestCase):
         self.assertIn("installed in a build it does not fit", result.stderr)
 
     def _stand_in_module(self, tmp, provenance):
-        """A copy of the module beside a small payload of its own, with a
-        fingerprint reader that says "fits", so the steps after the
-        measurement can be reached without a real build. Returns
-        (module, home, tool, payload bytes by name)."""
+        """A copy of the module with a small payload and a reader that says "fits"."""
         tmp = Path(tmp)
         patches = tmp / "home" / "patches"
         payload = patches / "data" / "wine-cross-gpu-cef"
@@ -1666,8 +1569,7 @@ class PatchModuleTests(unittest.TestCase):
 
 
 class WorksTests(unittest.TestCase):
-    """works() is the whitelist verdict: do the patches WinSteam cannot run
-    without fit this build. The CEF payload is deliberately not part of it."""
+    """works() is the whitelist verdict: do the required patches fit, CEF payload aside."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1689,8 +1591,7 @@ class WorksTests(unittest.TestCase):
         self.assertIn(shipped_d7vk_commit()[:10], why)
 
     def test_a_proton_the_native_steam_patch_cannot_apply_to_does_not(self):
-        # Carrying the PROTON_NATIVE_STEAM string is not being patched:
-        # stock upstream has it too.
+        # Carrying the PROTON_NATIVE_STEAM string is not being patched: stock upstream has it too.
         tool = make_tree(self.tmp / "build", proton=UNPATCHABLE_PROTON)
 
         ok, why = compat.works(tool, ROOT / "patches")
@@ -1709,9 +1610,7 @@ class WorksTests(unittest.TestCase):
         self.assertIn("PROTON_D7VK_DDRAW", why)
 
     def test_every_reason_is_named_not_only_the_first(self):
-        # The August builds: module 10 does not go in and the D7VK is another
-        # one. Recorded with the D7VK alone, the entry read as if a rebuilt
-        # overlay payload were all they needed.
+        # Module 10 does not apply and the D7VK is another one: both reasons are named.
         tool = make_tree(self.tmp / "build", proton=UNPATCHABLE_PROTON,
                          d7vk="1" * 40)
 
@@ -1735,8 +1634,7 @@ class WorksTests(unittest.TestCase):
                                       ROOT / "patches"), [])
 
     def test_without_d7vk_support_the_d7vk_it_carries_is_not_asked(self):
-        # Such a build may carry no D7VK at all, and that is not "the build
-        # could not be read": it is measured, and it does not fit.
+        # A build with no D7VK at all is read, and it does not fit.
         tool = make_tree(
             self.tmp / "build",
             proton='if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1": pass\n',
@@ -1770,8 +1668,7 @@ class WorksTests(unittest.TestCase):
             compat.works(tool, ROOT / "patches")
 
     def test_the_wine_abi_is_not_part_of_the_verdict(self):
-        # Two builds that differ in every crossing the CEF payload makes are
-        # equally fine for WinSteam itself.
+        # Two builds that differ in every crossing the CEF payload makes both suit WinSteam itself.
         first = make_tree(self.tmp / "first")
         second = make_tree(self.tmp / "second",
                            syscalls=[("NtUserCreateWindowEx", 1)],
@@ -1828,8 +1725,7 @@ class CefCapabilityTests(unittest.TestCase):
         self.assertNotIn("not needed", results[0].stdout)
 
     def test_digests_alone_say_nothing_about_the_builds_own_winewayland(self):
-        # Without a tree there is nothing to read the marker from, so the
-        # entry records the payload's fit and no more.
+        # Without a tree there is no marker to read, so the entry records only the payload's fit.
         with tempfile.TemporaryDirectory() as tmp:
             native = make_native(make_tree(Path(tmp) / "native"))
             digests = compat.component_digests(compat.components(native))

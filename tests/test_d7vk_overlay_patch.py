@@ -1,27 +1,4 @@
-"""The D7VK overlay module against synthetic tool trees.
-
-The module under test installs a rebuilt ddraw.dll whose identity lives in a
-provenance file next to the payload. These tests drive the real shell script
-against small fabricated trees, so what they pin down is the durability
-contract of the version gate: a tool whose D7VK commit is not the one the
-payload was built from is refused in both modes -- even when a past, unguarded
-apply already installed bytes with the right hash -- and every failure names
-the file that is actually wrong.
-
-The fixture patch directory carries its own tiny payload and a provenance
-recording that payload's sha256 under a fixture commit. That the script can be
-retargeted this way without edits is itself part of the design under test: a
-payload rebuild must be a data change only.
-
-One state stays uncovered: a prefix ddraw.dll matching the retired fork's
-recorded sha256 cannot be fabricated without the retired blob itself.
-
-The last class reads the shipped payload itself. A rebuild for a newer D7VK
-changes the bytes and the provenance but must keep what the seam relies on:
-a 32-bit ddraw.dll that probes vulkan-1.dll before winevulkan.dll, carries its
-D3D9 backend inside itself, and says which source it was built from. None of
-it names a D7VK version, so a rebuild still changes no test.
-"""
+"""The D7VK overlay module, run as the real shell script against fabricated tool trees."""
 
 import hashlib
 import os
@@ -43,8 +20,7 @@ PAYLOAD = b"loader-order ddraw payload"
 STOCK = b"stock ddraw"
 DXVK_D3D9 = b"dxvk d3d9 backend"
 
-# Valid python once the marker and the two lines after it are removed, which
-# the retired-fork remover requires of the result.
+# Valid python once the marker and the two lines after it are removed.
 PROTON_STOCK = (
     "import os\n"
     "d7vkddraw = os.environ.get('PROTON_D7VK_DDRAW')\n"
@@ -169,9 +145,7 @@ class ApplyTests(ModuleTestCase):
         self.assertEqual(self.ddraw(tool).read_bytes(), before)
 
     def test_a_payload_over_no_backup_is_refused_not_backed_up(self):
-        # The installed file already being the payload means the stock bytes
-        # are gone; backing that up would enshrine the wrong file. Fork
-        # remnants keep this from short-circuiting as "already applied".
+        # An installed file that is already the payload must not be backed up as the stock one.
         tool = make_tool(self._tmp, ddraw=PAYLOAD, proton=PROTON_WITH_FORK)
         result = self.run_module("apply", tool)
         self.assertEqual(result.returncode, 1)
@@ -210,8 +184,7 @@ class VersionGateTests(ModuleTestCase):
         self.assertEqual(self.ddraw(tool).read_bytes(), STOCK)
 
     def test_check_fails_on_an_unseen_d7vk_even_with_the_right_hash(self):
-        # The state a past, unguarded apply leaves behind: our bytes on disk,
-        # a D7VK the payload has never met. The hash alone would say OK.
+        # The payload's bytes on a D7VK it was not built from: the hash alone would say OK.
         tool = make_tool(self._tmp, d7vk_commit=OTHER, ddraw=PAYLOAD)
         result = self.run_module("check", tool)
         self.assertEqual(result.returncode, 1)
@@ -314,10 +287,7 @@ class PrefixTests(ModuleTestCase):
         self.assertIn("prefix state is wrong", result.stderr)
 
     def test_a_tool_only_check_ignores_the_previous_builds_prefix(self):
-        # Right after an upgrade the prefix still holds the old build's DXVK,
-        # and the next launch is what replaces it. The launch gate asks the
-        # tool-only question so that state cannot block the launch that
-        # repairs it; the full check above still reports it.
+        # The launch gate asks only about the tool, so a stale prefix cannot block the launch.
         tool = self.applied_tool()
         prefix = make_prefix(self._tmp, d3d9=b"the previous build's dxvk")
         result = self.run_module("check", tool, prefix=prefix, tool_only=True)
@@ -339,8 +309,7 @@ class PrefixTests(ModuleTestCase):
         self.assertIn("missing", result.stderr)
 
     def test_a_stale_prefix_ddraw_is_a_note_that_names_ddraw(self):
-        # The misleading upstream message for this state blames d3d9.dll;
-        # the note must point the reader at the actual file.
+        # The note must name the file that is wrong, not d3d9.dll.
         tool = self.applied_tool()
         prefix = make_prefix(self._tmp, d3d9=DXVK_D3D9, ddraw=b"wine builtin")
         result = self.run_module("check", tool, prefix=prefix)
@@ -451,8 +420,7 @@ class ShippedDataTests(unittest.TestCase):
         int(pin, 16)
 
     def test_the_shell_reads_the_provenance_as_this_file_does(self):
-        # The module sources the file, so a value only this parser can read
-        # would pass here and fail there.
+        # The module sources the file, so every value must read the same in sh.
         keys = ("D7VK_BASE_COMMIT", "D7VK_HEAD_COMMIT", "D7VK_DESCRIBE",
                 "D7VK_REMOTE", "D7VK_PATCHES", "PAYLOAD_SHA256", "BUILT")
         script = '. "$1"; shift; for k; do eval "printf \'%s\\n\' \\"\\$$k\\""; done'
@@ -472,9 +440,7 @@ class ShippedDataTests(unittest.TestCase):
                 self.assertTrue((ROOT / "patches" / patch).is_file())
 
     def test_the_payload_says_which_source_it_was_built_from(self):
-        # D7VK compiles its git describe into the DLL, so a payload swapped
-        # without its provenance (or the reverse) shows up here even when the
-        # recorded hash was updated to match.
+        # D7VK compiles its git describe into the DLL, so payload and provenance must agree.
         recorded = self.provenance()
         describe = recorded["D7VK_DESCRIBE"]
         self.assertIn(describe.encode("ascii") + b"\0", self.payload())
@@ -488,16 +454,13 @@ class ShippedDataTests(unittest.TestCase):
         self.assertTrue(image.characteristics & 0x2000)  # IMAGE_FILE_DLL
 
     def test_the_payload_probes_vulkan_1_before_winevulkan(self):
-        # The one change the seam exists for: D7VK walks an array of two DLL
-        # names, and the staged Khronos loader is only reached when
-        # vulkan-1.dll is the first of them. Stock D7VK has the reverse.
+        # The staged Khronos loader is reached only when vulkan-1.dll is probed first.
         image = PE32(self.payload())
         self.assertTrue(image.has_pointer_pair("vulkan-1.dll", "winevulkan.dll"))
         self.assertFalse(image.has_pointer_pair("winevulkan.dll", "vulkan-1.dll"))
 
     def test_the_payload_carries_its_own_d3d9_backend(self):
-        # A payload importing d3d9.dll would bind to whatever the prefix has
-        # under that name, which is the ABI coupling the retired fork had.
+        # A payload importing d3d9.dll would bind to whatever the prefix has under that name.
         imported = PE32(self.payload()).imported_dlls()
         self.assertIn("kernel32.dll", imported)
         self.assertNotIn("d3d9.dll", imported)

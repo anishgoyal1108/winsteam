@@ -1,10 +1,4 @@
-"""Behavioural tests for themed icon loading and SVG templating.
-
-Icons are authored once with a ``currentColor`` stroke and logos with
-``{{role}}`` tokens; both are recoloured from the active theme at load time.
-These tests cover that substitution, the caching around it, and the repaint
-pass that runs when the palette changes underneath live widgets.
-"""
+"""Tests for themed icon loading, SVG templating, its cache and the repaint on a palette change."""
 import ast
 import os
 import re
@@ -130,9 +124,7 @@ class IconTestCase(unittest.TestCase):
 
 
 class QtSvgDependencyTests(unittest.TestCase):
-    """Arch's python-pyqt6 lists the Qt SVG module only as optional, so a
-    package built from the declared depends could lack it, and every icon
-    the windows draw comes from it."""
+    """python-pyqt6 on Arch only optionally depends on Qt SVG, which every window icon needs."""
 
     def test_the_package_and_the_ci_image_both_install_qt6_svg(self):
         package = (REPO_ROOT / "PKGBUILD").read_text()
@@ -149,8 +141,7 @@ class QtSvgDependencyTests(unittest.TestCase):
         self.assertIn("qt6-svg", pacman.group(0).split())
 
     def test_the_svg_renderer_is_imported_once_at_the_top(self):
-        """A missing module then fails when the module is imported, rather
-        than as a blank icon or a window that cannot be built."""
+        """A missing module then fails at import, not as a blank icon or an unbuildable window."""
         tree = ast.parse((REPO_ROOT / "winsteam" / "ui" / "icons.py").read_text())
         top = [node for node in tree.body
                if isinstance(node, ast.ImportFrom) and node.module == "PyQt6.QtSvg"]
@@ -179,8 +170,7 @@ class IconDirectoryTests(IconTestCase):
 
 class ShippedIconTests(IconTestCase):
     def test_every_shipped_icon_is_authored_for_recolouring(self):
-        # A file that hard-codes its stroke would stay the wrong colour in the
-        # opposite mode, which is exactly what the token exists to prevent.
+        # A file that hard-codes its stroke stays the wrong colour in the opposite mode.
         icons = sorted((REPO_ROOT / "icons").glob("*.svg"))
         self.assertTrue(icons)
         for path in icons:
@@ -240,8 +230,7 @@ class SvgIconTests(IconTestCase):
         self.assertTrue(svg_icon("does-not-exist").isNull())
 
     def test_a_missing_icon_is_not_remembered_as_a_result(self):
-        # Caching a null icon would make a late install of the asset invisible
-        # until the process restarts.
+        # A cached null icon would hide a late install of the asset until the process restarts.
         root = self.icon_home()
         self.assertTrue(svg_icon("late", 8).isNull())
         (root / "icons" / "late.svg").write_text(FILL_ICON)
@@ -252,8 +241,7 @@ class SvgIconTests(IconTestCase):
         self.assertTrue(svg_icon("rubbish").isNull())
 
     def test_a_file_that_is_not_markup_is_only_parsed_once(self):
-        # It is on disk, so nothing is going to change under us; re-parsing it
-        # on every repaint is pure waste.
+        # The file on disk does not change, so it is not parsed again on every repaint.
         self.icon_home(rubbish="this is not markup <<<")
         first = svg_icon("rubbish", 8)
 
@@ -578,14 +566,7 @@ if __name__ == "__main__":
 
 
 class ApplicationMarkTests(IconTestCase):
-    """The app icon is a fixed brand mark, not a themed asset.
-
-    It is baked once when the icon theme is written and then sits on a desktop
-    panel whose colour the application does not know, so it cannot follow the
-    running palette and must not try. Resolving it against "System colors" on
-    this machine produced a black gradient carrying navy artwork, which drew
-    as three featureless discs in the task bar.
-    """
+    """The app icon is a fixed brand mark, since the app does not know the colour of its panel."""
 
     MARK = REPO_ROOT / "winsteam-mark.svg"
     LOGO = REPO_ROOT / "winsteam-logo.svg"
@@ -594,11 +575,7 @@ class ApplicationMarkTests(IconTestCase):
         self.assertNotIn("{{", self.MARK.read_text())
 
     def test_the_in_app_logo_still_follows_the_palette(self):
-        """The other half of the rule, so this is a decision and not an oversight.
-
-        The wordmark is drawn on the application's own surfaces, where
-        following the theme is the whole point.
-        """
+        """The wordmark is drawn on the application's own surfaces, so it does follow the theme."""
         self.assertIn("{{", self.LOGO.read_text())
 
     def test_the_baked_colours_are_the_brand_palette(self):
@@ -612,39 +589,24 @@ class ApplicationMarkTests(IconTestCase):
                 self.assertIn(brand[role], text)
 
     def test_the_two_files_draw_the_same_controller(self):
-        """The mark and the logo are one drawing at two croppings.
-
-        The file says to keep them in sync by hand, which is exactly the kind
-        of instruction that stops being true. The controller geometry is long
-        enough to be worth comparing directly.
-        """
+        """The mark and the logo are one drawing at two croppings, so the controller must match."""
         signature = 'transform="scale(0.149) translate(-250,-249.9)"'
         for path in (self.MARK, self.LOGO):
             with self.subTest(file=path.name):
                 self.assertIn(signature, path.read_text())
 
     def test_the_controller_carries_no_console_trademark(self):
-        """The nexus button and the branded colour arrangement stay out.
-
-        This file is the application's own icon, so a console maker's mark on
-        it is a claim the application should not be making.
-        """
+        """The application's own icon carries no nexus button and no console maker's colours."""
         for path in (self.MARK, self.LOGO):
             with self.subTest(file=path.name):
                 text = path.read_text().lower()
-                # The nexus glyph is two crossed strokes drawn inside an
-                # 11.2-radius disc, and the face buttons are the only place
-                # the source used yellow, red, green and blue together.
+                # The nexus glyph sits in an 11.2-radius disc; the face buttons use these colours.
                 self.assertNotIn('r="11.2"', text)
                 for branded in ("#f7d500", "#c21f1b", "#479d23", "#0081c8"):
                     self.assertNotIn(branded, text)
 
     def test_the_mark_renders_with_real_content_at_panel_sizes(self):
-        """A regression that leaves flat discs still renders, so count colours.
-
-        The broken icon was a valid SVG that drew three shapes. What it had
-        lost was everything on top of them.
-        """
+        """A regression that leaves flat discs still renders, so count colours."""
         from PyQt6.QtCore import Qt
         from PyQt6.QtGui import QImage, QPainter
         from PyQt6.QtSvg import QSvgRenderer

@@ -1,9 +1,4 @@
-"""Behavioural tests for the shared widget library.
-
-The settings surfaces compose these pieces and add no layout or confirmation
-policy of their own, so wrapping, keyboard reach, the scrolling shell, and the
-answer each confirmation dialog returns are all specified here.
-"""
+"""Behavioural tests for the shared widget library."""
 import ast
 import os
 import subprocess
@@ -45,9 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UiPackageTests(unittest.TestCase):
-    """winsteam/ui/ is a package of modules and not a facade: a widget is
-    imported from winsteam.ui.widgets, and importing the package itself
-    loads no Qt."""
+    """winsteam/ui/ is a package of modules, and importing the package itself loads no Qt."""
 
     def test_importing_the_package_loads_no_qt_and_names_nothing(self):
         result = subprocess.run(
@@ -179,16 +172,14 @@ class ClearLayoutTests(WidgetTestCase):
 
 class WrappingLabelTests(WidgetTestCase):
     def test_a_wrapping_label_grows_taller_as_it_gets_narrower(self):
-        # The whole point of the widget: height is a function of width, so a
-        # settings column can shrink without truncating a sentence.
+        # Height is a function of width, so a column can shrink without truncating a sentence.
         label = WrappingLabel(LONG_TEXT)
         self.assertTrue(label.wordWrap())
         self.assertTrue(label.sizePolicy().hasHeightForWidth())
         self.assertGreater(label.heightForWidth(160), label.heightForWidth(640))
 
     def test_markup_in_the_text_is_shown_literally(self):
-        # Values come from config files and command output; interpreting them
-        # as rich text would both mangle them and follow embedded links.
+        # Values come from config files and command output, so they are never read as rich text.
         label = WrappingLabel("<b>PROTON_LOG</b> & <i>1</i>")
         self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
         self.assertEqual(label.text(), "<b>PROTON_LOG</b> & <i>1</i>")
@@ -255,8 +246,7 @@ class WrappingCheckBoxTests(WidgetTestCase):
         self.assertFalse(box.isChecked())
 
     def test_a_disabled_row_ignores_clicks_on_its_label(self):
-        # Qt already withholds mouse events from disabled widgets, so the
-        # handler is invoked directly to prove the guard inside it holds too.
+        # Qt withholds mouse events from disabled widgets, so the handler is called directly.
         box = WrappingCheckBox("Enable overlay")
         box.setEnabled(False)
         box.label.mouseReleaseEvent(mouse_release())
@@ -427,8 +417,7 @@ class SettingsWindowShellTests(WidgetTestCase):
         self.assertLessEqual(dialog.height(), 820)
 
     def test_the_size_follows_the_screen_the_parent_window_is_on(self):
-        # A settings window opened from the launcher belongs on the launcher's
-        # monitor, not on whichever screen the system calls primary.
+        # A settings window opened from the launcher belongs on the launcher's monitor.
         parent = QWidget()
         self.addCleanup(parent.deleteLater)
         parent.show()
@@ -445,8 +434,7 @@ class SettingsWindowShellTests(WidgetTestCase):
         self.assertGreaterEqual(dialog.height(), 540)
 
     def test_a_small_desktop_is_never_exceeded(self):
-        # The minimum was applied after taking a fraction of the available
-        # space, so on a narrow screen the dialog came out wider than it.
+        # The minimum size must not make the dialog wider than a narrow screen.
         for width, height in ((800, 600), (640, 480), (1024, 768)):
             with self.subTest(size=(width, height)):
                 dialog = self.build_dialog()
@@ -646,8 +634,7 @@ class EnvironmentWarningsPanelTests(WidgetTestCase):
             panel.list.item(1).text().startswith("Unrecognised:"))
 
     def test_the_two_severities_differ_without_any_colour_between_them(self):
-        # warning and unknown are the same hue in some palettes, and every row
-        # otherwise carried the same icon, prefix and shape.
+        # Warning and unknown are the same hue in some palettes, so colour alone cannot tell them.
         panel = EnvironmentWarningsPanel()
         with patch.object(ui, "color", return_value="#808080"):
             panel.set_issues([*self.CONFLICT_ISSUES, self.UNKNOWN_ISSUE])
@@ -966,13 +953,7 @@ if __name__ == "__main__":
 
 
 class EnvironmentWarningScrollingTests(WidgetTestCase):
-    """Both boxes have to scroll, because both routinely overflow.
-
-    A reason is a paragraph and the panel shares a tab with the editor, so the
-    details were cut off at the bottom edge with no way to reach the rest.
-    That looked like the later findings were never reported, which is how a
-    real bug went unnoticed for a whole round of fixes.
-    """
+    """Both boxes have to scroll, because both routinely overflow."""
 
     def _panel(self, count=1, words=1):
         panel = EnvironmentWarningsPanel()

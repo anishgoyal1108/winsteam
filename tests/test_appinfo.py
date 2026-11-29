@@ -10,9 +10,7 @@ import winsteam.appinfo
 from winsteam.appinfo import AppInfo, load_appinfo
 
 
-# The container magics and the binary-VDF type tags are spelled out here from
-# the on-disk format rather than imported, so a typo in the module's own
-# constants shows up as a failure instead of agreeing with itself.
+# Spelled out from the on-disk format, not imported, so a typo in the module's constants fails.
 MAGIC_V27 = 0x07564427
 MAGIC_V28 = 0x07564428
 MAGIC_V29 = 0x07564429
@@ -55,12 +53,7 @@ def int64(n):
 
 
 class AppInfoFile:
-    """Assembles an appcache/appinfo.vdf the way the Steam client writes one.
-
-    Keys are deduplicated into the trailing string table for v29 and written
-    inline for the older versions, which is the difference the reader exists to
-    cope with.
-    """
+    """Assembles an appcache/appinfo.vdf: keys in a string table for v29, inline before."""
 
     def __init__(self, magic=MAGIC_V29, universe=1):
         self.magic = magic
@@ -68,7 +61,7 @@ class AppInfoFile:
         self.strings = []
         self.sections = []
 
-    # -- key encoding -------------------------------------------------------
+    # Key encoding
     def index_of(self, key):
         if key not in self.strings:
             self.strings.append(key)
@@ -87,7 +80,7 @@ class AppInfoFile:
         """A v29 node whose key points at an arbitrary string-table slot."""
         return bytes([tag]) + struct.pack("<I", index) + payload
 
-    # -- tree encoding ------------------------------------------------------
+    # Tree encoding
     def encode(self, table):
         out = b""
         for name, value in table.items():
@@ -97,7 +90,7 @@ class AppInfoFile:
                 out += bytes([value.tag]) + self.key(name) + value.payload
         return out + bytes([T_END])
 
-    # -- app sections -------------------------------------------------------
+    # App sections
     def app(self, appid, tree):
         """An app whose payload is the usual appinfo/... wrapper table."""
         self.raw_app(appid, self.encode({"appinfo": tree}))
@@ -108,8 +101,7 @@ class AppInfoFile:
         return self
 
     def _app_header(self):
-        # info_state, last_updated, pics token, text sha1, change number, and
-        # from v28 the sha1 of the binary payload.
+        # info_state, last_updated, pics token, text sha1, change number; from v28 a payload sha1.
         head = (struct.pack("<II", 2, 1700000000)
                 + struct.pack("<Q", 0x0123456789ABCDEF)
                 + b"\x11" * 20
@@ -203,8 +195,7 @@ class AppInfoFormatTests(unittest.TestCase):
         data = f.to_bytes()
         info = self.load(data)
 
-        # The literal key text lives only in the table at the end of the file,
-        # which is why scanning the app sections for "name\0" finds nothing.
+        # The key text lives only in the table at the end of the file.
         table_off = struct.unpack_from("<q", data, 8)[0]
         self.assertNotIn(b"name\x00", data[:table_off])
         self.assertIn("name", info.strings)
@@ -220,8 +211,7 @@ class AppInfoFormatTests(unittest.TestCase):
         self.assertEqual(info.apps["70"]["name"], "Half-Life")
 
     def test_v28_accounts_for_the_extra_binary_sha1(self):
-        # v28 inserted 20 bytes between the change number and the payload; a
-        # reader that misses them starts parsing inside the hash.
+        # v28 puts 20 bytes between the change number and the payload.
         f = AppInfoFile(magic=MAGIC_V28)
         f.app(220, game("Half-Life 2"))
         info = self.load(f.to_bytes())
@@ -264,8 +254,7 @@ class AppInfoFormatTests(unittest.TestCase):
     def test_non_utf8_name_is_replaced_rather_than_raising(self):
         f = AppInfoFile()
         f.app(400, game("placeholder"))
-        # Overwrite the payload with a latin-1 encoded name, as an older cache
-        # entry can carry.
+        # Overwrite the payload with a latin-1 encoded name, as an older cache entry can carry.
         f.sections = []
         payload = (f.node(T_NONE, "appinfo")
                    + f.node(T_NONE, "common")
@@ -365,8 +354,7 @@ class AppInfoFieldTests(unittest.TestCase):
         return self.load(f.to_bytes()).apps.get(str(appid))
 
     def test_original_release_date_wins_over_the_steam_one(self):
-        # A re-release carries both; the original date is the one that sorts a
-        # library the way a player expects.
+        # A re-release carries both dates; the original one sorts the library.
         app = self.one(game("Reissue",
                             original_release_date=int32(946684800),
                             steam_release_date=int32(1546300800)))
@@ -499,8 +487,7 @@ class AppInfoSelectionTests(unittest.TestCase):
 
 
 class AppInfoMalformedInputTests(unittest.TestCase):
-    """appinfo.vdf is read straight off disk, so a damaged or hostile file has
-    to end in a refusal rather than a hang, a crash or invented data."""
+    """A damaged or hostile appinfo.vdf ends in a refusal, not a hang, a crash or invented data."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -565,8 +552,7 @@ class AppInfoMalformedInputTests(unittest.TestCase):
         self.assertIsNone(self.read(header + b"\x00" * 32))
 
     def test_absurd_string_table_count_terminates(self):
-        # A count field is 32 bits wide; the file it indexes is not, so the
-        # reader must stop when the bytes run out instead of trusting it.
+        # A 32-bit count can exceed the file, so the reader stops when the bytes run out.
         header = struct.pack("<II", MAGIC_V29, 1) + struct.pack("<q", 16)
         payload = struct.pack("<I", 0xFFFFFFFF) + b"\x00" * (256 * 1024)
         self.assertIsNone(self.read(header + payload))

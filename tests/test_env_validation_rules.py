@@ -57,8 +57,7 @@ class EnvironmentPolicyRuleTests(unittest.TestCase):
             _marks(issues),
             {("Window rendering conflict", "WINE_DISABLE_VULKAN_OPWR")},
         )
-        # The variable only removes the shared window path when it is on, so
-        # leaving it explicitly off is a valid way to document the choice.
+        # The variable removes the shared window path only when on, so an explicit off is valid.
         self.assertEqual(_check([("WINE_DISABLE_VULKAN_OPWR", "0")]), [])
 
     def test_sdl_controller_paths_are_rejected(self):
@@ -77,8 +76,7 @@ class EnvironmentPolicyRuleTests(unittest.TestCase):
         self.assertEqual(
             _marks(issues), {("Controller input conflict", "PROTON_ENABLE_HIDRAW")}
         )
-        # A vendor and product ID scopes raw HID to one device, which is the
-        # form the settings screen writes.
+        # A vendor and product ID scopes raw HID to one device, the form the settings screen writes.
         self.assertEqual(
             _check([("PROTON_ENABLE_HIDRAW", "0x054c/0x0ce6")]), []
         )
@@ -111,8 +109,7 @@ class EnvironmentRendererRuleTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_d3d8_frontend_switch_needs_the_d3d8_renderer(self):
-        # On its own renderer the switch is redundant rather than wrong: the
-        # renderer selector emits it. That is covered by its own test.
+        # On its own renderer the switch is redundant, not wrong: the renderer selector emits it.
         self.assertEqual(
             _marks(_check([("PROTON_DXVK_D3D8", "1")], "d3d8")),
             {("Duplicate setting", "PROTON_DXVK_D3D8")},
@@ -126,11 +123,7 @@ class EnvironmentRendererRuleTests(unittest.TestCase):
         self.assertIn("Direct3D 8", issues[0].reason)
 
     def test_the_low_latency_layer_is_retired_on_every_renderer(self):
-        """salkim stopped bundling it, so no renderer has a reader for it.
-
-        It used to be a native Vulkan switch that only drew a renderer
-        mismatch elsewhere. One finding now, and the same one everywhere.
-        """
+        """No renderer reads it, so it is one finding and the same one everywhere."""
         for renderer in ("vulkan", "dxvk", "vkd3d", ""):
             with self.subTest(renderer=renderer):
                 issues = _check([("LOW_LATENCY_LAYER", "1")], renderer)
@@ -200,8 +193,7 @@ class EnvironmentValueRuleTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_values_containing_whitespace_are_rejected(self):
-        # Launch options are stored as one space-separated line, so a value
-        # carrying a space would be split into two broken tokens on reload.
+        # Launch options are stored as one space-separated line, so a value cannot carry a space.
         for value in ("d3d11=n, b", "a\tb", "trailing "):
             issues = validate_environment(
                 [EnvEntry("WINEDLLOVERRIDES", value, "game", 0)], ""
@@ -224,7 +216,7 @@ class EnvironmentValueRuleTests(unittest.TestCase):
         )
 
     def test_the_cloak_occluder_switch_is_retired_whatever_its_value(self):
-        """Nothing reads it any more, so its old grammar is not checked."""
+        """Nothing reads it, so its value grammar is not checked."""
         for value in ("off", "cover", "fs", "always", "maybe"):
             with self.subTest(value=value):
                 self.assertEqual(
@@ -258,12 +250,7 @@ class EnvironmentValueRuleTests(unittest.TestCase):
             )
 
     def test_the_low_latency_vkd3d_fork_and_its_offset_are_retired(self):
-        """The fork went in wineland-11.0-20261022 and took the offset along.
-
-        Each name is one finding. The offset used to be range checked and to
-        ask for the fork as a prerequisite; neither means anything for a name
-        nothing reads.
-        """
+        """Nothing reads either name, so each is one finding with no range or prerequisite check."""
         for value in ("0", "250", "501", "half"):
             with self.subTest(value=value):
                 issues = _check(
@@ -332,8 +319,7 @@ class EnvironmentValueRuleTests(unittest.TestCase):
         )
 
     def test_vkd3d_debug_channels_are_checked(self):
-        # "none" is what Proton already sets, so it is reported as a no-op
-        # rather than as a bad value; the grammar itself accepts it.
+        # "none" is what Proton already sets, so it is reported as a no-op, not as a bad value.
         for value in ("err", "info", "fixme", "warn", "trace"):
             self.assertEqual(_check([("VKD3D_DEBUG", value)], "vkd3d"), [])
         self.assertEqual(
@@ -547,8 +533,7 @@ class EnvironmentNameAndDuplicateTests(unittest.TestCase):
 
             issues = validate_environment(entries, "")
 
-            # Both names are owned by the Display backend setting, which is a
-            # separate finding. Nothing here disagrees about the mode.
+            # Both names belong to the Display backend setting, which is a separate finding.
             self.assertEqual(
                 {issue.category for issue in issues}, {"Duplicate setting"}
             )
@@ -595,12 +580,7 @@ class EnvironmentCombinationTests(unittest.TestCase):
         self.assertIn("reports the GPU as AMD", issues[0].reason)
 
     def test_sarek_rejects_the_legacy_async_switch(self):
-        """DXVK_ASYNC has no reader left, so it is retired rather than paired.
-
-        It used to be reported as a Sarek conflict, which implied the name
-        would have worked without Sarek. None of the four installed DXVK
-        builds contains the string at all.
-        """
+        """No installed DXVK build reads DXVK_ASYNC, so it is retired, not a Sarek conflict."""
         issues = _check(
             [("PROTON_DXVK_SAREK", "1"), ("DXVK_ASYNC", "1")], "dxvk"
         )
@@ -613,7 +593,7 @@ class EnvironmentCombinationTests(unittest.TestCase):
         )
 
     def test_the_sarek_async_off_switch_is_retired_too(self):
-        """The Sarek build shipped with wineland-11.0-20261124 dropped it."""
+        """The Sarek build does not read it."""
         issues = _check(
             [("PROTON_DXVK_SAREK", "1"), ("DXVK_DISABLE_DYASYNC", "1")], "dxvk"
         )
@@ -670,8 +650,7 @@ class EnvironmentCombinationTests(unittest.TestCase):
         )
 
     def test_disabling_the_fullscreen_hack_alone_is_accepted(self):
-        # Nothing else configures the virtual fullscreen path here, so turning
-        # it off is a complete and consistent request.
+        # Nothing else configures the virtual fullscreen path here, so turning it off is consistent.
         self.assertEqual(
             _check([("WINE_DISABLE_FULLSCREEN_HACK", "1")], "dxvk", "amd"), []
         )
@@ -687,8 +666,7 @@ class NvapiBlockerTests(unittest.TestCase):
                       _marks(issues))
 
     def test_the_two_nvapi_predicates_agree_about_the_same_option(self):
-        # The Sarek rule already treats PROTON_FORCE_NVAPI as an NVAPI
-        # feature; the blocker rule used to disagree.
+        # The Sarek rule and the blocker rule both treat PROTON_FORCE_NVAPI as an NVAPI feature.
         sarek = _check([("PROTON_DXVK_SAREK", "1"),
                         ("PROTON_FORCE_NVAPI", "1")], renderer="dxvk")
         hidden = _check([("PROTON_HIDE_NVIDIA_GPU", "1"),
@@ -745,8 +723,7 @@ class SyncPrimitiveTests(unittest.TestCase):
                     self.assertNotIn("Sync primitive conflict", categories)
 
     def test_both_written_off_is_reported_as_well(self):
-        # PROTON_NO_ESYNC=0 asks for esync and WINEESYNC=0 asks for none:
-        # opposite intents, though neither value is on.
+        # PROTON_NO_ESYNC=0 asks for esync and WINEESYNC=0 asks for none, though neither is on.
         for disable_key, enable_key in self.PAIRS:
             with self.subTest(pair=(disable_key, enable_key)):
                 issues = _check([(disable_key, "0"), (enable_key, "0")])
@@ -779,12 +756,7 @@ class DuplicateRendererReportTests(unittest.TestCase):
                 self.assertEqual(len(reasons), 1, reasons)
 
     def test_the_right_renderer_reports_the_switch_as_redundant(self):
-        """On d3d8 the switch is not wrong, it is redundant.
-
-        The renderer selector emits PROTON_DXVK_D3D8=1 for this renderer and
-        WinSteam appends it after the game's ENV, so the copy here never
-        applies. That is one finding, not the family mismatch as well.
-        """
+        """On d3d8 the renderer selector emits the switch, so the copy is one redundant finding."""
         reasons = _reasons(
             _check([("PROTON_DXVK_D3D8", "1")], renderer="d3d8"),
             "PROTON_DXVK_D3D8",
@@ -829,15 +801,7 @@ class NvapiOnOtherGpusTests(unittest.TestCase):
         self.assertIn(("GPU requirement", "DXVK_ENABLE_NVAPI"), _marks(issues))
 
     def test_forcing_nvapi_on_an_amd_gpu_is_the_point_of_the_switch(self):
-        """Proton implements it by setting the escape hatch this rule wants.
-
-            if "forcenvapi" in self.compat_config:
-                self.env["DXVK_NVAPI_ALLOW_OTHER_DRIVERS"] = "1"
-                self.env["DXVK_NVAPI_DRIVER_VERSION"] = "99999"
-                self.env["WINE_HIDE_AMD_GPU"] = "1"
-
-        Warning here told the user to add a variable the option already adds.
-        """
+        """Proton implements the switch by setting the escape hatch this rule wants."""
         issues = _check([("PROTON_FORCE_NVAPI", "1")], renderer="dxvk",
                         vendor="amd")
 
@@ -879,12 +843,7 @@ if __name__ == "__main__":
 
 
 class InstalledBuildRuleTests(unittest.TestCase):
-    """Rules read off the DLLs that actually ship, not off the variable name.
-
-    The tool carries four DXVK builds and PROTON_DXVK_SAREK or the D7VK
-    renderer decides which one a game loads. They do not read the same names,
-    so "this is a DXVK variable" is not enough to say it will be read.
-    """
+    """Rules follow what each of the tool's four DXVK builds reads, not the variable's name."""
 
     def test_sarek_reports_the_dxvk_names_it_has_no_reader_for(self):
         issues = _check(
@@ -941,11 +900,7 @@ class InstalledBuildRuleTests(unittest.TestCase):
 
 
 class UpgradeVersionRuleTests(unittest.TestCase):
-    """OptiScaler's switch doubles as the release to download.
-
-    It is the only one left: the upscaler libraries are pinned by the build,
-    and PROTON_UPSCALER_UPGRADE is a plain switch.
-    """
+    """OptiScaler's switch doubles as the release to download; it is the only such switch."""
 
     def test_a_dotted_version_is_accepted_in_place_of_the_switch(self):
         for value in ("0", "1", "default", "0.9.4", "0.7.7.1"):
@@ -988,7 +943,7 @@ class UpgradeVersionRuleTests(unittest.TestCase):
                 self.assertNotIn("falls back", reason)
 
     def test_the_upscaler_upgrade_is_a_switch_and_not_a_version(self):
-        """upscalers/__init__.py:75 compares against the string "1"."""
+        """The build compares it against the string "1"."""
         for value in ("0", "1"):
             with self.subTest(value=value):
                 self.assertEqual(
@@ -1026,11 +981,7 @@ class UpgradeVersionRuleTests(unittest.TestCase):
                 self.assertEqual(issues, [])
 
     def test_a_retired_fsr4_pin_is_not_what_frame_generation_asks_for(self):
-        """The old prerequisite was PROTON_FSR4_UPGRADE, with a version floor.
-
-        That name is retired, so it neither satisfies the prerequisite nor
-        gets its version compared against anything.
-        """
+        """A retired name neither satisfies the prerequisite nor has its version compared."""
         issues = _check(
             [("PROTON_FSR4_UPGRADE", "4.0.2"), ("PROTON_MLFG_UPGRADE", "1")],
             "dxvk",
@@ -1073,8 +1024,7 @@ class RetiredSalkimNameTests(unittest.TestCase):
                 self.assertIn("PROTON_UPSCALER_INFO=1", issues[0].reason)
 
     def test_a_retired_upgrade_is_not_also_blamed_on_the_gpu_vendor(self):
-        """The old names were NVIDIA-only and AMD-only. A name with no reader
-        does not have a GPU requirement to miss."""
+        """A name with no reader has no GPU requirement to miss."""
         for key, vendor in (
             ("PROTON_DLSS_UPGRADE", "amd"),
             ("PROTON_DLSS_INDICATOR", "amd"),
@@ -1105,16 +1055,7 @@ class RetiredSalkimNameTests(unittest.TestCase):
 
 
 class NativeSteamOverlayTests(unittest.TestCase):
-    """The Wayland overlay bridge does nothing in a WinSteam session.
-
-    WinSteam always exports PROTON_NATIVE_STEAM=1, and wineland-11.0-20261124
-    answers that with an assignment (proton:1677-1680):
-
-        self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
-
-    so neither value set in the editor survives, and the two names that are
-    only read while the bridge is on never are.
-    """
+    """Proton sets PROTON_WAYLAND_STEAM_OVERLAY=0 under PROTON_NATIVE_STEAM=1, so it is inert."""
 
     CATEGORY = "No effect with the Windows Steam client"
 
@@ -1141,8 +1082,7 @@ class NativeSteamOverlayTests(unittest.TestCase):
         self.assertIn("Windows client draws its own overlay", reason)
 
     def test_it_is_inert_under_any_renderer(self):
-        """Under XWayland the bridge is not even looked at, so it is no less
-        inert there: the finding does not depend on the display backend."""
+        """The finding does not depend on the display backend."""
         for renderer in ("dxvk", "vkd3d", "vulkan", "opengl", ""):
             with self.subTest(renderer=renderer):
                 issues = self._check(
@@ -1181,8 +1121,7 @@ class NativeSteamOverlayTests(unittest.TestCase):
         self.assertEqual({issue.category for issue in issues}, {self.CATEGORY})
 
     def test_the_steam_overlay_layer_switches_are_known_and_left_alone(self):
-        """Both clients ship a layer keyed on these, and WinSteam's renderer
-        staging sets the enable half for the Windows one."""
+        """Both clients ship a layer keyed on these, and renderer staging sets the enable half."""
         for key in (
             "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
             "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
@@ -1219,7 +1158,7 @@ class SalkimSwitchRuleTests(unittest.TestCase):
         )
 
     def test_an_explicit_dxvk_hud_wins_over_the_preset(self):
-        """proton:1988 only writes DXVK_HUD when it is not in the environment."""
+        """Proton only writes DXVK_HUD when it is not in the environment."""
         for hud in ("fps,frametimes", "0"):
             with self.subTest(hud=hud):
                 issues = _check(
@@ -1274,7 +1213,7 @@ class SalkimSwitchRuleTests(unittest.TestCase):
         )
 
     def test_an_added_driver_keeps_the_bundled_radv_from_being_selected(self):
-        """mesa.py:139 refuses rather than merge the two."""
+        """Proton refuses rather than merge the two."""
         issues = _check(
             [("PROTON_RADV", "1"), ("VK_ADD_DRIVER_FILES", "/opt/icd.json")],
             "vkd3d",
@@ -1390,7 +1329,6 @@ class UpstreamRelationRuleTests(unittest.TestCase):
         )
 
     def test_the_indicator_is_not_tied_to_one_gpu_vendor(self):
-        """It replaced an AMD-only and an NVIDIA-only switch with one."""
         for vendor in ("amd", "nvidia", "intel"):
             with self.subTest(vendor=vendor):
                 self.assertEqual(
@@ -1398,12 +1336,7 @@ class UpstreamRelationRuleTests(unittest.TestCase):
                 )
 
     def test_dlss_presets_are_no_longer_tied_to_an_upgrade_switch(self):
-        """Nothing in the build writes DXVK_NVAPI_DRS_SETTINGS for you now.
-
-        The old DLSS upgrade filled it in unless it was set, which was worth a
-        word. The switch is retired and its replacement leaves the presets
-        alone, so setting them is not a finding beside either one.
-        """
+        """Nothing in the build writes DXVK_NVAPI_DRS_SETTINGS, so setting it is not a finding."""
         presets = ("DXVK_NVAPI_DRS_SETTINGS", "ngx_dlss_sr_override=on")
 
         self.assertEqual(
@@ -1470,11 +1403,7 @@ class AudioRuleTests(unittest.TestCase):
         )
 
     def test_alsa_channels_do_nothing_under_the_default_driver_list(self):
-        """mmdevapi keeps the first driver that starts, and that is pipewire.
-
-        The default list is pipewire,pulse,alsa, so winealsa.drv is never
-        reached and the speaker count is inert unless alsa is named first.
-        """
+        """mmdevapi keeps the first driver that starts, pipewire, so winealsa.drv is not reached."""
         self.assertEqual(
             _marks(_check([("WINEALSA_CHANNELS", "6")])),
             {("Audio driver conflict", "WINEALSA_CHANNELS")},
@@ -1592,12 +1521,7 @@ class DriverValueRuleTests(unittest.TestCase):
 
 
 class RedundantAssignmentTests(unittest.TestCase):
-    """Assignments that are inert, and the control that actually owns them.
-
-    Each of these looked like a setting and did nothing. Saying so is the
-    point: a user who ticks a box and sees no change assumes the option is
-    broken rather than already applied.
-    """
+    """Assignments that are inert, and the control that owns them."""
 
     def test_restating_a_stack_default_is_reported_as_a_no_op(self):
         for key, value in (
@@ -1646,11 +1570,7 @@ class RedundantAssignmentTests(unittest.TestCase):
         )
 
     def test_that_pair_is_reported_once_even_though_the_value_is_the_default(self):
-        """Proton picks its log channels with setdefault, so -all wins here.
-
-        Reporting it as inert as well would contradict the conflict: in this
-        combination the assignment is the thing that takes effect.
-        """
+        """Proton picks its log channels with setdefault, so -all takes effect and is not inert."""
         reasons = _reasons(
             _check([("PROTON_LOG", "1"), ("WINEDEBUG", "-all")]), "WINEDEBUG"
         )
@@ -1659,13 +1579,7 @@ class RedundantAssignmentTests(unittest.TestCase):
 
 
 class DerivedRendererScopeTests(unittest.TestCase):
-    """The reported bug: greyed out in the editor, silent in Warnings.
-
-    ENABLE_VKBASALT and ENABLE_HDR_WSI were offered for one renderer, so the
-    checkbox greyed out and promised a launch warning, but the validator knew
-    nothing about them and the Warnings tab stayed empty. The scope is read
-    from the same set the editor filters on now.
-    """
+    """The validator reads a switch's renderer scope from the set the editor filters on."""
 
     def test_the_two_layers_that_were_silent_now_report(self):
         for key in ("ENABLE_VKBASALT", "ENABLE_HDR_WSI"):
@@ -1676,12 +1590,7 @@ class DerivedRendererScopeTests(unittest.TestCase):
                 )
 
     def test_a_layer_that_survives_translation_is_not_flagged_for_it(self):
-        """Both are GLOBAL Vulkan layers, so a DXVK game loads them too.
-
-        The old renderer set said native Vulkan only, which would have turned
-        a missing warning into a wrong one the moment the check was derived
-        from it.
-        """
+        """Both are global Vulkan layers, so a DXVK game loads them too."""
         for renderer in ("dxvk", "vkd3d", "d3d9"):
             for key in ("ENABLE_VKBASALT", "ENABLE_HDR_WSI"):
                 with self.subTest(renderer=renderer, key=key):
@@ -1714,12 +1623,7 @@ class DerivedRendererScopeTests(unittest.TestCase):
         )
 
     def test_a_specific_rule_still_wins_over_the_derived_one(self):
-        """The derived check is a floor, not a replacement.
-
-        Sarek, D7VK and Smooth Motion explain why the renderer cannot read the
-        setting; the derived message only knows which renderers can. Reporting
-        both would say one thing twice.
-        """
+        """A specific rule that says why wins; the derived scope finding is not added to it."""
         scoped = {
             "Renderer mismatch",
             "Sarek renderer mismatch",
@@ -1728,9 +1632,7 @@ class DerivedRendererScopeTests(unittest.TestCase):
         smooth = _check([("NVPRESENT_ENABLE_SMOOTH_MOTION", "1")], "d3d9")
         sarek = _check([("DXVK_HDR", "1"), ("PROTON_DXVK_SAREK", "1")], "dxvk")
 
-        # One scope finding each, from the rule that can say why. The other
-        # Smooth Motion entries are guidance about frame generation, which is
-        # a different question and belongs alongside it.
+        # One scope finding each, from the rule that can say why.
         self.assertEqual(
             [issue.category for issue in smooth if issue.category in scoped],
             ["Smooth Motion renderer requirement"],
@@ -1748,13 +1650,7 @@ class DerivedRendererScopeTests(unittest.TestCase):
 
 
 class MissingLayerTests(unittest.TestCase):
-    """A layer switch with no layer behind it changes nothing at all.
-
-    ENABLE_VKBASALT and friends only add a directory to the Vulkan loader's
-    implicit layer path. If nothing on the machine declares a layer that reads
-    the variable, it reaches the game and no code acts on it, which looks
-    exactly like a setting that was applied.
-    """
+    """A layer switch with no layer installed that reads it changes nothing."""
 
     CATEGORY = "Layer not installed"
 

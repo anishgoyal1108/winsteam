@@ -1,9 +1,4 @@
-"""Shared isolation for the whole suite.
-
-Every test runs against a snapshot of os.environ and starts with the
-process-wide caches and the suite's Steam folder empty, so no file needs its
-own restore helper and no test can leak state into its neighbour.
-"""
+"""Suite-wide isolation: each test gets a snapshot of os.environ and empty caches."""
 
 import atexit
 import os
@@ -13,8 +8,7 @@ import tempfile
 import pytest
 
 
-# Variables that name where WinSteam keeps its files. One set in the shell
-# that runs the suite would point every test at the real files again.
+# Variables that name where WinSteam keeps its files.
 _LOCATION_VARIABLES = ("WINSTEAM_CONFIG", "WINSTEAM_STATE", "WINSTEAM_CACHE",
                        "WINSTEAM_LOG_DIR", "WINSTEAM_GAMES_CONF",
                        "WINSTEAM_PREFIX_ROOT")
@@ -27,31 +21,22 @@ def redirect_roots(environ, base):
     environ["XDG_CONFIG_HOME"] = os.path.join(base, "config")
     environ["XDG_STATE_HOME"] = os.path.join(base, "state")
     environ["XDG_CACHE_HOME"] = os.path.join(base, "cache")
-    # An empty Steam folder. Without it env picks the Steam installation of
-    # the machine running the suite, with its newest patched build and its
-    # libraries, and a test passes or fails by what is installed there. A
-    # test about the Steam root names its own.
+    # An empty Steam folder, so env does not pick the host's Steam installation.
     environ["WINSTEAM_STEAM_ROOT"] = os.path.join(base, "steam")
 
 
-# Before winsteam.env is first read, so no test reads the developer's config,
-# state, cache or Steam installation, and the shell scripts the tests start
-# inherit the same roots.
+# Set before winsteam.env is first read, so tests and the scripts they start share these roots.
 SUITE_ROOTS = tempfile.mkdtemp(prefix="winsteam-suite-")
 atexit.register(shutil.rmtree, SUITE_ROOTS, ignore_errors=True)
 redirect_roots(os.environ, SUITE_ROOTS)
 SUITE_STEAM_ROOT = os.environ["WINSTEAM_STEAM_ROOT"]
 os.mkdir(SUITE_STEAM_ROOT)
 
-# The suite never asks the published compatibility index: with the default
-# address every `winsteam-update.sh check` in a test would be a request to
-# GitHub. A test that is about the fetch names an address of its own.
+# The suite never fetches the published compatibility index.
 os.environ["WINSTEAM_COMPAT_INDEX_URL"] = "off"
-# Nor does it make systemd scopes: a command that outlives a window would
-# otherwise go into one on the machine running the tests (winsteam.logs).
-# A test that is about the scope takes the variable out.
+# No systemd scopes on the machine that runs the tests.
 os.environ["WINSTEAM_SCOPE"] = "0"
-# Nor does it ask the desktop: a kscreen-doctor that reports no outputs is first on PATH.
+# A kscreen-doctor that reports no outputs is first on PATH.
 SUITE_BIN = os.path.join(SUITE_ROOTS, "bin")
 os.mkdir(SUITE_BIN)
 with open(os.path.join(SUITE_BIN, "kscreen-doctor"), "w") as _tool:
@@ -66,8 +51,7 @@ def _isolated_process_state():
     yield
     os.environ.clear()
     os.environ.update(saved_environ)
-    # Empty again for the next test: a build one test left there would be
-    # the next one's configured build.
+    # Empty again, so one test's build is not the next one's configured build.
     shutil.rmtree(SUITE_STEAM_ROOT, ignore_errors=True)
     os.makedirs(SUITE_STEAM_ROOT, exist_ok=True)
 
@@ -77,9 +61,7 @@ def _isolated_process_state():
     import winsteam.ui.icons
     import winsteam.ui.theme
 
-    # After os.environ is back, so the next read of env resolves it from
-    # the suite's environment. A test that patched env and saved (which
-    # reloads env) otherwise left it half restored for the next one.
+    # Reload after os.environ is back, so env resolves from the suite's environment.
     winsteam.env.env.reload()
     winsteam.games.clear_detection_caches()
     winsteam.ui.art.clear_cache()

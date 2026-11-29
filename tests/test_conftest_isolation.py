@@ -1,11 +1,4 @@
-"""The suite's autouse fixture (tests/conftest.py) leaves nothing behind.
-
-Run as a suite of its own, in a process of its own, so the order is known:
-the first test leaves state in every process-wide cache and in the env
-singleton, and the second must find all of it gone. Once a test that
-patched env and saved left env half restored, and the next test resolved
-this machine's environment over its own patches.
-"""
+"""The suite's autouse fixture (tests/conftest.py) leaves nothing behind."""
 
 import os
 import shutil

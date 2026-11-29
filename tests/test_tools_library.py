@@ -1,10 +1,4 @@
-"""The Linux-only tools library: winsteam/tools_library.py, its command, the
-two places that work out where it is, the piece of run-winsteam-safe.sh that
-runs it, and the three places that must never offer it to the Windows client.
-
-Nothing here starts a Steam client. The wrapper's piece is cut out of the
-real file, so a change to it is what gets tested.
-"""
+"""The Linux-only tools library, and the places that must never offer it to the Windows client."""
 
 import errno
 import io
@@ -385,9 +379,7 @@ class ExposedTests(LibraryCase):
         self.assertEqual(tools_library.default_dir(self.root), self.tools)
 
     def test_the_client_probe(self):
-        # Only "no match" means not running: pgrep's usage (2) and fatal (3)
-        # exits are a probe that did not answer. The client asked about is
-        # this user's: another user's Linux Steam is not in the way.
+        # Only "no match" means not running: pgrep's usage (2) and fatal (3) exits are no answer.
         for code, expected in ((0, True), (1, False), (2, True), (3, True)):
             with self.subTest(code=code):
                 with patch.object(tools_library.subprocess, "run",
@@ -400,8 +392,7 @@ class ExposedTests(LibraryCase):
             self.assertTrue(tools_library.linux_steam_running())
 
     def test_a_probe_that_does_not_answer_reads_as_a_running_client(self):
-        # A pgrep that would answer "not running", but only after the probe
-        # has stopped waiting: only the time limit can give True here.
+        # This pgrep answers "not running" after the time limit: only the limit can give True.
         bin_dir = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, bin_dir, True)
         pgrep = bin_dir / "pgrep"
@@ -717,8 +708,7 @@ class WhereTests(LibraryCase):
 
 
 class NeverTheWindowsClientsTests(LibraryCase):
-    """Three places list libraries for the Windows client. None may name
-    the tools library, or the move would be for nothing."""
+    """No place that lists libraries for the Windows client may name the tools library."""
 
     def setUp(self):
         super().setUp()

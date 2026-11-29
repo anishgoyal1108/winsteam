@@ -39,15 +39,13 @@ class SheenTests(unittest.TestCase):
         self.assertEqual(bar.value(), 100.0)
 
     def test_progress_reported_as_text_is_still_a_percentage(self):
-        # The install parses "@@PCT 42" out of a stream, so the value handed
-        # over is whatever the caller pulled off the line.
+        # The install parses "@@PCT 42" out of a stream, so the value arrives as a string.
         bar = ui.Sheen()
         bar.setValue("42")
         self.assertAlmostEqual(bar.value(), 42)
 
     def test_switching_to_busy_does_not_discard_the_measured_value(self):
-        # A stage that stops reporting percentages must not lose the progress
-        # already made: the bar goes back to it when reporting resumes.
+        # A stage that stops reporting percentages must not lose the progress already made.
         bar = ui.Sheen()
         bar.setValue(40)
         bar.setBusy(True)
@@ -126,8 +124,7 @@ class BodyLabelTests(unittest.TestCase):
         self.assertEqual(label.styleSheet(), "font-size:9pt;")
 
     def test_a_tone_survives_a_palette_where_two_tones_share_a_colour(self):
-        # In monochrome dark, success and warning are the same white: a tone
-        # read back from a colour came out as success.
+        # In monochrome dark, success and warning are the same white: a colour cannot name the tone.
         previous_palette = QPalette(self.app.palette())
         previous_sheet = self.app.styleSheet()
         self.addCleanup(reset_theme)
@@ -207,8 +204,7 @@ class StepRailTests(unittest.TestCase):
         self.assertFalse(any(visible for visible, _t, _s, _n in self.rows(rail)))
 
     def test_the_dot_is_centred_in_its_cell(self):
-        # The dot is drawn by a stylesheet inside a fixed 20px square, so the
-        # margin has to make up whatever the dot itself does not fill.
+        # The dot sits in a fixed 20px square, so the margin makes up what the dot does not fill.
         for diameter in range(2, 21, 2):
             style = ui._dot(theme_color("accent"), diameter)
             margin = int(re.search(r"margin:(\d+)px", style).group(1))
@@ -259,8 +255,7 @@ class FadeInTests(unittest.TestCase):
             self.assertEqual(group.animationAt(i).duration(), 90)
 
     def test_the_transition_is_owned_by_the_page_it_animates(self):
-        # Without an owner Qt collects the group mid-flight and the page is
-        # left at whatever opacity it had reached.
+        # Without an owner Qt collects the group mid-flight and the page stays half faded.
         widget = self.make_widget()
         group = ui.fade_in(widget)
         self.addCleanup(group.stop)
@@ -321,8 +316,7 @@ class StyleSheetTests(unittest.TestCase):
 
 class ToneVocabularyTests(unittest.TestCase):
     def test_the_module_offers_no_colour_aliases(self):
-        # Pages name theme tones; no module __getattr__ turns an unknown
-        # ui.<name> into a colour, so mypy checks every name the wizard uses.
+        # No module __getattr__ turns an unknown ui.<name> into a colour, so mypy checks every name.
         self.assertNotIn("__getattr__", vars(ui))
         for name in ("INK", "DIM", "ACCENT", "GO", "WARN"):
             with self.subTest(name=name):

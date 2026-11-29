@@ -1,23 +1,4 @@
-"""Setup's own bookkeeping, from the first progress line to the last check.
-
-Seen wrong on 2026-11-26, in the first first-time setup that was ever run
-from nothing through the wizard:
-
-- the progress lines counted two steps the total did not, so the wizard read
-  "Step 12 of 10", and the bar went back from 82 to 78;
-- the last stage failed the whole run unless WinSteam was the steam://
-  handler, which the wizard's default does not ask for;
-- "Hide the existing Steam menu entries" added its line again at every run,
-  backed the already hidden file up as if it were the original, and never
-  looked below the top of the folder, where Wine puts the entry of a Windows
-  Steam installed in another prefix;
-- the per-game entries went to ~/.local/share/applications whatever
-  XDG_DATA_HOME said, a folder setup itself was not looking in.
-
-Nothing is installed here. winsteam-setup.sh, winsteam-env.sh and
-gen-game-shortcuts.sh are the real ones, in a copy; every other script they
-call is a stand-in, and so are xdg-mime and update-desktop-database.
-"""
+"""Setup's own bookkeeping, from the first progress line to the last check."""
 
 import os
 import re
@@ -75,8 +56,7 @@ class SetupStagesTestCase(unittest.TestCase):
                            ("winsteam_vksumi.py", "print('stand-in')"),
                            ("winsteam_icon.py", "print('icon stand-in')")):
             (self.home / name).write_text(body + "\n")
-        # Mode 644, as the other Python stand-ins: setup runs it with
-        # python3. It writes down what it was asked to register.
+        # Mode 644, as setup runs it with python3; it records what it was asked to register.
         self.registered = self.base / "registered"
         (self.home / "winsteam_library.py").write_text(
             f"import sys\nopen({str(self.registered)!r}, 'a').write("
@@ -104,8 +84,7 @@ class SetupStagesTestCase(unittest.TestCase):
         self.bin.mkdir()
         self.script(self.bin / "sleep", "exit 0")
         self.script(self.bin / "update-desktop-database", "exit 0")
-        # `query default TYPE` answers what the file holds; `default ENTRY
-        # TYPE` writes it, unless the test says setting does nothing.
+        # `query default TYPE` answers what the file holds; `default ENTRY TYPE` writes it.
         self.script(self.bin / "xdg-mime", """\
 if [ "$1" = query ]; then cat "$STUB_HANDLER" 2>/dev/null; exit 0; fi
 if [ "$1" = default ] && [ "$3" = x-scheme-handler/steam ] \\
@@ -125,8 +104,7 @@ exit 0""")
             "HOME": str(self.user),
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "XDG_DATA_HOME": str(self.data),
-            # The system's application folders: the hide stage reads them
-            # and the machine's own are not the tests' business.
+            # The hide stage reads the system's application folders, so the tests name their own.
             "XDG_DATA_DIRS": str(self.system),
             "WINSTEAM_HOME": str(self.home),
             "WINSTEAM_CONFIG": str(self.base / "config"),
@@ -193,7 +171,6 @@ class ProgressLineTests(SetupStagesTestCase):
                 self.assertEqual(steps[-1][2], "Verifying")
 
     def test_the_runtime_and_the_client_branch_are_steps_that_are_counted(self):
-        # The two the total left out.
         titles = [title for _n, _total, title
                   in self.steps(self.setup("run", *WIZARD_DEFAULTS))]
 
@@ -213,8 +190,7 @@ class ProgressLineTests(SetupStagesTestCase):
 
 class LibraryStageTests(SetupStagesTestCase):
     def test_a_library_helper_without_its_exec_bit_still_registers(self):
-        # Run by its exec bit, a 644 copy failed with "permission denied"
-        # and the library was left out of the client's list.
+        # Run by its exec bit, a 644 copy would fail and leave the library out of the client's list.
         self.assertFalse(os.access(self.home / "winsteam_library.py", os.X_OK))
 
         result = self.setup("run", "--library",
@@ -329,8 +305,7 @@ class HideEntriesTests(SetupStagesTestCase):
             "winsteam-70.desktop": entry(
                 "/opt/winsteam/winsteam-game.sh 70",
                 "X-WinSteam-Generated=true\n"),
-            # WinSteam kept inside the Steam Flatpak's own folder: the path
-            # alone reads like an entry that starts the Linux client.
+            # Inside the Steam Flatpak's folder, the path alone reads like a Linux client entry.
             "winsteam-440.desktop": entry(
                 "/home/u/.var/app/com.valvesoftware.Steam/winsteam/"
                 "winsteam-game.sh 440", "X-WinSteam-Generated=true\n"),
@@ -360,8 +335,7 @@ class HideEntriesTests(SetupStagesTestCase):
         for rel in self.LINUX:
             with self.subTest(entry=rel):
                 self.assertEqual(self.hidden_lines(rel), 1)
-                # In the [Desktop Entry] group, right under its header: at
-                # the end of the file it was in the last group.
+                # In the [Desktop Entry] group, right under its header.
                 self.assertEqual(
                     (self.apps / rel).read_text(),
                     self.entries[rel].replace(
@@ -421,7 +395,6 @@ class HideEntriesTests(SetupStagesTestCase):
         self.assertIn("hid no Steam entries", result.stdout)
 
     def test_an_entry_already_carrying_the_line_six_times_is_not_given_a_seventh(self):
-        # As found in a real applications folder after six runs.
         text = entry("steam steam://rungameid/714010") + "Hidden=true\n" * 6
         (self.apps / "Aimlabs.desktop").write_text(text)
 
@@ -456,8 +429,7 @@ FLATPAK_STEAM = (
 
 
 class HideEntryGroupTests(SetupStagesTestCase):
-    """Only the [Desktop Entry] group counts, for what an entry starts and
-    for where Hidden=true goes."""
+    """Only the [Desktop Entry] group counts for what an entry starts and where Hidden=true goes."""
 
     ARGS = ["run", *NO_STAGE, "--replace-entries"]
 
@@ -475,8 +447,7 @@ class HideEntryGroupTests(SetupStagesTestCase):
         self.assertEqual(text.count("Hidden=true"), 1)
 
     def test_a_line_left_in_an_action_group_does_not_count_as_hidden(self):
-        # What the old code left behind: the line six times, under the last
-        # action, and the entry still in the menu.
+        # Hidden=true under the last action leaves the entry in the menu.
         path = self.apps / "com.valvesoftware.Steam.desktop"
         path.parent.mkdir(parents=True)
         path.write_text(FLATPAK_STEAM + "Hidden=true\n" * 6)
@@ -489,8 +460,7 @@ class HideEntryGroupTests(SetupStagesTestCase):
         self.assertNotIn("were hidden already", result.stdout)
 
     def test_an_entry_whose_action_starts_steam_is_not_a_steam_entry(self):
-        # The user's own "Steam (Windows)" entry has a "Native Linux Steam"
-        # action: its main Exec is WinSteam's wrapper.
+        # A "Steam (Windows)" entry with a "Native Linux Steam" action: its main Exec is WinSteam.
         text = ("[Desktop Entry]\nType=Application\nName=Steam (Windows)\n"
                 "Exec=/home/u/WinSteam/run-winsteam-safe.sh\n"
                 "Actions=NativeLinux;\n\n[Desktop Action NativeLinux]\n"
@@ -519,8 +489,7 @@ class HideEntryGroupTests(SetupStagesTestCase):
 
 
 class SystemEntryTests(SetupStagesTestCase):
-    """An entry outside the user's folder (a package's, a system-wide
-    Flatpak's) is hidden by a file of its name in the user's folder."""
+    """An entry outside the user's folder is hidden by a file of its name in the user's folder."""
 
     ARGS = ["run", *NO_STAGE, "--replace-entries"]
 
@@ -643,8 +612,7 @@ exit 0"""
 
 
 class HandlerKeptTests(SetupStagesTestCase):
-    """A run not asked to take steam:// links over leaves them with the
-    handler that answered before WinSteam's entry was written."""
+    """A run not asked to take steam:// links over leaves them with the handler they had."""
 
     DESKTOP_ONLY = ["run", *[a for a in NO_STAGE if a != "--no-desktop"]]
 
@@ -724,8 +692,7 @@ class HandlerKeptTests(SetupStagesTestCase):
 
 
 class PreflightWordsTests(SetupStagesTestCase):
-    """What is missing reaches the wizard's log and the line under its bar
-    in words, not as the names of the checks."""
+    """What is missing reaches the wizard's log and status line in words, not check names."""
 
     def test_no_steam_installation_is_said_in_words(self):
         result = self.setup("run", WINSTEAM_STEAM_ROOT="")
@@ -792,10 +759,7 @@ class EntryFolderTests(SetupStagesTestCase):
         self.assertNotIn("winsteam-games.conf", comment[0])
 
     def test_every_library_the_launcher_lists_gets_entries(self):
-        # The launcher lists games from the detected install, the folders
-        # added in Settings and the prefix's own library. Only the first got
-        # entries: 60 for 69 listed games on the machine this was seen on.
-        # Both other paths have a space in them, as the prefix's always has.
+        # All three library sources get entries; the two extra paths here have a space in them.
         added = self.base / "more games" / "SteamLibrary"
         self.manifest(self.client / "steamapps", "38400", "Fallout")
         self.manifest(added / "steamapps", "620", "Portal 2")
@@ -919,8 +883,7 @@ class EntryFolderTests(SetupStagesTestCase):
                       "any library): 1", result.stdout)
 
     def test_nothing_is_removed_while_a_library_cannot_be_read(self):
-        # A library folder on a drive that is not mounted has no steamapps:
-        # its games would look gone.
+        # An unmounted library folder has no steamapps, so its games would look gone.
         missing = self.base / "unmounted" / "SteamLibrary"
         gone = self.generated("400", "Portal")
 
@@ -942,8 +905,7 @@ class EntryFolderTests(SetupStagesTestCase):
         self.assertTrue((self.apps / "winsteam-70.desktop").exists())
 
     def test_setup_hides_and_generates_in_one_folder(self):
-        # Hiding the Linux client's entries writes the per-game ones in their
-        # place. Both have to mean the same folder.
+        # Hiding the Linux client's entries writes per-game ones in their place, in the same folder.
         self.apps.mkdir(parents=True)
         (self.apps / "Half-Life.desktop").write_text(
             entry("steam steam://rungameid/70"))
@@ -958,9 +920,7 @@ class EntryFolderTests(SetupStagesTestCase):
 
 
 class HandlerEntryHideTests(SetupStagesTestCase):
-    """With the links not taken, the entry they stay with is taken out
-    of the menu with NoDisplay=true, which leaves it an application that
-    opens them; Hidden=true made it not exist."""
+    """With the links not taken, their entry is hidden with NoDisplay=true and still opens them."""
 
     ARGS = ["run", *NO_STAGE, "--replace-entries"]
 
@@ -1064,8 +1024,7 @@ class HandlerEntryHideTests(SetupStagesTestCase):
 
 
 class AdoptedInstallCompatDirTests(SetupStagesTestCase):
-    """--migrate-from naming a whole installation moves the derived
-    compat folder with it and keeps one the user set."""
+    """--migrate-from a whole installation moves the derived compat folder and keeps a set one."""
 
     def setUp(self):
         super().setUp()
@@ -1092,16 +1051,14 @@ class AdoptedInstallCompatDirTests(SetupStagesTestCase):
         self.assertEqual(self.compat_line(result), str(mine))
 
     def test_with_no_steam_found_the_adopted_installation_gives_the_folder(self):
-        # Nothing under HOME is a Steam folder, so winsteam-env.sh derived
-        # no compat folder at all (test_shell_without_steam).
+        # Nothing under HOME is a Steam folder, so winsteam-env.sh derives no compat folder.
         result = self.setup("preflight", f"--migrate-from={self.other}",
                             WINSTEAM_STEAM_ROOT=None, WINSTEAM_TOOL=None)
         self.assertEqual(self.compat_line(result),
                          str(self.other / "compatibilitytools.d"))
 
     def test_with_no_build_the_adopted_installation_names_no_build_folder(self):
-        # Not the adopted compat folder itself: the patch check is handed
-        # the folder setup settled on.
+        # Not the adopted compat folder itself: the patch check gets the folder setup settled on.
         seen = self.base / "patch-check-arguments"
         self.script(self.home / "reapply-wineland-patches.sh",
                     f'printf "%s\\n" "$@" > "{seen}"')

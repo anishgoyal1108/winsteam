@@ -289,9 +289,7 @@ class RunnerOutputTests(unittest.TestCase):
         self.assertIn("could not start", runner.buffer[0])
 
     def test_a_command_ended_by_a_signal_is_not_one_that_could_not_start(self):
-        # Qt reports a killed process as "Crashed" before it reports the
-        # end. The client's wrapper is killed by every deliberate stop, long
-        # after it started.
+        # Qt reports "Crashed" for a killed process, and every deliberate stop kills the wrapper.
         seen = []
         with fake_processes():
             runner, proc = self.start_runner(on_output=seen.append)
@@ -437,10 +435,7 @@ class RunnerCompletionTests(unittest.TestCase):
 
 
 class OutlivingCommandTests(unittest.TestCase):
-    """A runner given a log file starts its command in a session of its own
-    and follows the file. The command is winsteam-game.sh or the client's
-    wrapper: closing the launcher must leave it running, because its exit
-    trap is what turns HDR off again. Real commands here, short ones."""
+    """A runner given a log file runs its command in a session of its own and follows the file."""
 
     @classmethod
     def setUpClass(cls):
@@ -565,8 +560,7 @@ class OutlivingCommandTests(unittest.TestCase):
 
         self.assertEqual(os.getsid(pid), pid)
         self.assertNotEqual(os.getsid(pid), os.getsid(0))
-        # Nothing of it is a pipe to this process: a pipe whose reader has
-        # gone ends a shell script at its next line.
+        # No descriptor is a pipe to this process: a pipe with no reader ends a shell script.
         for descriptor in ("0", "1", "2"):
             target = os.readlink(f"/proc/{pid}/fd/{descriptor}")
             self.assertNotIn("pipe:", target)
@@ -597,8 +591,7 @@ class OutlivingCommandTests(unittest.TestCase):
 
         started = runner.start(str(self.dir / "no-such-program"), [])
 
-        # start() has returned and nothing was reported yet: the launcher
-        # shows its "Starting..." notice first, as it does for a pipe.
+        # start() has returned with nothing reported, so the launcher shows "Starting..." first.
         self.assertTrue(started)
         self.assertEqual(self.results, [])
         self.app.processEvents()
@@ -609,9 +602,7 @@ class OutlivingCommandTests(unittest.TestCase):
         self.assertIsNone(runner.proc)
 
     def test_each_start_gets_a_file_of_its_own(self):
-        # A launch that was left running still holds the old file. Emptying
-        # that file for the next launch would put the old launch's last
-        # lines into the new one's output.
+        # A launch left running still holds the old file, so the next launch must not empty it.
         go = self.dir / "go"
         first = self.runner()
         first.start("sh", [str(self.script(
@@ -689,7 +680,6 @@ class OutlivingCommandTests(unittest.TestCase):
 
         self.assertEqual(self.lines, ["seen"])
 
-    # -- the point of it ---------------------------------------------------
     WINDOW = r"""
 import os, sys, time
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -710,10 +700,7 @@ app.exec()
 """
 
     def close_the_window_over(self, log):
-        """A launch whose exit trap puts things back, as winsteam-game.sh's
-        does, started from a window in a process of its own; the window is
-        then closed and its process ends, with the launch still waiting.
-        Returns what the launch left behind."""
+        """Close the window over a launch with an exit trap; return what the launch left behind."""
         up, gone = self.dir / "up", self.dir / "client-gone"
         restored = self.dir / "restored"
         script = self.script(
@@ -748,20 +735,14 @@ app.exec()
         self.assertNotIn("Destroyed while process", said)
 
     def test_the_same_launch_on_a_pipe_is_killed_with_its_window(self):
-        """What the launcher did before: the check above is only worth
-        something if the stand-in dies the way winsteam-game.sh did."""
+        """On a pipe the stand-in dies with its window, which is what the check above depends on."""
         restored, _said = self.close_the_window_over("None")
 
         self.assertFalse(restored)
 
 
 class OwnScopeTests(unittest.TestCase):
-    """A command that outlives the window goes into a user scope of its
-    own, so that a desktop which ends a service's leftover processes with
-    its main process does not end the launch. systemctl and systemd-run are
-    stand-ins on PATH: the first says what state the user manager is in,
-    the second writes down how it was called and runs the command as the
-    real one does, in its own process."""
+    """An outliving command gets its own user scope; systemctl and systemd-run are stand-ins."""
 
     # The helpers of the tests above, not their tests.
     setUpClass = OutlivingCommandTests.__dict__["setUpClass"]
@@ -812,13 +793,11 @@ class OwnScopeTests(unittest.TestCase):
                 self.assertEqual(called[:5], [
                     "--user", "--scope", "--collect", "--quiet",
                     "--description=WinSteam: command.sh"])
-                # Inside the scope: the shim that says the command began,
-                # then the command in its place.
+                # Inside the scope the shim reports the start, then the command takes its place.
                 self.assertEqual(called[5:9], [sys.executable, "-I", "-S", "-c"])
                 self.assertTrue(called[10].isdigit())
                 self.assertEqual(called[11:], ["sh", str(self.dir / "command.sh")])
-                # What the command says and how it ends come through as
-                # before.
+                # What the command says and how it ends still come through.
                 self.assertEqual((ok, code, text), (False, 3, "inside"))
 
     def test_without_a_user_manager_it_is_started_plainly(self):
@@ -853,9 +832,7 @@ class OwnScopeTests(unittest.TestCase):
         self.assertIsNone(self.called_with())
         self.assertEqual(code, 0)
 
-    # systemd-run that ends without having run the command. A command
-    # that counts its runs: the fallback must start it exactly once, and a
-    # command that ran and failed by itself must not be started again.
+    # When systemd-run ends without running the command, the fallback starts it exactly once.
     def counting(self, body):
         self.runs = self.dir / "runs"
         return (f'echo run >> "{self.runs}"\n' + body)
@@ -911,12 +888,10 @@ class OwnScopeTests(unittest.TestCase):
         self.assertNotIn(winsteam.logs.NO_SCOPE_NOTE, text)
 
     def test_the_pipe_closing_before_the_end_is_seen_still_counts(self):
-        """The shim's pipe can reach its end in one look and the process's
-        exit be seen only in the next: the verdict is kept between them."""
+        """The pipe's end and the process's exit may come in separate looks; the verdict stays."""
         self.state.write_text("running\n")
         gate = self.dir / "gate"
-        # Closes the shim's pipe (no byte), then lingers until let go. The
-        # descriptor is the one named after the shim's code.
+        # Closes the shim's pipe (the descriptor named after its code) with no byte, then lingers.
         (self.bin / "systemd-run").write_text(
             f"#!{sys.executable}\n"
             "import os, sys, time\n"
@@ -963,10 +938,7 @@ class OwnScopeTests(unittest.TestCase):
 
 
 class EarlierLaunchTests(unittest.TestCase):
-    """A launcher opened while a launch an earlier window started still
-    runs follows that launch's output from its end on. The launch is found
-    by session-owner; stand-ins named winsteam-game.sh with their standard
-    output where the case needs it."""
+    """A launcher opened during an earlier window's launch follows its output from the end on."""
 
     setUpClass = OutlivingCommandTests.__dict__["setUpClass"]
 
@@ -1352,8 +1324,7 @@ class FailureMessageTests(unittest.TestCase):
         self.assertEqual(tail[-1], "line 499")
 
     def test_a_runner_failure_always_produces_a_report(self):
-        # Whatever the runner calls a failure, this has to have something to
-        # say about it: the two share one definition of "too quick".
+        # Runner and report share one definition of "too quick", so every failure gets a report.
         for code, ran_for in ((0, 0.0), (0, 5.0), (2, 1.0), (2, 3600.0)):
             ok = code == 0 and not ran_for < TOO_QUICK_SECONDS
             if ok:
@@ -1506,7 +1477,7 @@ class LogViewerTests(unittest.TestCase):
             self.assertIn("2 KB", view.picker.itemText(0))
 
     def test_a_log_under_one_kilobyte_is_listed_in_bytes(self):
-        # 380 bytes read "(0 KB)", which looks empty.
+        # 380 bytes shown as "(0 KB)" would look empty.
         with tempfile.TemporaryDirectory() as d, self.viewer(d):
             self.make_log(d, "run.log", content="x" * 380)
 
@@ -1738,8 +1709,7 @@ class SplitLineTests(unittest.TestCase):
             self.assertEqual(runner.buffer, ["fresh"])
 
     def test_the_count_of_printed_lines_is_not_inflated_by_a_split(self):
-        # failure_message keeps the last 14 lines; a line delivered as two
-        # pushes a real one off the end.
+        # failure_message keeps the last 14 lines, so a line split in two must count as one.
         with fake_processes():
             runner, proc = self.start_runner()
             proc.feed(b"first line\n")

@@ -1,40 +1,4 @@
-"""Controller path conflicts, measured against the installed Proton and prefix.
-
-Selecting SDL input assigns over the other controller settings:
-
-    if "sdlinput" in self.compat_config:
-        self.env["PROTON_DISABLE_HIDRAW"] = "1"
-        self.env["PROTON_NO_STEAMINPUT"] = "1"
-        del SDL_GAMECONTROLLER_IGNORE_DEVICES
-        if not PROTON_EMULATE_STEAMINPUT:
-            del SteamVirtualGamepadInfo
-            del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
-
-The native Wayland driver used to be a second path of the same kind. Up to
-cachyos-wineland-11.0-20260713.2 Proton defaulted Steam Input off under it and
-then deleted the same three names:
-
-    # Steam input does not work on wayland
-    self.env.setdefault("PROTON_NO_STEAMINPUT", "1")
-
-salkim reversed that default in cachyos-wineland-11.0-20260713.3, and
-wineland-11.0-20261124 reads:
-
-    # Steam Input is supported through its virtual controller on Wayland
-    self.env.setdefault("PROTON_NO_STEAMINPUT", "0")          # proton:2344
-    if nonzero(self.env["PROTON_NO_STEAMINPUT"]):
-        del SDL_GAMECONTROLLER_IGNORE_DEVICES
-        del SteamVirtualGamepadInfo
-        del SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD
-
-So the deletions only run when Steam Input was switched off on purpose, which
-the dependency rule already reports, and the "off by default on Wayland"
-warning is gone: on every build WinSteam offers it would be a false positive.
-PROTON_ENABLE_HIDRAW is not tested against the SDL path: tracing a real Steam
-Controller through the prefix with WINEDEBUG=+hid showed all five of its
-interfaces created as is_hidraw 1 either way, so there is no measured breakage
-to report.
-"""
+"""Controller path conflicts: what selecting SDL input or switching Steam Input off overrides."""
 
 import os
 import unittest
@@ -107,12 +71,7 @@ class SdlDefeatsPassthroughTests(unittest.TestCase):
         self.assertIn("assign", reason)
 
     def test_a_passed_through_device_is_not_reported_against_sdl(self):
-        """Measured: the device stays is_hidraw 1 on both paths.
-
-        Tracing a real Steam Controller through the prefix with WINEDEBUG=+hid
-        created all five of its interfaces as is_hidraw 1 with and without
-        PROTON_USE_SDL. Warning about it would be inventing a failure.
-        """
+        """A passed-through device stays raw HID with and without PROTON_USE_SDL, so no warning."""
         self.assertNotIn(
             "Controller passthrough conflict",
             _categories(_check(f"PROTON_USE_SDL=1 {self.DEVICE}")),
@@ -222,8 +181,7 @@ class SteamInputDependencyTests(unittest.TestCase):
         self.assertEqual(_check("PROTON_NO_STEAMINPUT=1"), [])
 
     def test_emulate_is_not_reported_against_the_switch_it_pairs_with(self):
-        """PROTON_EMULATE_STEAMINPUT is what SDL input checks for, not a
-        Steam Input consumer, so it must not be flagged as depending on it."""
+        """PROTON_EMULATE_STEAMINPUT is what SDL input checks for, not a Steam Input consumer."""
         issues = _check("PROTON_NO_STEAMINPUT=1 PROTON_EMULATE_STEAMINPUT=1")
 
         self.assertNotIn(
@@ -232,14 +190,7 @@ class SteamInputDependencyTests(unittest.TestCase):
 
 
 class WaylandKeepsSteamInputOnTests(unittest.TestCase):
-    """Wayland no longer defaults Steam Input off, so nothing is said about it.
-
-    The rule this replaces fired on every Steam Input setting left without an
-    explicit PROTON_NO_STEAMINPUT=0 under the native Wayland driver. salkim has
-    defaulted that variable to 0 itself since cachyos-wineland-11.0-20260713.3
-    (proton:2344 in wineland-11.0-20261124), and WinSteam only offers salkim
-    builds, so the settings below all reach the game untouched.
-    """
+    """Wayland keeps Steam Input on by default, so nothing is said about it."""
 
     STEAM_INPUT_SETTINGS = (
         ("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28DE/0x1304"),
@@ -254,7 +205,7 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
                 self.assertEqual(_check(f"{name}={value}"), [])
 
     def test_the_retired_warning_is_never_raised(self):
-        """Not for one setting, not for all of them, not with the old answer."""
+        """Not for one setting and not for all of them."""
         everything = " ".join(
             f"{name}={value}" for name, value in self.STEAM_INPUT_SETTINGS
         )
@@ -272,7 +223,7 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
                 )
 
     def test_nothing_tells_the_user_to_add_the_old_escape_hatch(self):
-        """PROTON_NO_STEAMINPUT=0 is the default now, not something to add."""
+        """PROTON_NO_STEAMINPUT=0 is the default, not something to add."""
         issues = _check(
             "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1 "
             "SteamVirtualGamepadInfo=/tmp/pad",
@@ -287,12 +238,7 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
         self.assertEqual(_check("PROTON_EMULATE_STEAMINPUT=1"), [])
 
     def test_switching_steam_input_off_on_purpose_is_still_reported(self):
-        """The dependency rule is what covers a deliberate off switch.
-
-        This is the one case where Proton still deletes the virtual gamepad
-        settings under Wayland, and it does not need a Wayland rule: the
-        settings only configure the thing that was just turned off.
-        """
+        """The dependency rule covers a deliberate off switch; no Wayland rule is needed."""
         issues = _check(
             "PROTON_NO_STEAMINPUT=1 SteamVirtualGamepadInfo=/tmp/pad"
         )
@@ -322,8 +268,6 @@ class WaylandKeepsSteamInputOnTests(unittest.TestCase):
 
 
 class HidrawScopeTests(unittest.TestCase):
-    """The pre-existing rules, kept honest alongside the new ones."""
-
     def test_enabling_raw_hid_for_everything_is_still_called_out(self):
         issues = _check("PROTON_ENABLE_HIDRAW=1")
 

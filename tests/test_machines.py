@@ -1,39 +1,4 @@
-"""WinSteam on machines it has never been run on, described as fixtures.
-
-Every measurement behind WinSteam was taken on one desktop. These tests
-cannot replace a run on other hardware, and what they cannot show is listed
-at the end of this docstring. What they do show is that nothing WinSteam
-decides is decided by a name from that desktop: each machine below is laid
-out as a directory (tests/_machines.py), and the real resolver, GPU command
-line, HDR command line, updater and runtime script are run against it.
-
-For each machine the tests state four things:
-
-    the interface decision   how the Steam client's own UI would be drawn
-                             (winsteam-cef.sh)
-    the game GPU environment what a game set to a GPU is started with
-                             (winsteam_gpu.py env)
-    the HDR offer            which outputs get an HDR switch, and what
-                             switching does on that desktop (winsteam_hdr.py)
-    the build variant        which Proton archive the updater downloads
-                             (winsteam-update.sh)
-
-One more machine states a fifth, the controllers Windows gets as raw HID
-(winsteam_hid.py raw-list), because that decides whether Steam Input exists.
-
-Three machines state a sixth: what Play does with a game nobody has
-configured, which card it opens on and what the launcher asks before it
-starts (the launcher's own methods, on a stand-in window).
-
-The PCI ids, slots and connector names are made up for each fixture. None of
-them is the hardware the suite happens to run on, and no expectation is
-written as a literal that the fixture did not put there.
-
-NOT SHOWN BY ANY OF THIS, and still unverified: a real session on other
-hardware (a compositor importing another GPU's frames, a driver's own
-behaviour), a native (non-Flatpak) Steam actually starting the client, and
-HDR on a desktop other than KDE Plasma actually switching.
-"""
+"""WinSteam on machines it has never run on: each fixture directory is read by the real tools."""
 
 import tempfile
 import unittest
@@ -79,8 +44,7 @@ class MachineTestCase(unittest.TestCase):
 
 
 class OneIntelGpu(MachineTestCase):
-    """A laptop with only its integrated Intel graphics and its own panel,
-    on Sway, Steam installed natively."""
+    """A laptop with only integrated Intel graphics and its own panel, on Sway, native Steam."""
 
     def describe(self, machine):
         self.slot = machine.gpu("card0", "8086", "a7a0", "0000:00:02.0",
@@ -101,8 +65,7 @@ class OneIntelGpu(MachineTestCase):
 
         self.assertAccelerated(report, self.slot)
         self.assertEqual(report["env"], f"DRI_PRIME={mesa_prime(self.slot)}")
-        # The card that draws is the card that shows: nothing is carried
-        # across, and nothing says it is.
+        # The card that draws is the card that shows, so nothing is carried across.
         self.assertNotIn("system memory", report["decision"])
 
     def test_a_game_is_steered_by_slot_and_an_unset_choice_by_nothing(self):
@@ -130,8 +93,7 @@ class OneIntelGpu(MachineTestCase):
 
 
 class OneNvidiaGpu(MachineTestCase):
-    """A desktop with one NVIDIA card driving an HDR television and an SDR
-    monitor, on Plasma, Steam as a Flatpak with no overrides."""
+    """One NVIDIA card driving an HDR television and an SDR monitor, on Plasma, Flatpak Steam."""
 
     def describe(self, machine):
         self.slot = machine.gpu("card0", "10de", "1111", "0000:03:00.0",
@@ -200,8 +162,7 @@ class OneNvidiaGpu(MachineTestCase):
 
 
 class OneAmdGpu(MachineTestCase):
-    """A desktop with one AMD card and an HDR monitor on Hyprland, the
-    interface left at its default."""
+    """One AMD card and an HDR monitor on Hyprland, the interface left at its default."""
 
     def describe(self, machine):
         self.slot = machine.gpu("card0", "1002", "2222", "0000:0a:00.0",
@@ -241,8 +202,7 @@ class OneAmdGpu(MachineTestCase):
 
 
 class NvidiaRenderIntelDisplay(MachineTestCase):
-    """A laptop: the panel hangs off the Intel graphics, and an NVIDIA card
-    with nothing plugged into it renders. Plasma, Flatpak Steam."""
+    """A laptop: the panel is on the Intel graphics and an NVIDIA card renders. Plasma, Flatpak."""
 
     def describe(self, machine):
         self.intel = machine.gpu("card0", "8086", "3333", "0000:00:02.0",
@@ -292,9 +252,7 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
         self.assertNotIn("system memory", report["decision"])
 
     def test_settings_is_told_the_same_thing_the_resolver_decides(self):
-        # The note under the GPU picker and the client start must not
-        # disagree: "display" is the note for software rendering, "bridged"
-        # the one for acceleration carried across, "" for nothing to say.
+        # The note: "display" for software rendering, "bridged" for carried acceleration, else "".
         self.machine.build(native=True, payload=False)
         self.assertEqual(self.machine.settings_state(self.nvidia),
                          (True, "display"))
@@ -321,7 +279,6 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
         self.assertIn("payload is not installed", report["decision"])
 
     def test_big_picture_on_the_display_gpu_is_accelerated_without_the_payload(self):
-        # Measured clean on the display GPU.
         self.machine.build(native=True, payload=False)
         self.machine.configure(WINSTEAM_CEF_GPU=self.intel)
 
@@ -344,8 +301,7 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
         self.assertAccelerated(report, self.nvidia)
 
     def test_a_new_game_opens_on_the_card_the_interface_is_drawn_on(self):
-        # No overrides here: what ties a game to a card is the client it
-        # inherits its graphics environment from.
+        # No overrides here: a game follows the client it inherits its graphics environment from.
         self.machine.build(native=False, payload=True)
 
         self.assertEqual(self.machine.play(), ("card1", []))
@@ -367,12 +323,7 @@ class NvidiaRenderIntelDisplay(MachineTestCase):
 
 
 class RenderCardDisplayCardAndIntegrated(MachineTestCase):
-    """A desktop with three GPUs: an NVIDIA card that renders and has no
-    monitor of the desktop's, an AMD card with two HDR monitors, and AMD
-    integrated graphics with nothing on it. The NVIDIA card's HDMI port goes
-    to a capture device, which reports HDR like a television. Plasma, and a
-    Steam Flatpak whose overrides pin rendering to the NVIDIA card. The
-    topology the measurements were taken on, with other parts."""
+    """Three GPUs: NVIDIA renders with a capture device on it, AMD shows, integrated AMD is idle."""
 
     def describe(self, machine):
         self.display = machine.gpu("card0", "1002", "5555", "0000:0b:00.0",
@@ -431,8 +382,7 @@ class RenderCardDisplayCardAndIntegrated(MachineTestCase):
                          (True, "sandbox"))
 
     def test_the_vendor_name_means_the_card_with_the_monitors(self):
-        # Two AMD cards: "amd" is the one the desktop is on, not the first
-        # one that happens to be integrated or to enumerate early.
+        # Of two AMD cards, "amd" is the one the desktop is on, not the first to enumerate.
         self.machine.build()
 
         self.assertEqual(self.machine.gpu_env("amd"),
@@ -454,8 +404,7 @@ class RenderCardDisplayCardAndIntegrated(MachineTestCase):
               "VK_LOADER_DRIVERS_DISABLE")
 
     def clear_two_more(self):
-        """The overrides as the measured machine has them: the pins, and two
-        Mesa names blanked that WinSteam exports for no card."""
+        """The overrides' pins, plus two Mesa names blanked that WinSteam exports for no card."""
         self.machine.flatpak_overrides({
             "DRI_PRIME": "10de:7777",
             "__NV_PRIME_RENDER_OFFLOAD": "1",
@@ -467,8 +416,7 @@ class RenderCardDisplayCardAndIntegrated(MachineTestCase):
         })
 
     def test_play_asks_nothing_about_a_game_nobody_configured(self):
-        # It opens on the card the interface and the overrides both mean,
-        # and overrides that agree with that card are not a finding.
+        # The game opens on the card the interface and overrides agree on, with nothing to report.
         self.machine.build(payload=True)
         self.clear_two_more()
 
@@ -493,8 +441,7 @@ class RenderCardDisplayCardAndIntegrated(MachineTestCase):
                     for name in self.PINNED))
 
     def test_the_display_card_cannot_be_accelerated_past_the_overrides(self):
-        # Selected, shown on, and still not where the interface would be
-        # drawn: the sandbox has the last word.
+        # Selected and shown on, yet not where the interface is drawn: the sandbox decides last.
         self.machine.build(native=True, payload=False)
         self.machine.configure(WINSTEAM_CEF_GPU=self.display)
 
@@ -565,9 +512,7 @@ class NoHdrOutput(MachineTestCase):
 
 
 class GnomeWithTwoDisplayCards(MachineTestCase):
-    """GNOME, an AMD and an NVIDIA card, a monitor on each. There is nothing
-    to ask which outputs the desktop uses, and the connectors do not settle
-    it either."""
+    """GNOME with a monitor on an AMD and on an NVIDIA card; nothing says which the desktop uses."""
 
     def describe(self, machine):
         self.amd = machine.gpu("card0", "1002", "9999", "0000:08:00.0",
@@ -616,8 +561,7 @@ class GnomeWithTwoDisplayCards(MachineTestCase):
 
 
 class NativeSteamOnAnUnknownDesktop(MachineTestCase):
-    """Steam from the distribution's package, a desktop WinSteam has no
-    backend for, Intel graphics on the panel and an AMD card to render."""
+    """Distro-packaged Steam, a desktop with no backend, Intel on the panel, AMD to render."""
 
     def describe(self, machine):
         self.intel = machine.gpu("card0", "8086", "bbbb", "0000:00:02.0",
@@ -628,7 +572,7 @@ class NativeSteamOnAnUnknownDesktop(MachineTestCase):
         machine.connector("card1", "DP-1", connected=False)
         machine.no_desktop_tools()
         machine.steam_native()
-        # Left over from a Flatpak Steam that is no longer the one in use.
+        # Left over from a Flatpak Steam that is not the one in use.
         machine.flatpak_overrides({"DRI_PRIME": "8086:bbbb"})
         machine.build(runtime_appid="1628350")
         machine.configure(WINSTEAM_CEF_MODE="gpu", WINSTEAM_CEF_GPU=self.amd)
@@ -696,8 +640,7 @@ class CpuWithoutAvx2(MachineTestCase):
 
 
 class SteamInputController(MachineTestCase):
-    """A controller the kernel's Steam driver handles, beside one it does
-    not. The ids are made up: the driver's word is the whole rule."""
+    """A controller the kernel's Steam driver handles, beside one it does not, with made-up ids."""
 
     DRIVER = "hid-steam"
     PAD = "0xAAAA/0x0101"
@@ -748,8 +691,7 @@ class SteamInputController(MachineTestCase):
                          f"{self.PAD},{self.DOCKED}")
 
     def test_the_same_controller_on_another_driver_is_left_alone(self):
-        """A kernel without the Steam driver for this product: the device is
-        there, nothing marks it, and it takes the user's tick as before."""
+        """Without the Steam driver for it, the device is unmarked and takes the user's tick."""
         with tempfile.TemporaryDirectory() as tmp:
             machine = Machine(tmp)
             machine.no_desktop_tools()
@@ -775,8 +717,7 @@ class SteamInputController(MachineTestCase):
 
 
 class FixtureIsolationTests(unittest.TestCase):
-    """The fixtures describe a machine completely: nothing from the machine
-    running the suite may leak into an answer."""
+    """A fixture describes a machine completely, so nothing from the host leaks into an answer."""
 
     def test_an_empty_machine_has_no_gpus_outputs_or_desktop(self):
         with tempfile.TemporaryDirectory() as tmp:

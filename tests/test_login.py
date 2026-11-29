@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.login as login
 
 
-# steamid64 = account id + this. Used to build ids that actually convert.
+# steamid64 = account id + this, so the test ids actually convert.
 STEAMID_BASE = 76561197960265728
 
 
@@ -187,8 +187,7 @@ class ActiveUserTests(LoginCase):
 
 
     def test_a_left_over_redirected_copy_does_not_win(self):
-        # An older client leaves a copy of the key under Wow6432Node. The
-        # plain one is what the current client writes.
+        # An older client leaves a copy under Wow6432Node; the current client writes the plain key.
         (self.prefix / "user.reg").write_text(
             "WINE REGISTRY Version 2\n\n"
             "[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"
@@ -218,8 +217,7 @@ class AccountIdsWithConfigTests(LoginCase):
         self.assertEqual(login.account_ids_with_config(), ["1234567"])
 
     def test_a_userdata_folder_alone_is_not_proof_of_a_login(self):
-        # Migrating controller layouts creates this folder before anyone has
-        # signed in, which is exactly the false positive this check exists for.
+        # Migrating controller layouts creates this folder before anyone has signed in.
         (self.steam_dir / "userdata" / "1234567" / "config").mkdir(parents=True)
 
         self.assertEqual(login.account_ids_with_config(), [])
@@ -307,8 +305,7 @@ class StatusTests(LoginCase):
         self.assertEqual(len(state["accounts"]), 2)
 
     def test_the_registry_is_reported_but_is_not_required(self):
-        # Wine flushes the registry lazily, so a fresh login may not be in it
-        # yet -- which must not be read as "not signed in".
+        # Wine flushes the registry lazily, so a fresh login missing from it is not "not signed in".
         self.signed_in_setup(active=False)
         state = login.status()
 
@@ -407,8 +404,7 @@ class MainTests(LoginCase):
         self.assertNotIn("ActiveUser", output)
 
     def test_the_json_form_gives_the_same_answers_as_the_human_one(self):
-        # A caller reading --json has to be able to tell "no client yet" from
-        # "client up, nobody signed in".
+        # A --json caller must tell "no client yet" from "client up, nobody signed in".
         self.write_loginusers([(steamid_for(42), "player", "Player")])
         code, output = self.run_main(["--json"])
 
@@ -464,8 +460,7 @@ class MainTests(LoginCase):
         self.assertFalse(json.loads(output)["signed_in"])
 
     def test_a_persona_holding_quotes_still_produces_readable_json(self):
-        # The wizard parses this output, so an awkward display name must not
-        # be able to break the pipe.
+        # The wizard parses this output, so an awkward display name must not break it.
         self.signed_in_setup(persona='He said "hi"')
         _code, output = self.run_main(["--json"])
         result = json.loads(output)

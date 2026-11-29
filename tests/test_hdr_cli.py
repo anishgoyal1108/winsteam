@@ -155,8 +155,7 @@ class StatusTests(HdrCliTestCase):
 
 
 class PrimaryTests(HdrCliTestCase):
-    """`primary` prints the desktop's primary monitor for
-    run-winsteam-safe.sh, which hands the line to Wine as it is."""
+    """`primary` prints the desktop's primary monitor, which run-winsteam-safe.sh hands to Wine."""
 
     def test_the_name_is_printed_alone_on_one_line(self):
         self.kscreen_outputs = [
@@ -200,8 +199,7 @@ class OutputValidationTests(HdrCliTestCase):
         self.kscreen_outputs = [{"name": "DP-1", "enabled": True, "hdr": False}]
 
     def test_a_name_that_is_not_present_is_refused_rather_than_passed_on(self):
-        # kscreen-doctor exits 0 for an output it has never heard of, so a typo
-        # would otherwise be reported back to the user as a success.
+        # kscreen-doctor exits 0 for an output it does not know, so a typo would look like success.
         code, out = self.run_command("enable", "DP-9")
         self.assertEqual(code, 1)
         self.assertIn("DP-9", out)
@@ -215,10 +213,7 @@ class OutputValidationTests(HdrCliTestCase):
         self.assertEqual(self.control_calls, [])
 
     def test_a_connected_output_the_desktop_does_not_use_is_refused(self):
-        # A capture device on a card that only renders, or a monitor a
-        # virtual machine uses: plugged in, HDR in its EDID, and no part of
-        # the desktop. kscreen-doctor exits 0 for it, so the switch was
-        # reported as done.
+        # Plugged in with HDR in its EDID, but no part of the desktop: kscreen-doctor still exits 0.
         self.connector("card1-HDMI-A-2", "connected", hdr_edid())
 
         code, out = self.run_command("enable", "HDMI-A-2")
@@ -247,8 +242,7 @@ class OutputValidationTests(HdrCliTestCase):
             "output.DP-1.wcg.enable"]])
 
     def test_where_the_desktop_cannot_be_asked_nothing_is_ruled_out(self):
-        # No list of what the desktop drives is not a list with nothing on
-        # it: the switch is attempted and the desktop's own answer reported.
+        # No list of what the desktop drives is not an empty list: the switch is attempted.
         self.connector("card1-HDMI-A-2", "connected", hdr_edid())
         self.env = {"XDG_CURRENT_DESKTOP": "GNOME"}
         self.tools = set()
@@ -277,8 +271,7 @@ class OutputValidationTests(HdrCliTestCase):
         self.assertEqual(self.control_calls, [])
 
     def test_disabling_does_not_require_hdr_support(self):
-        # Turning HDR off on a panel that never claimed to support it is a
-        # harmless no-op, and refusing it would strand a mislabelled display.
+        # Turning HDR off where it was never claimed is harmless; a mislabelled display needs it.
         code, out = self.run_command("disable", "HDMI-A-1")
         self.assertEqual(code, 0)
         self.assertEqual(len(self.control_calls), 1)
@@ -399,8 +392,7 @@ class SwitchingTests(HdrCliTestCase):
                 self.assertEqual(code, expected)
 
     def test_an_output_already_in_hdr_is_left_alone_and_said_so(self):
-        # A desktop kept in HDR: the launch must not switch it, so that it
-        # does not switch it off at its end either.
+        # The launch must not switch a desktop kept in HDR, or it would switch it off at its end.
         self.kscreen_outputs[1]["hdr"] = True
 
         code, out = self.run_command("enable", "DP-1,DP-2")

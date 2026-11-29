@@ -1,15 +1,4 @@
-"""Setup's "Installing the Windows Steam client" stage, as far as the file.
-
-The stage fetches Valve's SteamSetup.exe, puts it in the prefix and runs it
-there. What is under test is the fetching: measured 2026-11-26, a transfer
-that broke half way stayed in the cache under the installer's name and every
-later run used that half without asking the network again, and a page of
-text sent with "200 OK" (what a network with a sign-in page answers) was
-cached, run, and waited on for two minutes.
-
-Nothing is installed here. The scripts run from a copy in which
-winsteam-run-in-prefix.sh is a stub that records what it was handed.
-"""
+"""Setup's "Installing the Windows Steam client" stage, as far as fetching the installer."""
 
 import http.server
 import os
@@ -57,8 +46,7 @@ class ClientInstallerTestCase(unittest.TestCase):
         (self.bin / "sleep").chmod(0o755)
 
     def installs(self, works):
-        """The stand-in for running the installer in the prefix: it copies
-        what was staged, and leaves a client behind when `works`."""
+        """Stand-in installer: it copies what was staged and leaves a client behind when `works`."""
         stub = self.home / "winsteam-run-in-prefix.sh"
         stub.write_text(
             "#!/bin/sh\n"
@@ -149,7 +137,7 @@ class ClientInstallerTests(ClientInstallerTestCase):
         self.assertEqual(self.cached(), [])
 
     def test_a_cached_file_that_is_no_program_is_fetched_again(self):
-        # What a run from before this check can have left there.
+        # A page of text cached under the installer's name.
         self.cache.mkdir()
         (self.cache / "SteamSetup.exe").write_bytes(PAGE)
         (self.feed / "SteamSetup.exe").write_bytes(INSTALLER)
@@ -171,8 +159,7 @@ class ClientInstallerTests(ClientInstallerTestCase):
         self.assertEqual(Path(f"{self.record}.file").read_bytes(), INSTALLER)
 
     def test_an_installer_that_installed_nothing_is_not_kept(self):
-        # A damaged installer still starts with "MZ". When the client does
-        # not appear, the next run starts from a fresh download.
+        # A damaged installer still starts with "MZ"; with no client, the next run downloads afresh.
         (self.feed / "SteamSetup.exe").write_bytes(INSTALLER)
         self.installs(False)
 

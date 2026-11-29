@@ -1,13 +1,4 @@
-"""The two pieces of run-winsteam-safe.sh that decide PROTON_ENABLE_HIDRAW.
-
-Only those pieces are run: the script around them starts a Steam client,
-which a test must never do. They are cut out of the real file, so a change
-to either is what gets tested.
-
-    the scan     outside Steam's runtime: ask winsteam_hid.py for the list
-    the export   inside it: join the list with a PROTON_ENABLE_HIDRAW the
-                 game or the global environment already carries
-"""
+"""The two pieces of run-winsteam-safe.sh that decide PROTON_ENABLE_HIDRAW, cut from the file."""
 
 import os
 import re
@@ -55,8 +46,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(why, "because")
 
     def test_an_empty_first_line_is_an_empty_list(self):
-        """Not the configured list: the helper has already merged it, and
-        with the switch off and nothing ticked its answer is nothing."""
+        """The helper has already merged the configured list, so an empty answer means nothing."""
         value, why = self.scan('print("")\nprint("nothing to pass")\n',
                                configured="0xBBBB/0x0303")
 
@@ -118,8 +108,7 @@ class ExportTests(unittest.TestCase):
                          "0xCCCC/0x0404")
 
     def test_a_games_own_list_is_joined_not_replaced(self):
-        """The list is no longer empty by default, so replacing would take
-        a per-game controller away from everyone with a Steam Input device."""
+        """Replacing would take a per-game controller away from every Steam Input user."""
         self.assertEqual(
             self.export("0xAAAA/0x0101", already="0xCCCC/0x0404"),
             "0xCCCC/0x0404,0xAAAA/0x0101")

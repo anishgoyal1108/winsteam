@@ -78,8 +78,7 @@ class GpuSelectionTests(unittest.TestCase):
 
 
 class PinAgreesTests(unittest.TestCase):
-    """A GPU variable pinned in Steam's Flatpak overrides only matters when
-    it steers a game away from the card the game selected."""
+    """A pinned GPU variable in the Flatpak overrides matters only when it beats the game's card."""
 
     def setUp(self):
         for patcher in (
@@ -128,8 +127,7 @@ class PinAgreesTests(unittest.TestCase):
                 self.assertFalse(gpu.pin_agrees("card1", key, value))
 
     def test_a_pinned_driver_list_agrees_when_it_has_the_selected_cards_driver(self):
-        # Inside the sandbox the manifest sits somewhere else; the name is
-        # what the loader goes by.
+        # The manifest sits elsewhere inside the sandbox; the loader goes by its name.
         sandbox = "/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d/nvidia_icd.json"
         self.assertTrue(gpu.pin_agrees("card2", "VK_ICD_FILENAMES", sandbox))
         self.assertFalse(gpu.pin_agrees("card1", "VK_ICD_FILENAMES", sandbox))
@@ -152,9 +150,7 @@ class PinAgreesTests(unittest.TestCase):
             self.assertFalse(gpu.pinned_elsewhere("card1"))
 
     def test_with_a_profile_script_no_override_is_a_pin(self):
-        """The script rewrites the overrides for each game at launch,
-        so the ones there now are the last game's. They pin another card
-        here, and only the script makes the answer empty."""
+        """A profile script rewrites the overrides per game, so the ones there now pin nothing."""
         import tempfile
         from pathlib import Path
 
@@ -206,9 +202,7 @@ class PinAgreesTests(unittest.TestCase):
 
 
 class DefaultGameGpuTests(unittest.TestCase):
-    """What a game with no saved GPU is offered: the accelerated interface's
-    GPU, else the one Steam's Flatpak overrides leave a game on, else the
-    display GPU. DEVICES[1] shows the desktop."""
+    """A game with no saved GPU gets the interface's GPU, else the overrides', else the display."""
 
     def setUp(self):
         for name, value in (("gpus", DEVICES), ("display_gpu", DEVICES[1])):
@@ -261,8 +255,7 @@ class DefaultGameGpuTests(unittest.TestCase):
         self.assertEqual(self.default({"DRI_PRIME": "1234:5678"}), DEVICES[1])
 
     def test_with_a_profile_script_the_overrides_do_not_decide(self):
-        # The pins name the NVIDIA card, which the second step would offer;
-        # with a script they are the last game's, so the display card is.
+        # The pins name the NVIDIA card, but with a script they are the last game's.
         from winsteam import flatpak
         from winsteam.env import env
 
@@ -285,8 +278,7 @@ class DefaultGameGpuTests(unittest.TestCase):
 
 
 class OfferedGameGpuTests(unittest.TestCase):
-    """What chose the card a game with no saved GPU is offered, which the
-    launcher says on the card's row. DEVICES[1] shows the desktop."""
+    """What chose the card a game with no saved GPU is offered, as the launcher says on its row."""
 
     def setUp(self):
         for name, value in (("gpus", DEVICES), ("display_gpu", DEVICES[1])):
@@ -304,8 +296,7 @@ class OfferedGameGpuTests(unittest.TestCase):
                          (DEVICES[2], "interface"))
 
     def test_the_interface_is_named_even_on_the_display_card(self):
-        # The display card's row says "drives your display" already; that
-        # the interface chose it is said too.
+        # The display card's row also says that the interface chose it.
         self.assertEqual(self.offered(None, "card1"), (DEVICES[1], "interface"))
 
     def test_a_card_the_overrides_pin_is_said_to_be_theirs(self):

@@ -1,23 +1,4 @@
-"""winsteam-update.sh `update`, start to finish, against a release feed on disk.
-
-The guard in front of the download had tests; what happens after it did not,
-because the only feed was GitHub and the only archive was 360 MB. Run for
-real in a sandbox on 2026-11-26, three of its failures left more behind than
-they should have:
-
-- a build the patch step refused stayed installed *and* became the
-  configured one, so WinSteam was left set to a build its own launch check
-  rejects;
-- an archive that did not unpack left its stage directory in the cache, and
-  a download that failed its checksum replaced the good archive of the same
-  name;
-- with the network down the answer was "no asset in release", about a
-  release that was fine.
-
-WINSTEAM_GITHUB_API and WINSTEAM_GITHUB let a directory stand in for the
-feed, WINSTEAM_PATCH_DIR lets a one-line module stand in for the real
-patches, so each of those is a test that needs neither.
-"""
+"""winsteam-update.sh `update`, start to finish, against a release feed on disk."""
 
 import hashlib
 import io
@@ -39,9 +20,7 @@ PATCHSET = json.loads(
 REPO = "someone/proton-fork"
 VARIANT = "x86_64"
 
-# A patch module small enough to read: it stamps the proton script, and it
-# refuses a tree that carries a file named REFUSE the way a real module
-# refuses a build its payload does not fit.
+# A stand-in patch module: it stamps the proton script and refuses a tree that holds REFUSE.
 MODULE = """#!/bin/sh
 MODE=$1; TARGET=$2
 case "$MODE" in
@@ -78,8 +57,7 @@ class UpdateFlowTestCase(unittest.TestCase):
                      self.feed / "api", self.feed / "web"):
             path.mkdir(parents=True)
         (self.patches / "10-stamp.sh").write_text(MODULE)
-        # A working private runtime, so the updater's last step has nothing
-        # to fetch.
+        # A working private runtime, so the updater's last step has nothing to fetch.
         make_runtime(self.steam / "winsteam-runtime" / "SteamLinuxRuntime_4")
         self.known = {}
 
@@ -87,8 +65,7 @@ class UpdateFlowTestCase(unittest.TestCase):
         for tag in tags:
             self.known[tag] = {"status": "supported", "fingerprint": "0" * 64,
                                "epoch": 100 + len(self.known)}
-        # Said to be measured against the patches in the tree, as a fetched
-        # copy has to be before the updater reads it.
+        # The index names the tree's own patch set, as a fetched copy must before it is read.
         (self.cache / "compat-index.json").write_text(
             json.dumps({"schema": 1, "builds": self.known,
                         "patchset": PATCHSET}))
@@ -180,8 +157,7 @@ class UpdateFlowTestCase(unittest.TestCase):
         return lines[-1].split("=", 1)[1] if lines else ""
 
     def leftovers(self):
-        """Whatever a run left in the cache besides archives, the index and
-        the note of when the published one was last asked."""
+        """Whatever a run left in the cache besides archives, the index and the last-asked note."""
         return sorted(
             path.name for path in self.cache.iterdir()
             if path.name not in ("compat-index.json",
@@ -207,8 +183,6 @@ class InstallTests(UpdateFlowTestCase):
         self.assertTrue((self.cache / self.asset("tag-a")).is_file())
 
     def test_a_fresh_install_does_not_speak_of_a_copy_it_replaced(self):
-        # It used to end "previous build kept at <tag>.previous" every time,
-        # naming a directory that did not exist.
         self.publish("tag-a")
 
         result = self.update("tag-a")
@@ -240,8 +214,7 @@ class InstallTests(UpdateFlowTestCase):
         self.assertNotIn("downloading", result.stdout)
 
     def test_the_api_listing_names_the_download_when_it_answers(self):
-        # The asset is only where the listing says it is, not at the address
-        # worked out from the tag, so an install proves the listing was read.
+        # The asset is only where the listing says it is, so an install proves the listing was read.
         elsewhere = self.feed / "elsewhere"
         self.publish("tag-a", where=elsewhere)
         listing = self.feed / "api" / "repos" / REPO / "releases" / "tags"
@@ -321,8 +294,7 @@ class RefusedFirstInstallTests(UpdateFlowTestCase):
 
 class NoPatchRunnerTests(UpdateFlowTestCase):
     def test_an_install_without_the_patch_runner_is_not_recorded(self):
-        # It used to warn that the build was UNPATCHED and then record it as
-        # the build in use, which no launch gets past.
+        # An unpatched build recorded as the one in use is a build no launch gets past.
         home = self.base / "winsteam"
         (home / "patches").mkdir(parents=True)
         for name in ("winsteam-update.sh", "winsteam-env.sh",
@@ -366,8 +338,7 @@ class BadDownloadTests(UpdateFlowTestCase):
         self.unchanged()
 
     def test_a_wrong_checksum_does_not_replace_the_good_archive(self):
-        # The cache held a verified archive under this name; the failed
-        # download used to overwrite it before it was checked.
+        # The cache holds a verified archive under this name; a failed download must not replace it.
         self.publish("tag-a", label="tampered", checksum="wrong")
 
         self.update("tag-a", WINSTEAM_FORCE="1")
@@ -376,8 +347,7 @@ class BadDownloadTests(UpdateFlowTestCase):
                          self.good)
 
     def test_an_empty_published_checksum_changes_nothing(self):
-        # Published but holding no hash: that is not "no checksum", and the
-        # archive used to go in unverified without a word about it.
+        # Published but holding no hash: that is not "no checksum".
         self.publish("tag-a", label="unchecked", checksum="empty")
 
         result = self.update("tag-a", WINSTEAM_FORCE="1")
@@ -427,15 +397,13 @@ class BadDownloadTests(UpdateFlowTestCase):
         result = self.update("tag-a", WINSTEAM_FORCE="1")
 
         self.assertNotEqual(result.returncode, 0)
-        # The updater's own words: the patch runner refuses such a tree too,
-        # but only after it has replaced the installed one.
+        # The updater refuses it itself: the patch runner would only do so after replacing the tree.
         self.assertIn("extracted tree has no proton script", result.stderr)
         self.assertNotIn("applying patches", result.stdout)
         self.unchanged()
 
     def test_an_unverified_archive_is_not_left_beside_an_old_checksum(self):
-        # Published without a checksum this time: the one in the cache is
-        # for the bytes of the first download, not these.
+        # Published without a checksum this time: the cached one is for the first download.
         self.publish("tag-a", label="unverified", checksum=None)
 
         result = self.update("tag-a", WINSTEAM_FORCE="1")
@@ -472,8 +440,7 @@ class NoAnswerTests(UpdateFlowTestCase):
         self.assertNotIn("could not reach", result.stderr)
 
     def test_the_download_address_answers_when_the_api_does_not(self):
-        # The API unreachable, the downloads fine: what a rate-limited or
-        # blocked api.github.com looks like from here.
+        # The API unreachable, the downloads fine: what a rate-limited api.github.com looks like.
         self.publish("tag-a")
         address = f"http://127.0.0.1:{unused_port()}"
 
@@ -507,13 +474,7 @@ class NoAnswerTests(UpdateFlowTestCase):
 
 
 class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
-    """`check` and a no-tag `update` compared tag names and nothing else, so
-    whenever the installed build was not the newest one listed, the newest
-    one listed was "a newer release". With the installed build newer than the
-    list (installed while a fetched index offered it and that copy is not
-    read any more, or taken off by a published index) that named an older
-    build, the launcher offered it as an update, and `update` moved the
-    install back onto it. Seen in a sandbox on 2026-11-26."""
+    """A listed build older than the installed one is not offered or installed as an update."""
 
     # Later than any build the shipped index records, so these outrank it.
     OLD, NEW = 4_000_000_001, 4_000_000_002
@@ -615,8 +576,7 @@ class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
         self.assertEqual(self.configured(), "tag-old")
 
     def test_the_index_orders_a_build_it_knows_not_the_build_itself(self):
-        # The version file of the installed build says it is ancient; the
-        # index, which is what orders the list, says it is the newer one.
+        # The installed build's version file says ancient; the index, which orders the list, newer.
         self.install("tag-new", built=1)
         self.listed({"tag-old": ("supported", self.OLD),
                      "tag-new": ("incompatible", self.NEW)})
@@ -642,9 +602,7 @@ class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
 
 
 class CacheReuseTests(UpdateFlowTestCase):
-    """An archive in the cache that matches the published checksum is
-    the download. The feed's archive is replaced by bytes that fail the
-    checksum, so a download cannot be what installs it."""
+    """An archive in the cache that matches the published checksum is the download."""
 
     def setUp(self):
         super().setUp()
@@ -674,8 +632,7 @@ class CacheReuseTests(UpdateFlowTestCase):
         self.assertEqual(self.leftovers(), [])
 
     def test_an_archive_that_does_not_match_is_downloaded(self):
-        # The checksum published now is for other bytes: the cached
-        # archive is not this release any more.
+        # The checksum published now is for other bytes, so the cached archive is not this release.
         self.publish("tag-a", label="second")
 
         result = self.update("tag-a", WINSTEAM_FORCE="1")
@@ -698,10 +655,7 @@ class CacheReuseTests(UpdateFlowTestCase):
 
 
 class ChecksumUnreachableTests(UpdateFlowTestCase):
-    """A checksum that could not be fetched is not one that was never
-    published. A curl in front of the real one fails every .sha512sum
-    address the way a dropped connection does (exit 7), and serves the
-    rest, so only the updater's reading of that failure decides."""
+    """A checksum that could not be fetched is not one that was never published."""
 
     def setUp(self):
         super().setUp()
@@ -741,10 +695,7 @@ class ChecksumUnreachableTests(UpdateFlowTestCase):
 
 
 class TreeOnDiskTests(UpdateFlowTestCase):
-    """A build already unpacked (installed before, then replaced by
-    another in Settings, which lists it "(installed)") is not downloaded
-    again. The feed is made unreachable for the second install, so only
-    the copy on disk can be what is installed."""
+    """A build already unpacked on disk is not downloaded again."""
 
     def setUp(self):
         super().setUp()
@@ -810,14 +761,12 @@ class TreeOnDiskTests(UpdateFlowTestCase):
 
 
 class VariantRecordTests(UpdateFlowTestCase):
-    """The installed tree says which variant it is, and `check` and
-    `update` compare it with what this machine picks."""
+    """`check` and `update` compare the installed tree's variant with the one this machine picks."""
 
     def setUp(self):
         super().setUp()
         self.publish("tag-a")
-        # Later than any build the shipped index records, so it is the
-        # newest whitelisted one and `check` is about it.
+        # Later than any build the shipped index records, so it is the newest whitelisted one.
         self.known["tag-a"]["epoch"] = 4_000_000_001
         self.whitelist()
         self.assertEqual(self.update("tag-a").returncode, 0)
@@ -858,8 +807,7 @@ class VariantRecordTests(UpdateFlowTestCase):
 
 
 class EmptyWhitelistTests(UpdateFlowTestCase):
-    """A published index can take the installed build, the only one,
-    off the list. That is not an error of the install."""
+    """A published index that takes the only installed build off the list is no install error."""
 
     def empty(self, reason="withdrawn upstream"):
         shipped = json.loads(

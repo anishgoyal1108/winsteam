@@ -1,15 +1,4 @@
-"""The overlay harness judges an install as the launcher does.
-
-An install is judged with the app cache: a game in
-a library shared with the Linux client can hold the Linux build, and that
-build can ship an .exe. The harness called install_state with the tree
-alone, so it called such a game ready, skipped its install, and launched a
-game Windows Steam could not start.
-
-Every fixture here holds a Windows executable in the game's tree, so the
-tree alone says "ready": only the app cache's word on the installed depot
-can say otherwise.
-"""
+"""The overlay harness judges an install with the app cache, as the launcher does."""
 
 import contextlib
 import importlib.util
@@ -95,8 +84,7 @@ class HarnessInstallStateTests(unittest.TestCase):
                       out.getvalue())
 
     def test_check_with_no_build_reports_the_backend_missing(self):
-        # No build configured: env.tool_dir is None, and the check
-        # says the tool's DXVK is missing instead of raising.
+        # With no build configured env.tool_dir is None, and the check reports DXVK missing.
         self.cache({APPID: {"depots": {"9001": ("windows",)}}})
         out = io.StringIO()
 
@@ -126,8 +114,7 @@ class HarnessInstallStateTests(unittest.TestCase):
         self.assertEqual(code, 1)       # the stand-in dispatch says no
 
     def test_the_install_wait_judges_with_the_cache_too(self):
-        # The dispatch goes through; the wait must not take the Linux
-        # build's tree for the installed game.
+        # The wait must not take the Linux build's tree for the installed game.
         self.cache(LINUX_BUILD)
         self.run_quiet = lambda cmd, timeout=120: (self.sent.append(cmd), (0, ""))[1]
         clock = iter(range(0, 10 ** 6, 600))

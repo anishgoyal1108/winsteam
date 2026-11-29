@@ -18,9 +18,7 @@ import winsteam.gpu as gpu
 
 
 class PlacementTests(unittest.TestCase):
-    """Display control imports no Qt and lives outside the Qt package, so
-    the HDR and GPU command lines that winsteam-game.sh and winsteam-cef.sh
-    run do not load PyQt6."""
+    """Display control imports no Qt, so the HDR and GPU command lines do not load PyQt6."""
 
     def test_the_module_is_winsteam_display(self):
         import importlib.util
@@ -42,10 +40,7 @@ class PlacementTests(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "[]")
 
 
-# ---------------------------------------------------------------------------
-# EDID fixtures: real CTA-861 layout, built byte by byte so the parser under
-# test walks the same structure the kernel hands out of /sys/class/drm.
-# ---------------------------------------------------------------------------
+# EDID fixtures in the CTA-861 layout the kernel hands out of /sys/class/drm.
 def base_block(extension_count=1):
     block = bytearray(128)
     block[0:8] = bytes([0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00])
@@ -89,9 +84,7 @@ VIDEO_BLOCK = data_block(2, [0x90, 0x04, 0x13])
 VENDOR_BLOCK = data_block(3, [0x03, 0x0C, 0x00, 0x10, 0x00])
 
 
-# ---------------------------------------------------------------------------
-# helpers for the fake sysfs tree and the fake desktop session
-# ---------------------------------------------------------------------------
+# Helpers for the fake sysfs tree and the fake desktop session
 class SysfsFixture:
     """A throwaway /sys/class/drm that the module is pointed at."""
 
@@ -180,8 +173,7 @@ class EdidHdrTests(unittest.TestCase):
         self.assertEqual(result, (False, ()))
 
     def test_traditional_gamma_only_panel_is_not_hdr_capable(self):
-        # ET_0 and ET_1 are the SDR and "traditional gamma HDR" curves; neither
-        # is what a game means by HDR, so the panel must not be advertised.
+        # ET_0 and ET_1 are the SDR and traditional gamma HDR curves, not what a game means by HDR.
         capable, names = display._edid_hdr(edid([hdr_static_metadata(0x03)]))
         self.assertFalse(capable)
         self.assertEqual(names, ("SDR", "HDR"))
@@ -206,8 +198,7 @@ class EdidHdrTests(unittest.TestCase):
                          (False, ()))
 
     def test_capability_is_exactly_pq_or_hlg_for_every_bitmask(self):
-        # The whole point of the function: "HDR capable" must track the two
-        # transfer functions that actually carry an HDR signal, nothing else.
+        # "HDR capable" tracks the two transfer functions that carry an HDR signal, nothing else.
         for eotf in range(256):
             capable, names = display._edid_hdr(edid([hdr_static_metadata(eotf)]))
             with self.subTest(eotf=eotf):
@@ -224,8 +215,7 @@ class EdidHdrTests(unittest.TestCase):
         self.assertEqual(names, ("HDR", "PQ", "HLG"))
 
     def test_other_extended_tags_are_not_mistaken_for_hdr_metadata(self):
-        # Extended tag 0x05 is the colorimetry block; it shares the tag-7 code
-        # but says nothing about HDR.
+        # Extended tag 0x05 is the colorimetry block; it says nothing about HDR.
         colorimetry = data_block(7, [0x05, 0xE0, 0x00])
         self.assertEqual(display._edid_hdr(edid([colorimetry])), (False, ()))
 
@@ -262,8 +252,7 @@ class ConnectorNameTests(unittest.TestCase):
         self.assertEqual(display._connector_name("card10-DP-3"), "DP-3")
 
     def test_only_the_card_prefix_is_removed(self):
-        # The kernel name always carries a cardN- prefix; exactly one segment
-        # is dropped no matter how many hyphens the connector name contains.
+        # Exactly one cardN- segment is dropped, however many hyphens the connector name has.
         for sysfs_name in ("card0-DP-1", "card0-HDMI-A-1", "card3-DP-2",
                            "card0-Writeback-1"):
             with self.subTest(sysfs_name=sysfs_name):
@@ -424,8 +413,7 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(display.backend(), "none")
 
     def test_gnome_is_named_even_though_it_cannot_be_driven(self):
-        # Naming it is what lets the user be told to use Settings instead of
-        # being handed a command that silently does nothing.
+        # Naming GNOME lets the user be pointed at Settings, not at a command that does nothing.
         with session({"XDG_CURRENT_DESKTOP": "GNOME"}):
             self.assertEqual(display.backend(), "gnome")
 
@@ -462,8 +450,7 @@ class BackendTests(unittest.TestCase):
 
 
 def plasma(*outputs):
-    """kscreen-doctor -j for outputs given as (name, priority, enabled,
-    connected)."""
+    """kscreen-doctor -j for outputs given as (name, priority, enabled, connected)."""
     return json.dumps({"outputs": [
         {"name": name, "priority": priority, "enabled": enabled,
          "connected": connected}
@@ -471,8 +458,7 @@ def plasma(*outputs):
 
 
 def mutter(*outputs):
-    """busctl's GetResources reply for outputs given as (name, crtc,
-    primary); crtc -1 is an output that shows nothing."""
+    """busctl's GetResources reply for (name, crtc, primary) outputs; crtc -1 shows nothing."""
     rows = []
     for index, (name, crtc, primary) in enumerate(outputs):
         properties = {"vendor": {"type": "s", "data": "ACME"}}
@@ -485,9 +471,7 @@ def mutter(*outputs):
 
 
 class PrimaryOutputTests(unittest.TestCase):
-    """Wine opens a game on its primary monitor, and the Proton build's own
-    question to the desktop never gets an answer inside Steam's runtime.
-    WinSteam asks outside it; this is what it takes the desktop to mean."""
+    """Which output WinSteam takes as the desktop's primary, asked outside Steam's runtime."""
 
     KDE = ({"XDG_CURRENT_DESKTOP": "KDE"}, ["kscreen-doctor"])
     GNOME = ({"XDG_CURRENT_DESKTOP": "GNOME"}, [])
@@ -509,8 +493,7 @@ class PrimaryOutputTests(unittest.TestCase):
         self.assertLessEqual(display.PRIMARY_TIMEOUT, 3)
 
     def test_it_does_not_depend_on_where_the_outputs_are(self):
-        # The output at the top-left corner is what Wine takes by itself;
-        # the point is the one the desktop names.
+        # The desktop's primary is returned, not the output at the top-left corner.
         name, _runner = self.ask(self.KDE, completed(plasma(
             ("DP-1", 2, True, True), ("DP-2", 1, True, True))))
 
@@ -737,8 +720,7 @@ class CompositorStateTests(unittest.TestCase):
         self.assertIn("HDMI-A-1", state)
 
     def test_sway_without_colour_management_leaves_hdr_unknown(self):
-        # wlroots builds that predate colour management omit the field; that
-        # is not the same as reporting HDR off.
+        # A wlroots build without colour management omits the field, which is not HDR off.
         payload = json.dumps([{"name": "DP-1", "active": True}])
         Runner(always(completed(payload))).install(self)
         self.assertIsNone(display._sway_state()["DP-1"]["hdr_enabled"])
@@ -796,8 +778,7 @@ class OutputsTests(unittest.TestCase):
         self.assertEqual(records["DP-2"].source, "kde")
 
     def test_a_compositor_cannot_invent_a_capability_the_panel_lacks(self):
-        # EDID is the authority on what the panel can do. A compositor that
-        # claims HDR is on for an SDR-only panel must not flip hdr_capable.
+        # The EDID decides hdr_capable, whatever the compositor claims.
         self.sysfs.connector("card0-DP-2", "connected",
                              edid([hdr_static_metadata(0x03)]))
         Runner(always(completed(KSCREEN_JSON))).install(self)
@@ -866,8 +847,7 @@ class OutputsTests(unittest.TestCase):
 
 
     def test_an_output_only_the_compositor_reports_is_a_whole_row(self):
-        # No DRM connector behind it: the record is made from the default,
-        # and a row whose eotf is a list cannot be hashed.
+        # No DRM connector behind it, so the record comes from the default and must be hashable.
         with (
             patch.object(display, "backend", return_value="kde"),
             patch.object(display, "_kde_state",
@@ -881,8 +861,7 @@ class OutputsTests(unittest.TestCase):
 
 
 class HdrSkipReasonTests(unittest.TestCase):
-    """The one rule for which outputs the HDR switch passes over, used by
-    winsteam_hdr.py and by the launcher's warnings."""
+    """The one rule for which outputs the HDR switch passes over."""
 
     def row(self, name="DP-1", connected=True, hdr_capable=True):
         return display.Output(name=name, connected=connected,
@@ -1244,11 +1223,7 @@ class NvidiaDriverTests(unittest.TestCase):
 
 
 class NvidiaHdrReleaseTextTests(unittest.TestCase):
-    """The driver release that presents HDR by itself is one value. The
-    comparison uses it and the two option texts that name it are built from
-    it, so a new release is one edit. Built here from the module's own
-    source with another release written in: only text formatted from the
-    value can show it."""
+    """The NVIDIA release that presents HDR by itself is one value; the option texts use it."""
 
     SOURCE = Path(__file__).resolve().parents[1] / "winsteam/game_env/options.py"
 
@@ -1287,8 +1262,7 @@ class NvidiaHdrReleaseTextTests(unittest.TestCase):
 
 class ModuleContractTests(unittest.TestCase):
     def test_connectors_are_read_from_the_tree_the_cards_are_read_from(self):
-        # One seam for the DRM tree: a tree given to winsteam.gpu, which lists
-        # the cards, is the tree the connectors are read from too.
+        # The DRM tree given to winsteam.gpu is the tree the connectors are read from too.
         with tempfile.TemporaryDirectory() as tmp:
             connector = Path(tmp) / "card7-DP-9"
             connector.mkdir()
@@ -1322,8 +1296,7 @@ class NvidiaOpenModuleTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_the_open_kernel_module_version_is_parsed(self):
-        # The open module is the only option on recent NVIDIA hardware, and it
-        # names the architecture between "Kernel Module" and the version.
+        # The open module names the architecture between "Kernel Module" and the version.
         self.use("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  "
                  "610.57.04  Release Build  (root@archlinux)\n")
         self.assertEqual(display.nvidia_driver_version(), (610, 57, 4))
@@ -1379,7 +1352,7 @@ class MalformedEdidTests(unittest.TestCase):
 
 
 class DesktopToolEnvironmentTests(unittest.TestCase):
-    """A Qt platform chosen for WinSteam's own windows must not reach kscreen-doctor, a Qt program."""
+    """A Qt platform chosen for WinSteam's windows must not reach kscreen-doctor, a Qt program."""
 
     DESKTOP = {"XDG_CURRENT_DESKTOP": "KDE", "WAYLAND_DISPLAY": "wayland-7"}
     ASKS = {

@@ -15,11 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.env
 
 
-# winsteam_library.py binds the shared environment object when it is imported
-# (from winsteam.env import env), so that object is replaced while the script
-# is loaded and the module keeps the placeholder: nothing it does at import
-# can reach the machine's real Steam install. Its VDF path is read live
-# (_vdf), not at import.
+# The script binds winsteam.env's env at import, so a placeholder stands in while it loads.
 PLACEHOLDER_ENV = SimpleNamespace(
     prefix=Path("/nonexistent/winsteam/pfx"),
     steam_dir=Path("/nonexistent/winsteam/pfx/drive_c/Program Files (x86)/Steam"),
@@ -55,8 +51,7 @@ SAMPLE = ('"libraryfolders"\n'
 
 
 class LibraryTestCase(unittest.TestCase):
-    """Every test runs against a throwaway prefix: a dosdevices directory with
-    c: and d: pointing at temporary folders, and its own libraryfolders.vdf."""
+    """A throwaway prefix per test: c: and d: in temporary folders, its own libraryfolders.vdf."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -100,8 +95,7 @@ class LibraryTestCase(unittest.TestCase):
 
 class VdfPathTests(LibraryTestCase):
     def test_the_file_edited_is_the_client_s_own_libraryfolders_vdf(self):
-        # Steam only scans folders listed in this one file, inside the Steam
-        # installation that lives in the prefix.
+        # Steam only scans folders listed in this file of the Steam installation in the prefix.
         self.assertEqual(IMPORTED_VDF.name, "libraryfolders.vdf")
         self.assertEqual(IMPORTED_VDF.parent.name, "steamapps")
         self.assertEqual(IMPORTED_VDF.parent.parent, PLACEHOLDER_ENV.steam_dir)
@@ -118,8 +112,7 @@ class VdfPathTests(LibraryTestCase):
         self.assertEqual(library.read(), SAMPLE)
 
     def test_an_unreadable_file_is_not_read_as_empty(self):
-        # Read as empty, the file add() then writes would hold only the new
-        # entry, and every other library the client had listed would go.
+        # Read as empty, add() would write only the new entry and drop every other library.
         self.vdf.mkdir()
         with self.assertRaises(IsADirectoryError):
             library.read()
@@ -324,8 +317,7 @@ class MarkerContentIdTests(LibraryTestCase):
                             "9999")
 
     def test_the_marker_is_not_given_a_label_by_default(self):
-        # The marker is shared with the client that owns the folder, and a
-        # label there renames the library in that client.
+        # A label in the shared marker renames the library in the client that owns the folder.
         library.ensure_marker_contentid(self.host_library)
         self.assertEqual(self.field(self.marker_text(self.host_library),
                                     "label"), "")
@@ -350,8 +342,7 @@ class MarkerContentIdTests(LibraryTestCase):
         self.assertFalse(created)
 
     def linux_steam(self, where):
-        """A Linux Steam root as env.steam_root, whose libraryfolders.vdf
-        under WHERE records this folder with contentid 7070707070."""
+        """A Linux Steam root whose libraryfolders.vdf under WHERE holds this folder's contentid."""
         root = self.tmp / f"linux-steam-{where}"
         (root / where).mkdir(parents=True)
         (root / where / "libraryfolders.vdf").write_text(
@@ -364,8 +355,7 @@ class MarkerContentIdTests(LibraryTestCase):
         return root
 
     def test_the_contentid_the_linux_client_recorded_is_reused(self):
-        # The folder belongs to the Linux client, which prunes it on exit if
-        # its marker disagrees with what it recorded.
+        # The Linux client prunes its folder on exit if the marker disagrees with what it recorded.
         for where in ("config", "steamapps"):
             with self.subTest(where=where):
                 marker = self.host_library / "libraryfolder.vdf"
@@ -405,8 +395,7 @@ class AddTests(LibraryTestCase):
         return self.field((host / "libraryfolder.vdf").read_text(), "contentid")
 
     def test_a_registered_folder_matches_its_own_marker(self):
-        # The entry and the marker must agree or the client prunes the entry
-        # the next time it writes the file, which looks like nothing happened.
+        # The client prunes an entry that disagrees with its marker when it next writes the file.
         code, _, _ = self.call(library.add, "D:\\SteamLibrary")
         text = self.vdf.read_text()
 
@@ -429,8 +418,7 @@ class AddTests(LibraryTestCase):
                       library.entries(self.vdf.read_text()))
 
     def test_slot_zero_is_seeded_with_the_client_s_own_install(self):
-        # Steam rewrites slot 0 to point at itself, so an adopted library put
-        # there is quietly turned into an entry for the client's own directory.
+        # Steam rewrites slot 0 to point at itself, so an adopted library must not be put there.
         self.call(library.add, "D:\\SteamLibrary")
         text = self.vdf.read_text()
 
@@ -560,8 +548,7 @@ class AddTests(LibraryTestCase):
         self.assertFalse((self.client_dir / "libraryfolder.vdf").exists())
 
     def test_a_list_it_may_not_read_is_left_as_it_was(self):
-        # Rewritten from an empty list, it would keep only slot 0 and the new
-        # entry: every other library the client had would be gone.
+        # Rewritten from an empty list, the file would keep only slot 0 and the new entry.
         self.vdf.write_text(SAMPLE)
         with patch.object(library.Path, "read_text",
                           side_effect=PermissionError(13, "Permission denied")):
@@ -643,8 +630,7 @@ class CommandTests(LibraryTestCase):
                       library.entries(self.vdf.read_text()))
 
     def test_the_running_check_is_scoped_to_our_prefix(self):
-        # A steam.exe only counts when its wine prefix is WinSteam's own, not
-        # any client the user happens to have running elsewhere.
+        # A steam.exe counts only when its wine prefix is WinSteam's own.
         import winsteam.env as env_mod
         proc = self.tmp / "proc"
         proc.mkdir()
@@ -685,9 +671,7 @@ class RecordEscapingTests(LibraryTestCase):
         block = library.entry_block(2, 'D:\\My "Games"', "3333", 0,
                                     label='My "Games"')
 
-        # Four quoted fields plus the index line: eighteen quotes that end a
-        # string, and every quote from the folder name escaped rather than
-        # ending one early.
+        # Eighteen quotes end a string (four fields and the index); the name's own are escaped.
         self.assertEqual(len(re.findall(r'(?<!\\)"', block)), 18)
         self.assertIn('\\"Games\\"', block)
 

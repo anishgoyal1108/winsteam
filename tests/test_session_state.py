@@ -1,22 +1,4 @@
-"""Whose environment the running session carries ($STATE/session-appid).
-
-A game inherits the environment of the client that starts it, so before a
-launch into a running client the launcher and winsteam-game.sh ask which
-game the session was started for. Until 2026-11-27 the file was written by
-winsteam-game.sh only and never taken back, and a client started on its own
-was not described at all:
-
-  - client up through "Launch Windows Steam", then Play: the launcher asked
-    nothing (no name on file) and the launch script refused with rc 3,
-    which the launcher showed as "The game session failed";
-  - a game's session, later the client on its own, then the same game: the
-    name still on file matches, and the game goes into a session without
-    its settings (read from the code; the stale name was seen).
-
-Every client start goes through run-winsteam-safe.sh, so that is where the
-file is written now. The wrapper runs here whole, with a Proton that only
-prints (the stand-ins of tests/test_prefix_appcache.py).
-"""
+"""Whose environment the running session carries ($STATE/session-appid), written by the wrapper."""
 
 import os
 import re
@@ -76,8 +58,7 @@ class WrapperRecordsTheSessionTests(LaunchTests):
         self.assertEqual(self.state.read_text(), "391540")
 
     def test_a_second_start_beside_a_running_client_changes_nothing(self):
-        # The menu entry pressed twice, a link while a game's session is up:
-        # that start only hands over to the client that is there.
+        # Such a start only hands over to the client that is there.
         self.state.parent.mkdir(parents=True, exist_ok=True)
         self.state.write_text("220")
         client = subprocess.Popen(
@@ -115,14 +96,11 @@ class WrapperRecordsTheSessionTests(LaunchTests):
 
 
 class OtherPrefixGuardTests(LaunchTests):
-    """The wrapper refuses to start beside a Windows Steam of another Wine
-    prefix, as it does beside Linux Steam (a plain-Wine
-    Steam from the menu took the controller, 2026-11-26)."""
+    """The wrapper refuses to start beside a Windows Steam of another Wine prefix."""
 
     def setUp(self):
         super().setUp()
-        # pgrep answers for the clients a test starts, and only those: Linux
-        # Steam or a client of the machine's own is not the subject here.
+        # pgrep answers only for the clients a test starts, not for the machine's own.
         self.pids = self.base / "steam-exe-pids"
         self.pids.write_text("")
         shim = self.base / "shim"
@@ -137,8 +115,7 @@ class OtherPrefixGuardTests(LaunchTests):
         self.path = f"{shim}:{os.environ['PATH']}"
 
     def fake_client(self, prefix, *argv):
-        """A process called steam.exe, with PREFIX as its WINEPREFIX (None:
-        not set) and ARGV after the program, as a client's command line."""
+        """A process called steam.exe with PREFIX as its WINEPREFIX (None: unset) and ARGV."""
         environment = {} if prefix is None else {"WINEPREFIX": str(prefix)}
         client = subprocess.Popen(
             [sys.executable, "-c",
@@ -181,8 +158,7 @@ class OtherPrefixGuardTests(LaunchTests):
         self.assertStarted(self.start())
 
     def test_this_users_linux_steam_is_asked_about_by_owner(self):
-        # A pgrep that sees a Linux Steam only when asked about this user's
-        # processes: a bare `pgrep -x steam` would also see another user's.
+        # This pgrep sees a Linux Steam only when asked about this user's processes.
         (self.base / "shim" / "pgrep").write_text(
             '#!/bin/sh\n'
             f'[ "$*" = "-u {os.getuid()} -x steam" ] && exit 0\n'
@@ -236,8 +212,7 @@ class OtherPrefixGuardTests(LaunchTests):
 
 
 class GameScriptTests(unittest.TestCase):
-    """winsteam-game.sh's side: it names its game to the wrapper, and what
-    it says when it refuses a session that is not this game's."""
+    """winsteam-game.sh names its game to the wrapper and refuses another game's session."""
 
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
 
@@ -304,10 +279,7 @@ if __name__ == "__main__":
 
 
 class WrapperPidFileTests(LaunchTests):
-    """The wrapper says which prefix it serves, in a file beside the
-    prefix, so that winsteam-stop.sh stops it and not the wrappers of other
-    prefixes. The stand-in Proton prints what the file holds while the
-    client "runs", and can put another wrapper's pid in it."""
+    """The wrapper's pid file beside its prefix lets winsteam-stop.sh stop that wrapper only."""
 
     def setUp(self):
         super().setUp()

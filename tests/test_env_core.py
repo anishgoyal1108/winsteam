@@ -80,8 +80,7 @@ def build_env(home, **variables):
     environment.update({k: v for k, v in variables.items() if v is not None})
     with patch.dict(os.environ, environment, clear=True):
         resolved = winsteam.env.Env()
-        # Resolution is lazy; force it while the replacement environment is
-        # still in place.
+        # Resolution is lazy; force it while the replacement environment is still in place.
         resolved._resolve()
         return resolved
 
@@ -94,14 +93,12 @@ def make_steam_root(home, relative, games=0):
     return apps.parent
 
 
-# What patches/10-proton-native-steam.sh leaves in a proton script: the log
-# line that winsteam_compat.PROTON_MARKER looks for.
+# The log line patches/10-proton-native-steam.sh leaves in a proton script.
 PATCHED_PROTON = (
     "#!/usr/bin/env python3\n"
     'log("PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub")\n'
 )
-# What stock proton-salkim carries on its own (proton:1675-1680 in
-# wineland-11.0-20261124). It names the same variable and is not the patch.
+# Stock proton-salkim names the same variable and is not the patch.
 STOCK_SALKIM_PROTON = (
     "#!/usr/bin/env python3\n"
     'if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":\n'
@@ -340,12 +337,7 @@ class CompatToolSelectionTests(unittest.TestCase):
             self.assertEqual(build_env(home).tool, "newer")
 
     def test_the_patch_marker_is_what_the_fixture_writes(self):
-        """The fixture has to stay the thing the detector looks for.
-
-        Stock proton-salkim names PROTON_NATIVE_STEAM without being patched,
-        so the two launcher texts below are only worth anything while the
-        marker tells them apart.
-        """
+        """The fixture stays what the detector looks for, which stock salkim does not carry."""
         marker = winsteam_compat.PROTON_MARKER
 
         self.assertTrue(marker.search(PATCHED_PROTON))
@@ -356,12 +348,7 @@ class CompatToolSelectionTests(unittest.TestCase):
         self.assertFalse(marker.search(STOCK_SALKIM_PROTON))
 
     def test_stock_salkim_naming_the_variable_does_not_count_as_patched(self):
-        """A newer stock salkim must not displace an older patched build.
-
-        The stock launcher reads PROTON_NATIVE_STEAM itself now, so a detector
-        keyed on that string picked whichever build was newest and called it
-        patched.
-        """
+        """A newer stock salkim that names the variable must not displace an older patched build."""
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
@@ -405,9 +392,7 @@ class CompatToolSelectionTests(unittest.TestCase):
             self.assertEqual(build_env(home).tool, "real")
 
     def test_an_empty_compat_directory_leaves_no_build(self):
-        # No build means no build directory: the compat folder itself is not
-        # one, and every reader of tool_dir takes None for "nothing
-        # configured".
+        # No build means no build directory: tool_dir is None, not the compat folder.
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             compat = make_steam_root(home, NATIVE_ROOT) / "compatibilitytools.d"
@@ -442,8 +427,7 @@ class CompatToolSelectionTests(unittest.TestCase):
             launcher = locked / "proton"
             os.chmod(launcher, 0o000)
             try:
-                # A launcher whose contents cannot be read cannot be claimed as
-                # patched, so the newest-build fallback decides instead.
+                # An unreadable launcher cannot count as patched; the newest build decides.
                 self.assertEqual(build_env(home).tool, "readable")
             finally:
                 os.chmod(launcher, 0o644)
@@ -539,8 +523,7 @@ class LibraryAndConfTests(unittest.TestCase):
             }
 
             def resolve_conf(**extra):
-                # conf is a live property, so it has to be read while the
-                # replacement environment is still in place.
+                # conf is a live property, so read it while the replacement environment is in place.
                 with patch.dict(os.environ, settings | extra, clear=True):
                     return winsteam.env.Env().games_conf
 
@@ -617,13 +600,7 @@ class DriveLetterTests(unittest.TestCase):
         self.assertNotEqual(assigned[1][1], "k")
 
     def test_the_letters_another_owner_holds_are_never_handed_out(self):
-        """c: and z: are Wine's. s: and t: are Proton's.
-
-        setup_dir_drive() recreates s: for PROTON_SET_GAME_DRIVE and t: for
-        PROTON_SET_STEAM_DRIVE on every launch, and deletes whichever one the
-        compat config does not ask for, so a library mounted on either letter
-        is repointed or unmounted between one launch and the next.
-        """
+        """c: and z: are Wine's; s: and t: are Proton's, which remakes them on every launch."""
         parents = [self.root / f"disk{index}" for index in range(20)]
 
         assigned = self.assign([parent / "Steam" for parent in parents])
@@ -951,12 +928,7 @@ class EnvironmentCatalogTests(unittest.TestCase):
 
 
 class SalkimBuildCatalogTests(unittest.TestCase):
-    """The catalog as rebuilt from proton-salkim wineland-11.0-20261124.
-
-    Every name here was read off that build: the `proton` launcher and the
-    modules beside it for the PROTON_ ones, and the Wine and Mesa binaries it
-    ships for the rest. The retired ones were confirmed absent from all of it.
-    """
+    """Names the proton-salkim build reads, and the retired ones it does not."""
 
     ADDED = (
         "PROTON_UPSCALER_UPGRADE", "PROTON_UPSCALER_INFO", "PROTON_HUD",
@@ -966,7 +938,7 @@ class SalkimBuildCatalogTests(unittest.TestCase):
         "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
         "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "WINE_HIDE_AMD_CPU",
         "WINE_GRAPHICS_DRIVER", "PROTON_BUILD_NAME",
-        # Found by the scan of the sibling modules and binaries.
+        # Names the sibling modules and binaries read.
         "PROTON_WAYLAND_SLICING", "WINE_FSR4_LITE", "WINE_FSR4_PROVIDER",
         "WINE_FFX_PROVIDER", "WINE_DLSS_PROVIDER", "WINE_XESS_PROVIDER",
         "VK_ADD_DRIVER_FILES", "VK_LAYER_PATH", "VK_ADD_LAYER_PATH",
@@ -1035,9 +1007,7 @@ class SalkimBuildCatalogTests(unittest.TestCase):
                 self.assertNotIn(name, OPTION_BY_KEY)
 
     def test_no_retirement_message_names_a_release(self):
-        # A message is read by someone who may be on any build: it says what
-        # the installed build does. Which release made the change is history
-        # and lives in the comments beside the table.
+        # A message says what the installed build does, for a reader on any build.
         release = re.compile(r"wineland-\d|\b20\d{6}\b")
         for name, message in RETIRED.items():
             with self.subTest(name=name):
@@ -1052,18 +1022,13 @@ class SalkimBuildCatalogTests(unittest.TestCase):
                 self.assertIn("installed", RETIRED[name])
 
     def test_the_low_latency_dxvk_build_is_still_a_known_switch(self):
-        """Kept on purpose: wineland-11.0-20261124 still ships that build.
-
-        The 20261022 notes say the separate DXVK Low Latency was removed, but
-        files/lib/wine/dxvk-low-latency is in the archive and proton:2012
-        still reads the switch.
-        """
+        """Kept on purpose: the build ships DXVK Low Latency and proton reads the switch."""
         self.assertIn("PROTON_DXVK_LOWLATENCY", KNOWN_NAMES)
         self.assertIn("PROTON_DXVK_LOWLATENCY", OPTION_BY_KEY)
         self.assertIn("PROTON_MLFG_UPGRADE", KNOWN_NAMES)
 
     def test_the_debug_trace_switch_is_not_a_name_at_all(self):
-        """It was a WinSteam debug hunk in the proton patch, never Proton's."""
+        """Not a Proton switch, so it is neither known nor retired."""
         self.assertNotIn("PROTON_TRACE_EXEC", KNOWN_NAMES)
         self.assertNotIn("PROTON_TRACE_EXEC", RETIRED)
 
@@ -1217,9 +1182,7 @@ class GroupBySeverityTests(unittest.TestCase):
 
 
 class SteamClientHelperTests(unittest.TestCase):
-    """Where the Windows client sits in a prefix, and whether it is there:
-    one rule for the launcher's gate, Settings, the review, the restore
-    note and the sign-in status."""
+    """Where the Windows client sits in a prefix and whether it is there."""
 
     def test_either_spelling_of_the_client_counts(self):
         for present, expected in ((["steam.exe"], True), (["Steam.exe"], True),
@@ -1312,12 +1275,7 @@ if __name__ == "__main__":
 
 
 class EnvironmentStackAgreementTests(unittest.TestCase):
-    """The five places a variable has to land have to agree with each other.
-
-    Every defect this suite is guarding against was a name that reached one
-    place and not the rest: offered but unknown, constrained but never offered,
-    given a grammar its own default value fails.
-    """
+    """The five places a variable has to land agree with each other."""
 
     def test_no_offered_switch_is_a_retired_name(self):
         for option in ENV_OPTIONS:
@@ -1348,8 +1306,7 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
                 self.assertTrue(is_curated(option.key, pair))
         self.assertFalse(is_curated("MANGOHUD", "MANGOHUD=0"))
         self.assertTrue(is_curated("PROTON_USE_OPTISCALER", "PROTON_USE_OPTISCALER=0.9.4"))
-        # A retired upgrade switch is no longer one of the offered ones, so a
-        # saved copy lands in the custom box where its warning can be seen.
+        # A retired upgrade switch is not offered, so a saved copy lands in the custom box.
         self.assertFalse(is_curated("PROTON_DLSS_UPGRADE", "PROTON_DLSS_UPGRADE=310.2"))
 
     def test_a_version_pin_reaches_the_editor_as_a_switch_and_a_value(self):
@@ -1362,20 +1319,14 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
         for name in SAREK_UNSUPPORTED | D7VK_UNSUPPORTED | VERSIONED_UPGRADES:
             with self.subTest(name=name):
                 self.assertIn(name, KNOWN_NAMES)
-        # A name Sarek does not read is still a DXVK name, or the renderer
-        # rule would already have caught it for a different reason.
+        # A name Sarek does not read is still a DXVK name.
         self.assertTrue(SAREK_UNSUPPORTED <= DXVK_NAMES)
 
     def test_rdna4_names_are_a_subset_of_the_amd_names(self):
         self.assertTrue(RDNA4_ONLY <= AMD_ONLY)
 
     def test_no_offered_switch_sets_a_value_the_stack_already_has(self):
-        """A switch that restates the default is a decoration, not a setting.
-
-        PROTON_FORCE_LARGE_ADDRESS_AWARE=1 shipped as a checkbox whose own
-        tooltip admitted it changed nothing. When the stack already enables
-        something, the switch worth offering is the one that turns it off.
-        """
+        """A switch that restates the default is not offered; the off switch is."""
         for option in ENV_OPTIONS:
             with self.subTest(pair=option.pair):
                 default = DEFAULT_VALUES.get(option.key)
@@ -1384,24 +1335,14 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
                 self.assertNotEqual(option.value.lower(), default.lower())
 
     def test_no_offered_switch_duplicates_a_control_elsewhere_in_the_app(self):
-        """One setting, one owner.
-
-        The Display backend switch and the renderer selector both write
-        environment variables of their own, and WinSteam appends their copies
-        after the game's ENV, so a second checkbox here can only disagree.
-        """
+        """One setting, one owner: the Display backend and renderer selector write their own."""
         owned = set(APP_MANAGED_NAMES) | set(RENDERER_MANAGED_NAMES)
         for option in ENV_OPTIONS:
             with self.subTest(pair=option.pair):
                 self.assertNotIn(option.key, owned)
 
     def test_no_offered_switch_duplicates_a_renderer_advanced_option(self):
-        """The Advanced tab is the home for renderer-scoped variables.
-
-        It carries the prerequisites and ranges these names need, so offering
-        the same variable as a plain checkbox here gives the user two controls
-        for one value and an immediate "set in both places" warning.
-        """
+        """Renderer-scoped variables belong to the Advanced tab, not to a plain checkbox here."""
         from winsteam.renderer.options import RENDERER_OPTIONS
 
         adapted = {
@@ -1434,14 +1375,7 @@ class EnvironmentStackAgreementTests(unittest.TestCase):
 
 
 class OfferedRestrictionsAreEnforcedTests(unittest.TestCase):
-    """Whatever the editor greys out, the validator has to object to.
-
-    The checkbox for an unsupported switch says "Selecting it will add a
-    launch warning". That promise was kept by a second, hand-written list of
-    renderer families, and the two drifted: ENABLE_VKBASALT and ENABLE_HDR_WSI
-    were greyed out and then reported nothing at all. The warning is derived
-    from EnvOption.renderers now, so the two cannot disagree.
-    """
+    """Whatever the editor greys out, the validator objects to; both read EnvOption.renderers."""
 
     def _wrong_vendor(self, option):
         if not option.vendors:
@@ -1500,12 +1434,7 @@ class OfferedRestrictionsAreEnforcedTests(unittest.TestCase):
                     )
 
     def test_the_offered_set_is_what_the_editor_filters_on(self):
-        """Same predicate on both sides, or the promise is only half true.
-
-        Renderer scope is reported under several category names because the
-        specific rules explain themselves better than the derived one, so the
-        comparison is against all of them rather than one string.
-        """
+        """The editor filters on the same predicate, under any renderer-scope category."""
         scoped = {
             "Renderer mismatch",
             "Sarek renderer mismatch",
@@ -1529,8 +1458,7 @@ class OfferedRestrictionsAreEnforcedTests(unittest.TestCase):
 
 
 class PrefixProcessProbeTests(unittest.TestCase):
-    """The two probes that scan /proc for WinSteam's prefix: steam.exe alone
-    (steam_client_running) and anything at all (winsteam_session_running)."""
+    """The two /proc probes for WinSteam's prefix: steam.exe alone, and anything at all."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1585,9 +1513,7 @@ class PrefixProcessProbeTests(unittest.TestCase):
 
 
 class NoSteamRootPathTests(unittest.TestCase):
-    """Without a Steam root or a named setting the tool paths are None. An
-    empty Path is the working directory, and a Proton build there was taken
-    for the configured one."""
+    """Without a Steam root or a named setting the tool paths are None."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1597,8 +1523,7 @@ class NoSteamRootPathTests(unittest.TestCase):
         self.cwd = Path(directory.name) / "cwd"
         make_compat_tool(self.cwd, "stray", patched=True)
         (self.cwd / "stray" / "version").write_text("1700000000 stray-tag\n")
-        # What a reader of Path("") would find: the working directory read
-        # as a build.
+        # What a reader of Path("") would find: the working directory read as a build.
         (self.cwd / "version").write_text("1700000000 cwd-tag\n")
         (self.cwd / "toolmanifest.vdf").write_text(
             '"manifest"\n{\n  "require_tool_appid" "1628350"\n}\n')
@@ -1624,8 +1549,7 @@ class NoSteamRootPathTests(unittest.TestCase):
         self.assertEqual(perms._proton_requirements(resolved), [])
 
     def test_a_build_named_without_a_compat_folder_has_no_directory(self):
-        # The name is kept, but there is nowhere to look for it: the working
-        # directory's "stray" build is not it.
+        # The name is kept, but the working directory's "stray" build is not it.
         resolved = build_env(self.home, WINSTEAM_TOOL="stray")
 
         self.assertEqual(resolved.tool, "stray")
@@ -1669,8 +1593,7 @@ class NoSteamRootPathTests(unittest.TestCase):
 
 
 class AbsentToolDirReaderTests(unittest.TestCase):
-    """Every reader of env.tool_dir and env.compat_dir answers "nothing there"
-    when they are None, instead of raising TypeError on Path(None)."""
+    """Readers of env.tool_dir and env.compat_dir answer "nothing there" when they are None."""
 
     def absent(self, module):
         return patch.object(module, "env", SimpleNamespace(
@@ -1692,9 +1615,7 @@ class AbsentToolDirReaderTests(unittest.TestCase):
 
 class ConfigFileWithoutQtTests(unittest.TestCase):
     def test_the_config_reader_and_writer_come_without_qt(self):
-        # They lived in the Qt settings module, so a command-line tool that
-        # saved a setting loaded PyQt6 to do it. Asked in a process of its
-        # own: this one has loaded PyQt6 already.
+        # Asked in a fresh process: a command-line tool that saves a setting must not load PyQt6.
         result = subprocess.run(
             [sys.executable, "-B", "-c",
              "import sys\n"

@@ -1,6 +1,4 @@
-"""How run-winsteam-safe.sh hands the interface's frame limit to the
-session. Only its pieces run, cut out of the real file: the script around
-them starts a Steam client, which a test must never do."""
+"""How run-winsteam-safe.sh hands the interface's frame limit to the session."""
 
 import os
 import re
@@ -40,16 +38,14 @@ class JoinTests(unittest.TestCase):
                          "[steamwebhelper.exe];dxgi.maxFrameRate=120")
 
     def test_a_games_own_value_comes_first_and_stays(self):
-        # What precedes the [steamwebhelper.exe] header applies to every
-        # program, so the game's options are untouched.
+        # What precedes the [steamwebhelper.exe] header applies to every program.
         self.assertEqual(
             self.join("[steamwebhelper.exe];dxgi.maxFrameRate=120",
                       already="ddraw.forceLegacyPresent=True"),
             "ddraw.forceLegacyPresent=True;[steamwebhelper.exe];dxgi.maxFrameRate=120")
 
     def test_the_global_environments_value_is_applied_first(self):
-        # Set before the defaults were applied, the limit would have been
-        # "a value already carried" and the global one dropped.
+        # The interface's limit is joined after the defaults, so the global option is kept.
         self.assertEqual(
             self.join("[steamwebhelper.exe];dxgi.maxFrameRate=60",
                       genv="DXVK_CONFIG=dxgi.syncInterval=0 MANGOHUD=1"),

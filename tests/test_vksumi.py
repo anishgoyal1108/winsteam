@@ -1,13 +1,4 @@
-"""Installing the one colour grading layer Proton does not carry itself.
-
-vkBasalt, the low latency layer and Pyroveil ship inside the Proton build and
-Proton adds them to the loader path when their variable asks for it. vkSumi
-does not, so its enable switch means nothing until the layer is installed. The
-Flatpak layer extension is the form that reaches a sandboxed game: an
-org.freedesktop.Platform.VulkanLayer.* extension is mounted under
-/usr/lib/extensions/vulkan inside the Steam Flatpak with no override to grant,
-which is how MangoHud already gets there.
-"""
+"""Installing the one colour grading layer Proton does not carry itself."""
 
 import os
 import tempfile
@@ -176,13 +167,7 @@ if __name__ == "__main__":
 
 
 class NativeInstallTests(unittest.TestCase):
-    """A machine without Flatpak still has a Vulkan loader.
-
-    There is no extension point to mount into, so the layer is unpacked into
-    $XDG_DATA_HOME/vulkan/implicit_layer.d, which the loader reads on its own.
-    Verified against the real loader: a manifest there makes vulkaninfo list
-    the layer, and it only produces output once ENABLE_VKSUMI is set.
-    """
+    """Without Flatpak the layer is unpacked into $XDG_DATA_HOME/vulkan/implicit_layer.d."""
 
     def test_the_manifest_goes_where_the_loader_looks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,12 +243,7 @@ class NativeInstallTests(unittest.TestCase):
 
 
 class DebExtractionTests(unittest.TestCase):
-    """Parsed here rather than shelled out to dpkg or ar.
-
-    A machine without Flatpak is exactly the kind that may also not have
-    Debian's tooling, so depending on it would move the problem rather than
-    solve it.
-    """
+    """The .deb is parsed here, because dpkg and ar may not be installed."""
 
     def _deb(self, members):
         out = b"!<arch>\n"
@@ -402,8 +382,7 @@ class MainDispatchTests(unittest.TestCase):
             return v.main(["winsteam_vksumi.py", *argv])
 
     def test_main_reads_the_module_env(self):
-        # The env this module bound at its top is the one main answers from:
-        # a stand-in put there decides the app and the install kind.
+        # main answers from the env this module bound at its top, so a stand-in is put there.
         fake_env = SimpleNamespace(flatpak_app="org.example.Steam",
                                    flatpak=False)
         with patch.object(v, "env", fake_env), \

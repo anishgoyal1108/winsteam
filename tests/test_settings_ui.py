@@ -26,9 +26,7 @@ from winsteam.ui.theme import (
 )
 
 
-# "palette" was offered as an accent until it was retired for being a no-op
-# duplicate of the palette's own accent. Configs written back then still
-# carry it.
+# A retired accent value that older configs still carry.
 RETIRED_ACCENT = "palette"
 
 SAREK_PAIR = "PROTON_DXVK_SAREK=1"
@@ -102,8 +100,7 @@ class ThemeSectionTests(QtSectionTestCase):
         self.assertEqual(section.values(), dict(THEME_DEFAULTS))
 
     def test_config_missing_every_appearance_key_matches_the_theme_defaults(self):
-        # A config that only holds unrelated keys must land on exactly the
-        # preferences the theme engine would have derived for itself.
+        # A config with only unrelated keys lands on the preferences the theme engine derives.
         section = ThemeSection({"WINSTEAM_WAYLAND": "1", "UNRELATED": "x"})
         self.assertEqual(section.values(), theme_preferences({"UNRELATED": "x"}))
 
@@ -130,9 +127,7 @@ class ThemeSectionTests(QtSectionTestCase):
         self.assertEqual(section.accent.findData(RETIRED_ACCENT), -1)
 
     def test_retired_accent_presents_and_saves_as_the_normalised_value(self):
-        # The combo cannot show a value it no longer offers, so it has to agree
-        # with the normalisation the theme engine applies to the same config
-        # rather than quietly landing on whichever entry happens to be first.
+        # The combo cannot show a value it does not offer, so it follows the engine's normalisation.
         stored = {"WINSTEAM_THEME_ACCENT": RETIRED_ACCENT}
         section = ThemeSection(stored)
         expected = theme_preferences(stored)["WINSTEAM_THEME_ACCENT"]
@@ -176,8 +171,7 @@ class ThemeSectionTests(QtSectionTestCase):
         self.assertEqual(len(seen), 3)
         section.high_contrast.setChecked(True)
         self.assertEqual(len(seen), 4)
-        # Each notification must carry the state as it stands after the change,
-        # so a live preview never renders a stale palette.
+        # Each notification carries the state after the change, so a preview is never stale.
         self.assertEqual(seen[-1], {
             "WINSTEAM_THEME_MODE": "dark",
             "WINSTEAM_THEME_PALETTE": "catppuccin",
@@ -317,9 +311,7 @@ class EnvironmentSectionTests(QtSectionTestCase):
         self.assertEqual(section.extra.toPlainText(), "")
 
     def test_unrecognised_entries_survive_as_free_text(self):
-        # An entry this build does not offer as a checkbox is still the user's
-        # setting, so it has to remain visible and editable instead of being
-        # dropped on the floor.
+        # An entry with no checkbox is still the user's setting, so it stays visible and editable.
         section = EnvironmentSection(
             self.CHOICES, ["MANGOHUD=1", "MY_VAR=7", "OTHER=x"]
         )
@@ -592,8 +584,7 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
             cross_gpu=lambda selector: (
                 "display" if selector == off_display else ""),
         )
-        # Not greyed out: it is a property of the card, and another card
-        # can be picked.
+        # Not greyed out: it is a property of the card, and another card can be picked.
         self.assertTrue(section.acceleration.isEnabled())
         self.assertTrue(section.gpu.isEnabled())
         self.assertIn("uses CPU rendering while it is selected",
@@ -611,8 +602,7 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         self.assertTrue(section.cross_note.isHidden())
 
     def test_a_bridged_gpu_is_used_and_says_it_is_not_native(self):
-        # The warning for "works, but not natively": acceleration is in
-        # effect on a card the desktop is not shown on, through the payload.
+        # Acceleration is in effect on a card the desktop is not shown on, through the payload.
         off_display = GPU_DEVICES[0].pci_slot
         section = GpuAccelerationSection(
             GPU_DEVICES, enabled=True, selected=off_display,
@@ -656,8 +646,7 @@ class GpuAccelerationSectionTests(QtSectionTestCase):
         self.assertEqual(section.selector(), "")
 
     def test_saved_gpu_that_is_not_present_is_reported_as_unavailable(self):
-        # Reporting an absent card as some other card would silently move the
-        # Steam interface onto hardware the user never picked.
+        # Reporting an absent card as another would move the Steam interface onto unpicked hardware.
         section = GpuAccelerationSection(
             GPU_DEVICES, enabled=True, selected="0000:09:00.0",
             display_card="card1",
@@ -761,8 +750,7 @@ class GpuAccelerationValuesTests(QtSectionTestCase):
         self.assertEqual(section.values()["WINSTEAM_CEF_MODE"], "software")
 
     def test_an_unavailable_section_gives_back_what_it_was_built_with(self):
-        # Nothing in it could be changed, so nothing in it is rewritten: not
-        # a GPU the picker cannot show, and not a frame limit written as off.
+        # Nothing in it could be changed, so nothing in it is rewritten.
         section = GpuAccelerationSection(GPU_DEVICES, enabled=True,
                                          selected="card7", frame_limit="off",
                                          unavailable="no payload")
@@ -811,9 +799,7 @@ class HidSectionTests(QtSectionTestCase):
         self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "1")
 
     def test_devices_that_are_not_plugged_in_are_kept_as_free_text(self):
-        # An unplugged controller is still a stored preference; losing it
-        # because it was absent when settings were opened would be a silent
-        # downgrade.
+        # An unplugged controller is still a stored preference and must not be lost.
         section = HidSection(HID_DEVICES, {"0xAAAA/0xBBBB"})
         self.assertEqual(section.manual.text(), "0xAAAA/0xBBBB")
         self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0xAAAA/0xBBBB")
@@ -852,9 +838,7 @@ class HidSectionTests(QtSectionTestCase):
         self.assertIn("1 interface]", second)
 
     def test_the_description_says_nothing_needs_ticking_for_steam_input(self):
-        # It used to say leaving everything unchecked is correct for most
-        # setups, and then that a Steam Controller needs its row ticked;
-        # either left a Steam Controller owner to find the setting first.
+        # A Steam Controller owner must not have to find this setting first.
         section = HidSection([], set())
         text = section.description.text()
         self.assertIn("passed to it automatically", text)
@@ -864,9 +848,7 @@ class HidSectionTests(QtSectionTestCase):
         self.assertNotIn("correct for most setups", text)
 
     def test_the_description_says_what_is_not_passed_and_where_firmware_goes(self):
-        """A Steam controller the kernel's driver does not know yet is an
-        ordinary row, and nothing names a product, so the text says to tick
-        it. Windows Steam offers a firmware update it cannot finish."""
+        """The text says to tick a controller the driver does not know and where firmware goes."""
         section = HidSection([], set())
         text = section.description.text()
 
@@ -878,8 +860,7 @@ class HidSectionTests(QtSectionTestCase):
                       "finish it.", text)
 
     def test_steam_input_rows_come_first_and_the_rest_keep_their_order(self):
-        """With eight rows and the puck's seventh, it was out of view
-        until the list was scrolled."""
+        """Steam Input rows lead the list so they are in view without scrolling."""
         others = [{"vidpid": f"0x1234/0x000{i}", "name": f"Device {i}",
                    "interfaces": 1, "kinds": []} for i in range(6)]
         second = dict(self.PAD, vidpid="0xABCD/0x1002", name="Other Pad")
@@ -898,9 +879,7 @@ class HidSectionTests(QtSectionTestCase):
         section.list.item(2).setCheckState(Qt.CheckState.Checked)
         self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "0x1234/0x0000")
 
-    # A made-up device: the mark comes from winsteam.hid saying the Steam
-    # driver handles it, and a test with a real controller's ids would pass
-    # against a product list too.
+    # A made-up device: the mark comes from winsteam.hid, not from a list of real product ids.
     PAD = {"vidpid": "0xABCD/0x1001", "name": "Some Pad", "interfaces": 9,
            "kinds": ["mouse"], "steam_input": True}
 
@@ -928,8 +907,7 @@ class HidSectionTests(QtSectionTestCase):
         self.assertEqual(section.values()["WINSTEAM_HIDRAW"], "")
 
     def test_only_what_the_driver_handles_carries_the_mark(self):
-        # 0x28DE/0x1205 in HID_DEVICES is a Valve product, and without the
-        # driver's word for it the row says nothing about Steam Input.
+        # 0x28DE/0x1205 in HID_DEVICES is a Valve product; only the driver's word gives the mark.
         section = HidSection([self.PAD] + HID_DEVICES, set())
         for index in range(1, section.list.count()):
             row = section.list.item(index)
@@ -1049,11 +1027,7 @@ if __name__ == "__main__":
 
 
 class GlobalValuedOptionTests(QtSectionTestCase):
-    """A version pin in the global environment has to survive a round trip.
-
-    The dialog saves whatever each checkbox carries as its "pair" property, so
-    the field has to write into that property rather than sit beside it.
-    """
+    """A version pin in the global environment has to survive a round trip."""
 
     PAIR = "PROTON_USE_OPTISCALER=1"
 

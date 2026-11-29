@@ -1,7 +1,4 @@
-"""The Proton mapping WinSteam writes into the Linux client's
-config.vdf for a game it starts, so that the Linux client leaves the game's
-Windows files alone (winsteam/linux_mapping.py, winsteam_linux_mapping.py,
-winsteam-game.sh, Settings)."""
+"""The Proton mapping WinSteam writes into the Linux client's config.vdf for a game it starts."""
 
 import os
 import re
@@ -20,8 +17,7 @@ from winsteam import linux_mapping
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The shape Steam writes (his file, 2026-11-27, cut down): tabs, one key or
-# brace per line, the mapping block inside Software/Valve/Steam.
+# The shape Steam writes: tabs, one key or brace per line, the mapping in Software/Valve/Steam.
 CONFIG = '''"InstallConfigStore"
 {
 \t"Software"
@@ -216,8 +212,7 @@ class RemoveTests(MappingCase):
         self.assertEqual(self.vdf.read_bytes(), before)
 
     def test_a_config_that_cannot_be_read_is_not_taken_for_the_users_changes(self):
-        # Every recorded mapping was reported as "changed by the user", and
-        # the record kept: nothing was removed, and nothing said why.
+        # An unreadable config must not report every recorded mapping as "changed by the user".
         self.add()
         self.unreadable_config()
 

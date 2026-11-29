@@ -1,11 +1,4 @@
-"""WinSteam's own updater, and the hosts everything that asks GitHub goes to.
-
-The release feed and the tag archive used to be fetched from addresses
-spelled out in the script, so the updater could only ever be exercised
-against a published release: the one situation in which a fault in it is
-already in users' hands. WINSTEAM_GITHUB_API and WINSTEAM_GITHUB name the two
-hosts, which lets a directory served as file:// stand in for both.
-"""
+"""WinSteam's own updater, with a directory served as file:// in place of both GitHub hosts."""
 
 import io
 import json
@@ -39,8 +32,7 @@ class FeedTestCase(unittest.TestCase):
         self.feed = self.base / "feed"
 
     def publish(self, tag, version=None, files=()):
-        """Lay a release out the way GitHub serves one. `files` adds
-        (path, text) pairs to the three every release here has."""
+        """Lay a release out the way GitHub serves one; `files` adds (path, text) pairs to it."""
         latest = self.feed / "api" / "repos" / REPO / "releases" / "latest"
         latest.parent.mkdir(parents=True, exist_ok=True)
         latest.write_text(json.dumps({"tag_name": tag, "name": tag}))
@@ -112,7 +104,7 @@ class SelfUpdateTests(FeedTestCase):
         self.assertEqual(self.selfupdate("check").returncode, 0)
 
     def test_a_feed_that_cannot_be_reached_is_said_with_a_code_of_its_own(self):
-        # Not 0: the settings window put this under "Up to date" when it was.
+        # Not 0, which the settings window shows as "Up to date".
         result = self.selfupdate("check")
 
         self.assertEqual(result.returncode, 12)
@@ -182,8 +174,6 @@ class SelfUpdateTests(FeedTestCase):
         self.assertEqual(self.kept_copies(), [])
 
     def test_install_does_not_go_back_to_an_older_release(self):
-        # Measured before this existed: a 0.2.0 tree and a feed whose newest
-        # release was older ended as that older release, "updated to" it.
         self.publish("v0.9.0")
 
         result = self.selfupdate("install")
@@ -219,8 +209,7 @@ class SelfUpdateTests(FeedTestCase):
         (self.home / ".git" / "objects" / "work").write_text("not pushed\n")
 
     def test_a_git_checkout_is_not_replaced(self):
-        # Measured before this existed: install removed .git from the tree
-        # and from the copy it kept, and with it every commit made there.
+        # Replacing a checkout would remove .git and every commit made there.
         self.make_checkout()
         self.publish("v1.2.0")
 
@@ -250,8 +239,7 @@ class SelfUpdateTests(FeedTestCase):
 
         result = self.selfupdate("check")
 
-        # Not 10, which is "install puts it in here": install refuses a
-        # checkout, and the settings window offered it all the same.
+        # Not 10, which is "install puts it in here": install refuses a checkout.
         self.assertEqual(result.returncode, 11, result.stdout + result.stderr)
         self.assertIn("git checkout", result.stdout)
         self.assertIn(f'git -C "{self.home}" pull', result.stdout)
@@ -288,9 +276,6 @@ class SelfUpdateTests(FeedTestCase):
         return f"{directory}{os.pathsep}{os.environ['PATH']}"
 
     def test_nothing_is_replaced_when_the_copy_of_the_current_files_fails(self):
-        # Measured before this existed: cp's failure was sent to /dev/null,
-        # the update went ahead, and "previous version kept at" named an
-        # empty directory.
         self.publish("v1.2.0")
         path = self.shim("cp", "#!/bin/sh\necho 'cp: no space left' >&2\nexit 1\n")
 
@@ -304,8 +289,7 @@ class SelfUpdateTests(FeedTestCase):
         self.assert_untouched()
 
     def test_a_directory_of_the_release_replaces_the_installed_one(self):
-        # Measured before this existed: a patch module a release had dropped
-        # stayed in patches/, where the patch runner runs whatever it finds.
+        # A dropped patch module left in patches/ would still be run by the patch runner.
         dropped = self.home / "patches" / "20-dropped-module.sh"
         dropped.write_text("#!/bin/sh\n")
         (self.home / "patches" / "__pycache__").mkdir()
@@ -351,9 +335,7 @@ class SelfUpdateTests(FeedTestCase):
         self.assertTrue((self.home / "patches" / "compat-index.json").is_file())
 
     def test_the_updater_survives_being_replaced_while_it_runs(self):
-        # The release carries the updater itself. Written in place it would
-        # change under the shell that is reading it, and the shell would go
-        # on at its old position in the new text: here, into "exit 99".
+        # Written in place, the script would change under the shell reading it and run "exit 99".
         self.publish("v1.2.0", files=(
             ("winsteam-selfupdate.sh", "#!/bin/sh\n" + "exit 99\n" * 8000),
         ))
@@ -382,12 +364,11 @@ class SelfUpdateTests(FeedTestCase):
         self.assertIn("could not unpack the release", result.stderr)
         self.assertFalse((self.base / "cache" / "selfupdate").exists())
 
-    # A replacement that fails or is interrupted.
+    # A replacement that fails or is interrupted
     REAL_TAR = shutil.which("tar")
 
     def test_a_failed_replacement_puts_the_kept_copy_back(self):
-        # patches/ is replaced by the release's, so it is gone by the time
-        # the new files are written, and writing them fails.
+        # patches/ is replaced by the release's, so it is gone when writing the new files fails.
         self.publish("v1.2.0", files=(("patches/10-new.sh", "#!/bin/sh\n"),))
         path = self.shim("tar", "#!/bin/sh\n"
                          '[ "$1" = xf ] && { cat >/dev/null; exit 1; }\n'
@@ -405,8 +386,7 @@ class SelfUpdateTests(FeedTestCase):
         self.assertEqual(len(self.kept_copies()), 1)
 
     def test_an_interrupted_replacement_puts_the_kept_copy_back(self):
-        # The new files are written whole, and the updater is sent TERM
-        # while it writes them: only the trap can put the old ones back.
+        # The updater is sent TERM while it writes the new files: only the trap puts the old back.
         self.publish("v1.2.0")
         path = self.shim("tar", "#!/bin/sh\n"
                          'if [ "$1" = xf ]; then\n'
@@ -480,13 +460,8 @@ class SelfUpdateTests(FeedTestCase):
         self.assertEqual(victim.read_text(), "not ours\n")
         self.assertNotIn("victim", result.stdout)
 
-    # The name every installed updater recognises a release by.
     def test_the_release_marker_is_pinned(self):
-        """Every copy already installed, 0.2.0's included, recognises a
-        release by winsteam_launcher.py at the top of the archive. Renaming
-        that file strands every copy that updates in place, as the 0.1.0
-        rename did: only rename it with a second marker the updater accepts
-        for at least one release before."""
+        """Installed updaters recognise a release by winsteam_launcher.py at the archive's top."""
         self.assertTrue((ROOT / "winsteam_launcher.py").is_file())
         script = (ROOT / "winsteam-selfupdate.sh").read_text()
         self.assertIn('[ -f "$_d/winsteam_launcher.py" ]', script)

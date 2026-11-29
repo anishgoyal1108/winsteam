@@ -1,10 +1,4 @@
-"""The suite's own isolation: no test reads or writes the real WinSteam.
-
-tests/conftest.py points the config, state, cache and Steam roots at a
-directory of its own before winsteam.env is first read, and drops the
-WINSTEAM_ variables that name a location, so a developer's shell cannot
-steer the suite back to the real files or the installed builds.
-"""
+"""The suite's own isolation: no test reads or writes the real WinSteam."""
 
 import json
 import os
@@ -127,8 +121,7 @@ class RedirectRootsTests(unittest.TestCase):
         self.assertEqual(environ["XDG_CONFIG_HOME"], "/suite/config")
         self.assertEqual(environ["XDG_STATE_HOME"], "/suite/state")
         self.assertEqual(environ["XDG_CACHE_HOME"], "/suite/cache")
-        # Data is not WinSteam's: the Flatpak lookup reads it, and tests that
-        # are about that lookup set it themselves.
+        # Data is not WinSteam's: tests about the Flatpak lookup set it themselves.
         self.assertEqual(environ["XDG_DATA_HOME"], "/real/data")
 
     def test_a_steam_root_from_the_shell_is_replaced(self):
@@ -140,9 +133,7 @@ class RedirectRootsTests(unittest.TestCase):
 
 
 class ContinuousIntegrationUserTests(unittest.TestCase):
-    """The tests of unreadable and unwritable files skip as root, and the CI
-    container runs as root, so the workflow runs the suite and its coverage
-    report as a user of its own."""
+    """The CI workflow runs the suite as a non-root user, so the tests that skip as root run."""
 
     WORKFLOW = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
 

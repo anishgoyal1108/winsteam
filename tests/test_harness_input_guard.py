@@ -1,15 +1,4 @@
-"""The overlay harness sends host input to WinSteam windows only.
-
-ydotool is a uinput device: a key it presses goes to whatever window the
-compositor has focused. The harness runs on a desktop somebody is using, and
-on 2026-11-26 a Shift+Tab meant for a game landed in the user's terminal
-because the window activation lost the race against their click.
-
-So what is under test is the property that prevents it: a key press or a
-click goes out only while the focused window belongs to the WinSteam Wine
-session (decided by the window's process, not its caption), a click also
-needs the pointer inside that window, and a key release is never withheld.
-"""
+"""The overlay harness sends host input only while a WinSteam window has the focus."""
 
 import contextlib
 import copy
@@ -111,9 +100,7 @@ class Guarded(unittest.TestCase):
 
 
 class OutsideWindowsStayUnnamed(unittest.TestCase):
-    """What the guard says when it refuses names no window outside the
-    session. Their captions are whatever the person at this desktop has
-    open, and the guard's words go into run logs and result files."""
+    """The guard's refusal names no window outside the session, since its words go into run logs."""
 
     def setUp(self):
         self.logged = []
@@ -151,8 +138,7 @@ class SessionMembership(unittest.TestCase):
     """A process belongs to the session when its WINEPREFIX is the session's."""
 
     def test_this_process_follows_its_own_environment(self):
-        # /proc/<pid>/environ is the environment the process STARTED with,
-        # so the answer for this process is fixed; compare against that.
+        # /proc/<pid>/environ is the environment the process started with, so compare against that.
         started = dict(
             item.split(b"=", 1) for item in
             Path(f"/proc/{os.getpid()}/environ").read_bytes().split(b"\0")
@@ -238,7 +224,7 @@ class GameProcess(unittest.TestCase):
             self.session.add(pid)
 
     def test_a_relative_path_child_is_found_by_its_working_directory(self):
-        # Outlast as measured: no name anywhere, argv[0] empty.
+        # The child's command line holds no name and an empty argv[0].
         lib = "/home/u/Steam/steamapps/common"
         self.add(900, b"\0-installed\0-seekfreeloadingpcconsole\0",
                  lib + "/Outlast")
@@ -268,9 +254,7 @@ class GameProcess(unittest.TestCase):
 
 
 class RunRecordTests(unittest.TestCase):
-    """run_one on the path where no game process appears: the record is
-    saved, and the session stopped, only once every piece of evidence the
-    run gathers afterwards is in it."""
+    """With no game process, run_one saves the record only once all later evidence is in it."""
 
     def test_a_launch_without_a_game_saves_its_evidence_with_the_record(self):
         order = []

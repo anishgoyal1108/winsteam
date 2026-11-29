@@ -82,8 +82,7 @@ class SteamRootTests(ArtTestCase):
             self.assertEqual(steam_roots(), [])
 
     def test_the_prefix_client_is_searched_before_the_linux_one(self):
-        # The client inside the prefix holds art for the whole signed-in
-        # library; the Linux one only for what it happened to show.
+        # The client inside the prefix holds art for the whole signed-in library.
         prefix, prefix_steam = self.make_prefix()
         linux = self.make_root("linux")
         with self.environment(WINSTEAM_PREFIX=str(prefix),

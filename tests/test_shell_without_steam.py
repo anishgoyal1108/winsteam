@@ -1,12 +1,4 @@
-"""The shell scripts on a machine where no Steam folder is found.
-
-Every script that sources winsteam-env.sh runs under `set -u`. With no
-Steam folder found, winsteam-env.sh left WINSTEAM_STEAM_ROOT unset, and its
-own next read of it ended every one of those scripts with
-"WINSTEAM_STEAM_ROOT: unbound variable", winsteam-stop.sh --status included,
-before setup could say what was missing. winsteam/env.py has steam_root None
-then, and the folders it derives from it None too.
-"""
+"""The shell scripts on a machine where no Steam folder is found."""
 import os
 import subprocess
 import tempfile
@@ -20,14 +12,7 @@ UNSET = ("unbound variable", "parameter not set")
 
 
 def shell_environment(home, **extra):
-    """A shell environment with no Steam folder anywhere one is looked for.
-
-    HOME is an empty folder, and the suite's own WINSTEAM_STEAM_ROOT goes
-    with every other WINSTEAM_ setting. Each folder a script writes to is
-    named under HOME, and GitHub, the compatibility index and the runtime's
-    source are folders that do not exist, so nothing here can reach the
-    network.
-    """
+    """A shell environment with no Steam folder anywhere one is looked for, and no network."""
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith("WINSTEAM_")}
     environment.update({
@@ -100,8 +85,7 @@ class NoSteamFolderTests(WithoutSteamTestCase):
                          (0, str(self.home / "tools")), result.stderr)
 
     def test_no_script_stops_on_an_unset_variable(self):
-        # Every script that sources winsteam-env.sh under `set -u`, each in
-        # a mode that writes nothing outside HOME.
+        # Every script that sources winsteam-env.sh, each in a mode that writes only under HOME.
         calls = (
             ("gen-game-shortcuts.sh", (), {"DRY_RUN": "1"}),
             ("install-prefix-graphics.sh", (), {"DRY_RUN": "1"}),
@@ -138,9 +122,7 @@ class NoSteamFolderTests(WithoutSteamTestCase):
 
 
 class NoSteamFolderWriterTests(WithoutSteamTestCase):
-    """The scripts that write into a folder of the Steam installation stop
-    first and say why, rather than write where an empty folder name puts
-    them."""
+    """Scripts that write into the Steam installation stop first and say why."""
 
     def test_a_client_start_stops_and_says_so(self):
         result = self.run_script("run-winsteam-safe.sh")
@@ -166,10 +148,7 @@ class NoSteamFolderWriterTests(WithoutSteamTestCase):
 
 
 class NoBuildTests(WithoutSteamTestCase):
-    """A Steam folder with no build in it. winsteam-env.sh named the compat
-    folder itself as the build's folder then, where env.py has tool_dir
-    None, and a client start said the compatibility patches do not fit
-    "this Proton build ()"."""
+    """A Steam folder with no build in it."""
 
     def setUp(self):
         super().setUp()

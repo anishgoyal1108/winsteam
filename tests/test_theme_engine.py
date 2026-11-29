@@ -1,10 +1,4 @@
-"""Behavioural tests for the semantic theme engine.
-
-These exercise the parts of :mod:`winsteam.ui.theme` that turn a resolved theme
-into something Qt can consume -- the stylesheet builder and the QPalette
-mapping -- plus the module level state that the application mutates at
-startup and the appearance keys read straight off disk.
-"""
+"""Behavioural tests for the semantic theme engine."""
 import os
 import re
 import tempfile
@@ -40,9 +34,7 @@ NAMED_PALETTES = tuple(
 CONCRETE_MODES = tuple(value for value, _label in THEME_MODES if value != "system")
 ACCENT_VALUES = tuple(value for value, _label in ACCENT_CHOICES)
 
-# Roles every surface in the application is allowed to ask for.  A theme that
-# omits one of these makes the stylesheet builder raise, so the list doubles as
-# the contract between the theme engine and every widget module.
+# Roles every surface may ask for; a theme that omits one makes the stylesheet builder raise.
 SEMANTIC_ROLES = (
     "background", "background_deep", "surface", "surface_alt", "border",
     "border_strong", "text", "text_strong", "muted", "accent", "accent_text",
@@ -140,9 +132,7 @@ class ThemeStateTestCase(unittest.TestCase):
 
 class ThemeResolutionTests(ThemeStateTestCase):
     def test_every_theme_supplies_every_semantic_role(self):
-        # Widgets index a theme by role name; a missing role is a KeyError at
-        # paint time rather than a visual glitch, so the whole vocabulary has
-        # to be present for every combination the settings panel can produce.
+        # Widgets index a theme by role name, so a missing role is a KeyError at paint time.
         for theme in self.every_theme():
             for role in SEMANTIC_ROLES:
                 with self.subTest(theme=theme.name, mode=theme.mode, role=role):
@@ -176,9 +166,7 @@ class ThemeResolutionTests(ThemeStateTestCase):
         self.assertIsNone(winsteam.ui.theme._system_palette)
 
     def test_resolution_does_not_edit_the_shipped_source_palettes(self):
-        # resolve_theme adds derived roles such as hover and accent_text; if it
-        # wrote them back into the source tables the second caller would see a
-        # palette contaminated by the first caller's accent choice.
+        # Derived roles written back into the source tables would leak into the next caller.
         before = {key: dict(value) for key, value in winsteam.ui.theme._SOURCES.items()}
         for _theme in self.every_theme():
             pass
@@ -194,8 +182,7 @@ class ThemeResolutionTests(ThemeStateTestCase):
                 self.assertEqual((theme.name, theme.mode), (family, mode))
 
     def test_retired_palette_and_mode_names_fall_back_to_system(self):
-        # Old configs may still name a palette that has since been dropped.
-        # Startup has to survive that rather than raise.
+        # A config may name a palette that does not exist; startup has to survive that.
         theme = resolve_theme({
             "WINSTEAM_THEME_PALETTE": "gruvbox",
             "WINSTEAM_THEME_MODE": "sepia",
@@ -211,8 +198,7 @@ class ThemeResolutionTests(ThemeStateTestCase):
         self.assertEqual(resolve_theme({}, LIGHT_SYSTEM).mode, "light")
 
     def test_a_mid_lightness_system_window_still_picks_one_mode(self):
-        # Exactly-half lightness is the only ambiguous input; the answer only
-        # has to be a real mode and the same one every time.
+        # Exactly-half lightness is ambiguous: the answer only has to be a real mode and stable.
         modes = {resolve_theme({}, palette_with("#808080")).mode for _ in range(5)}
         self.assertEqual(len(modes), 1)
         self.assertIn(modes.pop(), set(CONCRETE_MODES))
@@ -298,8 +284,7 @@ class ThemeResolutionTests(ThemeStateTestCase):
                             )
 
     def test_tinted_surfaces_stay_close_to_the_page_background(self):
-        # warning/danger/success surfaces are washes behind ordinary text, so
-        # they must remain nearer the background than the status hue itself.
+        # Status surfaces are washes behind text, so they stay nearer the background than the hue.
         for theme in self.every_theme(high_contrast=("0",)):
             for role in ("warning", "danger", "success"):
                 wash = theme[f"{role}_surface"]
@@ -483,8 +468,7 @@ class SavedPreferenceFileTests(ThemeStateTestCase):
         self.assertEqual(values["WINSTEAM_THEME_PALETTE"], "system")
 
     def test_a_repeated_key_resolves_to_the_last_assignment(self):
-        # The config writer appends, so the value nearest the end of the file
-        # is the one the user saved most recently.
+        # The config writer appends, so the last value in the file is the most recent one.
         self.write_config(
             "WINSTEAM_THEME_MODE=dark\nWINSTEAM_THEME_MODE=light\n"
         )
@@ -493,9 +477,7 @@ class SavedPreferenceFileTests(ThemeStateTestCase):
         )
 
     def test_a_line_with_further_equals_signs_does_not_derail_the_read(self):
-        # Split on the first "=" only, so the rest of the line is the value.
-        # Nothing offers "a=b" as a palette, so that setting lands on the
-        # default while the settings around it are still read.
+        # Split on the first "=" only: "a=b" is no palette, so that setting lands on the default.
         self.write_config(
             "WINSTEAM_THEME_PALETTE=a=b\nWINSTEAM_THEME_MODE=dark\n"
         )
@@ -587,8 +569,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
                 self.assertEqual(sheet.count("{"), sheet.count("}"))
 
     def test_every_declaration_carries_a_value(self):
-        # A role that resolved to an empty string would produce "color: ;",
-        # which Qt drops silently and which is invisible in a screenshot.
+        # An empty role would produce "color: ;", which Qt drops silently.
         for theme in self.every_theme(accents=("system", "green")):
             sheet = winsteam.ui.theme._qss(theme)
             for block in self.declaration_blocks(sheet):
@@ -603,8 +584,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
                         self.assertNotIn("None", value)
 
     def test_the_stylesheet_only_paints_with_colours_from_the_theme(self):
-        # Any literal that is not one of the resolved roles is a colour that
-        # cannot follow the palette, mode, or accent the user chose.
+        # A literal that is not a resolved role cannot follow the palette, mode or accent.
         for theme in self.every_theme(accents=("system", "rose")):
             sheet = winsteam.ui.theme._qss(theme)
             allowed = {value.lower() for value in theme.colors.values()}
@@ -620,8 +600,7 @@ class StylesheetBuilderTests(ThemeStateTestCase):
             self.assertTrue(QColor(token).isValid(), token)
 
     def test_the_stylesheet_styles_every_semantic_tone_widgets_apply(self):
-        # set_tone is the only way a widget signals its state; a tone with no
-        # rule looks exactly like an ordinary label.
+        # A tone with no rule looks exactly like an ordinary label.
         sheet = self.stylesheet(WINSTEAM_THEME_PALETTE="winsteam",
                                 WINSTEAM_THEME_MODE="dark")
         for tone in ("strong", "accent", "muted", "warning", "unknown",
@@ -713,9 +692,7 @@ class QtPaletteMappingTests(ThemeStateTestCase):
                     )
 
     def test_a_themed_palette_round_trips_through_system_resolution(self):
-        # Applying a theme replaces the application palette; re-resolving from
-        # that palette in system mode must reproduce the same surfaces, or a
-        # second startup would drift away from the first.
+        # Re-resolving from the applied palette in system mode must give the same surfaces.
         for family in NAMED_PALETTES:
             for mode in CONCRETE_MODES:
                 theme = resolve_theme({"WINSTEAM_THEME_PALETTE": family,
@@ -777,8 +754,7 @@ class ToneTests(ThemeStateTestCase):
         self.assertEqual(label.property("tone"), "")
 
     def test_setting_a_tone_leaves_the_widget_stylesheet_alone(self):
-        # Tones are matched by the application stylesheet; writing a per-widget
-        # sheet instead would defeat live theme changes.
+        # Tones are matched by the application stylesheet; a per-widget sheet defeats live changes.
         label = QLabel("status")
         label.setStyleSheet("font-weight: bold;")
         set_tone(label, "muted")
@@ -971,8 +947,7 @@ class ReadabilityTests(ThemeStateTestCase):
 
 class SystemPaletteConsistencyTests(ThemeStateTestCase):
     def test_status_hues_match_the_desktop_the_surfaces_came_from(self):
-        # The desktop palette decides the surfaces, so it has to decide these
-        # too: dark-mode hues on a light desktop landed at 2:1.
+        # The desktop palette decides the surfaces, so it has to decide these too.
         for palette in (LIGHT_SYSTEM, DARK_SYSTEM):
             for mode in CONCRETE_MODES:
                 theme = resolve_theme({"WINSTEAM_THEME_PALETTE": "system",
@@ -1068,8 +1043,7 @@ class StylesheetScopeTests(ThemeStateTestCase):
              "WINSTEAM_THEME_MODE": "dark"}, LIGHT_SYSTEM))
 
     def test_the_desktop_font_size_is_left_to_the_desktop(self):
-        # Setting it on the universal selector overrides the accessibility
-        # setting for every widget in the application.
+        # A font-size on the universal selector overrides the accessibility setting everywhere.
         self.assertNotIn("font-size", self.sheet())
 
     def test_every_named_widget_rule_matches_a_widget_that_exists(self):

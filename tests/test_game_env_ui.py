@@ -45,8 +45,7 @@ class EnvironmentTextEditTests(unittest.TestCase):
     def test_paste_without_text_leaves_the_document_untouched(self):
         self.editor.setPlainText("DXVK_HDR=1")
 
-        # A drop or paste carrying no text at all has to fall through to the
-        # base editor instead of inserting an empty line.
+        # A drop or paste with no text falls through to the base editor.
         self.editor.insertFromMimeData(QMimeData())
 
         self.assertEqual(self.editor.toPlainText(), "DXVK_HDR=1")
@@ -140,8 +139,7 @@ class EnvironmentTextEditTests(unittest.TestCase):
         QTest.keyClicks(self.editor, "=1")
         QApplication.processEvents()
 
-        # Only the name is completed, so the prefix must not grow into the
-        # value that was just typed.
+        # Only the name is completed, so the prefix must not grow into the typed value.
         self.assertEqual(self.editor.completer.completionPrefix(), "DXVK_H")
         self.assertEqual(self.editor.toPlainText(), "DXVK_H=1")
         self.editor.close()
@@ -198,8 +196,7 @@ class EnvironmentTextEditTests(unittest.TestCase):
         QTest.keyClicks(self.editor, "DXVK")
         QTest.keyClick(self.editor, Qt.Key.Key_Space)
 
-        # Without an equals sign on the row the key is still being typed, so a
-        # space must stay a space.
+        # With no equals sign on the row the key is still being typed, so a space stays a space.
         self.assertEqual(self.editor.toPlainText(), "DXVK ")
         self.editor.close()
 
@@ -222,8 +219,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         return panel
 
     def test_a_second_load_unparents_the_rows_of_the_first_at_once(self):
-        """Before the deletion runs, an old row that still has its parent is
-        painted over the new ones."""
+        """An old row that keeps its parent until deletion runs is painted over the new ones."""
         panel = self._panel("DXVK_HDR=1", "dxvk", "nvidia")
         layout = panel.options_layout
         first = [layout.itemAt(index).widget() for index in range(layout.count())
@@ -252,12 +248,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
             self.assertEqual(sorted(_pairs(panel.entries())), expected)
 
     def test_hiding_unsupported_stops_passing_them_to_the_game(self):
-        """Turning the rows off has to turn the settings off with them.
-
-        DXVK_HDR has no row on an OpenGL game, so there is nothing to un-tick
-        and no way to discover it is still there. It used to be kept and
-        launched anyway.
-        """
+        """A hidden setting has no row to un-tick, so hiding it stops passing it to the game."""
         panel = self._panel(
             "DXVK_HDR=1 UNKNOWN_LOCAL=2", "dxvk", "nvidia", "",
             allow_custom=True,
@@ -267,8 +258,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         panel.load(EnvironmentContext("opengl", "amd", "", allow_custom=True))
 
         self.assertEqual(sorted(_pairs(panel.entries())), ["UNKNOWN_LOCAL=2"])
-        # isVisibleTo, not isVisible: the panel is never shown in a headless
-        # test, so isVisible is False for every widget in it.
+        # isVisible is False for every widget of a panel that is never shown, so use isVisibleTo.
         self.assertTrue(panel.dropped_note.isVisibleTo(panel))
         self.assertIn("DXVK_HDR", panel.dropped_note.text())
 
@@ -413,8 +403,7 @@ class GameEnvironmentPanelTests(unittest.TestCase):
         panel.changed.connect(revalidate)
         panel.custom.setPlainText("UNKNOWN_LOCAL=1\nDXVK_HUD=fps")
 
-        # Re-shading the document must not feed another edit back into the
-        # handler that produced it.
+        # Re-shading the document must not feed another edit back into the handler.
         self.assertEqual(len(rounds), 1)
         self.assertEqual(panel._highlighter._severities, {0: UNKNOWN, 1: UNKNOWN})
         self.assertEqual(
@@ -486,9 +475,7 @@ class SetAssignmentTests(unittest.TestCase):
         self.assertEqual(panel.syntax_issues(), [])
 
     def test_a_switch_hidden_by_the_renderer_filter_falls_back_to_text(self):
-        # ENABLE_LAYER_MESA_ANTI_LAG is curated but only offered to native
-        # Vulkan games, so while the game renders through DXVK there is no box
-        # to tick.
+        # ENABLE_LAYER_MESA_ANTI_LAG is offered to native Vulkan games only, so DXVK has no box.
         panel = self._panel("", "dxvk", "amd", "", allow_custom=True)
 
         panel.set_assignment("ENABLE_LAYER_MESA_ANTI_LAG", "1")
@@ -502,11 +489,7 @@ class SetAssignmentTests(unittest.TestCase):
         )
 
     def test_a_retired_switch_has_no_box_and_lands_in_the_custom_editor(self):
-        """A retired name is not offered, so it cannot be ticked back on.
-
-        PROTON_VKD3D_LOWLATENCY used to have a checkbox for DirectX 12 games.
-        On the right renderer it now goes where its warning can be read.
-        """
+        """A retired name is not offered, so it cannot be ticked back on."""
         panel = self._panel("", "vkd3d", "amd", "", allow_custom=True)
 
         panel.set_assignment("PROTON_VKD3D_LOWLATENCY", "1")
@@ -572,9 +555,7 @@ class InheritedAssignmentTests(unittest.TestCase):
         return panel
 
     def test_an_inherited_switch_is_not_copied_into_the_custom_rows(self):
-        # A per-game copy of a global assignment is dropped by the next save
-        # and reload, so writing one only makes the editor disagree with what
-        # is stored.
+        # The next save and reload drops a per-game copy of a global assignment.
         panel = self._panel("", "dxvk", "amd", "DXVK_HDR=1", allow_custom=True)
         self.assertTrue(panel._boxes["DXVK_HDR=1"][1])
 
@@ -596,13 +577,7 @@ if __name__ == "__main__":
 
 
 class ValuedOptionRowTests(unittest.TestCase):
-    """Some switches carry a value of their own, such as a library version.
-
-    PROTON_USE_OPTISCALER=0.9.4 is the same switch as PROTON_USE_OPTISCALER=1
-    with a version attached, so it has to stay a checkbox rather than fall
-    through into the free-form box, which is where a pair-keyed lookup would
-    put it.
-    """
+    """A switch with a value of its own, such as a library version, stays a checkbox."""
 
     @classmethod
     def setUpClass(cls):
@@ -686,7 +661,7 @@ class ValuedOptionRowTests(unittest.TestCase):
 
 
 class SalkimBuildOptionRowTests(unittest.TestCase):
-    """What the editor offers for wineland-11.0-20261124, and what it stopped."""
+    """The options the editor offers for a salkim build, and the ones it leaves out."""
 
     @classmethod
     def setUpClass(cls):

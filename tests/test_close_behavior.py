@@ -22,8 +22,7 @@ from tests.test_launcher_widgets import bind, launcher_stand_in
 
 
 def stand_in(**attrs):
-    """A window with the state Launcher.__init__ declares and the two
-    methods closeEvent asks about a launch still coming up."""
+    """A window with the state Launcher.__init__ declares and the two methods closeEvent asks."""
     return bind(launcher_stand_in(**attrs),
                 "_launch_coming_up", "_coming_up_name")
 
@@ -101,9 +100,7 @@ class CloseBehaviorTests(unittest.TestCase):
         return event, asked
 
     def test_a_stand_in_without_the_declared_state_is_refused(self):
-        # closeEvent reads the attributes Launcher.__init__ declares as
-        # they are: a stand-in that lacks one fails loudly instead of
-        # reading a default and closing.
+        # closeEvent reads the declared attributes directly, so a stand-in lacking one fails loudly.
         with self.assertRaises(AttributeError):
             self.close(SimpleNamespace(), session=False)
 
@@ -118,9 +115,7 @@ class CloseBehaviorTests(unittest.TestCase):
                 asked.assert_not_called()
 
     def test_a_launch_still_coming_up_is_asked_about_too(self):
-        """Before the client is there, no process of the prefix exists. The
-        launch outlives the window, so closing without a word would leave
-        it bringing the client up with nobody watching."""
+        """A launch outlives the window, so closing before the client is up asks first."""
         for window in (
                 stand_in(proc=SimpleNamespace(outliving=True)),
                 stand_in(
@@ -214,8 +209,7 @@ class CloseBehaviorTests(unittest.TestCase):
             ["Cancel", "Close WinSteam Anyway"], "Cancel", "Cancel"))
 
     def test_a_question_closed_without_a_button_never_reads_as_force(self):
-        # Without a Force Kill button, "no button clicked" (None) must not
-        # be taken for it.
+        # Without a Force Kill button, "no button clicked" (None) must not be taken for it.
         for starting in ("Terraria", ""):
             with self.subTest(starting=starting):
                 def close_it():
@@ -325,10 +319,7 @@ class CloseBehaviorTests(unittest.TestCase):
 
 
 class CloseForceKillTests(unittest.TestCase):
-    """Force Kill Steam in the close question runs the stop in the
-    background, as the button does, and closes the window when the stop has
-    ended. It ran it in the window's own thread: the window answered
-    nothing while the stop took its time, and said nothing either."""
+    """Force Kill Steam in the close question stops in the background, then closes the window."""
 
     @classmethod
     def setUpClass(cls):
@@ -365,7 +356,7 @@ class CloseForceKillTests(unittest.TestCase):
         return event
 
     def test_the_window_answers_while_the_stop_runs_and_closes_after_it(self):
-        # A real stop that takes a second: the old code sat in it.
+        # A real stop that takes a second.
         self.stop.write_text("sleep 1\nexit 0\n")
         warning = patch.object(launcher.QMessageBox, "warning")
         warning.start()
@@ -383,8 +374,7 @@ class CloseForceKillTests(unittest.TestCase):
         self.assertLess(took, 0.5)
         self.assertFalse(event.accepted)
         runner = window._force_stop_process
-        # Stopped at the end with nobody listening: a failed assertion must
-        # not leave it to report into a later test.
+        # Stopped at the end with nobody listening, so it cannot report into a later test.
         self.addCleanup(lambda: (setattr(runner, "on_finished", None),
                                  runner.stop()))
         self.assertIsNotNone(runner.proc)

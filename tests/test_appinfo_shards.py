@@ -1,10 +1,4 @@
-"""The app cache as the Steam client of 2026-11-26 writes it: a directory of
-shards, appcache/appinfo/appinfo_XX.vdf, in place of appcache/appinfo.vdf.
-
-With only the old reader the launcher listed the installed games and nothing
-else, on both clients, from the day they updated. Every shard here is built
-from the layout the two real caches showed, never copied from them.
-"""
+"""The app cache as a directory of shards, appcache/appinfo/appinfo_XX.vdf."""
 import contextlib
 import hashlib
 import io
@@ -30,8 +24,7 @@ H_APPS, H_DIRECTORY, H_STRINGS, H_TABLE, H_DATA = 16, 20, 24, 28, 32
 
 
 class Shard(AppInfoFile):
-    """One appinfo_XX.vdf, assembled the way the client writes it: header,
-    directory, string table, then the apps back to back."""
+    """One appinfo_XX.vdf: header, directory, string table, then the apps back to back."""
 
     def __init__(self, number=0, shards=256, universe=1):
         super().__init__(universe=universe)
@@ -43,9 +36,7 @@ class Shard(AppInfoFile):
         return struct.pack("<I", self.index_of(name))
 
     def app(self, appid, tree, region="", named=True):
-        """An app whose tree names it, as every real one does. `region` is
-        the second of the two strings that end its directory entry: empty for
-        nearly every app, a country code for a few."""
+        """An app whose tree names it; `region` is the second string ending its directory entry."""
         body = dict(tree)
         if named:
             body = {"appid": int32(appid), **body}
@@ -66,8 +57,7 @@ class Shard(AppInfoFile):
         return hashlib.sha1(payload).digest() + payload
 
     def parts(self, entry=None, gap=b""):
-        """(directory, string table, data). `gap` goes between the records;
-        `entry` replaces the entry writer."""
+        """(directory, string table, data); `gap` goes between the records."""
         entry = entry or self.entry
         directory = data = b""
         for n, (appid, payload, _size) in enumerate(self.sections):
@@ -131,8 +121,7 @@ class ShardFormatTests(ShardCase):
         self.assertEqual(winsteam.appinfo.SHARD_DIRECTORY, "appinfo")
 
     def test_the_fixture_is_laid_out_as_the_real_shards_are(self):
-        # An empty shard on disk is 44 bytes, and one with a single app whose
-        # entry ends in two empty strings has an 80-byte directory.
+        # An empty shard is the header alone; an entry with two empty strings adds two bytes.
         self.assertEqual(len(Shard().to_bytes()), HEADER)
         directory, _table, _data = Shard().app(70, game("Half-Life")).parts()
         self.assertEqual(len(directory), ENTRY + 2)
@@ -174,8 +163,7 @@ class ShardFormatTests(ShardCase):
         self.assertEqual(info.apps, {})
 
     def test_each_shard_reads_its_keys_from_its_own_string_table(self):
-        # The second shard meets its keys in another order, so the same
-        # index means another key there.
+        # The second shard meets its keys in another order, so an index means another key there.
         first = Shard(0).app(70, game("Half-Life"))
         second = Shard(1)
         for key in ("type", "name", "common", "appid", "appinfo"):
@@ -197,10 +185,7 @@ class ShardFormatTests(ShardCase):
         self.assertIn(b"name\x00", table)
 
     def test_an_entry_ends_where_its_strings_end(self):
-        # Two apps in the real caches carry "JP" there, and their entries
-        # are two bytes longer than every other.
-        # Only the directory names these apps, so reading them at all means
-        # every entry was found where the one before it ended.
+        # Only the directory names these apps, and a region makes an entry two bytes longer.
         shard = Shard()
         shard.app(10, game("Counter-Strike"), region="JP", named=False)
         shard.app(20, game("Team Fortress Classic"), named=False)
@@ -236,8 +221,7 @@ class ShardFormatTests(ShardCase):
         self.assertEqual(sorted(info.apps), ["440", "620", "730"])
 
     def test_the_hash_in_front_of_a_tree_is_not_part_of_it(self):
-        # A hash that reads as the end of a tree: taken for one, the app
-        # would be over before its name.
+        # A hash that reads as the end of a tree must not end the app before its name.
         class EndHash(Shard):
             def record(self, payload):
                 return b"\x08" * SHA1 + payload
@@ -251,8 +235,7 @@ class ShardFormatTests(ShardCase):
         self.assertEqual(sorted(info.apps), ["440", "620"])
 
     def test_the_checksums_are_not_enforced(self):
-        # A file that fails one is still more likely to name the library
-        # than not, and nothing here says what the client does with it.
+        # A file with a wrong checksum is still read.
         data = self.two_games().to_bytes()
         data = patched(patched(data, 36, 0xDEADBEEF), 40, 0x0BADF00D)
 
@@ -280,9 +263,7 @@ class ShardFormatTests(ShardCase):
 
 
 class ShardWithoutItsDirectoryTests(ShardCase):
-    """What follows an entry's first three fields was named by looking at two
-    caches. Where a file's directory is not laid out that way, the apps are
-    read one after the other from the data, each named by its own tree."""
+    """Where the directory is not laid out as expected, apps are read back to back from the data."""
 
     def assert_read_back_to_back(self, data, expected=("440", "620")):
         info = self.load(data)
@@ -309,8 +290,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
     def test_bytes_left_over_after_the_last_entry(self):
         shard = self.two_games()
         directory, table, data = shard.parts()
-        # The second "app" of the directory is no app: without the leftover
-        # check its bytes would be taken for an entry of whatever they say.
+        # The second entry of the directory is no app; the leftover check rejects it.
         self.assert_read_back_to_back(
             shard.assemble(directory + b"\x00" * 3, table, data))
 
@@ -338,8 +318,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
                                       expected=("440",))
 
     def test_a_record_that_ends_exactly_with_the_data_is_the_directorys(self):
-        # The last record always does. Named by the directory alone here, so
-        # falling back would lose it.
+        # The last record is named by the directory alone, so a fallback would lose it.
         shard = Shard().app(440, game("Team Fortress 2"), named=False)
         info = self.load(shard.to_bytes())
         self.assertEqual(sorted(info.apps), ["440"])
@@ -353,8 +332,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
         self.assert_read_back_to_back(shard.to_bytes(entry=tiny))
 
     def test_a_record_of_a_hash_and_nothing_else_is_the_directorys(self):
-        # Twenty bytes is a record with an empty tree: no app, and no reason
-        # to distrust the rest of the directory.
+        # Twenty bytes is a record with an empty tree: no app, and the directory is still trusted.
         shard = Shard().app(440, game("Team Fortress 2"), named=False)
         shard.raw_app(5, b"")
         shard.app(620, game("Portal 2"), named=False)
@@ -364,8 +342,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
         self.assertEqual(sorted(info.apps), ["440", "620"])
 
     def test_a_directory_cut_off_at_the_end_of_the_file(self):
-        # One app counted, ten bytes of directory, and nothing after them:
-        # the entry cannot even be unpacked. Still a shard, with no apps.
+        # One app counted and ten bytes of directory: still a shard, with no apps.
         shard = Shard().app(440, game("Team Fortress 2"))
         directory, _table, _data = shard.parts()
         stub = shard.assemble(directory[:10], b"", b"", strings=0)
@@ -410,8 +387,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
 
         info = self.load(shard.assemble(directory + b"\x00", table, data))
 
-        # Every app that was kept, whatever its type: three of the trees
-        # above have a name and no type.
+        # Every kept app is listed, whatever its type.
         self.assertEqual(sorted(info.apps), ["10", "30"])
         self.assertEqual(info.names(),
                          {"10": "Counter-Strike", "30": "Day of Defeat"})
@@ -449,8 +425,7 @@ class ShardWithoutItsDirectoryTests(ShardCase):
 
 
 class ShardDamageTests(ShardCase):
-    """The cache is read straight off disk while a client may be replacing
-    it. A damaged shard costs its own apps and never the rest."""
+    """A damaged shard costs its own apps and never the rest."""
 
     def good(self):
         return Shard(1).app(70, game("Half-Life")).to_bytes()
@@ -471,10 +446,7 @@ class ShardDamageTests(ShardCase):
                          {"10": "Counter-Strike", "30": "Day of Defeat"})
 
     def test_a_record_does_not_read_into_the_next_one(self):
-        # The first tree lost its ends, and what stands where the second
-        # record's hash is reads as the rest of it: a name, then three ends.
-        # Bounded by its entry the first is one app with no name; unbounded
-        # it would run on and be called "Stolen".
+        # Bounded by its entry, the endless first tree is one nameless app.
         shard = Shard()
         whole = shard.encode({"appinfo": {"common": {"type": text("game")}}})
         endless = whole[:-3]
@@ -522,8 +494,7 @@ class ShardDamageTests(ShardCase):
                 self.assert_only_the_good_shard(patched(data, H_STRINGS, count))
 
     def test_a_string_table_that_runs_into_the_data(self):
-        # One string more than the table holds: its end is in the first
-        # record, and a table read past its own section would find one.
+        # One string more than the table holds; the table must not read past its own section.
         shard = self.two_games()
         directory, table, data = shard.parts()
         self.assert_only_the_good_shard(shard.assemble(
@@ -617,8 +588,7 @@ class LoadAppinfoLayoutTests(ShardCase):
         self.assertIsNone(load_appinfo(self.root))
 
     def test_an_unexpected_parser_error_falls_back_and_is_said(self):
-        # Kept from crashing the game list, but not swallowed silently: a
-        # parser bug would otherwise look like an empty cache for ever.
+        # A parser error is reported on stderr, not swallowed as an empty cache.
         self.old_file()
         self.write(0, self.two_games().to_bytes())
         stderr = io.StringIO()
@@ -667,8 +637,7 @@ def depot(oslist=None, **config):
 
 
 class DepotPlatformTests(ShardCase):
-    """depots/<id>/config/oslist is the one place Steam says which platform a
-    depot's files are for. No appmanifest carries it."""
+    """depots/<id>/config/oslist is the one place Steam says which platform a depot is for."""
 
     def one(self, depots, **extra):
         tree = game("Terraria")

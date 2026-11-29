@@ -195,9 +195,7 @@ class LaunchAdviceTests(unittest.TestCase):
         )
 
     def test_unusable_interface_acceleration_does_not_tie_the_game_gpu(self):
-        # On a Proton build the cross-GPU CEF payload does not fit, the
-        # interface renders in software whatever the config says, so a game
-        # on another GPU is not a conflict: no prompt, no config write.
+        # Without a fitting cross-GPU CEF payload the interface renders in software: no conflict.
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
@@ -226,8 +224,7 @@ class LaunchAdviceTests(unittest.TestCase):
         self.assertFalse(window._restart_for_gpu_alignment)
 
     def test_big_picture_ties_the_game_gpu_as_desktop_mode_does(self):
-        # Big Picture follows desktop mode's rules (winsteam-cef.sh), so
-        # a game on another GPU is asked about in both, and with no payload.
+        # Big Picture follows desktop mode's rules, so a game on another GPU is asked about in both.
         def align(mode, **environment):
             window = SimpleNamespace(
                 _restart_for_gpu_alignment=False,
@@ -266,8 +263,7 @@ class LaunchAdviceTests(unittest.TestCase):
                 chooser.assert_called_once()
 
     def test_an_interface_gpu_off_the_display_does_not_tie_the_game_gpu(self):
-        # The interface is software-rendered when its GPU is not one the
-        # desktop is shown on, so a game on another GPU is no conflict.
+        # The interface is software-rendered when its GPU does not show the desktop, so no conflict.
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
@@ -298,11 +294,7 @@ class LaunchAdviceTests(unittest.TestCase):
         chooser.assert_not_called()
 
     def test_a_default_interface_gpu_off_the_display_ties_nothing_either(self):
-        # No interface GPU saved: the launcher picks the first one. The
-        # cross-GPU guard used to run on the empty selector before that, so
-        # it never fired, and a game on another GPU was asked about although
-        # the interface would render in software. The default is still
-        # saved: winsteam-game.sh refuses gpu mode without one (exit 4).
+        # The default interface GPU is still saved: winsteam-game.sh refuses gpu mode without one.
         window = SimpleNamespace(
             _restart_for_gpu_alignment=False,
             gpu=FakeGpuCombo("card1"),
@@ -415,8 +407,7 @@ class LaunchAdviceTests(unittest.TestCase):
         self.assertFalse(window._restart_for_gpu_alignment)
 
     def aligned_twice(self, first_answer_cancelled_later):
-        """Play once (the game's GPU taken for the interface, the client
-        up), then Play again. What the second Play is told to restart."""
+        """Play once, taking the game's GPU for the interface, then Play again."""
         config = {"WINSTEAM_CEF_MODE": "gpu",
                   "WINSTEAM_CEF_GPU": "0000:01:00.0"}
         window = SimpleNamespace(
@@ -460,10 +451,7 @@ class LaunchAdviceTests(unittest.TestCase):
         return config, chooser, started
 
     def test_a_restart_still_owed_survives_a_cancelled_play(self):
-        # The interface GPU was changed for a client that is running; that
-        # Play stopped at a later question. The next Play finds the config
-        # aligned already and must still restart the client, or the change
-        # never reaches it.
+        # A restart owed since a Play that was cancelled later must still reach the running client.
         config, chooser, started = self.aligned_twice(True)
 
         self.assertEqual(config["WINSTEAM_CEF_GPU"], "0000:02:00.0")
@@ -471,8 +459,7 @@ class LaunchAdviceTests(unittest.TestCase):
         self.assertEqual(started, [True])
 
     def test_a_restart_is_asked_for_once_per_change(self):
-        # Both Plays went through: the first carried the restart, the
-        # second owes none.
+        # Both Plays went through: the first carried the restart, the second owes none.
         _config, chooser, started = self.aligned_twice(False)
 
         chooser.assert_called_once()
@@ -508,10 +495,7 @@ class LaunchAdviceTests(unittest.TestCase):
         self.assertEqual(window.gpu.changed_to, 0)
 
     def test_the_prompt_is_told_whether_the_overrides_beat_the_game_gpu(self):
-        # The launcher asks about the GAME's selector, and passes the
-        # answer on as it is: with it the prompt leaves out "Use Game GPU
-        # for Steam" (tests/test_gpu_ui.py). Nothing is written when the
-        # answer is to cancel.
+        # The answer about the game's selector is passed on as it is; cancelling writes nothing.
         for pinned in (True, False):
             with self.subTest(pinned=pinned):
                 window = SimpleNamespace(

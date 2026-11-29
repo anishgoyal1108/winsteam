@@ -60,8 +60,7 @@ class RenderParseTests(unittest.TestCase):
         self.assertEqual(parsed.games, "")
 
     def test_a_payload_line_that_looks_like_a_fence_is_kept_as_data(self):
-        # A per-game comment that reads exactly like a section fence must not
-        # truncate the payload: the line count, not the text, bounds a section.
+        # The line count, not the text, bounds a section, so a fence-like comment truncates nothing.
         games = "[220]\nNAME=Portal\n#!end\n#!games 0\nENV=X=1\n"
         parsed = backup.parse_backup(backup.render_backup(SETTINGS, games))
         self.assertEqual(parsed.games, games.rstrip("\n"))
@@ -77,8 +76,7 @@ class RenderParseTests(unittest.TestCase):
 class CountTests(unittest.TestCase):
     def test_settings_are_counted_by_their_winsteam_keys(self):
         parsed = backup.parse_backup(backup.render_backup(SETTINGS, GAMES))
-        # WINSTEAM_THEME and WINSTEAM_LIBRARIES; the comment and the unknown
-        # key do not count as settings.
+        # WINSTEAM_THEME and WINSTEAM_LIBRARIES; the comment and the unknown key do not count.
         self.assertEqual(parsed.setting_count(), 2)
 
     def test_games_are_counted_by_their_sections(self):
@@ -155,8 +153,7 @@ class FileTests(unittest.TestCase):
             backup.read_backup(stray)
 
     def test_bytes_that_are_not_valid_utf8_survive_a_round_trip(self):
-        # surrogateescape keeps a config that a previous tool wrote in another
-        # encoding intact rather than mangling it on backup.
+        # surrogateescape keeps a config written in another encoding intact.
         settings = "WINSTEAM_THEME=dark\nNOTE=" + "\udcff\udcfe" + "\n"
         path = self.dir / "raw.bak"
         backup.write_backup(path, settings, GAMES)

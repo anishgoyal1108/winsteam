@@ -54,9 +54,7 @@ class LaunchOptsCase(unittest.TestCase):
         # Nothing in these tests may look for, or wait on, a real client.
         self.enterContext(patch.object(launchopts, "steam_client_running",
                                        return_value=False))
-        # Nor may any of them reach the notes of the install they run on:
-        # a broken `set` that noted what it wrote left a file in the real
-        # state directory (2026-11-27, from a mutation run).
+        # Nor may any of them reach the notes of the install they run on.
         self.record = Path(self._tmp.name) / "state" / "launch-options.json"
         self.enterContext(patch.object(launchopts, "_record_path",
                                        lambda: self.record))
@@ -208,9 +206,7 @@ class SetTests(LaunchOptsCase):
         self.assertIn('"cloud"', path.read_text())
 
     def test_a_value_survives_the_round_trip_unchanged(self):
-        # Anything written must read back identically, or the next component to
-        # ask what a game's launch options are gets a different answer from the
-        # one that was set.
+        # A value must read back identically, or the next reader gets a different answer.
         values = [
             "-novid",
             "-w 1920 -h 1080",
@@ -308,8 +304,7 @@ class SetTests(LaunchOptsCase):
             self.assertEqual(launchopts.launch_options(appid), expected)
 
     def test_a_running_client_blocks_the_edit_and_the_file_is_untouched(self):
-        # The client rewrites this file on exit, so an edit made now would be
-        # thrown away silently.
+        # The client rewrites this file on exit, so an edit made now would be lost silently.
         path = self.write_config()
         before = path.read_bytes()
 
@@ -381,8 +376,7 @@ class ListAllTests(LaunchOptsCase):
 
 
 class ClientRunningTests(unittest.TestCase):
-    """steam_client_running is scoped to WinSteam's own prefix, so a Steam
-    running in another wine prefix is not mistaken for ours."""
+    """steam_client_running looks only in WinSteam's own prefix, not at a Steam in another one."""
 
     def setUp(self):
         import winsteam.env as env_mod
@@ -414,8 +408,7 @@ class ClientRunningTests(unittest.TestCase):
         self.assertFalse(launchopts.steam_client_running())
 
     def test_an_unscannable_proc_is_assumed_running(self):
-        # Fail safe: refusing to write is recoverable, clobbering a live
-        # config is not.
+        # Fail safe: refusing to write is recoverable, clobbering a live config is not.
         with patch.object(self.env_mod, "PROC", self.proc / "gone"):
             self.assertTrue(launchopts.steam_client_running())
 
@@ -496,8 +489,7 @@ class EscapeRoundTripTests(LaunchOptsCase):
                 self.assertEqual(launchopts.launch_options("620"), value)
 
     def test_repeated_writes_do_not_accumulate_escaping(self):
-        # winsteam-game.sh writes on every launch, so a value that grows a
-        # backslash each time becomes unusable after a few starts.
+        # winsteam-game.sh writes on every launch, so a value must not gain a backslash each time.
         self.write_config()
         value = r"-path C:\\games"
         for _ in range(5):
@@ -539,8 +531,7 @@ def config_text_with(apps, indent="\t\t\t\t\t", eol="\n"):
 
 class SignedInAccountTests(LaunchOptsCase):
     def registry(self, active, before=""):
-        """A prefix whose user.reg holds BEFORE and then the client's own key
-        with ActiveUser=ACTIVE, for both modules that read it."""
+        """A prefix whose user.reg holds BEFORE, then the client's key with ActiveUser=ACTIVE."""
         import contextlib
         import winsteam.login as login
         prefix = Path(self._tmp.name) / "prefix"
@@ -556,8 +547,7 @@ class SignedInAccountTests(LaunchOptsCase):
         return stack
 
     def test_an_old_clients_copy_of_the_key_does_not_sign_anyone_in(self):
-        # The plain key is the one the current client writes; a nonzero
-        # leftover under Wow6432Node is an older client's.
+        # The current client writes the plain key; one left under Wow6432Node is an older client's.
         stale = ('[Software\\\\Wow6432Node\\\\Valve\\\\Steam]\n'
                  '"ActiveUser"=dword:0000012c\n\n')
         with self.registry(0, before=stale):
@@ -741,10 +731,7 @@ class ClearingTests(LaunchOptsCase):
 
 
 class WhatWinSteamWroteTests(LaunchOptsCase):
-    """Emptying a game's ARGS= wrote nothing at all, so the launch option
-    from before stayed in Steam for good (Sekiro kept a test's argument).
-    The tool now notes what it wrote from ARGS= and takes back exactly
-    that; what the user typed into Steam is not in its notes."""
+    """The tool notes what it wrote from ARGS= and takes back only that, not what the user typed."""
 
     # The real function, kept before the base class replaces it.
     REAL_RECORD_PATH = staticmethod(launchopts._record_path)
@@ -775,7 +762,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
             code = launchopts.main(["winsteam_launchopts.py", *argv])
         return code, stdout.getvalue(), stderr.getvalue()
 
-    # -- noting ---------------------------------------------------------
+    # Noting
     def test_arguments_written_for_a_game_are_noted(self):
         self.write_config()
         self.games(_440="-console")
@@ -796,9 +783,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(self.notes(), {"440": "-b"})
 
     def test_a_plain_set_notes_nothing(self):
-        # The migration writes the Linux client's launch options this way.
-        # No ARGS= stands behind them, so a note would have them emptied at
-        # the next start of the client.
+        # The migration sets options with no ARGS= behind them, so a note would get them emptied.
         self.write_config()
         self.run_main("reconcile")
 
@@ -833,7 +818,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.notes(), {"620": "-novid"})
 
-    # -- taking back ----------------------------------------------------
+    # Taking back
     def test_emptied_arguments_take_the_written_option_back(self):
         self.write_config()
         self.games(_440="-console")
@@ -849,9 +834,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(self.notes(), {})
 
     def test_taking_back_leaves_the_file_as_it_was_before_the_write(self):
-        """The block had no LaunchOptions line (440's in the fixture);
-        taking the option back left `"LaunchOptions" ""` in it, and printed
-        "set LaunchOptions for 440: (cleared)" before the sentence."""
+        """Taking back from a block that had no LaunchOptions line leaves no empty one behind."""
         path = self.write_config()
         before = path.read_bytes()
         self.games(_440="-console")
@@ -868,8 +851,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
                          "(-console)\n")
 
     def test_taking_back_an_option_written_over_another_removes_the_line(self):
-        # 620 had "-novid" before; what WinSteam wrote replaced it, and
-        # nothing remembers the old text: the line goes, the block stays.
+        # 620's "-novid" was replaced and is not remembered: the line goes, the block stays.
         path = self.write_config()
         self.games(_620="-console")
         self.run_main("args", "620", "-console")
@@ -990,7 +972,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         # Kept for the next start, when the client is down.
         self.assertEqual(self.notes(), {"440": "-console"})
 
-    # -- an install from before the notes ---------------------------------
+    # An install from before the notes
     def test_the_first_use_notes_what_an_earlier_version_wrote(self):
         """Every game whose launch option is its ARGS= word for word."""
         path = self.write_config()      # 620: -novid; 1091500: empty
@@ -1043,7 +1025,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
 
         self.assertEqual(self.notes(), {})
 
-    # -- things that are not there ----------------------------------------
+    # Things that are not there
     def test_before_the_client_ever_signed_in_there_is_nothing_to_do(self):
         self.games(_440="-console")
 
@@ -1063,8 +1045,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         self.assertEqual(launchopts.launch_options("620"), "-novid")
 
     def test_a_games_file_that_cannot_be_read_takes_nothing_back(self):
-        # Read as a file with no games, every option WinSteam wrote would
-        # count as emptied and be removed from Steam.
+        # Read as a file with no games, every option WinSteam wrote would count as emptied.
         path = self.write_config()
         self.state.mkdir(parents=True)
         self.record.write_text('{"620": "-novid"}\n')
@@ -1122,9 +1103,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
 
 
 class WholeFileWriteTests(LaunchOptsCase):
-    """localconfig.vdf holds the client's state for every game, and the notes
-    are what reconcile trusts: a write cut short (a full disk, the process
-    killed) must leave either file as it was, never half of it."""
+    """A write cut short leaves localconfig.vdf and the notes as they were, never half written."""
 
     def no_space(self):
         import winsteam.atomicfile

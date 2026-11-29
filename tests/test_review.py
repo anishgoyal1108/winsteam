@@ -85,8 +85,7 @@ class VetPrefixTests(unittest.TestCase):
             path = self.make_prefix(directory)
             level, message = review.vet_prefix(path)
 
-        # Setup can still install the client into it, so this must not be a
-        # refusal -- but it is not the "reuse it as-is" case either.
+        # Setup can still install the client into it, so this is a caution, not a refusal.
         self.assertEqual(level, "caution")
         self.assertIn("install the client", message)
 
@@ -227,8 +226,7 @@ class VetLibraryTests(unittest.TestCase):
         self.assertIn("not a folder", message)
 
     def test_a_folder_without_steamapps_is_dangerous_not_invalid(self):
-        # The folder exists and could be picked by mistake; Steam would simply
-        # ignore it, which is the failure this level is meant to describe.
+        # The folder could be picked by mistake and Steam would ignore it.
         with tempfile.TemporaryDirectory() as directory:
             level, message = review.vet_library(directory)
 
@@ -320,8 +318,7 @@ class ProtonChangeNoteTests(unittest.TestCase):
         self.assertIn("none", message)
 
     def test_an_unrankable_pair_is_never_reported_as_a_downgrade(self):
-        # Without both tags in a known ordering there is no evidence of a
-        # downgrade, and claiming one would be a guess.
+        # Without both tags in a known ordering, claiming a downgrade would be a guess.
         unrankable = [
             ("GE-Proton10-2", "locally-built", self.RELEASES),
             ("locally-built", "GE-Proton8-1", self.RELEASES),
@@ -386,16 +383,13 @@ class ChangeReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        # The dialog kicks off a deferred permission check under Flatpak. A
-        # safe default is installed for the whole class so that a timer firing
-        # between tests can never reach the real sandbox.
+        # Class-wide defaults, so a deferred permission check never reaches the real sandbox.
         for name, result in (("check", []), ("missing_capabilities", []),
                              ("override_commands", [])):
             patcher = patch.object(perms, name, return_value=result)
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        # Dialogs are kept alive for the session: a pending timer bound to a
-        # destroyed dialog is not something these tests should provoke.
+        # Dialogs are kept alive so no pending timer is bound to a destroyed dialog.
         cls.dialogs = []
 
     def build(self, changes=(), notes=(), env_after=None, flatpak=False):
@@ -454,8 +448,7 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertTrue(any(awkward in text for text in shown), shown)
 
     def test_old_permission_rows_leave_the_layout_at_once(self):
-        # deleteLater only queues the deletion; until the event loop runs
-        # again an old label with a parent is still painted over the new one.
+        # deleteLater only queues the deletion; a parented old label still paints over the new one.
         denied = FakeRequirement(False, label="Steam library", target="/games")
         with (
             patch.object(perms, "check", return_value=[denied]),
@@ -582,8 +575,7 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertIn("Re-check", dialog.status.text())
 
     def test_the_offered_command_is_the_one_the_sandbox_check_produced(self):
-        # The user copies this into a terminal, so it must survive the trip to
-        # the screen untouched.
+        # The user copies this into a terminal, so it must reach the screen untouched.
         command = "flatpak override --user --filesystem=/srv/games' dir app"
         failed = FakeRequirement(False, "Library", "/srv/games' dir", "read")
         with (
@@ -711,8 +703,7 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertNotIn("Could not check the sandbox", dialog.status.text())
 
     def test_a_broken_capability_probe_is_not_taken_for_an_unreachable_sandbox(self):
-        # Only ProbeUnavailable means "no answer"; any other exception is a
-        # bug and is not dressed up as one.
+        # Only ProbeUnavailable means "no answer"; any other exception is a bug and propagates.
         dialog = self.build(flatpak=True)
         with (
             patch.object(perms, "check", return_value=[]),
@@ -721,9 +712,7 @@ class ChangeReviewTests(unittest.TestCase):
             dialog.run_check()
         self.assertTrue(dialog._verified)
 
-        # run_check processes pending events, and a deferred check of any
-        # dialog this class keeps alive may be among them: raising in that
-        # slot would abort the whole run.
+        # processEvents is patched: a deferred check of another dialog raising would abort the run.
         with (
             patch.object(perms, "check", return_value=[]),
             patch.object(perms, "missing_capabilities",
@@ -766,8 +755,7 @@ class ChangeReviewTests(unittest.TestCase):
             dialog.run_check()
 
         self.assertTrue(dialog.ok.isEnabled())
-        # The stale instructions must not still be on screen once they no
-        # longer apply.
+        # Stale instructions must leave the screen once the check passes.
         self.assertEqual(self.command_rows(dialog), [])
 
     def test_a_recheck_that_starts_failing_again_shuts_the_gate(self):

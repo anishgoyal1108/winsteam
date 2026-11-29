@@ -89,8 +89,7 @@ class RendererTestCase(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
-        # env.cache is resolved once; the cache named above has to be the
-        # one it resolves to, and the next test must not inherit it.
+        # env.cache is resolved once: reload so it is the cache named above, and again afterwards.
         env.reload()
         self.addCleanup(env.reload)
 
@@ -400,9 +399,7 @@ class PcgwLookupTests(RendererTestCase):
         self.assertEqual(apis, {"page": "Game", "d3d": "11", "gl": "", "vk": ""})
 
     def sized_response(self, size):
-        """A well-formed wiki answer padded to SIZE bytes; read(n) returns at
-        most n of them, as a real response does, and an unbounded read is
-        refused: the body is read only up to the cap."""
+        """A wiki answer padded to SIZE bytes whose read() refuses an unbounded read."""
         text = json.dumps({"cargoquery": [{"title": {"page": "Big", "d3d": "11"}}]})
         body = (text + " " * (size - len(text))).encode()
 
@@ -541,12 +538,7 @@ class DetectTests(RendererTestCase):
         self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("dxvk", None))
 
     def test_an_xna_title_is_vulkan_under_wine_mono_whatever_the_wiki_says(self):
-        # A real XNA game ships no renderer; it references
-        # Microsoft.Xna.Framework and Proton satisfies that with wine-mono's
-        # FNA, whose FNA3D presents through Vulkan on Wine's builtin loader.
-        # Detected as "d3d9" (the wiki's answer for Windows) nothing was
-        # staged and the overlay never drew -- measured on Terraria. The
-        # executable is returned because that is where the loader goes.
+        # wine-mono's FNA presents an XNA game through Vulkan; the loader goes by the executable.
         game = self.root / "Terraria"
         exe = write_pe(game / "Terraria.exe",
                        imports=("Microsoft.Xna.Framework",))
@@ -554,8 +546,7 @@ class DetectTests(RendererTestCase):
         self.assertEqual(self.detect(game, {"d3d": "9.0c"}), ("vulkan", exe))
 
     def test_an_xna_title_that_bundles_fna_keeps_fnas_own_default(self):
-        # With its own FNA3D.dll beside it the game does not use wine-mono's,
-        # and FNA3D's default on Windows is Direct3D 11.
+        # A game with its own FNA3D.dll does not use wine-mono's; FNA3D defaults to Direct3D 11.
         game = self.root / "Celeste"
         write_pe(game / "Celeste.exe", imports=("Microsoft.Xna.Framework",))
         (game / "FNA3D.dll").write_bytes(b"\0")
@@ -602,8 +593,7 @@ class DetectTests(RendererTestCase):
         self.assertEqual(self.detect(game), ("dxvk", engine))
 
     def test_an_engine_runtime_is_ranked_from_direct3d_11_downwards(self):
-        # A runtime DLL lists every backend it can compile against, so its
-        # mention of Vulkan proves nothing about what the game actually runs.
+        # A runtime DLL lists every backend it can compile against, so naming Vulkan proves nothing.
         for imports, expected in (
             (("d3d12.dll", "vulkan-1.dll"), "vkd3d"),
             (("d3d8.dll",), "d3d8"),
@@ -619,9 +609,7 @@ class DetectTests(RendererTestCase):
                 self.assertEqual(self.detect(game), (expected, engine))
 
     def test_an_install_spelled_in_capitals_is_inspected_like_any_other(self):
-        # Older installs ship GAME.EXE and DDRAW.DLL. A lower-case glob saw no
-        # Windows build in such a tree, while the library calls it installed,
-        # and every DLL lookup below missed its file the same way.
+        # Older installs ship GAME.EXE and DDRAW.DLL, so lookups must not depend on case.
         only_exe = self.root / "OnlyExe"
         write_pe(only_exe / "GAME.EXE")
         self.assertEqual(self.detect(only_exe), (None, None))
@@ -659,8 +647,7 @@ class DetectTests(RendererTestCase):
 
 class VulkanExecutableTests(RendererTestCase):
     def test_a_source_game_finds_its_executable_beside_the_render_module(self):
-        """detect() names no file for a Source game: the render module
-        decided it, so the executable is found beside that module."""
+        """For a Source game the executable is found beside the render module that decided it."""
         game = self.root / "Deadlock"
         exe = write_pe(game / "game" / "bin" / "deadlock.exe")
         (game / "game" / "bin" / "rendersystemvulkan.dll").write_bytes(b"\0")
@@ -717,8 +704,7 @@ class VulkanExecutableTests(RendererTestCase):
         self.assertIsNone(detection.dynamic_vulkan_exe(game))
 
     def test_the_executable_of_another_engine_is_not_the_vulkan_one(self):
-        """A Direct3D game's own executable is not where a Vulkan loader
-        goes: the one that imports vulkan-1.dll is."""
+        """The Vulkan loader goes with the executable that imports vulkan-1.dll."""
         game = self.root / "Game"
         direct3d = write_pe(game / "game.exe", imports=("d3d11.dll",))
         vulkan = write_pe(game / "bin" / "vk.exe", imports=("vulkan-1.dll",))
@@ -741,8 +727,7 @@ class DetectedExecutableTests(RendererTestCase):
             self.assertEqual(detection.detected_game_executable("1"), exe)
 
     def test_a_detected_library_falls_back_to_the_best_candidate(self):
-        """An engine runtime DLL or a bundled ddraw.dll can decide the
-        engine; it is not the process image."""
+        """A DLL that decided the engine is not the process image."""
         game = self.root / "Game"
         exe = write_pe(game / "game.exe", padding=1000)
         write_pe(game / "other.exe", padding=10)
@@ -948,10 +933,7 @@ class MergeTests(RendererTestCase):
 
 class D7vkComponentTests(RendererTestCase):
     def stage(self, build, ddraw=True, layer=True, overlay=True):
-        # What the Vulkan-layer seam needs: D7VK's ddraw.dll in the tool, and
-        # Steam's 32-bit Vulkan overlay layer plus the 32-bit overlay renderer
-        # it calls into, both in the client install. No D7VK d3d9.dll: the
-        # split D3D9 backend went away with the old seam (module 40).
+        # D7VK's ddraw.dll in the tool, Steam's 32-bit overlay layer and renderer in the client.
         base = (self.root / "wineland" / "files" / "lib" / "wine" / build
                 / "i386-windows")
         base.mkdir(parents=True)
@@ -1000,12 +982,10 @@ class D7vkComponentTests(RendererTestCase):
 
 
 class NoBuildTests(RendererTestCase):
-    """With no Proton build configured the renderer says so and goes on,
-    instead of handing Path(None) to the DXVK staging."""
+    """With no Proton build configured the renderer says so and goes on."""
 
     def test_a_compat_folder_without_a_build_is_no_build(self):
-        # Not patched out: the build comes from env, over a compat folder that
-        # holds nothing. The folder itself is not a build to stage from.
+        # The build comes from env: an empty compat folder is not a build to stage from.
         compat = self.root / "compatibilitytools.d"
         compat.mkdir()
         self.set_environment(WINSTEAM_COMPAT_DIR=str(compat), WINSTEAM_TOOL="")
@@ -1334,8 +1314,7 @@ class PrepareEngineTests(RendererTestCase):
         restore.assert_not_called()
 
     def test_the_dxgi_renderers_need_nothing_set_up(self):
-        # DXVK 3.1+ ships hot-patchable DXGI entry points, so there is no
-        # per-build hookfix left to verify: no environment, no subprocess.
+        # DXVK ships hot-patchable DXGI entry points, so nothing is verified per build.
         for engine in ("dxvk", "vkd3d"):
             with self.subTest(engine=engine):
                 with patch.object(renderer, "install_dir",
@@ -1629,8 +1608,7 @@ class PrepareEngineTests(RendererTestCase):
 
         self.assertEqual(environment, {"DXVK_CONFIG_FILE": "/tmp/x",
                                        "WINEDLLOVERRIDES": "ddraw=n,b;d3d9=n,b"})
-        # The DXVK build comes from Proton at run time: dxwrapper is handed
-        # its target, its values and its mode, and no build selection.
+        # Proton supplies the DXVK build at run time, so dxwrapper is handed no build selection.
         self.assertEqual(len(staged.call_args.args), 2)
         self.assertEqual(staged.call_args.args[0], target)
         self.assertEqual(staged.call_args.kwargs, {"mode": "ddraw"})

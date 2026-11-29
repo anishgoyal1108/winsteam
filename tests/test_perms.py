@@ -24,8 +24,7 @@ def sandbox_digest(path):
 
 
 def make_env(**kwargs):
-    """A stand-in Env with every field perms reads, as a native install with
-    nothing configured holds them, then KWARGS."""
+    """A stand-in Env holding what perms reads on an unconfigured native install, then KWARGS."""
     values = dict(steam_root=None, runtime_dir=None, tool_dir=None,
                   compat_dir=None, library_roots=[], prefix_root=None,
                   flatpak=False, flatpak_app="com.valvesoftware.Steam")
@@ -64,13 +63,7 @@ def make_tool_dir(directory, name="Proton", with_proton=True, files=None):
 
 
 class SandboxStub:
-    """Stands in for `flatpak run --command=sh <app> -c <script>`.
-
-    Replies are keyed by requirement index and use the same vocabulary the
-    real script emits. A write reply listed in `land` also creates the probe
-    file on the host, which is how a genuinely shared directory behaves; one
-    that is not listed models the sandbox writing into its private home.
-    """
+    """Stands in for `flatpak run --command=sh <app> -c <script>`, replies keyed by requirement."""
 
     def __init__(self, replies=None, targets=None, land=(), stdout=None,
                  raises=None):
@@ -105,8 +98,7 @@ class SandboxStub:
 
 
 class BackendDetectionTests(unittest.TestCase):
-    """The backend and the application id are the ones the Env resolved
-    (winsteam/env.py); the process environment is not read again here."""
+    """The backend and the application id come from the Env, not from the process environment."""
 
     def test_the_backend_is_the_one_the_env_resolved(self):
         for flatpak in (True, False):
@@ -162,8 +154,7 @@ class RequirementDerivationTests(unittest.TestCase):
         self.assertEqual(perms.requirements(make_env()), [])
 
     def test_an_env_without_a_field_it_declares_is_refused(self):
-        # Built by hand, not with make_env: a stand-in that lacks one field
-        # must not lose that requirement without a word.
+        # Built by hand: a stand-in that lacks a field must not silently lose that requirement.
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
             full = dict(steam_root=base / "Steam", runtime_dir=base / "rt",
@@ -178,8 +169,7 @@ class RequirementDerivationTests(unittest.TestCase):
                     perms.requirements(partial)
 
     def test_winsteams_own_runtime_copy_is_required_first(self):
-        # It lives beside steamapps/, where the library scan cannot see it,
-        # and it is the one a launch uses.
+        # The copy a launch uses sits beside steamapps/, where the library scan cannot see it.
         with tempfile.TemporaryDirectory() as d:
             root = make_steam_root(d, ["SteamLinuxRuntime_sniper"])
             own = Path(d) / "winsteam-runtime"
@@ -292,8 +282,7 @@ class RequirementDerivationTests(unittest.TestCase):
         self.assertTrue(reqs[0].create)
 
     def test_with_no_build_named_the_question_is_the_same_folder(self):
-        # No build installed and none chosen: the tool folder is the folder
-        # for builds itself.
+        # With no build installed or chosen, the tool folder is the folder for builds itself.
         with tempfile.TemporaryDirectory() as d:
             compat = Path(d) / "Steam" / "compatibilitytools.d"
             reqs = perms.requirements(make_env(tool_dir=compat, compat_dir=compat))
@@ -418,9 +407,7 @@ class SampleFileTests(unittest.TestCase):
             self.assertTrue(perms._sample_file(d).is_file())
 
     def test_the_search_gives_up_rather_than_walking_a_whole_library(self):
-        # Only the first few directories are visited: a Steam library can hold
-        # hundreds of thousands of files and any readable one answers the
-        # question.
+        # Any readable file answers the question, and a library can hold hundreds of thousands.
         with tempfile.TemporaryDirectory() as d:
             deep = Path(d) / "a" / "b"
             deep.mkdir(parents=True)
@@ -1025,9 +1012,7 @@ class CapabilityTests(unittest.TestCase):
 
 
 class KeywordOnlyTests(unittest.TestCase):
-    """The application id and the environment are named at every call: their
-    order differs between the two functions, and a positional call would pass
-    one for the other."""
+    """App id and environment are keyword-only, since their order differs between the functions."""
 
     def test_the_capability_probe_takes_no_positional_argument(self):
         with self.assertRaises(TypeError):
@@ -1038,8 +1023,7 @@ class KeywordOnlyTests(unittest.TestCase):
             perms.override_commands([], "org.example.Steam")
 
     def test_the_env_is_required_wherever_it_is_taken(self):
-        # There is no fallback to the process environment, which named the
-        # backend by a rule of its own.
+        # There is no fallback to the process environment.
         app = "org.example.Steam"
         for name, call in (
                 ("missing_capabilities",
@@ -1079,8 +1063,7 @@ class CapabilityProbeFailureTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    """report() writes out the requirements a check returned; it asks
-    nothing of its own."""
+    """report() writes out the requirements a check returned and asks nothing of its own."""
 
     def test_an_empty_configuration_reports_nothing(self):
         reqs = perms.check(make_env())
@@ -1153,8 +1136,7 @@ class ReportTests(unittest.TestCase):
 
 
 class SandboxVerdictTests(unittest.TestCase):
-    """sandbox_verdict: the check and the capability probe, as the setup
-    wizard, the review of a settings change and perms.main ask them."""
+    """sandbox_verdict runs the check and the capability probe for the wizard, Settings and main."""
 
     def verdict(self, reqs=(), caps=(), check_error=None, probe_error=None):
         check = Mock(return_value=list(reqs), side_effect=check_error)
@@ -1221,8 +1203,7 @@ class SandboxVerdictTests(unittest.TestCase):
 
 
 class TwoSandboxQuestions:
-    """The sandbox as perms.main asks it: the requirement script first, then
-    the capability probe, which this answers with CAPS."""
+    """The sandbox as perms.main asks it: the requirement script, then the probe answered CAPS."""
 
     def __init__(self, check_stub, caps="Y\nY\nY\n"):
         self.check_stub = check_stub
@@ -1237,8 +1218,7 @@ class TwoSandboxQuestions:
 
 
 class MainTests(unittest.TestCase):
-    """What `python3 winsteam_perms.py` prints and returns; winsteam-setup.sh
-    reads its exit status."""
+    """What winsteam_perms.py prints and returns; winsteam-setup.sh reads its exit status."""
 
     def run_main(self, env, sandbox):
         import contextlib
@@ -1336,13 +1316,7 @@ _REAL_RUN = subprocess.run
 
 
 class LocalShellSandbox:
-    """Runs the generated script for real, against the host filesystem.
-
-    Models the case that matters most and is hardest to fake by hand: a
-    sandbox that genuinely shares everything. Whatever the script asks, it
-    gets the true answer, so any requirement coming back denied is the check
-    disagreeing with itself rather than a permission problem.
-    """
+    """Runs the generated script for real on the host, as a sandbox that shares everything."""
 
     def __init__(self):
         self.calls = []
@@ -1372,9 +1346,7 @@ class DirectoryReadTests(unittest.TestCase):
         self.assertIs(reqs[0].ok, True, reqs[0].detail)
 
     def test_a_first_install_with_no_proton_yet_is_answered(self):
-        # It used to stay unanswered ("cannot tell whether the sandbox sees
-        # the host's ..."), and the wizard does not start an install on an
-        # unanswered check: first-time setup under Flatpak could not begin.
+        # The wizard does not start an install on an unanswered check, so this one needs an answer.
         with tempfile.TemporaryDirectory() as d:
             tool = Path(d) / "compatibilitytools.d" / "Proton"
             tool.mkdir(parents=True)
@@ -1408,8 +1380,7 @@ class DirectoryReadTests(unittest.TestCase):
             self.assertEqual(os.listdir(compat), [])
 
     def test_an_empty_folder_the_sandbox_shows_its_own_copy_of_is_denied(self):
-        # The sandbox's private home shows an empty folder of the same name.
-        # Its listing is the listing of nothing.
+        # The sandbox's private home shows an empty folder of the same name: a listing of nothing.
         nothing = hashlib.md5(b"").hexdigest()
         with tempfile.TemporaryDirectory() as d:
             root = make_steam_root(d)
@@ -1475,8 +1446,7 @@ class DirectoryReadTests(unittest.TestCase):
         self.assertEqual(seen["during"], ["steamapps"])
 
     def test_only_a_folder_that_is_read_is_marked(self):
-        # The prefix is empty before a first install too, and is tested by
-        # the sandbox writing into it, not by a mark of the host's.
+        # The prefix is tested by the sandbox writing into it, not by a mark of the host's.
         seen = {}
         with tempfile.TemporaryDirectory() as d:
             prefix = Path(d) / "prefix-1"
@@ -1543,8 +1513,7 @@ class CheckDoesNotCreateDirectoriesTests(unittest.TestCase):
             self.assertIs(reqs[0].ok, False)
 
     def test_the_prefix_is_made_with_the_folders_above_it(self):
-        # As setup makes it. The sandbox says no here, so nothing but the
-        # check itself can have made the folder.
+        # The sandbox says no here, so only the check itself can have made the folder.
         with tempfile.TemporaryDirectory() as d:
             prefix = Path(d) / "state" / "winsteam" / "prefix-1"
             stub = SandboxStub(replies={0: "N"})

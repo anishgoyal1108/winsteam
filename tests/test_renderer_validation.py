@@ -678,12 +678,7 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
                 self.assertIn(key, found[0].reason)
 
     def test_the_hud_switch_and_the_hud_tab_are_not_a_duplicate(self):
-        """They are one setting: the tab writes the variable the switch sets.
-
-        Turning the switch on is what reveals the elements, and choosing one
-        overrides the switch's value at launch. Reporting that as a clash
-        would flag the intended way to use it.
-        """
+        """They are one setting: the tab writes the variable the switch sets."""
         issues = validate_renderer_environment(
             {"dxvk.hud.fps": "True"}, "dxvk", {"DXVK_HUD": "1"},
         )
@@ -698,12 +693,7 @@ class EnvironmentValidationTests(TemporaryConfigTestCase):
         self.assertEqual(categories(issues, "Duplicate renderer setting"), [])
 
     def test_a_config_variable_the_tab_writes_is_reported_once(self):
-        """The tab composes these variables, so a hand-set copy is discarded.
-
-        vkBasalt reads a file named by VKBASALT_CONFIG_FILE and OptiScaler is
-        configured through PROTON_OPTISCALER_CONFIG; in both cases the tab
-        writes the variable itself when any of its options are set.
-        """
+        """The tab composes these variables, so a hand-set copy is discarded."""
         for renderer, key, variable in (
             ("vulkan", "vkbasalt.casSharpness", "VKBASALT_CONFIG_FILE"),
             (
@@ -1012,8 +1002,7 @@ class WriteConfigTests(TemporaryConfigTestCase):
         self.assertIn("EnableVSync", path.read_text())
         self.assertNotIn("dxvk.deviceFilter", path.read_text())
         self.assertIn("dxvk.deviceFilter = RADV", backend.read_text())
-        # dxwrapper reads numeric booleans, so True is stored as 1 and the
-        # meaning, not the spelling, is what has to survive the trip.
+        # dxwrapper reads numeric booleans, so True is stored as 1.
         restored = read_renderer_config("7", "dxwrapper", self.config)
         self.assertEqual(
             restored, {"dxwrapper.d3d9.EnableVSync": "1", "dxvk.deviceFilter": "RADV"}
@@ -1038,8 +1027,7 @@ class WriteConfigTests(TemporaryConfigTestCase):
         )
 
     def test_an_empty_profile_has_no_file_and_reads_back_as_empty(self):
-        """Every Play saves. Two header lines per game that was ever started
-        left a directory for each of them that said nothing."""
+        """Every Play saves, so an empty profile must not leave a file or directory behind."""
         path = write_renderer_config("7", "dxvk", {}, self.config)
 
         self.assertEqual(path, self.config / "7" / "dxvk.conf")
@@ -1210,12 +1198,7 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
         self.assertIn("leftover.option", panel.values())
 
     def test_settings_that_cannot_be_shown_are_dropped_by_default(self):
-        """A setting nobody can see is a setting nobody can un-tick.
-
-        It was written back into the renderer's file on every save and came
-        back as soon as its prerequisite was satisfied again, so the game
-        could be launched with a setting the panel never displayed.
-        """
+        """A setting nobody can see is a setting nobody can un-tick."""
         write_renderer_config(
             "7", "dxvk", {"dxvk.deviceFilter": "RADV", "leftover.option": "1"},
             self.config,
@@ -1401,8 +1384,7 @@ class CompatibilityPanelTests(TemporaryConfigTestCase):
 
         self.assertEqual(read_renderer_config("7", "vkd3d", self.config),
                          {"vkd3d.nodxr": "False"})
-        # The active profile was saved too, and with nothing in it that
-        # means no file.
+        # The active profile was saved too, and with nothing in it that means no file.
         self.assertEqual(
             [path.name for path in (self.config / "7").iterdir()],
             ["vkd3d.conf"])
@@ -1504,8 +1486,7 @@ class WarningsPanelTests(TemporaryConfigTestCase):
             self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
 
     def test_a_second_update_unparents_the_labels_of_the_first_at_once(self):
-        """Before the deletion runs, an old label that still has its parent
-        is painted over the new ones."""
+        """An old label that keeps its parent until deletion is painted over the new ones."""
         panel = RendererWarningsPanel()
         panel.set_issues([
             ConfigIssue("conflict", "Renderer mismatch", "a", "One."),
@@ -1541,12 +1522,7 @@ if __name__ == "__main__":
 
 
 class AdapterGroupingTests(TemporaryConfigTestCase):
-    """A heading per thing that reads the settings, not per key prefix.
-
-    dxvk.hud.* shares its first word with the rest of DXVK but is a separate
-    overlay with its own output, and under one "DXVK" heading there was no way
-    to tell which rows belonged to which.
-    """
+    """A heading per thing that reads the settings, not per key prefix."""
 
     def _groups(self, renderer, environment=None):
         panel = RendererCompatibilityPanel()

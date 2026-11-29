@@ -1,13 +1,4 @@
-"""winsteam-game.sh's teardown: when it runs, what it puts back, and who
-owns it.
-
-A launch takes the session (the token in $WINSTEAM_STATE/session-owner and
-the traps) where it starts to switch things, and from then on its teardown
-switches HDR off again on the outputs WinSteam launches switched on, and
-nothing else. The pieces run here are the script's own, cut out of it; the
-client is a file that says whether it is still up, and the HDR switch is a
-function that writes down what it was asked.
-"""
+"""winsteam-game.sh's teardown: when it runs, what it puts back, and who owns it."""
 
 import os
 import re
@@ -78,9 +69,7 @@ class Case(unittest.TestCase):
                 if self.calls.exists() else [])
 
     def other_launch(self):
-        """A live process whose command line is a launch's, as Runner and a
-        desktop entry start one: sh, then the script's path. Started in a
-        session of its own and its whole group killed afterwards."""
+        """A live process with a launch's command line (sh, then the script), in its own session."""
         script = self.dir / "winsteam-game.sh"
         script.write_text("sleep 60\n")
         process = subprocess.Popen(["sh", str(script), "220"],
@@ -102,23 +91,16 @@ class Case(unittest.TestCase):
 
 
 def default_signals():
-    """INT and HUP as a launch has them when the launcher or a desktop entry
-    starts it. Under nohup, or behind `&` in a script, the test itself may
-    have them ignored, and a shell cannot trap a signal it was started with
-    ignored (the first background run of this file failed on that)."""
+    """Restore default INT and HUP: a shell cannot trap a signal it was started with ignored."""
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
 
 class SignalTests(Case):
-    """A signal tears the launch down once, and the launch ends. The
-    handler used to be cleanup itself, which does not exit: HDR went off and
-    the launch went on waiting for a client that was still up."""
+    """A signal tears the launch down once, and the launch ends."""
 
     def launch(self):
-        """A launch that has taken the session and waits for the client the
-        way the script does, in a process group of its own (what the desktop
-        or a terminal signals)."""
+        """A launch that holds the session and waits for the client, in its own process group."""
         up = self.dir / "up"
         hold = line(r'^while client_running; do nap 10; done$')
         script = self.dir / "launch.sh"
@@ -164,8 +146,7 @@ class SignalTests(Case):
                               "client")
 
                 self.assertEqual(process.returncode, code, output)
-                # Torn down once: HDR off on what was switched, the token
-                # and the list given up.
+                # Torn down once: HDR off on what was switched, the token and the list given up.
                 self.assertEqual(self.hdr_calls(), ["hdr disable DP-2"])
                 self.assertFalse(self.owner.exists())
                 self.assertFalse(self.hdr_file.exists())
@@ -200,9 +181,7 @@ class SignalTests(Case):
 
 
 class TokenTests(Case):
-    """The token is taken where the launch starts to change something
-    shared. A launch refused with rc 3 used to write it first and exit, and
-    the launch that owned the session then left HDR on at its end."""
+    """The token is taken only where the launch starts to change something shared."""
 
     BLOCK = None
 
@@ -215,10 +194,7 @@ class TokenTests(Case):
         cls.BLOCK = match.group(0)
 
     def session_check(self, previous_owner, **environment):
-        """The script's session check, then the line that takes the session
-        for a launch that goes on. The client runs; the URL handler records
-        the token at the moment it is asked, and its environment, then the
-        client leaves."""
+        """Run the session check and the take; the URL handler records the token when asked."""
         (self.dir / "winsteam-url-handler.sh").write_text(
             f'echo "$* owner=$(cat "{self.owner}") '
             f'no_cold_start=${{WINSTEAM_URL_NO_COLD_START:-unset}}" '
@@ -261,15 +237,13 @@ class TokenTests(Case):
         self.assertEqual(len(self.asked()), 1)
         asked = self.asked()[0]
         self.assertTrue(asked.startswith("steam://exit "), asked)
-        # Already this launch's when the client was asked to go, so the old
-        # launch, seeing it gone, finds itself displaced.
+        # The token is taken before the client is asked to go, which tells the old launch it lost.
         self.assertNotIn("owner=4242", asked)
         self.assertRegex(asked, r"owner=\d+ ")
         self.assertIn(f"WENT ON {asked.split()[1]}", result.stdout)
 
     def test_the_restart_asks_a_client_that_left_not_to_start(self):
-        # If the client leaves between the check and the request, the
-        # handler would otherwise start one.
+        # A client that leaves between the check and the request must not be started by the handler.
         self.session_check("4242", FORCE_RESTART="1")
 
         self.assertTrue(self.asked()[0].endswith(" no_cold_start=1"),
@@ -299,17 +273,13 @@ class TokenTests(Case):
 
 
 class HdrListTests(Case):
-    """The launch switches off at its end only the outputs WinSteam
-    switched on. One the user keeps in HDR was switched off after every
-    game."""
+    """The launch switches off at its end only the outputs WinSteam switched on."""
 
     ENABLED = "HDR enabled on {} (with wide colour gamut)"
     ALREADY = "HDR already on {}, left as it is"
 
     def launch(self, said, then="", hdr="DP-1,DP-2"):
-        """Take the session, switch as the script does with the switch
-        having printed `said`, then `then`, then end (the EXIT trap tears
-        down)."""
+        """Take the session, switch with the tool printing `said`, run `then`, then exit."""
         start = SOURCE.index('\nhdr enable "$GAME_HDR"\n')
         end = SOURCE.index("\nunset _o\n", start) + len("\nunset _o\n")
         script = (
@@ -354,9 +324,7 @@ class HdrListTests(Case):
                 self.assertEqual(self.hdr_calls(), [])
 
     def test_a_live_launchs_list_is_taken_over_and_put_back(self):
-        # A FORCE_RESTART from another game while the first one's launch is
-        # still alive: the first switched HDMI-A-1, this one finds DP-1
-        # already on (the first switched it too) and switches DP-2.
+        # The first launch, still alive, switched HDMI-A-1 and DP-1; this one switches only DP-2.
         self.owner.write_text(str(self.other_launch()))
         self.hdr_file.write_text("HDMI-A-1\nDP-1\n")
 
@@ -365,8 +333,7 @@ class HdrListTests(Case):
         self.assertEqual(self.hdr_calls(), ["hdr disable HDMI-A-1,DP-1,DP-2"])
 
     def test_an_output_on_the_list_is_put_there_once(self):
-        # The earlier launch switched DP-1; a compositor that cannot say
-        # whether HDR is on has this one switch it again.
+        # A compositor that cannot say whether HDR is on has this launch switch DP-1 again.
         self.owner.write_text(str(self.other_launch()))
         self.hdr_file.write_text("DP-1\n")
 
@@ -375,8 +342,7 @@ class HdrListTests(Case):
         self.assertEqual(self.hdr_calls(), ["hdr disable DP-1"])
 
     def test_the_list_of_a_launch_that_is_gone_is_dropped(self):
-        # Its launch was killed before it could put them back; what it
-        # named is the user's now, like an output that was already on.
+        # A killed launch never put its outputs back, so what it named is the user's now.
         for previous in ("999999999", "", "not-a-pid", str(os.getpid())):
             with self.subTest(previous=previous):
                 self.calls.unlink(missing_ok=True)
@@ -396,8 +362,7 @@ class HdrListTests(Case):
         self.assertEqual(self.hdr_file.read_text(), "DP-1\n")
 
     def test_the_real_switch_function_is_given_the_list(self):
-        """hdr() with a stand-in for the Python tool: the outputs it is
-        handed are the list, comma separated."""
+        """hdr() hands the listed outputs, comma separated, to a stand-in for the Python tool."""
         tool = self.dir / "winsteam_hdr.py"
         tool.write_text(
             "import os, sys\n"
@@ -417,18 +382,10 @@ class HdrListTests(Case):
 
 
 class GpuReportTests(Case):
-    """The GPU profile a launch switches is put back at its teardown, and
-    what each step reports does not decide what happens. Written as
-    `switch && report || warn`, a report that failed after the switch
-    went through ran the warning too: it said the switch failed and
-    forgot the profile to restore, and the restore said FAILED after
-    restoring."""
+    """A launch's GPU profile is put back at teardown, whatever each step's report returns."""
 
     def launch(self):
-        """Take the session, switch from pci-old to pci-new as the script
-        does, then end (the EXIT trap tears down). Every report about the
-        switch and its restore fails, as a log that cannot be written
-        does; the tool writes down each call."""
+        """Take the session, switch from pci-old to pci-new and end, with every report failing."""
         start = SOURCE.index('        if [ "$GPU_PREV" = "$GAME_GPU" ]; then\n')
         end = SOURCE.index("\n    else\n", start)
         tool = self.dir / "gpu-tool"
@@ -466,8 +423,7 @@ class GpuReportTests(Case):
 
 
 class PrimaryFromAlreadyOnTests(unittest.TestCase):
-    """The session's primary monitor is the first ticked output in HDR: one
-    that was already on counts as much as one switched now."""
+    """The session's primary monitor is the first ticked HDR output, already on or switched now."""
 
     def accepted(self, said):
         script = function("hdr_accepted") + '\nhdr_accepted "$SAID"\n'

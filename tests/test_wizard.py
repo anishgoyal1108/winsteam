@@ -27,9 +27,7 @@ from winsteam.ui.wizard import OPT_IN, REQUIRED_STAGES, STAGES, STEP_TITLES
 REPO = Path(__file__).parents[1]
 SETUP_SCRIPT = (REPO / "winsteam-setup.sh").read_text()
 
-# The option parser and the defaults it starts from, taken out of the script
-# the wizard drives. Everything the wizard can ask for has to survive a trip
-# through this.
+# The option parser and the defaults it starts from, taken out of the script the wizard drives.
 _ARG_LOOP = SETUP_SCRIPT.split('for a in "$@"; do', 1)[1].split("\ndone", 1)[0]
 ACCEPTED_FLAGS = set(re.findall(r"--[a-z][a-z0-9-]*", _ARG_LOOP))
 SCRIPT_DEFAULTS = {
@@ -38,8 +36,7 @@ SCRIPT_DEFAULTS = {
         r"\b(DO_[A-Z_]+)=([01])\b", SETUP_SCRIPT.split('for a in "$@"; do', 1)[0])
 }
 
-# Which shell variable each stage key switches. Written out rather than derived
-# so a renamed stage shows up as a failure here instead of quietly matching.
+# Written out, not derived, so a renamed stage fails here instead of quietly matching.
 STAGE_VARIABLES = {
     "tool": "DO_TOOL",
     "patches": "DO_PATCHES",
@@ -62,11 +59,7 @@ STAGE_DEFAULTS = {key: default for key, _t, default, _b in STAGES}
 
 
 class Wizard:
-    """A SetupWizard with the QDialog base left out.
-
-    The pages, the navigation and every helper are the real ones; only the
-    dialog itself is stood in for, so a page can be driven without a window.
-    """
+    """A SetupWizard with the QDialog base left out, so a page can be driven without a window."""
 
     accept = None
 
@@ -100,8 +93,7 @@ class StageCatalogueTests(unittest.TestCase):
             self.assertIn(f"--no-{key}", ACCEPTED_FLAGS, key)
 
     def test_every_stage_starts_out_the_way_the_script_starts_out(self):
-        # A checkbox that shows "on" while the script defaults to off would
-        # silently skip work the user believes they asked for.
+        # A checkbox that shows "on" while the script defaults to off would silently skip work.
         self.assertEqual(set(STAGE_VARIABLES), set(STAGE_DEFAULTS))
         for key, variable in STAGE_VARIABLES.items():
             self.assertIn(variable, SCRIPT_DEFAULTS, variable)
@@ -122,9 +114,7 @@ class StageCatalogueTests(unittest.TestCase):
             self.assertTrue(STAGE_DEFAULTS[key], key)
 
     def test_the_per_account_stages_say_which_account_uses_them(self):
-        # Controller layouts and non-Steam games are copied under the
-        # Linux account's id, which the Windows client reads only for the
-        # account that signs in there.
+        # The Windows client reads the copied layouts and shortcuts only for the same account's id.
         blurbs = {key: blurb for key, _t, _d, blurb in STAGES}
         for key in ("migrate-controllers", "migrate-nonsteam"):
             self.assertIn("when the same account signs in there", blurbs[key])
@@ -159,11 +149,7 @@ class StageCatalogueTests(unittest.TestCase):
 
 
 class WizardCase(unittest.TestCase):
-    """Base for the tests that drive real pages.
-
-    Everything outside the process is redirected into a temporary directory:
-    the home directory, the config, the state directory and the tools folder.
-    """
+    """Base for the tests that drive real pages, with home, config and state in a temp directory."""
 
     flatpak = False
 
@@ -198,8 +184,7 @@ class WizardCase(unittest.TestCase):
         }))
         wizard.env.reload()
 
-        # Nothing in the wizard needs a real timer: the queued callbacks are
-        # collected and fired by hand so the tests stay synchronous.
+        # Queued timer callbacks are collected and fired by hand so the tests stay synchronous.
         self.timer = self.enterContext(patch.object(wizard, "QTimer"))
         self.wiz = self.make_wizard()
 
@@ -346,8 +331,7 @@ class NavigationTests(WizardCase):
         self.assertFalse(self.wiz.back_btn.isHidden())
 
     def test_back_stays_available_after_the_install(self):
-        # Re-reading the log or changing a setting afterwards is the user's
-        # call, not the wizard's.
+        # Re-reading the log or changing a setting afterwards is the user's call, not the wizard's.
         for index in (wizard.SetupWizard.PAGE_LOGIN,
                       wizard.SetupWizard.PAGE_DONE):
             self.goto(index)
@@ -399,8 +383,7 @@ class FlatpakNavigationTests(WizardCase):
 
 
 class FlatpakGateFollowsTheAdoptedSteamTests(WizardCase):
-    """The permission page is there when the Steam setup will run from is a
-    Flatpak, whatever the Steam WinSteam found by itself is."""
+    """The permission page is there when the Steam that setup will run from is a Flatpak."""
 
     def setUp(self):
         super().setUp()
@@ -408,8 +391,7 @@ class FlatpakGateFollowsTheAdoptedSteamTests(WizardCase):
             patch.object(wizard.perms, "check", return_value=[]))
         self.enterContext(
             patch.object(wizard.perms, "missing_capabilities", return_value=[]))
-        # Without WINSTEAM_FLATPAK the backend follows the Steam folder, by
-        # the rule winsteam/env.py shares with winsteam-env.sh.
+        # Without WINSTEAM_FLATPAK the backend follows the Steam folder, as winsteam-env.sh does.
         self.enterContext(patch.dict(os.environ))
         del os.environ["WINSTEAM_FLATPAK"]
         self.sandboxed = (self.home / ".var" / "app" / "com.valvesoftware.Steam"
@@ -467,8 +449,7 @@ class FlatpakGateFollowsTheAdoptedSteamTests(WizardCase):
         self.assertEqual(self.wiz.rail.titles, list(STEP_TITLES))
 
     def test_the_backend_is_asked_once_per_adopted_steam(self):
-        # The navigation asks on every page change, and an env for another
-        # Steam folder is resolved from disk.
+        # The navigation asks on every page change, and another Steam folder's env comes from disk.
         with patch.object(wizard.perms, "is_flatpak_backend",
                           wraps=wizard.perms.is_flatpak_backend) as asked:
             self.adopt(live=self.native, chosen=self.sandboxed)
@@ -493,8 +474,7 @@ class PrefixPageTests(WizardCase):
         self.assertIn("already exists", self.wiz.prefix_note.text())
 
     def test_a_folder_name_without_digits_is_flagged(self):
-        # protonfixes parses an app id out of the path and cannot cope without
-        # one, so the warning matters even though it is not fatal here.
+        # protonfixes parses an app id out of the path, so the warning matters though not fatal.
         target = self.root / "plainname"
         self.wiz.prefix_edit.setText(str(target))
         note = self.wiz.prefix_note.text()
@@ -503,8 +483,7 @@ class PrefixPageTests(WizardCase):
         self.assertEqual(self.wiz.prefix_note.property("tone"), "warning")
 
     def test_an_emptied_location_is_shown_as_a_warning(self):
-        # The first check must leave no colour of its own on the note, or it
-        # would outrank the warning tone the empty field asks for.
+        # The first check must leave no colour on the note, or it would outrank the warning tone.
         self.wiz.prefix_edit.setText(str(self.root / "prefix-9999998"))
         self.wiz.prefix_edit.setText("")
 
@@ -527,8 +506,7 @@ class PrefixPageTests(WizardCase):
         self.assertIn("GB free", self.wiz.prefix_note.text())
 
     def test_a_location_whose_size_cannot_be_read_is_still_accepted(self):
-        # Not knowing how much room there is is not a reason to refuse the
-        # location; only an empty one is.
+        # Not knowing how much room there is is no reason to refuse the location; an empty one is.
         import shutil
         with patch.object(shutil, "disk_usage", side_effect=OSError("no stat")):
             self.wiz.prefix_edit.setText(str(self.root / "unmeasured-1"))
@@ -610,10 +588,7 @@ class ProtonPageTests(WizardCase):
         self.assertEqual(self.wiz.tool_combo.count(), 2)
 
     def test_no_compatibility_verdicts_appear_on_the_entries(self):
-        # The list *is* the whitelist: every build offered has been measured
-        # against the bundled patches, so per-entry "(compatible)" or "needs
-        # a rebuilt payload" labels have nothing left to say. A release that
-        # is not known to fit is not listed at all.
+        # The list is the whitelist, so per-entry compatibility labels have nothing left to say.
         with self.releases(["9.0-3", "9.0-2"]):
             self.wiz.load_releases()
 
@@ -624,8 +599,7 @@ class ProtonPageTests(WizardCase):
                       self.wiz.tool_note.text())
 
     def test_the_newest_whitelisted_build_is_the_one_preselected(self):
-        # The updater's list is whitelisted builds newest-first, so the top
-        # entry is both the newest and known to install cleanly.
+        # The updater lists whitelisted builds newest first, so the top entry is the newest one.
         with self.releases(["9.0-4", "9.0-3", "9.0-2"]):
             self.wiz.load_releases()
 
@@ -640,8 +614,7 @@ class ProtonPageTests(WizardCase):
 
 
 class NewerWhitelistTests(WizardCase):
-    """Whether a newer whitelist was published is asked in a process of its
-    own. The page is drawn from what is on the machine and never waits."""
+    """A newer whitelist is asked for in a process of its own; the page never waits for it."""
 
     def setUp(self):
         super().setUp()
@@ -841,8 +814,7 @@ class LibraryPageTests(WizardCase):
         self.assertEqual(self.wiz.extra_libraries(), [str(extra)])
 
     def test_a_steamapps_folder_without_a_common_folder_adds_its_parent(self):
-        # A library nothing is installed in yet has no steamapps/common.
-        # Settings takes the folder above it; the wizard does the same.
+        # A library with nothing installed has no steamapps/common; the folder above it is taken.
         bare = self.root / "Bare"
         (bare / "steamapps").mkdir(parents=True)
         with patch.object(wizard.QFileDialog, "getExistingDirectory",
@@ -854,8 +826,7 @@ class LibraryPageTests(WizardCase):
         warned.assert_not_called()
 
     def test_a_prefix_typed_at_its_pfx_level_predicts_the_drive_it_mounts(self):
-        # The letters come from <root>/pfx/dosdevices, so a prefix typed as
-        # <root>/pfx is read as <root>, as Settings reads it.
+        # Letters come from <root>/pfx/dosdevices, so a prefix typed as <root>/pfx reads as <root>.
         typed = self.root / "other-9999990"
         (typed / "pfx" / "drive_c").mkdir(parents=True)
         (typed / "pfx" / "dosdevices").mkdir()
@@ -1139,8 +1110,7 @@ class PermissionPageTests(WizardCase):
         self.assertIn("the sandbox never replied", self.wiz.perm_status.text())
 
     def test_a_check_with_no_answer_is_reported_alongside_a_failure(self):
-        # Held back until the failures were cleared, an unanswered check only
-        # showed up after the user had already granted everything named.
+        # Held back, an unanswered check would show only after everything named was granted.
         denied = requirement("Steam library (Games)", self.root / "Games",
                              "read", ok=False)
         unknown = requirement("Wine prefix", self.prefix_root, "write", ok=None,
@@ -1332,9 +1302,7 @@ class PermissionPageTests(WizardCase):
 
 
 class PermissionPageWordingTests(WizardCase):
-    """What the page says above its list follows what the check found. It
-    read "cannot reach these paths yet ... the install would fail partway
-    through" above "The sandbox can reach everything it needs." once."""
+    """What the page says above its list follows what the check found."""
 
     flatpak = True
 
@@ -1400,8 +1368,7 @@ class PermissionPageWordingTests(WizardCase):
 
 class SignInPageWordingTests(WizardCase):
     def test_the_page_does_not_say_steam_is_downloading(self):
-        # It opens before anything has been started: the client starts when
-        # its button is pressed.
+        # It opens before anything has been started: the client starts when its button is pressed.
         self.goto(wizard.SetupWizard.PAGE_LOGIN)
         page = self.wiz.pages.widget(wizard.SetupWizard.PAGE_LOGIN)
         said = " ".join(label.text() for label in page.findChildren(QLabel))
@@ -1429,8 +1396,7 @@ class CommandRowTests(WizardCase):
         row = wizard.CommandRow("flatpak override --user")
         row.btn.click()
         self.assertEqual(row.btn.text(), "Copied")
-        # The revert timer is owned by the button so a deleted row cannot
-        # leave one behind. Fire it directly instead of waiting 1.4 seconds.
+        # The button owns the revert timer; fire it directly instead of waiting 1.4 seconds.
         from PyQt6.QtCore import QTimer
         timer, = row.btn.findChildren(QTimer)
         timer.stop()
@@ -1525,8 +1491,7 @@ class InstallTests(WizardCase):
         self.assertEqual(self.process.call_count, 1)
 
     def test_the_wizard_is_pinned_while_the_install_runs(self):
-        # Neither direction may be taken while a process is live, or the run
-        # is left behind with nothing watching it.
+        # Neither direction may be taken while a process is live, or nothing watches the run.
         self.goto(wizard.SetupWizard.PAGE_INSTALL)
         self.wiz.start_install()
         self.assertFalse(self.wiz.next_btn.isEnabled())
@@ -1570,8 +1535,7 @@ class InstallTests(WizardCase):
         self.assertEqual(self.process.call_count, 2)
 
     def test_a_second_run_that_fails_is_retried_not_skipped(self):
-        # The first run's success must not carry over to a run started
-        # again from the summary: Next after that one fails retries setup.
+        # The first run's success must not carry over to a run started again from the summary.
         self.goto(wizard.SetupWizard.PAGE_INSTALL)
         self.wiz.start_install()
         self.wiz._finished(0)
@@ -1674,8 +1638,7 @@ class InstallNavigationTests(WizardCase):
         self.enterContext(patch("winsteam.ui.wizard.write_config"))
 
     def test_back_is_out_of_the_way_while_the_install_runs(self):
-        # Greyed out but still on screen reads as "this might come back";
-        # while a process is live it cannot.
+        # Greyed out reads as "this might come back"; while a process is live it cannot.
         self.goto(wizard.SetupWizard.PAGE_INSTALL)
         self.wiz.start_install()
 
@@ -1801,8 +1764,7 @@ class SignInTests(WizardCase):
         self.script = self.tools / "run-winsteam-safe.sh"
         self.script.write_text("#!/bin/sh\n")
         self.runner = self.enterContext(patch.object(wizard, "Runner"))
-        # What a real Runner says of a client nobody stopped; a Mock's own
-        # attribute would be a truthy answer.
+        # What a real Runner says of a client nobody stopped; a Mock's attribute would be truthy.
         self.runner.return_value.ended_by_stop = False
         self.output = self.enterContext(patch.object(wizard, "OutputDialog"))
 
@@ -1834,8 +1796,7 @@ class SignInTests(WizardCase):
         self.assertFalse(self.output.called)
 
     def test_a_client_the_wizard_closed_itself_is_not_one_that_did_not_start(self):
-        # After "I've signed in" the wizard stops the client; the wrapper
-        # then ends with the stop's code, 70 seconds after it started.
+        # The wizard stops the client after the sign-in; the wrapper then ends with the stop's code.
         self.wiz._open_client()
         with patch.object(wizard.subprocess, "run",
                           return_value=completed()):
@@ -1858,8 +1819,7 @@ class SignInTests(WizardCase):
         self.assertTrue(self.output.return_value.exec.called)
 
     def test_a_stop_that_fails_still_marks_the_end_as_the_wizards_doing(self):
-        # The forced stop is what ends the wrapper then; its end is no
-        # failed start either.
+        # The forced stop is what ends the wrapper then; its end is no failed start either.
         self.wiz._open_client()
         with patch.object(wizard.subprocess, "run",
                           side_effect=[completed(returncode=1), completed()]):
@@ -1870,8 +1830,7 @@ class SignInTests(WizardCase):
         self.assertFalse(self.output.called)
 
     def test_a_client_somebody_else_stopped_later_did_start(self):
-        # Started here, closed later with Force Kill or winsteam-stop.sh:
-        # the wrapper ends by a signal.
+        # Started here, closed later with Force Kill or winsteam-stop.sh: a signal ends the wrapper.
         self.wiz._open_client()
         self.wiz._client_runner.ended_by_stop = True
 
@@ -1967,8 +1926,7 @@ class FinishingTests(WizardCase):
         self.assertIn("--force", self.calls[1])
 
     def test_a_client_that_will_not_stop_is_raised_rather_than_ignored(self):
-        # Migrating while the client is up loses the changes, so this has to
-        # be an error and not a note.
+        # Migrating while the client is up loses the changes, so this is an error and not a note.
         with self.shell([completed(returncode=1, stdout="steam.exe alive\n")]):
             with self.assertRaises(RuntimeError) as raised:
                 self.wiz._stop_client()
@@ -2048,8 +2006,6 @@ class DonePageTests(WizardCase):
         return owner
 
     def test_from_the_launcher_the_launcher_is_brought_forward_not_started(self):
-        # The wizard is only ever opened from the launcher, so "Open the
-        # game launcher" used to put a second launcher beside the first.
         owner = self.from_launcher()
         with patch.object(wizard.subprocess, "Popen") as popen:
             self.wiz._launch_launcher_and_close()
@@ -2060,8 +2016,7 @@ class DonePageTests(WizardCase):
         owner.activateWindow.assert_called_once_with()
 
     def test_from_the_launcher_the_client_is_started_by_the_launcher(self):
-        # Its output belongs in the Run Log, and its end to a window that
-        # is still there.
+        # Its output belongs in the Run Log, and its end to a window that is still there.
         owner = self.from_launcher()
         (self.tools / "run-winsteam-safe.sh").write_text("#!/bin/sh\n")
         with patch.object(wizard, "Runner") as runner:
@@ -2152,8 +2107,7 @@ class ConstructionTests(WizardCase):
             (False, False, False, [], True, None))
 
     def test_every_field_the_stand_in_seeds_is_on_a_real_wizard(self):
-        # make_wizard seeds by hand what __init__ declares; a field it
-        # seeds that the wizard no longer has is a stand-in gone stale.
+        # make_wizard seeds by hand what __init__ declares; a field the wizard lacks is stale.
         dialog = wizard.SetupWizard()
         self.addCleanup(dialog.deleteLater)
         for name in vars(self.wiz):
@@ -2200,8 +2154,7 @@ class FinishingSequenceTests(WizardCase):
 
 
 class BetaBranchTests(WizardCase):
-    """The branch is changed only when the box says something else than
-    the client in the chosen prefix is on."""
+    """The branch is changed only when the box differs from the client's in the chosen prefix."""
 
     def put_on_beta(self, prefix_root, branch="publicbeta"):
         package = (Path(prefix_root) / "pfx" / "drive_c" / "Program Files (x86)"
@@ -2270,8 +2223,7 @@ class BetaBranchTests(WizardCase):
 
 
 class FinishingLaunchOptionsTests(WizardCase):
-    """The launch options are brought across after the sign-in only when
-    their box was ticked, and the page names the step while it runs."""
+    """Launch options are brought across after the sign-in only when their box was ticked."""
 
     def run_steps(self):
         wiz = self.wiz
@@ -2316,8 +2268,7 @@ class FinishingLaunchOptionsTests(WizardCase):
 
 
 class WizardClientOutlivesTests(WizardCase):
-    """The client the sign-in page starts has a log file of its own, so
-    closing the wizard or the launcher does not end it."""
+    """The sign-in page's client has its own log file, so closing the wizard does not end it."""
 
     def setUp(self):
         super().setUp()
@@ -2407,8 +2358,7 @@ class FinishWithoutSignInTests(WizardCase):
 
 
 class FinishingProblemTests(WizardCase):
-    """A finishing step that did not do its work is said on the last
-    page; the sign-in page's note, which named it, is left at once."""
+    """A finishing step that did not do its work is said on the last page."""
 
     def setUp(self):
         super().setUp()
@@ -2549,8 +2499,7 @@ class FinishingProblemTests(WizardCase):
 
 
 class AdoptedSteamRootTests(WizardCase):
-    """A whole Steam installation setup will adopt is written down and
-    is what the permissions page checks."""
+    """A whole Steam installation setup will adopt is written down and checked for permissions."""
 
     flatpak = True
 
@@ -2657,8 +2606,7 @@ class ToolsMoveTextTests(WizardCase):
 
 class PackageEdgeTests(unittest.TestCase):
     def test_the_wizard_loads_no_settings_service(self):
-        # The wizard is a ui/ module: what it shares with the settings window
-        # comes from compat and ui.widgets, never from winsteam.settings.
+        # What the wizard shares with the settings window comes from compat and ui.widgets.
         result = subprocess.run(
             [sys.executable, "-B", "-c",
              "import sys, winsteam.ui.wizard; "

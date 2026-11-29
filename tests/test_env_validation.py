@@ -243,8 +243,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         show_warning.assert_called_once_with(
             section, "DXVK Sarek", SAREK_WARNING
         )
-        # The async branch is the reason the warning exists at all, so the
-        # anti-cheat sentence is what the dialog has to carry.
+        # The async branch is why the warning exists, so the dialog carries the anti-cheat sentence.
         self.assertIn("async branch", SAREK_WARNING)
         self.assertIn("anti-cheat", SAREK_WARNING)
 
@@ -286,11 +285,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertEqual(validate_environment(entries, "vkd3d", "nvidia"), [])
 
     def test_the_previous_global_environment_names_two_removed_settings(self):
-        """What was valid on cachyos-wineland-11.0-20260713.2rc is not now.
-
-        Neither name has a reader in wineland-11.0-20261124, and DXVK_HDR,
-        which sat beside them, is still fine.
-        """
+        """Two names the build does not read are reported; DXVK_HDR beside them is fine."""
         entries = parse_environment(
             "DXVK_HDR=1 PROTON_CLOAK_OCCLUDERS=cover "
             "PROTON_VKD3D_LOWLATENCY=1",
@@ -519,7 +514,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         async_issues = [i for i in issues if i.entry.key == "DXVK_ASYNC"]
         self.assertEqual([i.category for i in async_issues], ["Unsupported option"])
         self.assertIn("graphics pipeline libraries", async_issues[0].reason)
-        # The Sarek off switch it used to point at is gone from the build too.
+        # The reason does not point at a Sarek off switch the build does not read.
         self.assertNotIn("DXVK_DISABLE_DYASYNC", async_issues[0].reason)
 
     def test_dxvk_hud_is_known_in_the_installed_build(self):
@@ -550,11 +545,7 @@ class EnvironmentValidationTests(unittest.TestCase):
         self.assertTrue(any("read by D7VK" in issue.reason for issue in issues))
 
     def test_the_d7vk_switch_belongs_to_the_renderer_selector(self):
-        """Choosing the DirectX 3-7 renderer already emits PROTON_D7VK_DDRAW.
-
-        winsteam-game.sh appends the renderer's output after the game's own
-        ENV, so a hand-written copy is overwritten rather than honoured.
-        """
+        """The renderer selector emits PROTON_D7VK_DDRAW after the game's ENV, overriding a copy."""
         entry = EnvEntry("PROTON_D7VK_DDRAW", "1", "game", 0)
 
         issues = validate_environment([entry], "d7vk", "amd")
@@ -923,8 +914,7 @@ class ValidationModuleShapeTests(unittest.TestCase):
 
 
 class LayerDetectionTests(unittest.TestCase):
-    """Finding installed implicit Vulkan layers without walking whole Flatpak
-    runtime trees (which stalled the game panel for seconds)."""
+    """Finding installed implicit Vulkan layers without walking whole Flatpak runtime trees."""
 
     def setUp(self):
         import winsteam.vulkan_layers as layers
@@ -984,8 +974,7 @@ class LayerDetectionTests(unittest.TestCase):
         self.assertTrue(self.V.layer_installed("ENABLE_GAMESCOPE_WSI"))
 
     def test_a_manifest_outside_the_layer_path_is_not_walked_into(self):
-        # Guards the performance fix: only the known implicit_layer.d shape is
-        # read, not every JSON buried anywhere in the runtime tree.
+        # Only the known implicit_layer.d shape is read, not every JSON in the runtime tree.
         runtime = self.tmp / "runtime"
         decoy = (runtime / "org.test.Platform" / "x86_64" / "1.0" / "active"
                  / "files" / "lib" / "some" / "deep" / "tree" / "decoy.json")
