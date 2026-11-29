@@ -33,7 +33,7 @@ It is also one launcher for the Wine compatibility layers and tools a game needs
 - "Recently played" and "Release date" list the newest game first.
 - Settings can back up, restore and reset WinSteam's data. An unreadable library list, games file or renderer profile stops a save and loses nothing.
 - WinSteam checks for its own releases and replaces its files only when they are neither a package nor a git checkout.
-- The scripts name what is missing ("no Steam installation was found", "no build is installed") and print short usage texts.
+- The scripts name what is missing ("no Steam installation was found", "no Proton build is installed") and print short usage texts.
 - The package is built for `x86_64` and lists every program it calls as a dependency.
 
 ## Known issues
@@ -43,6 +43,7 @@ It is also one launcher for the Wine compatibility layers and tools a game needs
 - Steam's Flatpak GPU overrides beat a game's GPU choice. The launcher warns and names the override.
 - An accelerated Steam interface on a GPU no monitor is connected to adds load on the GPU your monitors use while the Steam window animates.
 - An HDR10 picture rarely comes up as SDR (2 of 34 test runs); the cause is not known.
+- The launcher lists the games of the account that last signed in to Windows Steam.
 - The overlay may not work in some 32-bit games, and X11 sessions are not the focus.
 
 [`patches/README.md`](patches/README.md) describes the patch modules, the build list and the measurements behind them.
