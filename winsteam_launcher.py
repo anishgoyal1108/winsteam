@@ -1861,7 +1861,7 @@ class Launcher(QMainWindow):
                 "says, but no HDR output is selected above. The game will "
                 "render HDR and the desktop will map it back to SDR."
                 "\n\nTick the monitors you want HDR on. The variable is not "
-                "needed once a monitor is ticked: HDR follows the desktop.")
+                "needed then: a launch with a monitor ticked sets it itself.")
         return True
 
     def _renderer_resolved(self):

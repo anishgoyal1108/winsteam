@@ -3364,7 +3364,8 @@ class HdrAdviceTests(LauncherWidgetTest):
         self.assertIn("no HDR output is selected", message)
         # It is described as the override it now is, not as a requirement.
         self.assertIn("whatever the desktop says", message)
-        self.assertIn("HDR follows the desktop", message)
+        self.assertIn("a launch with a monitor ticked sets it itself", message)
+        self.assertNotIn("HDR follows the desktop", message)
 
     def test_an_old_nvidia_driver_offers_the_presentation_layer_first(self):
         window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
