@@ -40,7 +40,7 @@ class SetupArgumentParsingTests(unittest.TestCase):
         (self.home / "logs").mkdir()
 
     def test_an_unknown_option_is_refused_with_the_option_menu(self):
-        # A typo used to fall through and run every stage with defaults.
+        # A typo must not fall through and run every stage with defaults.
         result = run_setup("run", "--bogus-option", home=self.home)
 
         self.assertEqual(result.returncode, 2)
@@ -48,8 +48,7 @@ class SetupArgumentParsingTests(unittest.TestCase):
         self.assertIn("--[no-]tool", result.stderr)
 
     def test_the_flags_the_wizard_generates_are_all_accepted(self):
-        # The wizard builds its command line from these exact spellings; any
-        # of them being refused breaks the guided install.
+        # The wizard builds its command line from these exact spellings.
         flags = [
             "--no-tool", "--no-patches", "--no-prefix", "--no-client",
             "--no-library", "--no-graphics", "--no-desktop",
@@ -68,15 +67,7 @@ class SetupArgumentParsingTests(unittest.TestCase):
 
 
 class SetupToolDirTests(unittest.TestCase):
-    """--tool-tag has to repoint the tool directory, not just the download.
-
-    winsteam-env.sh resolves WINSTEAM_TOOL_DIR before the arguments are parsed,
-    from the configured build or the newest one on disk. Setup used to keep
-    that stale directory for the rest of the run, so an install of a different
-    release landed in the requested directory while the patch step ran against
-    the previously selected one -- and the version-pinned Wine patch refused it
-    with "supports <tag>, not <other tag>" on every single first-time setup.
-    """
+    """--tool-tag has to repoint the tool directory, not just the download."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -87,8 +78,7 @@ class SetupToolDirTests(unittest.TestCase):
         self.compat = self.home / "steam" / "compatibilitytools.d"
         for tag in ("wanted-tag", "stale-tag"):
             (self.compat / tag).mkdir(parents=True)
-        # Only the requested build is a real tool, so "compat tool installed"
-        # answers which directory the run settled on.
+        # Only the requested build is a real tool, so the check tells which directory the run uses.
         (self.compat / "wanted-tag" / "proton").write_text("#!/bin/sh\n")
 
     def _verify(self, *args):
@@ -100,7 +90,7 @@ class SetupToolDirTests(unittest.TestCase):
             "WINSTEAM_LOG_DIR": str(self.home / "logs"),
             "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
             "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
-            # The stale selection the bug used to keep hold of.
+            # A configured selection other than the requested build.
             "WINSTEAM_TOOL": "stale-tag",
         })
         return subprocess.run(
@@ -119,13 +109,7 @@ class SetupToolDirTests(unittest.TestCase):
 
 
 class UpdaterCompatibilityTests(unittest.TestCase):
-    """Only whitelisted builds install; everything else is refused up front.
-
-    The verdict itself is still the patch step's, which measures the tree it
-    extracted; the whitelist only saves the download when that answer was
-    already recorded -- or not recorded at all, which under the whitelist
-    model is equally a refusal: an unmeasured release is not shipped.
-    """
+    """Only whitelisted builds install; everything else is refused up front."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -144,13 +128,10 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             "WINSTEAM_CACHE": str(self.home / "cache"),
             "WINSTEAM_STEAM_ROOT": str(self.home / "steam"),
             "WINSTEAM_PREFIX_ROOT": str(self.home / "prefix"),
-            # An empty directory for a release feed: the tests that get past
-            # the guard used to ask GitHub itself for their made-up tags.
+            # An empty directory for a release feed, so made-up tags never reach GitHub.
             "WINSTEAM_GITHUB_API": f"file://{self.home / 'feed'}",
             "WINSTEAM_GITHUB": f"file://{self.home / 'feed'}",
-            # An address with nothing behind it: the copy in the cache is
-            # read (it is not with the fetch turned off), and nothing
-            # replaces it.
+            # An address with nothing behind it: the cached copy is read and nothing replaces it.
             "WINSTEAM_COMPAT_INDEX_URL": f"file://{self.home / 'feed' / 'index'}",
         })
         environment.update(extra)
@@ -159,12 +140,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             capture_output=True, text=True, env=environment, timeout=60)
 
     def _record(self, tag, status):
-        """An index in the cache, which is the copy the updater reads first.
-
-        Made-up tags on purpose: a real one would send the updater to GitHub
-        for the asset, and a *supported* real one would send it on to download
-        320 MB. What is under test is the guard, not the release list.
-        """
+        """An index in the cache, the copy the updater reads first, with made-up tags."""
         index = self.home / "cache" / "compat-index.json"
         index.write_text(json.dumps({
             "schema": 1, "patchset": PATCHSET,
@@ -182,8 +158,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         self.assertNotIn("downloading", result.stdout)
 
     def test_the_refusal_repeats_what_was_measured(self):
-        # "Incompatible" used to mean one thing (the Wine ABI). It now means a
-        # required patch does not fit, and the index says which one.
+        # "Incompatible" means a required patch does not fit, and the index says which one.
         index = self.home / "cache" / "compat-index.json"
         index.write_text(json.dumps({
             "schema": 1, "patchset": PATCHSET,
@@ -206,9 +181,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         self.assertIn("WINSTEAM_IGNORE_COMPAT_INDEX=1", result.stderr)
 
     def test_the_override_gets_past_the_recorded_verdict(self):
-        # It cannot install anything the patch step would reject -- that step
-        # measures the tree itself -- it only agrees to spend the bandwidth.
-        # Getting as far as the (nonexistent) release is the whole assertion.
+        # The override only allows the download: reaching the nonexistent release is the assertion.
         self._record("made-up-unpatchable-tag", "incompatible")
 
         result = self._update("made-up-unpatchable-tag",
@@ -226,9 +199,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         self.assertIn("no asset", result.stderr)
 
     def test_a_build_nobody_has_measured_is_refused_as_unwhitelisted(self):
-        # The whitelist model ships only measured builds. An unmeasured
-        # release is not an error in the index, but it is not installable
-        # either -- the refusal points at the process that whitelists it.
+        # A release not on the whitelist is refused, and the refusal names the process that adds it.
         result = self._update("made-up-unmeasured-tag")
 
         self.assertNotEqual(result.returncode, 0)
@@ -269,11 +240,7 @@ class UpdaterCompatibilityTests(unittest.TestCase):
             capture_output=True, text=True, env=environment, timeout=60)
 
     def test_the_list_is_the_whitelist_ordered_by_build_epoch(self):
-        # Tags do not sort chronologically -- upstream's ".beta10" predates
-        # its ".1" -- so the order has to come from the recorded epochs.
-        # The cache index wins over the shipped one per tag, but the shipped
-        # copy's own (real) entries still merge in, so assert on order of the
-        # made-up tags rather than on the exact list.
+        # Tags do not sort chronologically, so the order has to come from the recorded epochs.
         self._whitelist({"made-up-older-tag": 100, "made-up-newer-tag": 200})
 
         result = self._list("--plain")
@@ -285,14 +252,10 @@ class UpdaterCompatibilityTests(unittest.TestCase):
 
 
 class WinelandPatchTagTests(unittest.TestCase):
-    """The tag files the shell half reads must be where it looks for them. A
-    stray ../ once sent the cross-GPU CEF patch to a nonexistent repo-root
-    copy, so the check reported the tag missing and refused every launch."""
+    """The tag files the shell half reads must be where it looks for them."""
 
     def test_no_file_names_a_build_for_setup_to_default_to(self):
-        # patches/supported-tag did, until 2026-11-26: setup then moved every
-        # install that used another whitelisted build back onto it. What a
-        # fresh install gets is the newest build on the whitelist.
+        # A fresh install gets the newest build on the whitelist, not one named in a file.
         self.assertFalse((ROOT / "patches" / "supported-tag").exists())
         self.assertNotIn("supported-tag", "\n".join(
             line for line in (ROOT / "winsteam-setup.sh").read_text().splitlines()
@@ -304,8 +267,7 @@ class WinelandPatchTagTests(unittest.TestCase):
         self.assertTrue(tag.read_text().strip())
 
     def test_the_patch_check_does_not_report_its_tag_file_missing(self):
-        # Run the real check against an empty tool dir. It fails later (the
-        # tree cannot be measured), but must get past reading the tag.
+        # The real check against an empty tool dir fails later, but must get past reading the tag.
         with tempfile.TemporaryDirectory() as tool:
             result = subprocess.run(
                 ["sh", str(ROOT / "patches" / "30-wine-cross-gpu-cef.sh"),
@@ -339,10 +301,7 @@ STOCK_SALKIM_PROTON = (
 
 
 class ToolAutoDetectTests(unittest.TestCase):
-    """With no WINSTEAM_TOOL configured, winsteam-env.sh picks the build that
-    carries the module-10 marker. Keying on the PROTON_NATIVE_STEAM string
-    stopped working the day upstream shipped that variable: every stock
-    build matched, and a stock build cannot run the Windows client."""
+    """With no WINSTEAM_TOOL set, winsteam-env.sh picks the build with the module-10 marker."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -372,8 +331,7 @@ class ToolAutoDetectTests(unittest.TestCase):
         self.assertEqual(self._resolved(), "patched-older")
 
     def test_with_nothing_patched_the_newest_build_is_still_named(self):
-        # So the tooling can report what is wrong with it, rather than point
-        # at a directory that does not exist.
+        # So the tooling can report what is wrong with it, not point at a missing directory.
         self._tool("stock-older", STOCK_SALKIM_PROTON, 1_700_000_000)
         self._tool("stock-newer", STOCK_SALKIM_PROTON, 1_800_000_000)
 
@@ -390,10 +348,7 @@ class ToolAutoDetectTests(unittest.TestCase):
 
 
 class CefResolutionTests(unittest.TestCase):
-    """GPU acceleration of the client UI needs a build that presents across
-    GPUs: the cross-GPU CEF payload installed in it, or a winewayland that
-    does it unaided. Where neither holds the resolver falls back to software
-    and says why, instead of refusing to launch or pretending."""
+    """Where a build cannot present across GPUs, the resolver picks software and says why."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -406,9 +361,7 @@ class CefResolutionTests(unittest.TestCase):
         for name in ("win32u.so", "winewayland.so"):
             (self.libraries / name).write_bytes(b"this build's own " + name.encode())
 
-        # The scripts ask winsteam_gpu.py about this machine's GPUs and its
-        # compositor. A home that is the real one except for that tool keeps
-        # these tests from depending on the machine they run on.
+        # A home that is the real one except for winsteam_gpu.py, so no test reads real GPUs.
         self.winsteam_home = self.home / "winsteam-home"
         self.winsteam_home.mkdir()
         for entry in ROOT.iterdir():
@@ -417,11 +370,7 @@ class CefResolutionTests(unittest.TestCase):
             if entry.suffix in (".sh", ".py") or entry.name in (
                     "patches", "winsteam", "VERSION"):
                 (self.winsteam_home / entry.name).symlink_to(entry)
-        # The real GPU command line on stand-in hardware: what the desktop
-        # is shown on (STAND_IN_DRIVES_DISPLAY: 0 this GPU, 1 another, 3
-        # cannot be told), whether Steam's Flatpak overrides pin rendering
-        # elsewhere (STAND_IN_PINNED_ELSEWHERE=0), and every GPU but
-        # "no-such-gpu" existing. STAND_IN_BROKEN=1 makes it fail outright.
+        # A stand-in winsteam_gpu.py whose answers the STAND_IN_* variables set.
         stand_in = self.winsteam_home / "winsteam_gpu.py"
         stand_in.write_text(
             "#!/usr/bin/env python3\n"
@@ -461,8 +410,7 @@ class CefResolutionTests(unittest.TestCase):
                     if ":" in line)
 
     def test_the_shell_keeps_no_copy_of_the_rule(self):
-        # winsteam/compat.py decides (cef_resolve); the scripts ask it once
-        # through winsteam_cef_resolve and keep nothing of their own.
+        # winsteam/compat.py decides; the scripts ask it once through winsteam_cef_resolve.
         defined = re.findall(r"^(winsteam_cef_\w+)\(\)",
                              (ROOT / "winsteam-cef.sh").read_text(), re.M)
         called = set(re.findall(r"\bwinsteam_cef_\w+",
@@ -524,8 +472,7 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("payload is not installed in a-build", report["decision"])
 
     def test_the_fallback_does_not_need_a_valid_gpu_selection(self):
-        # Without the payload nothing is accelerated, so a missing or stale
-        # GPU choice is not a reason to refuse the launch.
+        # Without the payload nothing is accelerated, so a bad GPU choice is no reason to refuse.
         result = subprocess.run(
             ["sh", "-c", f". {ROOT / 'winsteam-env.sh'}; "
              f". {ROOT / 'winsteam-cef.sh'}; winsteam_cef_resolve; echo rc=$?"],
@@ -541,15 +488,12 @@ class CefResolutionTests(unittest.TestCase):
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
                                WINSTEAM_CEF_GPU="no-such-gpu")
 
-        # No GPU by that name on any machine, so resolution stops at the GPU
-        # lookup -- which is the point: it got past the payload question.
+        # No GPU has that name: stopping at the GPU lookup shows it got past the payload question.
         self.assertNotIn("payload is not installed", report["decision"])
         self.assertNotEqual(report["flag"].strip(), "-cef-disable-gpu")
 
     def test_gpu_on_a_build_that_needs_no_payload_is_not_downgraded(self):
-        # wineland-11.0-20261124 and later: the build's own winewayland
-        # identifies the compositor GPU, the string below being how that is
-        # recognised (winsteam_compat.NATIVE_CROSS_GPU_MARKER).
+        # The build's own winewayland identifies the compositor GPU; this string is its marker.
         library = self.libraries / "winewayland.so"
         library.write_bytes(
             library.read_bytes()
@@ -575,8 +519,7 @@ class CefResolutionTests(unittest.TestCase):
             + b"\0compositor main device PCI identity unavailable\n\0")
 
     def test_big_picture_is_accelerated_where_desktop_mode_is(self):
-        # Big Picture on the display GPU ran clean (kwin_wayland at a
-        # median of 11 %, 2026-11-27), so it has no rule of its own.
+        # Big Picture on the display GPU has no rule of its own.
         self._make_native()
 
         for arguments in ("", "-gamepadui", "-bigpicture", "-tenfoot",
@@ -592,7 +535,6 @@ class CefResolutionTests(unittest.TestCase):
                                  "GPU acceleration, 0000:01:00.0")
 
     def test_big_picture_across_gpus_without_the_payload_is_software(self):
-        # The 2888 % Big Picture cost the compositor was this case.
         self._make_native()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -634,10 +576,7 @@ class CefResolutionTests(unittest.TestCase):
                       codes["-gamepadui"])
 
     def test_an_interface_gpu_off_the_display_is_software_with_a_reason(self):
-        # Drawn correctly across GPUs, and the compositor pays for it:
-        # kwin_wayland at about 2600 % of 3200 % from the first frame of the
-        # desktop-mode client (measured 2026-11-26, UI on an RTX 5090,
-        # display on an RX 9060 XT).
+        # Across GPUs the frames are drawn correctly but the compositor pays for it heavily.
         self._make_native()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -651,10 +590,7 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("the desktop is shown on another GPU", report["decision"])
 
     def test_the_payload_keeps_acceleration_on_a_gpu_off_the_display(self):
-        # With the payload the frames reach the desktop's GPU through system
-        # memory: kwin_wayland at 13 % (median) where it was 2600 % without
-        # (measured 2026-11-26, same pair of GPUs). Not a fallback, and the
-        # decision says which way the frames go.
+        # With the payload the frames reach the desktop's GPU through system memory: not a fallback.
         self._install_payload()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -690,8 +626,6 @@ class CefResolutionTests(unittest.TestCase):
                          "GPU acceleration, 0000:01:00.0")
 
     def test_the_payload_accelerates_big_picture(self):
-        # 7 % of one core for kwin_wayland in Big Picture with the payload,
-        # 2888 % without (same measurement).
         self._install_payload()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -703,9 +637,7 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("GPU acceleration", report["decision"])
 
     def test_a_selection_the_flatpak_overrides_disagree_with_is_software(self):
-        # The sandbox has the last word on the GPU variables, so the
-        # interface renders on the pinned card whatever is selected: picking
-        # the display GPU does not put it there.
+        # The sandbox has the last word on the GPU variables: the pinned card renders the interface.
         self._make_native()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -731,8 +663,7 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("GPU acceleration", report["decision"])
 
     def test_a_display_that_cannot_be_told_keeps_acceleration(self):
-        # Only a known mismatch drops it: a desktop that cannot be asked, or
-        # several cards with something plugged in, is not one.
+        # Only a known mismatch drops it: a desktop that cannot be asked is not one.
         self._make_native()
 
         report = self._resolve(WINSTEAM_CEF_MODE="gpu",
@@ -825,8 +756,7 @@ class CefResolutionTests(unittest.TestCase):
         self.assertIn("configured", report["decision"])
 
     def _game_gpu_decision(self, uimode, **extra):
-        """Run winsteam-game.sh's own block that decides whether the game is
-        tied to the interface GPU, and report what it decided."""
+        """Run winsteam-game.sh's block that decides whether the game follows the interface GPU."""
         source = (ROOT / "winsteam-game.sh").read_text()
         match = re.search(
             r'^case "\$\{GAME_UIMODE:-desktop\}" in\n.*?'
@@ -848,8 +778,7 @@ class CefResolutionTests(unittest.TestCase):
                                   **extra)).stdout
 
     def test_a_big_picture_game_follows_the_interface_gpu_too(self):
-        # The game launcher reaches the resolver's verdict, which is
-        # desktop mode's for Big Picture now.
+        # The game launcher reaches the resolver's verdict, which is desktop mode's for Big Picture.
         self._make_native()
 
         output = self._game_gpu_decision("bigpicture")
@@ -916,13 +845,7 @@ class CefResolutionTests(unittest.TestCase):
 
 
 class CefGateStateTableTests(unittest.TestCase):
-    """Whether the Steam interface is accelerated, asked in every state the
-    rule knows, of both halves: winsteam-cef.sh, which the client start
-    runs, and winsteam.compat, which Settings and the launcher's Play ask.
-    On a simulated machine (tests/_machines.py), with the real scripts and
-    sandbox tool trees: an AMD card shows the desktop (Plasma, DP-1), an
-    NVIDIA card renders and has nothing plugged in, and Steam is the
-    Flatpak."""
+    """Interface acceleration in every state the rule knows, asked of shell and Python alike."""
 
     WHY_DISPLAY = "the desktop is shown on another GPU"
     WHY_PINNED = "Steam's Flatpak overrides pin rendering to another GPU"
@@ -982,12 +905,7 @@ class CefGateStateTableTests(unittest.TestCase):
         self.assertEqual(python, (True, "bridged"))
 
     def test_applied_and_then_the_trees_payload_refreshed(self):
-        # The build holds the payload an earlier WinSteam installed, the
-        # build's own libraries kept beside it; this tree carries another.
-        # Nothing can vouch for those two libraries any more, so the
-        # payload is not active (patches/30 `active`), although they are
-        # not the build's own either. Being built from such a build's
-        # source, they carry the marker, so acceleration is usable.
+        # An earlier payload's libraries are not the active payload, but they carry the marker.
         from tests._machines import NATIVE_MARKER
 
         tool = self.machine.build(native=True, payload=False)
@@ -1042,9 +960,7 @@ class CefGateStateTableTests(unittest.TestCase):
         self.assertEqual(python, (True, "sandbox"))
 
     def test_the_overrides_pin_elsewhere_and_the_desktop_cannot_be_asked(self):
-        # GNOME, and a monitor on each card: which one shows the desktop
-        # cannot be told. The overrides still decide where the interface is
-        # drawn, so the selection says nothing about it.
+        # GNOME and a monitor on each card: the desktop's card cannot be told, the overrides decide.
         self.machine.build(native=True)
         self.machine.gnome()
         connector = self.machine.drm / "card1-HDMI-A-1"
@@ -1059,8 +975,7 @@ class CefGateStateTableTests(unittest.TestCase):
         self.assertEqual(python, (True, "sandbox"))
 
     def test_the_waiver_set_only_in_the_config_file(self):
-        # winsteam-env.sh exports every WINSTEAM_* line of the config file,
-        # so the shell honours it there; so does the Python half.
+        # Both halves honour a WINSTEAM_* line that is set only in the config file.
         self.machine.build(native=False, payload=False)
         self.machine.configure(WINSTEAM_CEF_FORCE_GPU="1")
 
@@ -1072,9 +987,7 @@ class CefGateStateTableTests(unittest.TestCase):
 
 
 class CheckScopeTests(unittest.TestCase):
-    """reapply-wineland-patches.sh --check --tool-only asks about the build
-    alone. The launch gate uses it: right after an upgrade the prefix still
-    holds the previous build's DLLs, and the launch is what replaces them."""
+    """reapply-wineland-patches.sh --check --tool-only asks about the build alone."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1120,10 +1033,7 @@ class CheckScopeTests(unittest.TestCase):
 
 
 class CheckEveryModuleTests(unittest.TestCase):
-    """--check asks every module and fails at the end, so a tree that
-    misses several patches is reported as missing each of them. Applying
-    still stops at the first module that fails. Each stand-in module notes
-    in the tool directory that it ran, and how."""
+    """--check asks every module and fails at the end; applying stops at the first that fails."""
 
     MODULE = ('#!/bin/sh\n'
               'touch "$2/ran-{name}-$1"\n'
@@ -1202,8 +1112,7 @@ class CheckEveryModuleTests(unittest.TestCase):
 
 
 class ClientRunningTests(unittest.TestCase):
-    """client_running only counts a steam.exe in WinSteam's own wine prefix, so
-    a Steam running in a different prefix (a plain ~/.wine install) is ignored."""
+    """client_running only counts a steam.exe in WinSteam's own wine prefix."""
 
     def extract(self):
         source = (ROOT / "winsteam-env.sh").read_text()
@@ -1222,9 +1131,7 @@ class ClientRunningTests(unittest.TestCase):
                               text=True, timeout=10).stdout.strip()
 
     def test_a_prefix_nothing_uses_is_never_reported_as_running(self):
-        # Even if a real (foreign-prefix) steam.exe is up on the test machine,
-        # a throwaway prefix must read as not running -- the exact bug where a
-        # ~/.wine Steam refused every WinSteam launch.
+        # A throwaway prefix reads as not running even while a steam.exe of another prefix is up.
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.run_against(Path(tmp) / "prefix-1"),
                              "NOT-RUNNING")
@@ -1271,8 +1178,7 @@ class SessionOwnerTests(unittest.TestCase):
 
 
 class ConfigEvalSafetyTests(unittest.TestCase):
-    """winsteam-env.sh evaluates config keys to test "already set?"; a crafted
-    key from an untrusted (e.g. restored) config must not execute."""
+    """A crafted key in an untrusted config must not execute when winsteam-env.sh evaluates keys."""
 
     def source_with_config(self, config_body):
         with tempfile.TemporaryDirectory() as home:
@@ -1323,8 +1229,7 @@ class ConfigEvalSafetyTests(unittest.TestCase):
 
 
     def test_a_last_line_without_a_line_break_is_still_read(self):
-        # `read` fills the variables and then reports the end of the file,
-        # so the loop used to stop one setting early.
+        # `read` fills the variables and then reports the end of the file.
         with tempfile.TemporaryDirectory() as home:
             home = Path(home)
             config = home / "config"
@@ -1346,13 +1251,7 @@ class ConfigEvalSafetyTests(unittest.TestCase):
 
 
 class ConfigReaderParityTests(unittest.TestCase):
-    """winsteam-env.sh and env.load_config read one config file the same
-    way: keys and values stripped, a later line beats an earlier one, the
-    environment beats every line of the file, and the retired
-    WINSTEAM_CEF_MODE spellings mean what read_config makes of them. The
-    shell reader used to take the first of two lines, keep the spaces
-    around a value, skip an indented key, and drop the "=" a value ended
-    with."""
+    """winsteam-env.sh and env.load_config read one config file the same way."""
 
     CONFIG = ("﻿WINSTEAM_HIDRAW=28de:1142\n"
               "# WINSTEAM_TOOL=commented-out\n"
@@ -1366,8 +1265,7 @@ class ConfigReaderParityTests(unittest.TestCase):
               "WINSTEAM_LIBRARIES\n"
               "WINSTEAM_CEF_MODE=auto\n"
               "WINSTEAM_APPID=1234567\n"
-              # Only a BOM before the first line is dropped; this key
-              # keeps it and matches nothing.
+              # Only a BOM before the first line is dropped; this key keeps it and matches nothing.
               "\ufeffWINSTEAM_WAYLAND=1\n"
               "WINSTEAM_APPID=2345678")
     KEYS = ("WINSTEAM_HIDRAW", "WINSTEAM_TOOL", "WINSTEAM_WAYLAND",
@@ -1417,8 +1315,7 @@ class ConfigReaderParityTests(unittest.TestCase):
         self.assertNotIn("WINSTEAM_LIBRARIES", raw)
 
     def test_a_line_without_an_equals_sign_sets_nothing(self):
-        # load_config skips it. Now that a later line wins, one read as
-        # an empty assignment would undo the line above it.
+        # A later line wins, so one read as an empty assignment would undo the line above it.
         text = "WINSTEAM_TOOL=real-build\nWINSTEAM_TOOL\n"
         _raw, values = self.python(text)
 
@@ -1465,8 +1362,7 @@ class ConfigReaderParityTests(unittest.TestCase):
 
 
 class RecordToolTests(unittest.TestCase):
-    """winsteam_record_tool: the one writer of the WINSTEAM_TOOL line that the
-    updater and setup share."""
+    """winsteam_record_tool, the one writer of the WINSTEAM_TOOL line."""
 
     def record(self, before, tag="new-build"):
         with tempfile.TemporaryDirectory() as home:
@@ -1512,15 +1408,9 @@ class RecordToolTests(unittest.TestCase):
 
 
 def _extract_function(name):
-    """The single-line body of a `name() { ... }` helper from winsteam-game.sh.
-
-    Sourced in isolation so the composition helpers can be exercised without
-    running the launch spine around them, the way SessionOwnerTests does.
-    """
+    """The text of a `name() { ... }` helper from winsteam-game.sh, to be sourced in isolation."""
     source = (ROOT / "winsteam-game.sh").read_text()
-    # A one-line `name() { ...; }` or a block that closes with `}` alone on a
-    # line. Try the single-line form first so it is not swallowed by the greedy
-    # block form.
+    # Try the single-line form first so the greedy block form does not swallow it.
     single = re.search(rf'^{name}\(\) \{{.*\}}$', source, re.M)
     if single:
         return single.group(0)
@@ -1530,10 +1420,7 @@ def _extract_function(name):
 
 
 class ResolveGamePidTests(unittest.TestCase):
-    """resolve_game_pid of winsteam-game.sh against processes the test
-    starts: the cases overlay-harness.py's copy was measured with. Every
-    stand-in is this Python interpreter sleeping, under an install folder
-    and exe names no other process on the machine carries."""
+    """resolve_game_pid of winsteam-game.sh against stand-in processes the test starts."""
 
     PYTHON = os.path.realpath(sys.executable)
     SLEEP = "import time; time.sleep(60)"
@@ -1592,9 +1479,7 @@ class ResolveGamePidTests(unittest.TestCase):
         self.assertEqual(self.resolve(self.exe, self.dir), str(game.pid))
 
     def test_the_shell_running_the_hunt_is_never_its_answer(self):
-        # The command substitution around pgrep has the shell's own command
-        # line, so a real self-match cannot be told apart: a pgrep that
-        # lists 1 and then the shell stands in for one.
+        # A real self-match cannot be staged, so a pgrep that lists 1 and then the shell stands in.
         stubs = self.base / "bin"
         stubs.mkdir()
         pgrep = stubs / "pgrep"
@@ -1622,9 +1507,7 @@ class ResolveGamePidTests(unittest.TestCase):
                          str(max(first.pid, second.pid)))
 
     def test_a_game_started_by_a_relative_path_is_found_by_its_folder(self):
-        # Outlast as measured: no name anywhere, argv[0] empty, and the
-        # launcher gone. A process of this prefix working in the game's
-        # install tree is what is left; the newest of them wins.
+        # No name, argv[0] empty, launcher gone: the newest process in the install tree wins.
         tree = self.installed(self.dir)
         first = self.start(cwd=tree, wineprefix=self.prefix)
         second = self.start(cwd=tree, wineprefix=self.prefix)
@@ -1652,10 +1535,7 @@ class ResolveGamePidTests(unittest.TestCase):
 
 
 class FlatpakPinWarningTests(unittest.TestCase):
-    """Steam's Flatpak overrides beat the GPU variables chosen for a game, so
-    a pin is worth a warning -- when it steers somewhere else. A pin that
-    selects the card the game chose is not a conflict, and warning about it
-    on every launch taught people to ignore the one that matters."""
+    """A Flatpak pin warns only when it steers the game to another GPU than the one it chose."""
 
     OVERRIDES = (
         "[Context]\n"
@@ -1679,8 +1559,7 @@ class FlatpakPinWarningTests(unittest.TestCase):
             'case " $* " in *" --user "*) cat "$OVERRIDES_FILE" ;; esac\n')
         flatpak.chmod(0o755)
         (self.dir / "overrides").write_text(self.OVERRIDES)
-        # Stands in for winsteam_gpu.py: agrees with the pins listed in
-        # AGREES (one per line), and records what it was asked.
+        # A stand-in winsteam_gpu.py: it agrees with the pins in AGREES and records each question.
         (self.dir / "winsteam_gpu.py").write_text(
             "import os, sys\n"
             "with open(os.environ['ASKED_FILE'], 'a') as asked:\n"
@@ -1710,8 +1589,7 @@ class FlatpakPinWarningTests(unittest.TestCase):
         return result, (asked.read_text().splitlines() if asked.exists() else [])
 
     def test_pins_that_select_the_games_own_gpu_do_not_warn(self):
-        # The case that fired twice on every launch: the game follows the
-        # NVIDIA interface GPU and the overrides pin that same card.
+        # The game follows the NVIDIA interface GPU and the overrides pin that same card.
         result, asked = self.warnings(
             "0000:01:00.0",
             "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia",
@@ -1727,15 +1605,13 @@ class FlatpakPinWarningTests(unittest.TestCase):
         ])
 
     def test_pins_that_steer_to_another_gpu_still_warn(self):
-        # GPU=card1 (AMD) against the same overrides: the game starts on the
-        # pinned NVIDIA card whatever was chosen for it.
+        # GPU=card1 (AMD) against the same overrides: the game starts on the pinned NVIDIA card.
         result, _asked = self.warnings("card1", "DRI_PRIME=pci-0000_07_00_0")
 
         # In the order the script asks about the variables.
         pins = ("DRI_PRIME=10de:2b85, __NV_PRIME_RENDER_OFFLOAD=1, "
                 "VK_LOADER_DRIVERS_DISABLE=*radeon*,*lvp*")
-        # One warning naming every pin, with one command for all of them
-        # (it was a warning and a command per variable).
+        # One warning naming every pin, with one command for all of them.
         self.assertEqual(result.stderr.splitlines(), [
             f"  WARNING: Steam's Flatpak overrides pin {pins}, which win "
             "over this game's GPU choice.",
@@ -1931,12 +1807,7 @@ class FlatpakRemovedVariableCallTests(unittest.TestCase):
 
 
 class StopWaitsForOwnerTests(unittest.TestCase):
-    """winsteam-stop.sh reported "stopped" up to ten seconds before the launch
-    that owned the session had put HDR and the GPU profile back. It now ends
-    that launch's sleep and waits for its token to go.
-
-    Only that step is run here: the rest of the script signals every
-    run-winsteam-safe.sh on the machine, which a test must never do."""
+    """winsteam-stop.sh ends the owning launch's sleep and waits for its token to go."""
 
     STEP = None
 
@@ -1965,8 +1836,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
             'echo DONE\n')
 
     def owner(self, body, stderr=None):
-        """A stand-in for a launch: a script named winsteam-game.sh that
-        claims the token, then runs `body`."""
+        """A stand-in launch named winsteam-game.sh that claims the token, then runs `body`."""
         script = self.dir / "winsteam-game.sh"
         script.write_text(
             f'printf "%s" "$$" > "{self.token}"\n'
@@ -1994,8 +1864,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
         return result.stdout, time.monotonic() - started
 
     def test_it_returns_once_the_owner_has_finished_its_teardown(self):
-        # The owner sleeps as the real one does between looks at the client,
-        # then restores things and drops its token.
+        # The owner sleeps as the real one does, then restores things and drops its token.
         self.owner(f'sleep 30\n: > "{self.dir / "restored"}"\n'
                    f'rm -f "{self.token}"')
 
@@ -2049,8 +1918,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
     GAME = (ROOT / "winsteam-game.sh").read_text()
 
     def launch_waits(self):
-        """winsteam-game.sh's own wait helper and its last loop, the one a
-        launch sits in while the game runs."""
+        """winsteam-game.sh's wait helper and the loop a launch sits in while the game runs."""
         nap = re.search(r'^nap\(\) \{.*\}$', self.GAME, re.M)
         hold = re.search(r'^while client_running; do .*; done$', self.GAME,
                          re.M)
@@ -2058,9 +1926,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
         return nap.group(0), hold.group(0)
 
     def test_ending_the_launchs_wait_puts_nothing_in_its_output(self):
-        """The shell reports a child that died of a signal, and the launch's
-        output is the launcher's Run Log: every stop ended it with
-        "Terminated  sleep 10"."""
+        """The shell reports a child killed by a signal, and the launch's output is the Run Log."""
         nap, hold = self.launch_waits()
         gone = self.dir / "client-gone"
         process = self.owner(
@@ -2080,8 +1946,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
         self.assertEqual(said, "client exited\n")
 
     def test_the_stand_in_would_show_the_report_without_the_helper(self):
-        """The check above is only worth something if this shell does report
-        a plain sleep that is ended."""
+        """Without the helper this shell does report a plain sleep that is ended."""
         _nap, hold = self.launch_waits()
         gone = self.dir / "client-gone"
         process = self.owner(
@@ -2097,8 +1962,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
         self.assertIn("Terminated", said)
 
     def test_every_wait_of_a_launch_goes_through_the_helper(self):
-        """The stop script ends whichever sleep the launch is in: the one
-        after the client came up as much as the last loop."""
+        """The stop script ends whichever sleep the launch is in, so every wait uses the helper."""
         nap, _hold = self.launch_waits()
         spine = self.GAME.split(nap, 1)[1]
         bare = [line for line in spine.splitlines()
@@ -2112,8 +1976,7 @@ class StopWaitsForOwnerTests(unittest.TestCase):
         self.assertNotRegex(self.GAME.split(nap, 1)[0], r'(?m)^[^#\n]*\bnap \d')
 
     def test_a_launch_stopping_the_old_session_does_not_wait_for_itself(self):
-        # FORCE_RESTART: winsteam-game.sh has already claimed the token when
-        # it calls the stop script, and is nowhere near its own teardown.
+        # FORCE_RESTART: winsteam-game.sh already holds the token when it calls the stop script.
         process = self.owner(f'sh "{self.dir / "stop-step.sh"}"')
 
         output, _error = process.communicate(timeout=20)
@@ -2143,31 +2006,24 @@ class ConfFieldTests(unittest.TestCase):
         self.assertEqual(self.field("GPU", "ENV=x\nNAME=y"), "")
 
     def test_only_the_first_assignment_of_a_key_is_taken(self):
-        # GamesConf takes the last write, but the section handed here is already
-        # deduplicated; a stray second line must not shadow the first.
+        # The section is already deduplicated; a stray second line must not shadow the first.
         self.assertEqual(self.field("HDR", "HDR=DP-1\nHDR=DP-2"), "DP-1\n")
 
     def test_a_value_is_not_matched_mid_line(self):
-        # The anchor is the start of a line, so ENV= inside another value is
-        # not mistaken for the ENV key.
+        # The anchor is the start of a line, so ENV= inside another value is not taken for the key.
         self.assertEqual(self.field("ENV", "NAME=game with ENV=trap"), "")
 
 
 class HdrPrimaryMonitorTests(unittest.TestCase):
-    """An HDR10 swapchain only comes up as HDR10 on Wine's primary monitor on
-    the supported build, so the first output that was switched to HDR
-    becomes the session's primary monitor unless something already chose
-    one. The first one switched, not the first one ticked: an output the
-    switch passes over is not one Wine can be told to open a game on."""
+    """The first output switched to HDR becomes primary, so the game opens on the HDR monitor."""
 
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
 
     def block(self):
-        """From `hdr enable` to the start of the client: the switch, then
-        the choice that reads what it said."""
+        """From `hdr enable` to the start of the client: the switch, then the choice."""
         start = self.SOURCE.index('\nhdr enable "$GAME_HDR"\n')
-        end = self.SOURCE.index("\n# --- start the client with this game's "
-                                "environment", start)
+        end = self.SOURCE.index('\nif [ -n "$WINSTEAM_CLIENT_ARGS" ]; then\n',
+                                start)
         return self.SOURCE[start:end]
 
     def _run(self, hdr, said="", game_env="", **environment):
@@ -2175,8 +2031,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         script = (
             "log() { :; }\n"
             + _extract_function("hdr_accepted") + "\n"
-            # The switch itself, standing in: it leaves what it printed
-            # where the real hdr() does.
+            # A stand-in switch: it leaves what it printed where the real hdr() does.
             + "hdr() { HDR_SAID=$SAID; }\n"
             # The record of what was switched goes nowhere here.
             f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\nHDR_FILE=/dev/null\n"
@@ -2199,8 +2054,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         self.assertIn("hdr: DP-2 is the primary monitor for this session", out)
 
     def test_an_output_the_switch_passed_over_is_not_made_primary(self):
-        # Ticked first, and a capture device: the game was told to open on
-        # a monitor Wine may not have.
+        # Ticked first, but a capture device: a monitor Wine may not have.
         out = self._run("HDMI-A-3,DP-2", said="\n".join([
             "WARNING: output 'HDMI-A-3' is connected, but the desktop does "
             "not use it, skipping",
@@ -2227,7 +2081,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
 
         self.assertTrue(block.startswith('\nhdr enable "$GAME_HDR"\n'))
         self.assertIn('hdr_accepted "${HDR_SAID:-}"', block)
-        # And nowhere is the first ticked output taken unseen any more.
+        # Nowhere is the first ticked output taken unseen.
         self.assertNotIn("${GAME_HDR%%,*}", self.SOURCE)
 
     def test_no_hdr_output_changes_nothing(self):
@@ -2269,9 +2123,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
         self.assertEqual(result.stdout, "DP-2\n", result.stderr)
 
     def test_the_line_it_reads_is_the_one_the_hdr_tool_prints(self):
-        """Both ends of the sentence, so neither can change alone: the real
-        tool's output for two outputs, one of them refused, read by the
-        launch script's own helper."""
+        """The real tool's output for two outputs, one refused, read by the launch script."""
         import contextlib
         import io
         import json as json_module
@@ -2372,9 +2224,7 @@ class HdrToldToTheGameTests(unittest.TestCase):
         self.assertIn(self.SAYS, out)
 
 class WrapperSessionStepsTests(unittest.TestCase):
-    """Two things run-winsteam-safe.sh settles before every start of the
-    client, cut from the script: the monitor Wine is told to open on, and
-    the launch options WinSteam wrote for games whose arguments are gone."""
+    """What run-winsteam-safe.sh settles before a start: the primary monitor and launch options."""
 
     SOURCE = (ROOT / "run-winsteam-safe.sh").read_text()
 
@@ -2406,10 +2256,10 @@ class WrapperSessionStepsTests(unittest.TestCase):
             if self.asked.exists() else []
         return result.stdout, asked
 
-    # -- the primary monitor ------------------------------------------------
+    # The primary monitor
     def primary(self, **environment):
         step = self.cut('PRIMARY_WHY="left to Wine',
-                        "# --- launch options WinSteam wrote")
+                        "if ! client_running; then")
         report = re.search(r'^echo "primary monitor: .*$', self.SOURCE, re.M)
         assert report, "the wrapper no longer says which monitor it chose"
         return self.run_step(
@@ -2480,7 +2330,7 @@ class WrapperSessionStepsTests(unittest.TestCase):
 
         self.assertLess(chosen, started)
 
-    # -- launch options -----------------------------------------------------
+    # Launch options
     def reconcile(self, client_up):
         step = self.cut("if ! client_running; then\n    python3 "
                         '"$WINSTEAM_HOME/winsteam_launchopts.py" reconcile',
@@ -2500,8 +2350,7 @@ class WrapperSessionStepsTests(unittest.TestCase):
                               "emptied\nAFTER\n")
 
     def test_they_are_not_touched_while_a_client_is_up(self):
-        # This start then only hands over to the running client, which
-        # would write its own copy of the file back.
+        # This start only hands over to the running client, which would write its own copy back.
         self.tool("winsteam_launchopts.py", "print('should not run')\n")
 
         out, asked = self.reconcile(client_up=True)
@@ -2553,11 +2402,7 @@ class GamemodePreloadTests(unittest.TestCase):
 
 
 class GameHelperCallTests(unittest.TestCase):
-    """winsteam-game.sh runs its Python helpers with python3, so a helper
-    that lost its exec bit (a copied tree, an unpacked archive) still runs.
-    Behind an -x guard such a helper was skipped without a word: the
-    renderer was never prepared, and the overlay never came up. The
-    stand-ins here are mode 644 and write down how they were called."""
+    """winsteam-game.sh runs its helpers with python3, so one that lost its exec bit still runs."""
 
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
 
