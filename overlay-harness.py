@@ -1,74 +1,5 @@
 #!/usr/bin/env python3
-"""overlay-harness.py: launch one game under one declared renderer and return
-a scripted verdict on whether the Steam overlay worked on that exact path.
-
-WHY THIS EXISTS
----------------
-"The overlay works" is six separate claims, and several of them fail silently:
-a DirectDraw title that quietly fell back to wined3d, or a D3D7 title that took
-the D3D9 path, produces a beautiful working overlay that proves nothing about
-the tier under test. Each run therefore records every signal independently and
-the verdict distinguishes a broken overlay from a run that never took the path
-it claims to test:
-
-  frame      the game reached a frame (visible window + hook log header for
-             this GameID; never a bare process check -- a hung process exists)
-  hook       gameoverlayrenderer.dll attached and hooked an API
-             (logs/gameoverlay_renderer.txt, copied immediately: the file is
-             per-process and the next process to attach overwrites it)
-  ui         gameoverlayui.exe spawned (console_log.txt "GameOverlay: started")
-  drew       Shift+Tab actually drew: renderer log "Showing overlay" after the
-             injected hotkey, plus a screenshot taken while it is held
-  d3d9_hash  syswow64/d3d9.dll is byte-identical to the tool's DXVK build
-             before and after the run
-  backend    the declared renderer's modules are what the game process really
-             mapped (/proc/<pid>/maps, module files identified by sha256, not
-             by name: D7VK's ddraw.dll and wined3d's ddraw.dll share a name)
-
-Verdicts:
-  PASS          frame + hook + ui + drew + d3d9_hash + backend all hold
-  WRONG-PATH    overlay state irrelevant: the declared renderer's modules were
-                never mapped, so the tier under test was not exercised
-  FAIL          the path was taken but the overlay did not draw
-  INCONCLUSIVE  a signal could not be measured (timeout, missing log)
-
-USAGE
------
-    overlay-harness.py check   <appid> <renderer>   # static preconditions only
-    overlay-harness.py run     <appid> <renderer>   # full launch + verdict
-    overlay-harness.py install <appid>              # drive the client install
-    overlay-harness.py validate <appid>             # steam://validate, waits ready
-
-run flags:
-    --stage=<NN>            results/evidence file prefix (default 04)
-    --variant=<slug>        name this run variant; lands in the tag + record
-    --dxvk-config=<a=b;...> per-run DXVK_CONFIG options (space-free ;-list)
-    --args=<value>          override the TITLES ARGS= verbatim (empty clears)
-    --reg=<a.reg,b.reg>     override the TITLES reg list for this run
-    --swap=<TGT:SRC,...>    override the TITLES swap list for this run
-    --ini=<FILE:SEC:KEY:VAL> append one ini edit for this run
-    --env=<K=V,...>         merge extra ENV= entries for this run
-    --require=<label>:<dll>[,...]  extra mapped-module assertions folded
-                            into the backend signal (provider labels from
-                            the reference hashes, e.g. dxvk-d3d9:d3d9.dll);
-                            a dual-load run cannot PASS unless every named
-                            backend was really mapped
-    --d7vk-debug            raise D7VK_LOG_LEVEL to debug for this run
-    --phase2                after the first overlay measurement, drive the
-                            title's TITLES "phase2" click steps (a live
-                            in-game renderer switch) and re-measure
-                            modules, loaddll, D7VK logs, and the overlay
-                            against the same process
-    --phase2=<W|B|S;...>    inline phase2 steps instead: window|button|settle
-                            fields, ;-separated steps (ydo@X,Y survives)
-    --no-restart            launch into the running session via the
-                            steam://rungameid hatch (no client restart; the
-                            game inherits the session's renderer env)
-
-Results append to <stage>-results.jsonl in the results folder (one JSON
-object per run); evidence files land beside it as <stage>-<appid>-<renderer>-*.
-The stage prefix defaults to 04 and is set per run with --stage=<NN>.
-"""
+"""Launch one game under one declared renderer and report whether the Steam overlay worked on that path."""
 import hashlib
 import json
 import os
@@ -84,6 +15,25 @@ from winsteam.env import env                              # noqa: E402
 from winsteam.games import READY, GamesConf, install_state, \
     installed_games, game_install_root, steam_game_metadata  # noqa: E402
 from winsteam.renderer.options import ALL_RENDERERS       # noqa: E402
+
+USAGE = """\
+usage: overlay-harness.py check    APPID RENDERER    static preconditions only
+       overlay-harness.py run      APPID RENDERER    full launch and verdict
+       overlay-harness.py install  APPID             drive the client install
+       overlay-harness.py validate APPID             verify the files and wait until the game is ready
+run flags:
+  --stage=NN                prefix of the result and evidence files
+  --variant=SLUG            name of this run variant
+  --dxvk-config=A=B;...     DXVK_CONFIG options for this run
+  --args=VALUE              replace the title's arguments (empty clears them)
+  --reg=A.reg,B.reg         replace the title's registry files
+  --swap=TGT:SRC,...        replace the title's file swaps
+  --ini=FILE:SEC:KEY:VAL    add one ini edit
+  --env=K=V,...             add environment entries
+  --require=LABEL:DLL,...   modules that must be mapped for a PASS
+  --d7vk-debug              D7VK_LOG_LEVEL=debug for this run
+  --phase2[=W|B|S;...]      run the title's in-game renderer switch, then measure again
+  --no-restart              launch into the running session"""
 
 REPO = Path(__file__).resolve().parent
 OUT_DIR = REPO / "plans" / "legacy-overlay" / "data"
@@ -2943,7 +2893,7 @@ def main(argv: list[str]) -> int:
         STAGE = flags["stage"]
     if len(args) < 2 or args[0] not in ("check", "run", "install",
                                         "validate", "inprefix"):
-        print(__doc__)
+        print(USAGE)
         return 2
     cmd = args[0]
     if cmd == "inprefix":

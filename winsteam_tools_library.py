@@ -1,41 +1,22 @@
 #!/usr/bin/env python3
-"""
-winsteam_tools_library.py: keep Linux Steam's tools out of the Windows
-client's reach.
-
-    winsteam_tools_library.py status   what is exposed, and what a move does
-    winsteam_tools_library.py move     move the exposed tools, and remove
-                                       the Windows client's download
-                                       staging of every app in the tools
-                                       library; run by run-winsteam-safe.sh
-                                       before every start of the Windows
-                                       client
-
-winsteam/tools_library.py says why and how. In short: Proton and the Steam
-Linux Runtimes are moved (a rename) into a library folder beside the Steam
-installation that only the Linux Steam client is told about.
-
-    WINSTEAM_TOOLS_LIBRARY   auto (default): <parent of the Steam folder>/
-                             SteamLinuxTools; off: never move anything; or
-                             the folder to use, on the Steam folder's
-                             filesystem
-
-`move` does nothing, and says so, while either client is running: the Linux
-client holds the library in memory, and so does the Windows client.
-
-Exit: 0 done or nothing to do, 1 something could not be moved, 3 a client is
-running.
-"""
+"""Keep Linux Steam's tools out of the Windows client's reach."""
 import sys
 
 from winsteam import tools_library
 from winsteam.env import env, steam_client_running
 
+USAGE = """\
+usage: winsteam_tools_library.py status    what is exposed, and what a move does
+       winsteam_tools_library.py move      move the exposed tools into a library only Linux Steam knows
+WINSTEAM_TOOLS_LIBRARY: auto (default), off, or a folder on the Steam folder's filesystem.
+move does nothing while either Steam client is running.
+Exit: 0 done or nothing to do, 1 something could not be moved, 3 a client is running."""
+
 
 def main(argv: list[str]) -> int:
     command = argv[1] if len(argv) > 1 else "status"
     if command not in ("status", "move"):
-        print(__doc__.strip(), file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     tools = env.tools_library_dir
     if tools is None or not env.steam_root:

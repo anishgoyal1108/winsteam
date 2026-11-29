@@ -528,11 +528,25 @@ back_out() {
     die "patching failed -- $_bo_tag was not installed"
 }
 
+usage() {
+    cat <<'EOF'
+usage: winsteam-update.sh check              installed against the newest whitelisted build
+       winsteam-update.sh update             install the newest whitelisted build
+       winsteam-update.sh update TAG         install one whitelisted tag
+       winsteam-update.sh list               whitelisted builds, newest first
+       winsteam-update.sh list --remote      published releases
+       winsteam-update.sh index              where the whitelist comes from
+       winsteam-update.sh index --refresh    fetch a newer whitelist now
+Only whitelisted builds are offered or installed.
+check and update ask once a day for a newer whitelist (WINSTEAM_COMPAT_INDEX_URL=off turns that off).
+EOF
+}
+
 case "${1:-check}" in
     check)  cmd_check ;;
     list)   shift; cmd_list "${1:-}" ;;
     update) shift; cmd_update "${1:-}" ;;
     index)  shift; cmd_index "${1:-}" ;;
     env)    winsteam_env_dump ;;
-    *) sed -n '2,19p' "$0"; exit 2 ;;
+    *) usage; exit 2 ;;
 esac

@@ -263,10 +263,19 @@ case "${1:-status}" in
             || die "no Steam installation was found (WINSTEAM_STEAM_ROOT names one)" ;;
 esac
 
+usage() {
+    cat <<'EOF'
+usage: winsteam-runtime.sh status    which runtime a launch would use, and why
+       winsteam-runtime.sh ensure    make sure the private copy exists and works
+       winsteam-runtime.sh update    replace the private copy with the current one
+       winsteam-runtime.sh path      print the runtime folder a launch would use
+EOF
+}
+
 case "${1:-status}" in
     status) cmd_status ;;
     ensure) cmd_ensure ;;
     update) cmd_update ;;
     path)   winsteam_runtime_dir; echo ;;
-    *) sed -n '2,7p' "$0"; exit 2 ;;
+    *) usage; exit 2 ;;
 esac

@@ -1,38 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_library.py: register a library folder with the Windows Steam client.
-
-WHY
----
-A freshly created wine prefix has only c: and z:, so the Steam library that
-already exists on the Linux side is not reachable from inside it and every
-installed game looks uninstalled. Mapping a drive fixes the path; this fixes
-the other half, because Steam only scans folders listed in
-
-    <Steam>/steamapps/libraryfolders.vdf
-
-The games are not copied. A title installed under Proton on Linux already holds
-the Windows depots, so both clients read the same files.
-
-IMPORTANT: the client rewrites this file when it exits, so an edit made while
-it is running is lost. This refuses to write in that case.
-
-A registered folder needs TWO things that must agree, and writing only one of
-them is why an earlier version of this silently failed:
-
-  <library>/libraryfolder.vdf        a marker inside the folder, carrying a
-                                     contentid (note: singular file name)
-  libraryfolders.vdf entry           must repeat that same contentid
-
-Steam validates the entry against the marker and prunes any entry it cannot
-reconcile -- it does NOT fill in a missing contentid for you. An entry with
-only "path" therefore survives exactly until the client next exits, which
-looks like the library was never added at all.
-
-Usage:
-    winsteam_library.py list
-    winsteam_library.py add "D:\\Steam"
-"""
+"""Register a library folder with the Windows Steam client."""
 import hashlib
 import re
 import shutil
@@ -43,6 +10,12 @@ from pathlib import Path
 from winsteam.env import env, steam_client_running
 from winsteam.atomicfile import atomic_write
 from winsteam.steamfiles import vdf_escape, vdf_unescape
+
+USAGE = """\
+usage: winsteam_library.py list
+       winsteam_library.py add "D:\\Steam"
+Nothing is written while the Steam client runs: the client rewrites the file when it exits."""
+
 
 def _vdf() -> Path:
     """The client's libraryfolders.vdf, read live rather than snapshotted at
@@ -340,7 +313,7 @@ def add(path) -> int:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     cmd = argv[1]
     if cmd == "list":
@@ -353,7 +326,7 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "add":
         if len(argv) < 3:
-            print(__doc__, file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             return 2
         if steam_client_running():
             print("steam.exe is running: it rewrites libraryfolders.vdf on "
@@ -361,7 +334,7 @@ def main(argv: list[str]) -> int:
                   file=sys.stderr)
             return 1
         return add(argv[2])
-    print(__doc__, file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     return 2
 
 

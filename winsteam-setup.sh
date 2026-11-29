@@ -934,9 +934,19 @@ verify_install() {
     return $_rc
 }
 
+usage() {
+    cat <<'EOF'
+usage: winsteam-setup.sh preflight     check dependencies only, change nothing
+       winsteam-setup.sh run           do the setup
+       winsteam-setup.sh run --beta    the same, and opt the client into the Steam beta
+       winsteam-setup.sh verify        check an existing installation
+Every stage can be run again: work that is already done is skipped.
+EOF
+}
+
 case "${1:-run}" in
     preflight) preflight ;;
     verify)    verify_install ;;
     run)       run_setup ;;
-    *) sed -n '2,10p' "$0"; exit 2 ;;
+    *) usage; exit 2 ;;
 esac

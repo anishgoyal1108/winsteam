@@ -1,60 +1,5 @@
 #!/usr/bin/env python3
-"""Decide whether the prebuilt Wine payload fits an installed Proton build,
-and record what was measured about each release.
-
-Two separate questions are answered here, and since WinSteam 0.2.0 they are
-kept apart in the index:
-
-    status   does WinSteam work on this build at all? That needs the
-             native-Steam proton patch (module 10) to apply and the build's
-             D7VK to be the one the overlay payload (module 40) was built
-             from. This is what puts a release on the whitelist.
-    cef_gpu  can the Steam client UI render on a GPU that is not driving the
-             display? Either the optional cross-GPU CEF payload (module 30)
-             fits the build, or the build does not need it (see
-             native_cross_gpu). When neither holds, the client UI renders in
-             software and nothing else changes.
-
-The fingerprint below answers only whether the payload fits.
-
-`patches/30-wine-cross-gpu-cef.sh` does not patch anything: it replaces the
-release's own `win32u.so` and `winewayland.so` with two libraries built from
-`wine-wineland` PR 2. Those files sit on Wine's *internal* unix-side ABI, which
-is rebuilt as one unit per release and is guaranteed nowhere:
-
-  * the PE `win32u.dll` reaches the unix `win32u.so` by syscall *number*, not
-    by name, so a build that adds or removes one Nt* entry renumbers the rest;
-  * `win32u.so` hands function-pointer structs to the unix drivers that are
-    *not* replaced (`winex11.so`, `winevulkan.so`);
-  * everything talks to `wineserver` over wire structures shared with the
-    `ntdll.so` that is also not replaced.
-
-Answering "does it fit?" by comparing the release tag against one string would
-be a proxy for "this is the combination that was tested", and a bad one: it
-rejects a sibling build whose crossings are byte-for-byte the ones the payload
-was built against, so a first-time setup on any other release would fail at
-the last patch with nothing the user could do about it.
-
-What is compared instead is the surface the payload actually crosses:
-
-    pe_syscalls         win32u.dll's (name, ordinal, syscall number) table
-    win32u_exports      what the release's own win32u.so offers the rest of
-                        the tree -- the surface the payload has to reproduce
-    cross_driver_demand the win32u symbols the *untouched* unix drivers import
-    ntdll_exports       the unix-lib surface the payload consumes
-
-All four are read out of the release itself, so CI can fingerprint a build
-without having a payload, and the client can fingerprint the tree it just
-extracted without asking anyone. Equal fingerprint means every crossing the
-payload makes is identical to the one it was built against.
-
-It is still a fingerprint, not a proof. Struct *layouts* passed across those
-crossings do not appear in any symbol table, and a build that moves a field
-while keeping every name and number would pass this check and corrupt memory
-at runtime. So the fingerprint is deliberately an equality test against a
-recorded value rather than a compatibility heuristic: a build earns it by
-matching what was tested, not by looking close enough.
-"""
+"""Decide whether the prebuilt Wine payload fits an installed Proton build."""
 
 from __future__ import annotations
 
@@ -912,7 +857,6 @@ def _repo() -> Path:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: winsteam_compat.py COMMAND ...\n"
               "  fingerprint TOOL_DIR            one digest for the build\n"
               "  describe    TOOL_DIR            each crossing separately\n"

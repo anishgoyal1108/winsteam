@@ -249,10 +249,21 @@ cmd_install() {
     echo "previous version kept at $_bk"
 }
 
+usage() {
+    cat <<'EOF'
+usage: winsteam-selfupdate.sh check       look for a newer WinSteam release
+       winsteam-selfupdate.sh install     download and unpack the newest release
+       winsteam-selfupdate.sh version     print the installed version
+       winsteam-selfupdate.sh releases    print the address of the releases page
+check exits 0 when up to date, 10 when install can put a newer release in here,
+11 when a newer release comes from pacman or git instead, 12 when the feed was not read.
+EOF
+}
+
 case "${1:-check}" in
     check)   cmd_check ;;
     install) cmd_install ;;
     version) installed_version; echo ;;
     releases) echo "$RELEASES_URL" ;;
-    *) sed -n '2,8p' "$0"; exit 2 ;;
+    *) usage; exit 2 ;;
 esac

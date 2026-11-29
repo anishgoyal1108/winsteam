@@ -1,51 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_launchopts.py: get/set a game's launch options in the Windows Steam
-client's localconfig.vdf.
-
-WHY
----
-`ARGS=` in games.conf names trailing arguments for a game, and this
-is what gets them to the game. There is no way to smuggle arguments through
-`steam://rungameid/<id>`, and Windows Steam has no %command%. What it does
-have is the ordinary per-app launch-options box, whose value lives in
-
-    userdata/<steamid>/config/localconfig.vdf
-        UserLocalConfigStore/Software/Valve/Steam/apps/<appid>/LaunchOptions
-
-and which Steam appends to the game's command line. So the honest way to make
-ARGS= work is to write that key before the client starts.
-
-IMPORTANT: the client rewrites localconfig.vdf when it exits, so edits made
-while it is running are lost. This refuses to write in that case.
-
-The file is edited line-wise; the rest of the config -- which holds a lot of
-state that is not ours -- is left exactly as it was found, down to the line
-endings and any byte that is not valid UTF-8.
-
-WHAT WINSTEAM WROTE
--------------------
-`args` is `set` for a game's ARGS=: it also notes the value it wrote, in
-<state>/launch-options.json. Without that note there is no telling a launch
-option WinSteam put there from one the user typed into Steam, so emptying
-ARGS= for a game could take nothing back: the option would stay for good.
-`reconcile` goes through the notes and, for every game whose ARGS= is empty
-now, takes the LaunchOptions line out if Steam still holds the text that was
-written, and leaves it if the user has changed it in Steam since. Either way
-the note is dropped, and one sentence says what was done.
-
-Plain `set` notes nothing. The migration writes the Linux client's launch
-options with it, and those are the user's: no ARGS= stands behind them, so a
-note would have them emptied at the next start.
-
-Usage:
-    winsteam_launchopts.py get <appid>
-    winsteam_launchopts.py set <appid> "<launch options>"
-    winsteam_launchopts.py set <appid> --clear
-    winsteam_launchopts.py args <appid> "<the game's ARGS=>"
-    winsteam_launchopts.py list
-    winsteam_launchopts.py reconcile
-"""
+"""Get and set a game's launch options in the Windows Steam client's localconfig.vdf."""
 import json
 import re
 import shutil
@@ -58,6 +12,15 @@ from winsteam.env import env, steam_client_running
 from winsteam import login
 from winsteam.games import GamesConf
 from winsteam.steamfiles import find_block, vdf_escape, vdf_unescape
+
+USAGE = """\
+usage: winsteam_launchopts.py get APPID
+       winsteam_launchopts.py set APPID "LAUNCH OPTIONS"
+       winsteam_launchopts.py set APPID --clear
+       winsteam_launchopts.py args APPID "THE GAME'S ARGS="
+       winsteam_launchopts.py list
+       winsteam_launchopts.py reconcile
+Nothing is written while the Steam client runs: the client rewrites the file when it exits."""
 
 
 def _steam() -> Path:
@@ -360,7 +323,7 @@ def main(argv: list[str]) -> int:
 
 def _dispatch(argv):
     if not argv:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     cmd = argv[0]
     if cmd == "list":
@@ -371,7 +334,7 @@ def _dispatch(argv):
             print(line)
         return 0
     if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     appid = argv[1]
     if cmd == "get":
@@ -393,7 +356,7 @@ def _dispatch(argv):
         set_launch_options(appid, argv[2])
         note_written(appid, argv[2])
         return 0
-    print(__doc__, file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     return 2
 
 

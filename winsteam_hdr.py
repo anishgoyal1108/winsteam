@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Turn HDR on or off for one or more outputs, on whatever desktop is running.
-
-    winsteam_hdr.py enable  DP-2,HDMI-A-1
-    winsteam_hdr.py disable DP-2
-    winsteam_hdr.py status
-    winsteam_hdr.py primary          the desktop's primary monitor, if it has one
-
-Wide colour gamut is switched with HDR. On KDE they are separate settings, and
-enabling HDR alone gives the brightness range while leaving colour primaries at
-sRGB, which looks washed out and is usually reported as "HDR did nothing".
-"""
+"""Turn HDR on or off for outputs of the running desktop."""
 import sys
 
 import winsteam.display as display
 
+USAGE = """\
+usage: winsteam_hdr.py enable OUTPUT[,OUTPUT...]
+       winsteam_hdr.py disable OUTPUT[,OUTPUT...]
+       winsteam_hdr.py status
+       winsteam_hdr.py primary    the desktop's primary monitor, if it has one
+Wide colour gamut is switched together with HDR."""
+
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     action = argv[1]
     if action == "status":
@@ -32,7 +29,7 @@ def main(argv: list[str]) -> int:
         print(name)
         return 0
     if action not in ("enable", "disable"):
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
 
     names = [n.strip() for n in (argv[2] if len(argv) > 2 else "").split(",")

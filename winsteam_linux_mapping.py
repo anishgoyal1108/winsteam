@@ -1,30 +1,18 @@
 #!/usr/bin/env python3
-"""
-winsteam_linux_mapping.py: keep the Linux Steam client from switching or
-emptying the Windows games WinSteam plays.
-
-    winsteam_linux_mapping.py add APPID   write a Proton mapping for the
-                                          game in the Linux client's
-                                          config.vdf if it has none; run by
-                                          winsteam-game.sh before each start
-    winsteam_linux_mapping.py list        the mappings WinSteam wrote
-    winsteam_linux_mapping.py remove      take them back (Settings' button)
-
-winsteam/linux_mapping.py says why and how. Nothing is written while the
-Linux client runs, and a mapping the user chose is never touched.
-
-    WINSTEAM_LINUX_MAPPING_TOOL   the tool a mapping names; proton_experimental
-                                  by default
-
-Exit: 0 done or nothing to do, 1 the Linux client's config.vdf could not be
-read or written (remove only), 2 usage, 3 the Linux client is running
-(remove only).
-"""
+"""Keep the Linux Steam client from switching or emptying the Windows games WinSteam plays."""
 import sys
 
 from winsteam import linux_mapping
 from winsteam.env import env
 from winsteam.tools_library import linux_steam_running
+
+USAGE = """\
+usage: winsteam_linux_mapping.py add APPID    write a Proton mapping for the game if it has none
+       winsteam_linux_mapping.py list         the mappings WinSteam wrote
+       winsteam_linux_mapping.py remove       take them back
+WINSTEAM_LINUX_MAPPING_TOOL names the tool a mapping uses (proton_experimental by default).
+Nothing is written while the Linux Steam client runs, and a mapping the user chose is never touched.
+Exit: 0 done or nothing to do, 1 config.vdf could not be read or written, 2 usage, 3 the Linux client is running."""
 
 
 def record_path():
@@ -60,7 +48,7 @@ def main(argv: list[str]) -> int:
               + (f"; left {len(left)} the user changed: {' '.join(left)}"
                  if left else ""))
         return 0
-    print(__doc__.strip(), file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     return 2
 
 

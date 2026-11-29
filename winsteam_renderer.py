@@ -1,73 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_renderer.py: declare a game's rendering engine and apply whatever the
-Steam overlay needs for it.
-
-WHY THIS EXISTS
----------------
-The overlay reaches a game through a different door for each engine, and each
-door needs a different fix:
-
-  d3d9   32-bit D3D9/D3D9Ex. Never touches DXGI. Works as it is; nothing to do.
-
-  d3d8   DXVK's D3D8 frontend feeds its D3D9 backend. Both DLLs are required,
-         and the Steam overlay hooks the resulting D3D9 presentation path.
-
-  dxwrapper  DirectDraw and Direct3D 1-7 are converted to D3D9 by dxwrapper,
-         then passed to DXVK. The system D3D9 backend gives Steam a normal
-         Direct3DCreate9 entry point to hook.
-
-  d7vk   D7VK converts legacy DirectDraw and Direct3D 3-7 to D3D9 internally
-         and presents through Vulkan, so the overlay composites in that Vulkan
-         present path exactly as it does for a native-Vulkan title: the real
-         Khronos loader staged as vulkan-1.dll next to the executable inserts
-         Steam's implicit layer. Stock D7VK would load winevulkan.dll before
-         vulkan-1.dll, so patch 40 installs a ddraw.dll built with that order
-         swapped. The loader must never be staged as winevulkan.dll instead:
-         wined3d loads winevulkan.dll by name in the same process (adapter_vk.c)
-         and deadlocks inside DirectDrawCreate when it gets a foreign loader.
-         The prefix's d3d9.dll is never replaced; it stays DXVK's on every
-         launch, so no D7VK ABI ever crosses into another title.
-
-  dxvk   D3D10/11 via DXVK.
-  vkd3d  D3D12 via vkd3d-proton.
-         Both are hooked by GameOverlayRenderer64.dll inline-patching
-         IDXGIFactory2::CreateSwapChainForHwnd in dxgi.dll. Valve's hot-patcher
-         cannot length-decode the prologue DXVK's compiler emits there before
-         3.1, so the hook silently fails and nothing renders. From DXVK 3.1
-         (doitsujin/dxvk#5832, reworked to ms_hook_prologue in #5846) its DXGI
-         entry points are built hot-patchable. Every build WinSteam offers
-         ships DXVK 3.1 or later, so these two need nothing.
-
-  vulkan Native Vulkan. Completely different mechanism: the overlay does not
-         hook Vulkan at all, it only *exports* VulkanSteamOverlayPresent() for
-         Steam's implicit layer VK_LAYER_VALVE_steam_overlay to call. That layer
-         is a Windows PE registered under HKLM\\Software\\Khronos\\Vulkan\\
-         ImplicitLayers -- and wine's builtin vulkan-1.dll is a minimal loader
-         that never reads that key, so the layer is never loaded.
-
-         winevulkan.dll already exports the full ICD interface
-         (vk_icdGetInstanceProcAddr, vk_icdNegotiateLoaderICDInterfaceVersion)
-         and ships winevulkan.json, i.e. it is built to sit *under* a real
-         loader. Steam ships a genuine 64-bit Khronos loader with CEF. WinSteam
-         uses that when possible and downloads a pinned, verified LunarG runtime
-         for the 32-bit loader, which current Steam builds do not ship.
-         Dropping the matching loader next to the game's executable and setting
-         WINEDLLOVERRIDES=vulkan-1=n,b makes wine prefer it. The real loader then
-         reads the registry and loads the overlay layer, which is gated behind
-         its own enable_environment key.
-
-USAGE
------
-    winsteam_renderer.py detect  <appid>          # print the detected engine
-    winsteam_renderer.py bitness <appid>          # print 32, 64, or unknown
-    winsteam_renderer.py prepare <appid> [engine] # set it up; print env to export
-    winsteam_renderer.py status  <appid> [engine] # human-readable report
-    winsteam_renderer.py revert  <appid>          # remove what prepare installed
-
-`prepare` writes `VAR=VALUE` lines to stdout and everything else to stderr, so a
-shell can do:  eval "$(winsteam_renderer.py prepare 275850 vulkan)"
-"""
+"""Declare a game's rendering engine and apply what the Steam overlay needs for it."""
 import os
 import re
 import sys
@@ -101,6 +33,13 @@ from winsteam.renderer.detect import (
     vulkan_exe,
 )
 from winsteam.vulkan_runtime import copy_loader, ensure_loader, loader_path
+
+USAGE = """\
+usage: winsteam_renderer.py detect  APPID             print the detected engine
+       winsteam_renderer.py bitness APPID             print 32, 64 or unknown
+       winsteam_renderer.py prepare APPID [ENGINE]    set it up and print the environment to export
+       winsteam_renderer.py status  APPID [ENGINE]    a readable report"""
+
 
 def _pfx_steam() -> Path:
     """The Windows Steam directory, read live rather than snapshotted at
@@ -534,7 +473,7 @@ def revert(appid) -> int | None:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     cmd, appid = argv[1], argv[2]
     engine = argv[3] if len(argv) > 3 else None

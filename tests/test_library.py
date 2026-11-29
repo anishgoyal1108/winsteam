@@ -622,7 +622,7 @@ class CommandTests(LibraryTestCase):
         code, out, err = self.run_main("add")
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
-        self.assertIn("Usage", err)
+        self.assertIn("usage: winsteam_library.py", err)
 
     def test_add_refuses_while_the_client_is_running(self):
         # The client rewrites this file when it exits, so the edit would go.

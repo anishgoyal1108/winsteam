@@ -1,60 +1,5 @@
 #!/usr/bin/env python3
-"""
-winsteam_migrate.py: bring data across from a Linux Steam install into the
-Windows Steam prefix.
-
-WHY
----
-Adopting the library makes games *appear*; it does not bring across anything
-the player actually accumulated. That lives in four different places, none of
-which the Windows client can see on its own:
-
-  launch options   userdata/<id>/config/localconfig.vdf, per app
-  saves            steamapps/compatdata/<appid>/pfx  (one wine prefix per game)
-  controllers      userdata/<id>/241100/remote  and  config/
-  non-Steam games  userdata/<id>/config/shortcuts.vdf
-
-THE COMPATDATA MAPPING
-----------------------
-On Linux each Proton game gets its own prefix; under Windows Steam every game
-shares one. A save therefore has to move from
-
-    compatdata/<appid>/pfx/drive_c/users/steamuser/...
-into
-    <shared prefix>/drive_c/users/steamuser/...
-
-Both are wine prefixes with identical internal layout, so the path *inside*
-drive_c is already what the game expects and the mapping is the identity. That
-is why this does not need a per-game save-location table: the location a game
-looks in is a property of the game, not of which prefix it runs in. What a
-per-game table (steamdb's UFS list) would add is knowing which subdirectories
-are saves and which are caches -- so instead of guessing, this skips a
-deny-list of known-regenerable directories and reports everything it moved.
-
-LAUNCH OPTIONS
---------------
-Linux launch options are usually `ENV=1 wrapper %command% -args`. Windows Steam
-has no %command%: it only appends the trailing arguments. So this splits on
-%command% and migrates the two halves to the two places that can honour them:
-
-    trailing args  -> the Windows client's LaunchOptions (appended verbatim)
-    leading env    -> reported for the per-game ENV= key, which the launcher
-                      applies itself
-
-Anything else in the leading half (a wrapper script such as gamemoderun) cannot
-be represented and is reported as needing attention rather than dropped
-silently.
-
-Nothing is written unless --apply is given.
-
-Usage:
-    winsteam_migrate.py report                    what would move
-    winsteam_migrate.py launchopts [--apply]
-    winsteam_migrate.py saves [--apply] [--appid N]
-    winsteam_migrate.py controllers [--apply]
-    winsteam_migrate.py nonsteam [--apply]
-    winsteam_migrate.py all [--apply]
-"""
+"""Bring data across from a Linux Steam install into the Windows Steam prefix."""
 import os
 import re
 import shutil
@@ -67,6 +12,15 @@ from typing import TypedDict
 
 from winsteam.env import env, steam_client_running
 from winsteam.steamfiles import AppsWalker, vdf_unescape
+
+USAGE = """\
+usage: winsteam_migrate.py report                       what would move
+       winsteam_migrate.py launchopts [--apply]
+       winsteam_migrate.py saves [--apply] [--appid N]
+       winsteam_migrate.py controllers [--apply]
+       winsteam_migrate.py nonsteam [--apply]
+       winsteam_migrate.py all [--apply]
+Nothing is written unless --apply is given."""
 
 # Regenerable inside a game prefix; copying these wastes time and can resurrect
 # stale shader caches that the game would rebuild anyway.
@@ -616,7 +570,7 @@ def _migrate_all(apply_):
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     cmd = argv[1]
     apply_ = "--apply" in argv
@@ -641,7 +595,7 @@ def main(argv: list[str]) -> int:
     }
     handler = commands.get(cmd)
     if handler is None:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     return handler()
 

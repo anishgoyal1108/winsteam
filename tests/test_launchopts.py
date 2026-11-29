@@ -468,14 +468,14 @@ class MainTests(LaunchOptsCase):
                 code, output = self.run_main(argv)
                 self.assertEqual(code, 2)
                 self.assertEqual(output, "")
-                self.assertIn("Usage", self.err)
+                self.assertIn("usage: winsteam_launchopts.py", self.err)
 
     def test_an_unknown_command_is_refused(self):
         code, output = self.run_main(["frobnicate", "620"])
 
         self.assertEqual(code, 2)
         self.assertEqual(output, "")
-        self.assertIn("Usage", self.err)
+        self.assertIn("usage: winsteam_launchopts.py", self.err)
 
 
 class EscapeRoundTripTests(LaunchOptsCase):
@@ -1117,7 +1117,7 @@ class WhatWinSteamWroteTests(LaunchOptsCase):
         _code, out, err = self.run_main()
 
         self.assertEqual(out, "")
-        self.assertIn("args <appid>", err)
+        self.assertIn("winsteam_launchopts.py args APPID", err)
         self.assertIn("reconcile", err)
 
 
