@@ -80,5 +80,15 @@ class PackageFieldTests(unittest.TestCase):
         self.assertIn(name, (ROOT / "README.md").read_text())
 
 
+class PatchSourceTests(unittest.TestCase):
+    def test_no_shipped_patch_file_carries_a_co_author_line(self):
+        patches = sorted((ROOT / "patches").rglob("*.patch"))
+        carrying = [str(p.relative_to(ROOT)) for p in patches
+                    if re.search(r"^co-authored-by:", p.read_text(errors="replace"), re.I | re.M)]
+
+        self.assertGreaterEqual(len(patches), 7)
+        self.assertEqual(carrying, [])
+
+
 if __name__ == "__main__":
     unittest.main()

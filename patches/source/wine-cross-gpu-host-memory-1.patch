@@ -28,8 +28,6 @@ renders straight into system memory, and give the compositor that memory:
 
 The same-device path and normal toplevel windows are unchanged. There is no
 change to the wineserver protocol.
-
-
 ---
  dlls/win32u/vulkan.c                   | 500 ++++++++++++++++++++++++-
  dlls/winewayland.drv/vulkan.c          |  23 ++

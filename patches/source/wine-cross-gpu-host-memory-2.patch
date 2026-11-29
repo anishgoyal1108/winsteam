@@ -8,8 +8,6 @@ KWin announces no RGBA-ordered 8-bit wl_shm formats. Hide R8G8B8A8 from the
 surface formats of such a window so the client picks B8G8R8A8 and no channel
 swap is needed on the CPU. WINE_MANAGED_HOST_MEMORY=0 or =shm selects the
 layout for diagnosis.
-
-
 ---
  dlls/win32u/vulkan.c | 124 ++++++++++++++++++++++++++++++++++++++++---
  1 file changed, 116 insertions(+), 8 deletions(-)

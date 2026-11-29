@@ -13,8 +13,6 @@ and games switched to HDR10 on an SDR desktop.
 Where the EDID gives the panel's HDR peak, a gamma-encoded output whose
 target stops short of that peak is in SDR mode. KWin in HDR mode targets the
 EDID peak, so that case is unchanged.
-
-
 ---
  dlls/winewayland.drv/display.c | 15 +++++++++++++++
  1 file changed, 15 insertions(+)
