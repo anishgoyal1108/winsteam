@@ -242,8 +242,8 @@ cmd_update() {
             [ -n "$_why" ] && echo "  measured: $_why" >&2
         else
             echo "$_tag is not on the whitelist: nobody has measured it" >&2
-            echo "against the bundled patches yet. Run the whitelist-wineland" >&2
-            echo "skill to measure it; if it fits, it becomes installable." >&2
+            echo "against the bundled patches yet. winsteam_compat.py index-add" >&2
+            echo "measures a downloaded build; if it fits, it becomes installable." >&2
         fi
         echo >&2
         # A switch of its own, not WINSTEAM_FORCE: the patch step still checks the extracted tree.

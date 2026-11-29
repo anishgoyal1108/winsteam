@@ -199,12 +199,13 @@ class UpdaterCompatibilityTests(unittest.TestCase):
         self.assertIn("no asset", result.stderr)
 
     def test_a_build_nobody_has_measured_is_refused_as_unwhitelisted(self):
-        # A release not on the whitelist is refused, and the refusal names the process that adds it.
+        # A release not on the whitelist is refused, and the refusal names the command that measures it.
         result = self._update("made-up-unmeasured-tag")
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not on the whitelist", result.stderr)
-        self.assertIn("whitelist-wineland", result.stderr)
+        self.assertIn("winsteam_compat.py index-add", result.stderr)
+        self.assertNotIn("skill", result.stderr)
 
     def test_the_override_also_gets_past_an_unmeasured_refusal(self):
         result = self._update("made-up-unmeasured-tag",
