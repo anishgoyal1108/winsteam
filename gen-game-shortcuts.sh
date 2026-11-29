@@ -1,35 +1,10 @@
 #!/bin/sh
-# gen-game-shortcuts.sh: generate desktop entries that launch installed Steam
-# games through Windows Steam instead of the native Linux client.
-#
-# Each entry calls winsteam-game.sh <appid>, so a game gets its per-game
-# environment, HDR toggle and gamemode from games.conf (in the winsteam folder
-# of the XDG config directory, or wherever WINSTEAM_GAMES_CONF points). Games
-# with no config section still launch, just with defaults.
-#
-# Entries are written to the user's applications folder
-# (~/.local/share/applications, or under XDG_DATA_HOME) as winsteam-<appid>.desktop and
-# marked with X-WinSteam-Generated=true so this script can safely clean up its
-# own output without touching anything hand-made.
-#
-# With PRUNE=1 (Settings' "Regenerate desktop shortcuts"), a generated entry
-# of a game no library has any more is removed, and the count said: those
-# entries started a game that is not there (20 of 70 on the machine this was
-# written on). Nothing is removed while a library folder cannot be read (a
-# drive not mounted): its games would look gone. Setup runs this without
-# PRUNE, as an addition only: its libraries may not all be added yet.
-#
-#   DRY_RUN=1   list what would be written (and with PRUNE=1 removed)
-#   PRUNE=1     remove the entries of games that are gone (default 0)
-#   CLEAN=1     remove previously generated entries, then exit
+# Generates desktop entries that start installed games through Windows Steam.
 
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
-# The same folder winsteam-setup.sh writes its two entries into and looks
-# through when it hides the Linux client's. A fixed $HOME/.local/share would
-# ignore XDG_DATA_HOME and put the per-game entries in a folder the desktop
-# does not read and setup does not look in.
+# The folder winsteam-setup.sh writes its entries into; it follows XDG_DATA_HOME.
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DIR="$WINSTEAM_HOME"
 CONF="$WINSTEAM_GAMES_CONF"
@@ -51,12 +26,7 @@ if [ "${CLEAN:-0}" = "1" ]; then
 fi
 
 made=0; skipped=0
-# Every library the launcher lists games from: the detected install, the
-# folders added in Settings, and the prefix's own (a first install made from
-# Windows Steam lands there). Reading only the first would leave a game in any
-# other library in the launcher's list with no entry. One per line, because
-# the prefix's path has spaces in it; a game present in two libraries gets
-# one entry.
+# Every library the launcher lists, one per line because the prefix path has spaces.
 _libs=$(winsteam_library_list; printf '%s\n' "$WINSTEAM_STEAM_DIR")
 _ifs=$IFS
 IFS='
@@ -115,10 +85,7 @@ EOF
 done
 done
 
-# --- entries of games that are gone -----------------------------------------
-# Only generated ones (the marker), each by its app id (X-WinSteam-AppID, or
-# the file name of an entry written before that line existed), against every
-# app id a library has now, runtimes included ($seen).
+# Prune generated entries whose app id is in no library; $seen holds every id, runtimes too.
 unreadable=""
 IFS='
 '

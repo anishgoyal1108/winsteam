@@ -1,48 +1,23 @@
 #!/bin/sh
-# install-prefix-graphics.sh: make DXVK / vkd3d-proton / NVAPI authoritative in
-# the Windows Steam prefix.
-#
-# The DLLs themselves are already in the prefix: wineboot seeds it from
-# wineland's share/default_pfx, which ships them byte-identical to the dist
-# copies:
-#   d3d9 d3d10core d3d11 dxgi  -> dxvk
-#   d3d12 d3d12core            -> vkd3d-proton
-#   nvapi64 nvofapi64          -> nvapi
-#
-# What the prefix lacks is the DllOverrides. Proton normally passes
-# WINEDLLOVERRIDES in the environment at launch, but games started by Windows
-# Steam never go through the proton script, so nothing declares these DLLs
-# native. Absent an explicit override the load order is wine's default rather
-# than a guarantee: not something to leave to chance for every DX9/11/12 title.
-#
-# Applied via reg.exe, NOT by editing user.reg: a running wineserver owns the
-# registry in memory and would overwrite a direct file edit when it flushes.
-#
-#   DRY_RUN=1  print what would be set, change nothing
+# Sets the DllOverrides Proton would pass: games started by Windows Steam skip the proton script.
 
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 PREFIX="$WINSTEAM_PREFIX_ROOT"
-# Whichever build is configured, wherever it is installed: WINSTEAM_COMPAT_DIR
-# need not be under the Steam root.
+# The configured build, which need not be under the Steam root.
 TOOL="$WINSTEAM_TOOL_DIR"
 S="$WINSTEAM_STEAM_ROOT"
 mkdir -p "$WINSTEAM_LOG_DIR"
 LOG="$WINSTEAM_LOG_DIR/install-prefix-graphics.log"
 
-# native,builtin, prefer the PE in system32 (DXVK/vkd3d/nvapi), but fall back to
-# wine's builtin rather than hard-failing if a DLL is ever absent.
-#
-# atiadlxx stays disabled (already set in the prefix): AMD's ADL library confuses
-# NVAPI-based frame-generation paths on a mixed AMD+NVIDIA box.
+# native,builtin falls back to the Wine builtin when a DLL is absent.
 OVERRIDES="d3d9 d3d10core d3d11 dxgi d3d12 d3d12core nvapi nvapi64 nvofapi64"
 
 : >"$LOG"
 echo "prefix: $PREFIX"
 
-# Build one reg.exe invocation per key. reg.exe is cheap, but each call spins a
-# wine process, so batch them into a single shell inside the container.
+# reg.exe, not an edit of user.reg: a running wineserver would overwrite the file.
 cmds=""
 for dll in $OVERRIDES; do
     cmds="$cmds reg add 'HKCU\\Software\\Wine\\DllOverrides' /v $dll /t REG_SZ /d 'native,builtin' /f;"

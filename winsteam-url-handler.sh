@@ -1,26 +1,12 @@
 #!/bin/sh
-# winsteam-url-handler.sh: route steam:// URLs to Windows Steam.
-#
-# WHY THIS EXISTS: without it, x-scheme-handler/steam belongs to the native
-# Linux Steam desktop entry or to a wine-protocol .desktop file pointing at
-# another prefix, and browser "Play"/"Install" buttons start the wrong client.
-#
-# Behaviour:
-#   * Windows Steam already running -> hand the URL to it. steam.exe forwards
-#     to the running instance over its own IPC and exits.
-#   * Not running -> cold-start through run-winsteam-safe.sh, so the session
-#     guard and configured CEF mode apply, then deliver the URL once the client
-#     is genuinely up.
-#
-# Registered via MimeType=x-scheme-handler/steam in the desktop entry.
+# Routes steam:// URLs to Windows Steam: to the running client, or through a cold start.
 
 set -u
 
 URL="${1:-}"
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
 PREFIX="$WINSTEAM_PREFIX_ROOT"
-# Whichever build is configured, wherever it is installed: WINSTEAM_COMPAT_DIR
-# need not be under the Steam root.
+# The configured build, which need not be under the Steam root.
 TOOL="$WINSTEAM_TOOL_DIR"
 S="$WINSTEAM_STEAM_ROOT"
 mkdir -p "$WINSTEAM_LOG_DIR"
@@ -28,8 +14,7 @@ LOG="$WINSTEAM_LOG_DIR/winsteam-url.log"
 
 log() { printf '%s [url] %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 
-# Only ever hand steam:// to the client. A desktop entry is invoked by the
-# browser with whatever the page supplied, so validate rather than trust it.
+# Only steam:// goes to the client: the browser passes whatever the page supplied.
 case "$URL" in
     steam://*) ;;
     "")        log "no URL given"; exit 2 ;;
@@ -37,9 +22,7 @@ case "$URL" in
 esac
 log "request: $URL"
 
-# runinprefix, not waitforexitandrun: this is a one-shot IPC dispatch into an
-# existing prefix, not a session launch. waitforexitandrun would try to own the
-# wineserver session and could tear down the running client on exit.
+# runinprefix: waitforexitandrun would own the wineserver session and could end the client.
 deliver() {
     winsteam_run_shell '
         S="$1"; PREFIX="$2"; TOOL="$3"; URL="$4"; RT="$5"; AID="$6"
@@ -78,8 +61,7 @@ if client_running; then
     deliver
     log "forward rc=$?"
 elif [ "${WINSTEAM_URL_NO_COLD_START:-0}" = 1 ]; then
-    # For a caller that only means to reach a running client, such as
-    # winsteam-stop.sh asking it to exit: starting one would be the opposite.
+    # For a caller that only wants a running client, such as winsteam-stop.sh asking it to exit.
     log "client not running, and asked not to start it: $URL"
     exit 3
 else

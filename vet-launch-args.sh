@@ -1,19 +1,5 @@
 #!/bin/sh
-# vet-launch-args.sh: check a game's trailing launch arguments against the
-# strings actually present in its shipped binaries.
-#
-# Under Windows Steam there is no %command%; anything in the launch-options box
-# is handed to the game as plain trailing arguments. That makes it easy to carry
-# over options from a Linux setup that the Windows build has never heard of, and
-# nothing warns you. Source engines silently ignore an unknown +convar, so a
-# typo or an engine-generation mismatch costs performance or settings with no
-# error anywhere.
-#
-# A convar or command-line switch has to exist as a literal in one of the game's
-# modules to be readable at all. Absence here is strong evidence the option is
-# inert; presence means the name exists (not that the value is sensible).
-#
-# Usage: ./vet-launch-args.sh <game-dir> <args...>
+# Usage: vet-launch-args.sh <game-dir> <args...>; an option absent from every module is inert.
 set -u
 DIR="${1:-}"; shift 2>/dev/null || true
 [ -d "$DIR" ] || { echo "usage: $0 <game-dir> <args...>" >&2; exit 2; }
