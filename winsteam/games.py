@@ -1,9 +1,4 @@
-"""The Steam library and per-game configuration.
-
-Everything the launcher knows about games that does not need Qt: the games
-config file, manifests and metadata from the Steam clients, install state and
-renderer detection caching.
-"""
+"""The Steam library and per-game configuration, without Qt."""
 
 import os
 import re
@@ -23,15 +18,12 @@ from winsteam.atomicfile import atomic_write
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
         "PRELAUNCH", "POSTLAUNCH")
 
-# appid -> (display name, install directory); the install directory is "" for
-# an owned game that is not installed.
+# appid -> (display name, install directory); the directory is "" for a game not installed.
 GameMap = dict[str, tuple[str, str]]
 MetadataMap = dict[str, AppMeta]
 
 
-# --------------------------------------------------------------------------
-# config file: parsed line-wise so comments survive a save
-# --------------------------------------------------------------------------
+# The config file is parsed line-wise so comments survive a save.
 class GamesConf:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -39,21 +31,13 @@ class GamesConf:
         self.unreadable = ""
         if path.exists():
             try:
-                # An unreadable config must not stop the window from
-                # opening, or there is no way to fix it from the UI: the
-                # launcher says what `unreadable` holds, and reports what
-                # save() raises.
+                # An unreadable config must not block the window; the launcher reports the error.
                 self.lines = path.read_text(errors="replace").splitlines()
             except OSError as e:
                 self.unreadable = e.strerror or str(e)
 
     def sections(self) -> dict[str, tuple[int, int]]:
-        """appid -> (start_index, end_index_exclusive)
-
-        The first block wins when an appid appears twice, which is the one
-        winsteam-game.sh reads. Taking the last would have the window edit one
-        block and the launch script obey another.
-        """
+        """appid -> (start, end exclusive); the first block wins, as it does in winsteam-game.sh."""
         out: dict[str, tuple[int, int]] = {}
         cur: str | None = None
         start = 0
@@ -96,9 +80,7 @@ class GamesConf:
             m = re.match(r"^([A-Z]+)=(.*)$", ln)
             if m and m.group(1) in KEYS:
                 k = m.group(1)
-                # Later copies of a key are dropped, not left behind. The
-                # reader takes the first, so an untouched second line made the
-                # file say two different things about the same setting.
+                # Later copies of a key are dropped: the reader takes the first.
                 if k in seen:
                     continue
                 seen.add(k)
@@ -106,8 +88,7 @@ class GamesConf:
                 continue
             kept.append(ln)
         body = kept
-        # append keys that had no line yet, after the last KEY= line (keeps
-        # trailing blank lines and comments where they were)
+        # Keys with no line yet go after the last KEY= line; trailing blanks and comments stay put.
         missing = [k for k in KEYS if k not in seen and vals.get(k, "") != ""]
         if missing:
             last = max((i for i, ln in enumerate(body)
@@ -126,13 +107,7 @@ class GamesConf:
             ("\n".join(self.lines).rstrip("\n") + "\n").encode())
 
 
-# --------------------------------------------------------------------------
-# environment probes
-# --------------------------------------------------------------------------
-
-
-# Steam's StateFlags bitfield. 4 is "fully installed"; 2 adds "update
-# required". Anything without 4 has not finished downloading.
+# Steam's StateFlags bits: 4 is fully installed, 2 is update required.
 STATE_FULLY_INSTALLED = 4
 STATE_UPDATE_REQUIRED = 2
 SORT_LABELS = {
@@ -146,37 +121,24 @@ def sort_starts_descending(mode: str) -> bool:
     """Whether a sort order opens with its largest value: the newest date."""
     return mode != "alphabetical"
 
-# Steam's own common/type for apps that are not a game to launch. The
-# toolmanifest.vdf check below is the on-disk version of the same question,
-# but it only answers it for tools that ship one: Proton Experimental and
-# Steam Linux Runtime 2.0 (soldier) have none anywhere in their trees, so
-# both reached the library list as launchable titles.
+# Steam's own common/type for apps that are not a game; some tools ship no toolmanifest.vdf.
 NON_LAUNCHABLE_TYPES = frozenset({
     "tool", "config", "music", "video", "series", "hardware", "driver",
     "dlc", "beta", "franchise",
 })
 
-# Steam writes this into an appmanifest when it installs an app before it has
-# the store metadata, and never rewrites the file once the real name arrives.
-# So an ordinary installed game sits on disk called "appid_294100", and the
-# manifest is not the place to learn its title.
+# Steam's placeholder name in a manifest written before the store metadata arrived.
 _PLACEHOLDER_NAME = re.compile(r"^appid_\d+$")
 
 
 def installed_games(metadata: MetadataMap | None = None) -> GameMap:
-    """Everything the manifests say is on disk, named from the appinfo cache.
-
-    `metadata` is what steam_game_metadata() returns. It is optional because
-    the manifests alone still describe the install, but without it the two
-    metadata-informed corrections below cannot be made.
-    """
+    """Everything the manifests say is on disk, named from the appinfo cache."""
     metadata = metadata or {}
     games = {}
     for lib in env.libraries:
         for f in lib.glob("appmanifest_*.acf"):
             appid = manifest_appid(f)
-            # One unreadable manifest is one missing game, not an empty
-            # library.
+            # One unreadable manifest is one missing game, not an empty library.
             fields = read_manifest(f)
             if fields is None:
                 continue
@@ -184,13 +146,10 @@ def installed_games(metadata: MetadataMap | None = None) -> GameMap:
             cached = metadata.get(appid)
             if cached is not None and cached.get("type", "") in NON_LAUNCHABLE_TYPES:
                 continue
-            # Compat tools and runtimes carry appmanifests exactly like games,
-            # but are not launchable titles. Steam marks them with a
-            # toolmanifest.vdf, which is the signal it uses itself.
+            # Compat tools and runtimes have appmanifests too; toolmanifest.vdf marks them.
             if installdir and (lib / "common" / installdir / "toolmanifest.vdf").is_file():
                 continue
-            # Shared redistributables (VC++ runtimes, DirectX) ship as an app
-            # with an ordinary appmanifest but are not launchable.
+            # Shared redistributables ship as an app with an appmanifest but are not launchable.
             if installdir == "Steamworks Shared":
                 continue
             name = fields["name"]
@@ -216,9 +175,7 @@ def steam_game_metadata() -> MetadataMap:
             appinfo = appinfo_module.load_appinfo(root)
             if not appinfo:
                 continue
-            # Every type, not just "game": the installed-library scan needs to
-            # recognise a tool in order to drop it, and the owned half filters
-            # down to games below.
+            # Every type, not just games: the installed scan must recognise a tool to drop it.
             for appid, values in appinfo.metadata(types=()).items():
                 current = merged.get(appid)
                 if current is None:
@@ -226,8 +183,7 @@ def steam_game_metadata() -> MetadataMap:
                     continue
                 if not current.get("release_date") and values.get("release_date"):
                     current["release_date"] = values["release_date"]
-                # Depot platforms are the same public record in every client;
-                # a client that has not fetched them yet has none to give.
+                # Depot platforms are the same in every client; take them from whichever has them.
                 if "depots" not in current and "depots" in values:
                     current["depots"] = values["depots"]
     except (OSError, ValueError, KeyError):
@@ -236,13 +192,7 @@ def steam_game_metadata() -> MetadataMap:
 
 
 def owned_games(metadata: MetadataMap) -> dict[str, str]:
-    """{appid: name} for the whole signed-in library, installed or not.
-
-    Read from the Steam client's own appcache/appinfo.vdf, which it maintains
-    for every app the account owns. Nothing is fetched and no API key is
-    involved. Returns {} when the cache cannot be read, in which case the
-    caller still has the installed games from the manifests.
-    """
+    """{appid: name} for the whole signed-in library, read from the client's appinfo cache."""
     return {
         appid: values["name"] for appid, values in metadata.items()
         if values.get("name") and values.get("type", "game") == "game"
@@ -250,12 +200,7 @@ def owned_games(metadata: MetadataMap) -> dict[str, str]:
 
 
 def all_games(metadata: MetadataMap) -> GameMap:
-    """Installed games merged with the rest of the library.
-
-    Installed entries win: their manifest carries the install directory, which
-    is what every state check needs. Owned-but-not-installed entries come in
-    with an empty directory and resolve to the 'missing' state.
-    """
+    """Installed games merged with the rest of the library; installed entries win."""
     games = installed_games(metadata)
     for appid, name in owned_games(metadata).items():
         if appid not in games:
@@ -329,17 +274,14 @@ def sorted_game_items(
     return [item for _value, item in known] + missing
 
 
-# What install_state() says of a game's files. The launcher and
-# overlay-harness.py compare against these names.
+# What install_state() says of a game's files; overlay-harness.py compares these names too.
 READY: Final = "ready"                # Windows Steam can start it
 NEEDS_UPDATE: Final = "needs-update"  # installed, without files it can start
 MISSING: Final = "missing"            # no library holds it
 InstallState = Literal["ready", "needs-update", "missing"]
 
 
-# Why install_state() says NEEDS_UPDATE. The launcher has one sentence for
-# each, because "open Windows Steam and let it update" is only useful advice
-# when it says what Windows Steam is going to do.
+# Why install_state() says NEEDS_UPDATE; the launcher has one sentence for each.
 REASON_LINUX_FILES = "linux-files"   # the tree holds another platform's build
 REASON_MAC_FILES = "macos-files"     # ... and the app cache says it is macOS's
 REASON_NEW_BUILD = "new-build"       # Steam wants a newer build than is here
@@ -347,18 +289,13 @@ REASON_UNFINISHED = "unfinished"     # the install never completed
 REASON_NO_FILES = "no-files"         # a manifest, and no depot behind it
 
 
-# Why an installed game cannot start yet, by reason: what is wrong, and what
-# to let Windows Steam do about it. The launcher's dialog and a refused start
-# from anywhere else (winsteam-game.sh: a desktop entry, the command line) say
-# the same; only the last step differs.
+# Per reason: what is wrong, and what to let Windows Steam do about it.
 UPDATE_CAUSES = {
     REASON_LINUX_FILES: (
         "This game still has its Linux files, so Windows Steam cannot "
         "start it yet.",
         "Open Windows Steam, let it update the game"),
-    # Said only where the app cache ties every other installed depot to
-    # macOS alone: a library shared with Linux Steam holds Linux files, and
-    # the tree alone cannot tell.
+    # Said only where the app cache ties every other installed depot to macOS alone.
     REASON_MAC_FILES: (
         "This game still has its macOS files, so Windows Steam cannot "
         "start it yet.",
@@ -378,15 +315,13 @@ UPDATE_CAUSES = {
 
 
 def update_refusal(reason: str, then: str = "then press Refresh here") -> str:
-    """What to say for a game that is installed and cannot start yet. An
-    unknown reason is said the way the Linux files are."""
+    """What to say for a game that is installed and cannot start yet."""
     problem, remedy = UPDATE_CAUSES.get(reason, UPDATE_CAUSES[REASON_LINUX_FILES])
     return f"{problem}\n\n{remedy}, {then}."
 
 
 def installdir_of(appid: str) -> str:
-    """The install directory an appid's manifest names, in the first library
-    that has one, or "" where no library has it."""
+    """The install directory an appid's manifest names, or "" where no library has it."""
     for library in env.libraries:
         fields = read_manifest(library / f"appmanifest_{appid}.acf")
         if fields is not None and fields["installdir"]:
@@ -395,15 +330,7 @@ def installdir_of(appid: str) -> str:
 
 
 def start_refusal(appid: str) -> str:
-    """Why a start of this game outside the launcher must not go on, or "".
-
-    The launcher refuses Play for a game that is installed and cannot start
-    yet (unfinished, a newer build pending, another platform's files, files
-    removed). This asks the same for any other start, so a desktop entry or
-    `winsteam-game.sh APPID` does not hand the game to a client that cannot
-    run it. A game no library has, or one with no files at all, is not refused
-    here: Windows Steam offers to install it.
-    """
+    """Why a start of this game outside the launcher must not go on, or ""."""
     installdir = installdir_of(appid)
     if not installdir:
         return ""
@@ -417,15 +344,7 @@ REFUSED = 5     # the exit code winsteam-game.sh refuses a start with
 
 
 def game_name(appid: str) -> str:
-    """The name Steam has for a game: its manifest's, or the app cache's
-    where the manifest holds Steam's placeholder or the game is not
-    installed; "" when neither knows it.
-
-    For winsteam-game.sh, for a game with no NAME= in the games file (one
-    started from a desktop entry or the command line), which it would
-    otherwise call "appid N" in every message, the refusal and its
-    notification included.
-    """
+    """The name Steam has for a game, from its manifest or the app cache; "" when neither has it."""
     metadata = steam_game_metadata()
     name = installed_games(metadata).get(appid, ("", ""))[0]
     if name == appid or _PLACEHOLDER_NAME.match(name):
@@ -435,10 +354,7 @@ def game_name(appid: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """winsteam_games.py refusal APPID: the text and exit code 5 when the
-    game cannot start yet; nothing and 0 otherwise.
-    winsteam_games.py name APPID: the game's name and 0; nothing and 1 when
-    Steam has none."""
+    """CLI: 'refusal APPID' prints the refusal and exits 5; 'name APPID' prints the game's name."""
     if len(argv) != 3 or argv[1] not in ("refusal", "name") or not argv[2].isdigit():
         print("usage: winsteam_games.py refusal APPID | name APPID",
               file=sys.stderr)
@@ -458,29 +374,13 @@ def main(argv: list[str]) -> int:
 
 def install_state(installdir: str,
                   metadata: MetadataMap | None = None) -> InstallState:
-    """'ready' | 'needs-update' | 'missing'.
-
-    The interesting case is 'needs-update'. This library was adopted from a
-    Linux Steam install, so a game installed there holds Linux binaries and no
-    Windows ones. Steam handles that by offering an update that fetches the
-    Windows build, and the game cannot start here until that finishes.
-
-    Derived entirely from what is on disk, never from a list of app ids: the
-    same game flips to 'ready' the moment its update lands, and a title that
-    was never installed on Linux is 'ready' from the start.
-
-    `metadata` is what steam_game_metadata() returns. With it, a game whose
-    installed depots are another platform's is 'needs-update' even when its
-    tree holds an .exe; without it, the tree alone decides that.
-    """
+    """'ready' | 'needs-update' | 'missing', derived from what is on disk and never from app ids."""
     return install_verdict(installdir, metadata)[0]
 
 
 def install_verdict(installdir: str, metadata: MetadataMap | None = None,
                     ) -> tuple[InstallState, str]:
-    """(install_state, reason) from one walk of the install tree: the
-    reason is the REASON_* behind 'needs-update', or "" for any other state.
-    """
+    """(install_state, reason) from one walk of the install tree; reason is a REASON_* or ""."""
     if not installdir:
         return MISSING, ""
     found_install = False
@@ -491,8 +391,7 @@ def install_verdict(installdir: str, metadata: MetadataMap | None = None,
             found_install = True
             verdict = _manifest_verdict(lib, installdir, metadata)
             if verdict is not None:
-                # For a tree Steam calls ready, the reason is only what to
-                # say should the tree then turn out to hold nothing to run.
+                # Steam calls this tree ready; the reason is for a tree that holds nothing to run.
                 reason = reason or verdict[1]
                 if verdict[0] == NEEDS_UPDATE:
                     continue
@@ -506,30 +405,7 @@ def install_verdict(installdir: str, metadata: MetadataMap | None = None,
 def _manifest_verdict(library: Path, installdir: str,
                       metadata: MetadataMap | None = None,
                       ) -> tuple[InstallState, str] | None:
-    """Steam's explicit (state, reason) for one installed tree, when it has one.
-
-    The library is shared with the Linux Steam client, and each client marks
-    the other's installs "update required" when it logs on: it wants its own
-    platform's depots there. Such a mark says nothing about the files, and it
-    stays: the Windows client rewrites the manifest and keeps the flag until
-    the game is next started or the other client's schedule comes up (measured
-    on ten games, days each). So the flag refuses a game only when
-    the file also names a build newer than the installed one.
-
-    The file names the depots that are installed and not the platform each
-    is for; the client's app cache has that (`metadata`). A game whose
-    installed depots include one for another platform holds that platform's
-    build, whatever its tree looks like: the Linux build of a game can ship
-    an .exe. Windows Steam fetches its own build before it starts such a
-    game, so it is not ready here. Without the cache, or for a depot the
-    cache does not tie to a platform, the tree decides: the caller
-    looks for a Windows executable.
-
-    A manifest that calls the game installed with nothing on disk
-    (SizeOnDisk 0) is what the Linux client leaves after removing a game it
-    has no build of. Steam's state is READY; the reason is for the caller,
-    which will find no executable.
-    """
+    """Steam's explicit (state, reason) for one installed tree, or None when it has none."""
     for manifest in library.glob("appmanifest_*.acf"):
         fields = read_manifest(manifest)
         if fields is None or fields["installdir"] != installdir:
@@ -552,13 +428,7 @@ def _manifest_verdict(library: Path, installdir: str,
 
 def _another_platform_installed(manifest: Path,
                                 metadata: MetadataMap | None) -> str:
-    """Whether a depot this manifest calls installed is not one for Windows:
-    REASON_MAC_FILES when every such depot is macOS's alone, else
-    REASON_LINUX_FILES; "" when none is.
-
-    Only a depot the app cache ties to platforms can say so. One it does not
-    know, or one with no platform, is no evidence either way.
-    """
+    """REASON_MAC_FILES or REASON_LINUX_FILES when an installed depot is not Windows's, else ""."""
     cached = (metadata or {}).get(manifest_appid(manifest))
     platforms = cached.get("depots") if cached else None
     if not platforms:
@@ -604,13 +474,7 @@ _GAME_BITNESS_CACHE: dict[str, int | None] = {}
 
 
 def detect_renderer(appid: str) -> str:
-    """The detected engine for a game, renderer_detect.NO_WINDOWS_BUILD when
-    its files hold no Windows build, or "" when nothing was detected.
-
-    Same detector the launch path uses (PE import tables, Source 2 rendersystem
-    modules), so what the UI shows is what would actually be chosen -- a second
-    heuristic here would be a second thing to keep in sync.
-    """
+    """The detected engine, NO_WINDOWS_BUILD when no Windows build is on disk, or "" for none."""
     if appid in _RENDERER_CACHE:
         return _RENDERER_CACHE[appid]
     try:

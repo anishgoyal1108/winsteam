@@ -1,23 +1,5 @@
 #!/usr/bin/env python3
-"""winsteam_launcher.py -- per-game config editor and launcher for Windows Steam.
-
-A GUI front end for `games.conf` (in the winsteam folder of the XDG config
-directory, or wherever WINSTEAM_GAMES_CONF points) + `winsteam-game.sh`. It
-exists because Windows Steam has no `%command%` and no per-game environment
-field, so a game's environment has to be set BEFORE the client starts -- which
-makes "edit the settings, then launch" a single operation rather than two.
-
-What it handles that a text editor does not:
-
-  * session scoping -- one Steam session carries one game's environment; the
-    launcher shows which game the running session belongs to and offers to
-    restart when it is the wrong one
-  * the awkward cases: the Linux-client session conflict, games with no
-    Windows executable, and HDR outputs that are not currently connected
-
-Comments in games.conf are preserved on save -- the file is edited line-wise,
-not regenerated.
-"""
+"""Per-game config editor and launcher for Windows Steam, on games.conf and winsteam-game.sh."""
 
 import os
 import re
@@ -124,32 +106,25 @@ from winsteam.ui.widgets import (
 DIR = env.home
 GAME_SH = DIR / "winsteam-game.sh"
 STOP_SCRIPT = DIR / "winsteam-stop.sh"
-# Where the output of the two commands that outlive this window goes, in the
-# log directory: the Run Log follows these files.
+# Log directory files that hold the output of the two commands that outlive this window.
 GAME_RUN_LOG = "winsteam-launcher-game.log"
 CLIENT_RUN_LOG = "winsteam-launcher-client.log"
 
 
 def _games_conf() -> Path:
-    """The per-game settings file, read live so a config reload is honoured
-    rather than frozen to whatever it was at import."""
+    """The per-game settings file, read live so a config reload takes effect."""
     return env.games_conf
 
 
 
-# --------------------------------------------------------------------------
-# look and feel
-# --------------------------------------------------------------------------
-# Why a game with no saved GPU opens on a card, said on its row, and the
-# item role that keeps the row's own text under the note.
+# The note on the GPU row offered to a game with no saved GPU, and the role for the row's text.
 OFFERED_GPU_NOTES = {
     "interface": "the Steam interface's GPU",
     "overrides": "named by Steam's Flatpak overrides",
 }
 GPU_ROW_TEXT = Qt.ItemDataRole.UserRole + 1
 
-# No "auto" or "default" entry. Detection selects the matching real renderer,
-# and the note below the list explains when the user has changed it.
+# No "auto" entry: detection selects the matching real renderer.
 RENDERERS = [
     ("d7vk", RENDERER_LABELS["d7vk"],
      "Legacy Direct3D through D7VK. If a game fails here, try dxwrapper."),
@@ -172,13 +147,7 @@ RENDERER_LABEL = {k: v for k, v, _ in RENDERERS}
 
 
 def hdr_output_problems(names, outputs) -> list[str]:
-    """One sentence for each of `names` the HDR switch will pass over.
-
-    `outputs` is the display.Output rows the desktop reported. Besides a
-    name it did not report, the reasons are display.hdr_skip_reason's, the
-    rule winsteam_hdr.py skips by: winsteam_hdr.py skips exactly these, so
-    the game runs in SDR there with HDR ticked.
-    """
+    """One sentence for each of `names` the HDR switch will pass over."""
     rows = {o.name: o for o in outputs}
     driven = display.desktop_outputs(list(outputs))
     problems = []
@@ -198,10 +167,7 @@ def hdr_output_problems(names, outputs) -> list[str]:
     return problems
 
 
-# Why a game cannot be started yet, by games.install_verdict(): the banner under
-# the title, and the dialog Play raises. One sentence each for what is wrong;
-# the remedy is the same client in all four, and what it will do differs.
-# The dialog is games.update_refusal's, which winsteam-game.sh says too.
+# Per games.install_verdict() reason: the banner under the title and the dialog Play raises.
 UPDATE_TEXTS = {
     REASON_LINUX_FILES: (
         "This game still has its Linux files, so it cannot start here yet. "
@@ -251,8 +217,7 @@ GATE_TEXT_KEPT = ("WinSteam was reset, but the wine prefix below still holds "
                   "from here.")
 
 class Launcher(QMainWindow):
-    # Carries the (rows, backend) the compositor query produced on a worker
-    # thread back to the main thread, where the HDR list may be touched.
+    # Carries the compositor query's (rows, backend) from the worker thread to the main thread.
     _outputs_ready = pyqtSignal(object)  # type: ignore[call-arg]
 
     def __init__(self) -> None:
@@ -273,18 +238,13 @@ class Launcher(QMainWindow):
         self._loading_game = False
         self._force_stop_process: Runner | None = None
         self._restart_for_gpu_alignment = False
-        # Set by the steps that need them: the client this window started,
-        # the game a launch starts, why the GPU question was offered, and
-        # the close that waits for a stop.
+        # Set by the steps that use them: client start, game launch, the GPU question, close.
         self._client_runner: Runner | None = None
         self._proc_game = ""
         self._offered_why = ""
         self._stopped_for_close = False
         self._close_when_stopped = False
-        # Widgets built further down. Declared here so slots that fire during
-        # construction can test `is None` instead of probing with hasattr;
-        # typed as what they hold once built, as SettingsActions types its
-        # widget slots.
+        # Widgets built further down; declared so slots firing during construction can test None.
         self.env_panel: GameEnvironmentPanel = None  # type: ignore[assignment]
         self.compatibility: RendererCompatibilityPanel = None  # type: ignore[assignment]
         self.renderer_warnings: RendererWarningsPanel = None  # type: ignore[assignment]
@@ -313,8 +273,7 @@ class Launcher(QMainWindow):
         split.addWidget(self.build_library_pane())
 
         right = self.build_game_editor()
-        # The editor is taller than most windows once the env table has room,
-        # so the pane itself scrolls rather than squeezing every widget.
+        # The editor is taller than most windows, so the pane itself scrolls.
         rscroll = QScrollArea()
         rscroll.setWidget(right)
         rscroll.setWidgetResizable(True)
@@ -322,8 +281,7 @@ class Launcher(QMainWindow):
         rscroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
-        # With no game selected, every field would be blank and every control
-        # would act on nothing, so show why the panel is empty instead.
+        # With no game selected the editor would act on nothing, so the empty state shows.
         self.right_stack = QStackedWidget()
         self.right_stack.addWidget(self.build_empty_state())
         self.right_stack.addWidget(rscroll)
@@ -365,8 +323,7 @@ class Launcher(QMainWindow):
         if _logo is not None:
             brand.setPixmap(_logo)
         else:
-            # The SVG ships beside this script, but a missing asset must never
-            # be the reason the window fails to come up.
+            # A missing logo must never stop the window from coming up.
             bf = QFont(); bf.setPointSize(15); bf.setBold(True)
             brand.setFont(bf)
             set_tone(brand, "accent")
@@ -374,16 +331,11 @@ class Launcher(QMainWindow):
         brand.setContentsMargins(0, 4, 0, 4)
         lv.addWidget(brand)
 
-        # Above the library, not inside the per-game editor: starting the
-        # client is not a property of whichever game happens to be selected.
-        # Wrapped onto two lines: the sidebar can be dragged narrow, and a
-        # single line of this length clips before the splitter hits its minimum.
+        # Starting the client is not per game, so it sits above the library; two lines fit narrow.
         self.client_btn = QPushButton(
             "  Launch Windows Steam\n(No specific games, client only)")
         set_themed_icon(self.client_btn, "play", 16, "accent_text")
-        # Same accent styling and glyph as "Save & Launch Game": both start
-        # something, and the difference is what they start, not how important
-        # they are.
+        # Same accent styling as "Save & Launch Game": both start something.
         self.client_btn.setObjectName("accent")
         self.client_btn.setToolTip(
             "Start the Windows Steam client on its own, with no per-game "
@@ -399,9 +351,7 @@ class Launcher(QMainWindow):
         lv.addWidget(self.force_stop_btn)
 
         frow = QHBoxLayout()
-        # No menu bar. One cog opens Settings, which holds every maintenance
-        # and update action: a single place to look, rather than a menu
-        # duplicating the settings window.
+        # No menu bar: one cog opens Settings, which holds every maintenance and update action.
         self.cog_btn = QPushButton("  Settings")
         set_themed_icon(self.cog_btn, "cog", 15)
         self.cog_btn.setToolTip("Settings, maintenance and updates")
@@ -523,17 +473,11 @@ class Launcher(QMainWindow):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.setSpacing(7)
         self.name = QLineEdit()
-        # A list, because a multi-monitor setup wants HDR switched on both at
-        # once rather than one game launch at a time. Only HDR-capable outputs
-        # are offered; the capability comes from the monitor's EDID, so it is
-        # the same answer on every desktop.
+        # A list, so HDR can be on for several monitors at once; only HDR-capable outputs show.
         self.hdr = QListWidget()
         self.hdr.setMaximumHeight(84)
         self.hdr.itemChanged.connect(self._hdr_ticks_changed)
-        # The real GPUs on this machine, not a fixed amd/nvidia/auto list.
-        # There is no "leave alone" entry: a blank setting would do nothing
-        # and mean nothing, so a choice is always made, and on a single-GPU
-        # machine there is only one thing to choose.
+        # The GPUs actually present; there is no blank entry, so a choice is always made.
         self.gpu = QComboBox()
         self._fill_gpus()
         self.gpu.currentIndexChanged.connect(
@@ -567,11 +511,7 @@ class Launcher(QMainWindow):
             "runs once the game pid is known, with $GAMEPID set, "
             "e.g. ./sekirofpsunlock 25 set-fps 255"))
 
-        # Combo and note as one field, with the label pinned to the top so
-        # "Renderer" sits level with the box rather than drifting down beside
-        # the wrapped note underneath it.
-        # Combo and note share one row: the note takes the remaining width and
-        # wraps within it, rather than pushing itself onto a line of its own.
+        # Combo and note share one row; the note takes the remaining width and wraps within it.
         rbox = QWidget()
         rbl = QHBoxLayout(rbox)
         rbl.setContentsMargins(0, 0, 0, 0)
@@ -670,16 +610,11 @@ class Launcher(QMainWindow):
         return run_log
 
     def refresh_library(self) -> None:
-        """Re-read the libraries and re-evaluate every game's state.
-
-        Needed because a game's state changes outside this window: Steam
-        finishes an update and what was unrunnable a minute ago is now ready.
-        """
+        """Re-read the libraries and every game's state: Steam changes them outside this window."""
         keep = self.current
         self.reload_game_data()
         clear_detection_caches()
-        # Overrides change outside this window too, and Flatseal is exactly
-        # the kind of thing someone reaches for while the launcher is open.
+        # Flatpak overrides change outside this window too.
         self._sandbox = None
         # A layer can be installed while the launcher is open too.
         self._layers = None
@@ -693,10 +628,7 @@ class Launcher(QMainWindow):
         self.game_metadata = steam_game_metadata()
         self.games = all_games(self.game_metadata)
         self.last_played = steam_last_played()
-        # What the list needs per game and cannot change under it: whether the
-        # game is installed, and its decoded header art. Both are worked out
-        # once here rather than once per game per keystroke in the filter box,
-        # and both are forgotten by the refresh that calls this.
+        # Install state and header art per game, computed once per refresh, not per keystroke.
         self._install_states = {}
         self._art_icons = {}
 
@@ -733,14 +665,7 @@ class Launcher(QMainWindow):
         )
 
     def _restore_current_game(self, appid):
-        """Put the editor back on the game that was open, and reload it.
-
-        refill() has already re-selected the row with signals blocked, so
-        setting the current item to the row that is already current emits
-        nothing and load_current() never runs: after Steam finishes an
-        update the pane would keep the stale banner and the disabled launch
-        button until the user clicked away and back.
-        """
+        """Put the editor back on the game that was open, and reload it."""
         if not appid:
             return
         self.current = appid
@@ -774,7 +699,7 @@ class Launcher(QMainWindow):
         if self.toast is not None and self.toast.isVisible():
             self.toast.reposition()
 
-    # ---- artwork -----------------------------------------------------------
+    # Artwork
     def refresh_icons(self):
         for i in range(self.list.count()):
             it = self.list.item(i)
@@ -824,10 +749,9 @@ class Launcher(QMainWindow):
             self.gpu.addItem("no GPU detected", "")
             self.gpu.setEnabled(False)
 
-    # ---- population --------------------------------------------------------
+    # Population
     def _query_outputs(self):
-        """(rows, backend) from the compositor. Safe off the main thread: it
-        only runs subprocesses and parses, touching no widgets."""
+        """(rows, backend) from the compositor; touches no widgets, so safe off the main thread."""
         try:
             rows = list(display.outputs())
         except Exception:
@@ -839,9 +763,7 @@ class Launcher(QMainWindow):
         rows, backend = result
         self.hdr.clear()
         self.outputs = list(rows)
-        # Connected, and not an output the desktop shows anything on (a
-        # capture device, a monitor a virtual machine uses): HDR cannot be
-        # switched for it, so it is listed the way an unplugged one is.
+        # A connected output the desktop shows nothing on is listed the way an unplugged one is.
         driven = display.desktop_outputs(rows)
         unused = {
             o.name for o in rows
@@ -869,13 +791,7 @@ class Launcher(QMainWindow):
         self.hdr_backend = backend
 
     def _start_output_load(self):
-        """Fill the HDR list without blocking the window on the compositor.
-
-        kscreen-doctor is normally instant but can stall until its timeout when
-        the KDE daemon is busy, which would otherwise hold up the whole window
-        from appearing. The query runs on a worker and its result is delivered
-        back to the main thread through _outputs_ready.
-        """
+        """Query the outputs on a worker thread so a stalled compositor cannot delay the window."""
         def work():
             result = self._query_outputs()
             try:
@@ -887,15 +803,12 @@ class Launcher(QMainWindow):
 
     def _on_outputs_ready(self, result):
         self._apply_outputs(result)
-        # A game selected before the outputs arrived showed an empty HDR list;
-        # now that the outputs exist, restore that game's saved selection.
+        # A game selected before the outputs arrived gets its saved HDR selection now.
         if self.current and not self._loading_game:
             self._check_hdr_outputs(self._hdr_want)
 
     def refill(self, _text=None) -> None:
-        """_text because this is also connected to filter.textChanged, which
-        emits the new string. Without it the signal raises TypeError inside a
-        slot, which PyQt escalates to qFatal()."""
+        """Fill the game list; _text takes the string filter.textChanged emits."""
         want = (self.filter.text() or "").lower()
         self.list.blockSignals(True)
         self.list.clear()
@@ -911,18 +824,14 @@ class Launcher(QMainWindow):
         for appid, (name, installdir) in ordered_games:
             if want and want not in name.lower() and want not in appid:
                 continue
-            # Remembered per game until the next refresh. install_verdict
-            # walks the install tree looking for a Windows executable, and
-            # this runs for every game on every keystroke in the filter box.
+            # Remembered until the next refresh: install_verdict walks the install tree.
             states = self._install_states
             verdict = states.get(appid)
             if verdict is None:
                 verdict = states[appid] = install_verdict(
                     installdir, self.game_metadata)
             state, reason = verdict
-            # Only hides games that are not installed at all. A game that is
-            # installed but still needs its update is exactly the one the user
-            # has to act on, so hiding it would bury the problem.
+            # Hides only games that are not installed: one awaiting its update is one to act on.
             if self.installed_only.isChecked() and state == MISSING:
                 continue
             it = self._game_list_item(appid, name, state, reason)
@@ -934,13 +843,10 @@ class Launcher(QMainWindow):
         self.count_lbl.setText(f"{shown} of {len(self.games)} games")
 
     def _game_list_item(self, appid, name, state, reason):
-        """One library row, coloured for its install state; `reason` is the
-        REASON_* install_verdict gave with a 'needs-update' state."""
+        """One library row, coloured for its install state; `reason` is a REASON_* or empty."""
         needs = state == NEEDS_UPDATE
         gone = state == MISSING
-        # Three states, three looks. Needs-update stands out in orange because
-        # the user has to act on it; not-installed recedes because there is
-        # nothing wrong with it, it is simply not here yet.
+        # Needs-update stands out in orange because it needs action; not-installed recedes.
         it = QListWidgetItem("   " + name)
         it.setData(Qt.ItemDataRole.UserRole, appid)
         art = self._art_icons
@@ -1000,8 +906,7 @@ class Launcher(QMainWindow):
         stored_renderer = vals.get("RENDERER", "")
         show = stored_renderer or self._auto_renderer
         self._loading_renderer = True
-        # -1 when nothing was detected and nothing is stored, so the combo does
-        # not imply a choice that was never made. The launch guard blocks then.
+        # -1 when nothing is detected or stored, so the combo implies no choice.
         self.renderer.setCurrentIndex(self.renderer.findData(show) if show else -1)
         self._loading_renderer = False
         self.renderer_hint()
@@ -1019,8 +924,7 @@ class Launcher(QMainWindow):
 
     def _select_stored_gpu(self, stored):
         """Select the saved GPU, mapping legacy amd/nvidia/auto onto a card."""
-        # An old config value that names no real card still selects something
-        # sensible rather than silently landing on whichever entry is first.
+        # A stored value that names no real card still selects a sensible one, not the first.
         stored = (stored or "").strip()
         idx = self.gpu.findData(stored)
         if idx < 0 and stored and stored != "auto":
@@ -1034,14 +938,7 @@ class Launcher(QMainWindow):
         self.gpu.setCurrentIndex(max(0, idx))
 
     def _game_gpu_default(self):
-        """The card a game with no saved GPU opens on, worked out once per
-        refresh: the one such a game would start on (gpumod.default_game_gpu),
-        and the display card when that cannot be told.
-
-        Asking means reading the overrides and, with an accelerated
-        interface, asking the compositor, which is too much for every game
-        the selection passes over.
-        """
+        """The card a game with no saved GPU opens on, worked out once per refresh."""
         cached = self._offered_gpu
         if cached is None:
             why = ""
@@ -1052,16 +949,12 @@ class Launcher(QMainWindow):
                 device = None
             cached = device.card if device else self._default_gpu
             self._offered_gpu = cached
-            # What chose it, for the row's note; said where the list is
-            # set, not here, which also serves checks with no list.
+            # What chose it, for the note on the row.
             self._offered_why = why
         return cached
 
     def _note_offered_row(self, card, why):
-        """Say on the row a game with no saved GPU opens on why it is that
-        card, when the interface's GPU or Steam's Flatpak overrides chose
-        it. The display card's own note, "drives your display", says the
-        rest. Every other row goes back to what it said."""
+        """Note on the offered GPU's row why it was chosen; other rows get their own text back."""
         note = OFFERED_GPU_NOTES.get(why, "")
         for i in range(self.gpu.count()):
             base = self.gpu.itemData(i, GPU_ROW_TEXT)
@@ -1077,9 +970,7 @@ class Launcher(QMainWindow):
         """Check the wanted outputs, keeping any that are not detected now."""
         have = {self.hdr.item(i).data(Qt.ItemDataRole.UserRole): i
                 for i in range(self.hdr.count())}
-        # Keep a configured output that is not currently detected, rather than
-        # dropping it: opening the game and pressing Save would otherwise erase
-        # a monitor that is merely switched off right now.
+        # A configured output that is not detected now is kept, so Save does not erase it.
         for output_name in want:
             if output_name not in have:
                 it = QListWidgetItem(f"{output_name}  (not currently detected)")
@@ -1093,7 +984,7 @@ class Launcher(QMainWindow):
             self.hdr.item(i).setCheckState(
                 Qt.CheckState.Checked if nm in want else Qt.CheckState.Unchecked)
 
-    # ---- first-run gate ----------------------------------------------------
+    # First-run gate
     def build_welcome(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -1108,11 +999,7 @@ class Launcher(QMainWindow):
         sub = QLabel(GATE_TEXT_NEW)
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # A fixed width, not a maximum. Centred inside a layout, a wrapped
-        # label with only a maximum collapses to its own narrow size hint and
-        # is then given a single line of height, so the rest is clipped. With
-        # the width pinned, heightForWidth is answerable and the label can be
-        # told how tall it needs to be.
+        # A fixed width, not a maximum: a centred wrapped label needs it to know its height.
         _sub_w = 560
         sub.setFixedWidth(_sub_w)
         self._gate_sub = sub
@@ -1123,16 +1010,14 @@ class Launcher(QMainWindow):
         go.clicked.connect(self.open_setup)
         v.addWidget(go, alignment=Qt.AlignmentFlag.AlignCenter)
         v.addSpacing(10)
-        # After a reset that kept the prefix: the way back to the client
-        # still in it, without running setup. Shown by show_gate.
+        # After a reset that kept the prefix: the way back to its client without setup.
         keep = QPushButton("Use this prefix as it is")
         keep.setObjectName("copy")
         keep.clicked.connect(self.use_prefix_as_is)
         self._gate_keep = keep
         v.addWidget(keep, alignment=Qt.AlignmentFlag.AlignCenter)
         v.addSpacing(10)
-        # Settings cannot be reached from here, so a backup is restored from
-        # the gate itself, with no Locate or setup first.
+        # Settings cannot be reached from here, so a backup is restored from the gate itself.
         restore = QPushButton("Restore a backup...")
         restore.setFlat(True)
         set_tone(restore, "accent")
@@ -1153,10 +1038,7 @@ class Launcher(QMainWindow):
         v.addSpacing(16)
         v.addWidget(self.gate_path, alignment=Qt.AlignmentFlag.AlignCenter)
         v.addStretch(2)
-        # Heights are set after the window is shown, not here. A wrapped label
-        # asked at construction time answers with the default font, and the
-        # stylesheet that changes it is applied later, so the value computed
-        # now is short by a line once it is on screen.
+        # Heights are set once the window is shown, when the stylesheet's font is in effect.
         QTimer.singleShot(0, self._fit_gate_text)
         return w
 
@@ -1220,12 +1102,10 @@ class Launcher(QMainWindow):
     def reload_env(self, note="") -> None:
         keep = self.current
         env.reload()
-        # Settings may have changed how the Steam interface is drawn, which
-        # is the other half of what a game with no saved GPU is offered.
+        # Settings may have changed how the Steam interface is drawn, which decides the offered GPU.
         self._offered_gpu = None
         self.reload_game_data()
-        # Detection is keyed by appid but answered from the libraries, which
-        # just moved with the environment.
+        # Detection is answered from the libraries, which just moved with the environment.
         clear_detection_caches()
         self.refill()
         self._restore_current_game(keep)
@@ -1242,24 +1122,19 @@ class Launcher(QMainWindow):
             self.reload_env()
             if self.current:
                 self._refresh_environment_panel()
-        # A reset already wrote the setup marker, so the reload above dropped
-        # the window onto the gate. This is the other handoff: the user asked
-        # to run setup from within settings.
+        # The user asked to run setup from within settings.
         if action == "open-wizard":
             self.open_setup()
 
     def open_setup(self) -> None:
         wizard = SetupWizard(self)
         wizard.exec()
-        # A setup whose install finished, with a working client after it, is
-        # what ends the gate after a reset. A client alone is not: it is
-        # there after a reset that kept the prefix, so closing the wizard at
-        # once would clear the gate; "Use this prefix as it is" says so.
+        # Only a finished install with a working client ends the gate; a kept prefix has one too.
         if wizard.installed_ok and windows_client_installed():
             clear_needs_setup()
         self.reload_env()
 
-    # ---- wineland updates --------------------------------------------------
+    # Wineland updates
     def check_for_update(self):
         self._upd = Runner(self, on_finished=self._update_checked)
         self._upd.start("sh", [str(env.home / "winsteam-update.sh"), "check"])
@@ -1269,7 +1144,7 @@ class Launcher(QMainWindow):
         self._update_tag = m.group(1) if m else ""
         self.show_wineland_update_notice()
 
-    # ---- renderer ----------------------------------------------------------
+    # Renderer
     def _mark_override(self):
         """Tint the combo when the engine is not the detected one."""
         selected = self.renderer.currentData() or ""
@@ -1286,10 +1161,7 @@ class Launcher(QMainWindow):
         auto = self._auto_renderer
         effective = chosen or auto
         if renderer_overrides_detection(auto, effective):
-            # Deferred to the next event-loop turn on purpose. Running a modal
-            # dialog directly inside currentIndexChanged executes it while the
-            # combo's popup is still tearing itself down, and dismissing that
-            # dialog can take the popup -- and the window -- down with it.
+            # Deferred a turn: a modal dialog run while the combo popup closes can close the window.
             QTimer.singleShot(0, lambda a=auto: self._confirm_renderer_change(a))
             return
         self.renderer_hint()
@@ -1313,14 +1185,12 @@ class Launcher(QMainWindow):
         r = self.renderer.currentData() or ""
         auto = self._auto_renderer
         if self._no_windows_build:
-            # From the tree alone, which cannot tell whose files these are:
-            # only that none is a Windows program.
+            # Known from the tree alone: none of its files is a Windows program.
             txt = ("This game has no Windows files yet, so its engine cannot "
                    "be detected. Update it in Windows Steam and press "
                    "Refresh.")
         elif r == "":
-            # Nothing selected, which happens only when detection found
-            # nothing: there is no "auto" entry to fall back on.
+            # Nothing selected means detection found nothing: there is no "auto" entry.
             txt = "No engine detected for this game. Pick one to launch it."
         else:
             txt = dict((k, d) for k, _l, d in RENDERERS).get(r, "")
@@ -1384,13 +1254,7 @@ class Launcher(QMainWindow):
         self.validate_environment_rows()
 
     def open_game_folder(self) -> None:
-        """Show the installed tree, so files can be edited by hand.
-
-        The same tree WinSteam writes per-game files into, rather than the
-        first library that happens to hold a folder of that name: a game
-        present in two libraries would otherwise open the copy the launcher
-        does not use.
-        """
+        """Open the installed tree WinSteam writes per-game files into, in the file manager."""
         appid = self.current
         if appid is None:
             return    # the button is on the editor, shown with a game only
@@ -1406,9 +1270,7 @@ class Launcher(QMainWindow):
             QMessageBox.warning(self, "Cannot open the game folder", message)
 
     def check_warnings(self, appid, installdir, hdr_outputs) -> None:
-        # One walk of the install tree, three questions asked of the answer.
-        # With the client's own record of each depot's platform, where it
-        # has one: the tree of a Linux build can hold an .exe.
+        # One walk of the install tree, with the client's record of each depot's platform.
         state, reason = install_verdict(installdir, self.game_metadata)
         self._needs_update = state == NEEDS_UPDATE
         self._update_reason = reason if self._needs_update else ""
@@ -1427,9 +1289,7 @@ class Launcher(QMainWindow):
                 if self.hdr.item(i).checkState() == Qt.CheckState.Checked]
 
     def _hdr_ticks_changed(self, _item=None):
-        """The warning under the title follows the ticks. Written only when
-        the game is loaded, it would say nothing about a ticked output the
-        desktop does not use until the game was saved and opened again."""
+        """Refresh the warning under the title when an HDR tick changes."""
         if self._loading_game or not self.current:
             return
         self._show_warnings(self._ticked_hdr_outputs())
@@ -1452,9 +1312,7 @@ class Launcher(QMainWindow):
 
     def _style_warning_box(self):
         """Weight the warning banner and buttons for the current game state."""
-        # Two weights of warning. The blocking one gets a filled orange bar
-        # because it stops the game starting; an advisory like a stale HDR
-        # output is worth saying but must not shout on every game.
+        # The blocking warning gets a filled orange bar; an advisory stays quiet.
         if self._needs_update:
             set_tone(self.warn_box, "warning-banner")
             self.warn_box.setContentsMargins(12, 9, 12, 9)
@@ -1463,11 +1321,7 @@ class Launcher(QMainWindow):
             set_tone(self.warn_box, "warning")
             self.warn_box.setContentsMargins(0, 2, 0, 2)
             set_themed_pixmap(self.warn_icon, "warning", 15, "warning")
-        # Two different reasons, two different treatments. An update is
-        # something the user can go and finish, so the button stays where it
-        # is and says what to do; a game that is not installed has no launch
-        # and no folder to speak of, so the buttons go rather than sit there
-        # greyed out next to a game that was never here.
+        # An update keeps the launch button, disabled; a game not installed hides both buttons.
         self.launch_btn.setVisible(not self._not_installed)
         self.folder_btn.setVisible(not self._not_installed)
         self.launch_btn.setEnabled(not self._needs_update)
@@ -1475,7 +1329,7 @@ class Launcher(QMainWindow):
             "This game has to finish updating in Windows Steam first."
             if self._needs_update else "")
 
-    # ---- environment -------------------------------------------------------
+    # Environment
     def _game_environment_entries(self):
         """Return every present assignment from the active per-game editor."""
         return list(self.env_panel.entries())
@@ -1498,9 +1352,7 @@ class Launcher(QMainWindow):
             return ""
 
     def _game_gpu_profile(self):
-        """What the GPU profile does for the selected game GPU, so that the
-        sandbox check reports the overrides that beat it and not the ones
-        that agree with it."""
+        """What the GPU profile sets for the selected GPU, for the sandbox check to compare with."""
         selector = self.gpu.currentData() or ""
 
         def agrees(key, value):
@@ -1536,13 +1388,7 @@ class Launcher(QMainWindow):
         return self._game_environment_syntax_issues() + issues
 
     def _installed_layers(self):
-        """Which layer switches have a layer behind them, probed once.
-
-        Cached with the sandbox environment because it is the same kind of
-        answer: a filesystem fact that only changes when something is
-        installed, and re-walking the layer directories on every keystroke in
-        the environment editor would be wasteful.
-        """
+        """Which layer switches have a layer behind them, probed once per refresh."""
         cached = self._layers
         if cached is None:
             cached = frozenset(installed_layers(LAYER_SWITCHES))
@@ -1550,13 +1396,7 @@ class Launcher(QMainWindow):
         return cached
 
     def _sandbox_environment(self):
-        """What the Steam Flatpak does to the environment, read once.
-
-        Reading the override files costs a few stats and running flatpak info
-        costs a process, and this is called on every keystroke in the editor.
-        A native install has no sandbox and caches an empty answer just the
-        same, so the question is asked once either way.
-        """
+        """What the Steam Flatpak does to the environment, read once per refresh."""
         cached = self._sandbox
         if cached is None:
             if env.flatpak:
@@ -1639,18 +1479,10 @@ class Launcher(QMainWindow):
         self.toast.show_message("Settings saved", 3500, "good")
         return True
 
-    # ---- status ------------------------------------------------------------
+    # Status
     def show_wineland_update_notice(self) -> None:
-        """The status bar carries results of things the user just did, and one
-        actionable notice.
-
-        It does not poll whether each Steam client and the GameMode daemon
-        are running. That is noise: it changes on its own, needs no
-        response, and a periodic refresh would overwrite the messages that
-        matter, such as a save confirmation.
-        """
-        # Where it is installed is said with it: Settings is the one place a
-        # build is chosen and installed.
+        """Show the toast for a newer Wineland build, when the update check found one."""
+        # The notice names Settings because that is the one place a build is installed.
         if self._update_tag:
             self.toast.show_message(
                 f"Wineland update available: {self._update_tag}. Settings "
@@ -1723,11 +1555,9 @@ class Launcher(QMainWindow):
             output[-1500:] or "The force-stop command failed.",
         )
 
-    # ---- launching ---------------------------------------------------------
+    # Launching
     def launch_client(self) -> None:
-        """Start the client exactly as the desktop entry does: the script, no
-        arguments, no environment of ours. Anything added here would make this
-        button quietly different from the menu entry it mirrors."""
+        """Start the client exactly as the desktop entry does: the script and nothing added."""
         script = env.home / "run-winsteam-safe.sh"
         if not script.is_file():
             QMessageBox.warning(self, "Not found", f"{script} is missing.")
@@ -1736,13 +1566,10 @@ class Launcher(QMainWindow):
             QMessageBox.information(self, "Already running",
                                     "The Windows Steam client is already running.")
             return
-        # Output is kept, not discarded: when the client fails to start, the
-        # reason is in it, and the launcher would otherwise say "Starting..."
-        # and nothing else.
+        # Output is kept: when the client fails to start, the reason is in it.
         self.out.clear()
         self.out.appendPlainText(f"$ {script}")
-        # The wrapper outlives this window (Runner has the story): it is
-        # what starts the client again when Steam asks to be restarted.
+        # The wrapper outlives this window: it restarts the client when Steam asks for a restart.
         self._client_runner = Runner(
             self,
             on_output=lambda line: self.out.appendPlainText(line),
@@ -1759,11 +1586,7 @@ class Launcher(QMainWindow):
             return
         runner = self._client_runner
         if runner is not None and runner.ended_by_stop:
-            # Stopped on purpose: Force Kill, the question on closing this
-            # window, a game restarting the session, winsteam-stop.sh. Each
-            # of them ends the wrapper with a signal, and a client that
-            # started fine is not reported as "Windows Steam did not start
-            # ... exited with code 15".
+            # Stopped on purpose (the wrapper ends with a signal), so no failure is reported.
             self.out.appendPlainText(f"[client stopped after {ran_for:.0f}s]")
             return
         summary, tail = failure_message(
@@ -1774,7 +1597,7 @@ class Launcher(QMainWindow):
         OutputDialog(self, "Windows Steam did not start", summary, tail,
                      log_path=env.log_dir / "winsteam-safe.log").exec()
 
-    # ---- HDR advice --------------------------------------------------------
+    # HDR advice
     def _effective_env_pairs(self):
         """Global environment with explicit per-game values taking priority."""
         return effective_environment_values(self._environment_entries())
@@ -1783,10 +1606,7 @@ class Launcher(QMainWindow):
         self.env_panel.set_assignment(key, value)
 
     def _advise_nvidia_hdr_layer(self, envs):
-        """Advise on the vk-hdr-layer an old NVIDIA driver needs.
-
-        Returns True to continue, False if the user cancelled.
-        """
+        """Advise on the vk-hdr-layer an old NVIDIA driver needs; False if the user cancelled."""
         v = display.nvidia_driver_version()
         ver = ".".join(str(x) for x in v) if v else "unknown"
         native = ".".join(str(x) for x in display.NVIDIA_HDR_NATIVE)
@@ -1795,8 +1615,7 @@ class Launcher(QMainWindow):
             "and does not support HDR presentation on its own."
         )
         if not display.hdr_layer_installed():
-            # Offering to set the variable here would hand the user a setting
-            # that switches on a layer the loader cannot find.
+            # No offer to set the variable: it would switch on a layer the loader cannot find.
             QMessageBox.warning(
                 self, "The HDR layer is not installed",
                 f"{preamble}\n\n"
@@ -1822,38 +1641,21 @@ class Launcher(QMainWindow):
         return True
 
     def confirm_hdr_launch(self) -> bool:
-        """Advise on the HDR combinations that cannot give an HDR picture.
-
-        HDR is automatic on the builds WinSteam installs: under the native
-        Wayland backend DXVK and VKD3D follow the desktop HDR state of the
-        monitor the game is on, so ticking an HDR output above is all a
-        Direct3D game needs. DXVK_HDR=1 is not offered: it is only the
-        override that reports HDR as enabled whatever the desktop says, and
-        offering it on every launch would ask people to add something they
-        do not need.
-
-        Returns True to continue, False if the user cancelled.
-        """
+        """Advise on combinations that cannot give an HDR picture; False if the user cancels."""
         hdr_on = self._ticked_hdr_outputs()
-        # A ticked output the switch will pass over. The warning under the
-        # title says so too, but without this Play goes ahead without a word
-        # and the game runs in SDR (seen with a capture device's output).
-        # Not before the desktop has answered: until then every saved
-        # output would read as missing.
+        # A ticked output the switch will pass over is asked about, once the desktop has answered.
         if hdr_on and self.outputs is not None:
             problems = hdr_output_problems(hdr_on, self.outputs)
             if problems and not confirm_hdr_outputs(self, problems):
                 return False
         envs = self._effective_env_pairs()
 
-        # NVIDIA before native HDR WSI needs the layer, or the swapchain has
-        # nowhere to go regardless of what else is set.
+        # NVIDIA before native HDR WSI needs the layer, or the swapchain has nowhere to go.
         if hdr_on and display.nvidia_needs_hdr_layer():
             if not self._advise_nvidia_hdr_layer(envs):
                 return False
 
-        # The override without the monitor: the game is told HDR is on, the
-        # desktop is still SDR, so the compositor tone-maps it back down.
+        # The override without the monitor: the desktop is still SDR and tone-maps the game down.
         if not hdr_on and envs.get("DXVK_HDR") == "1":
             QMessageBox.information(
                 self, "HDR is forced for the game but not on for the monitor",
@@ -1868,32 +1670,15 @@ class Launcher(QMainWindow):
         return bool(self.renderer.currentData() or self._auto_renderer)
 
     def ensure_gpu_alignment(self) -> bool:
-        """Keep the game and accelerated Steam UI on one physical GPU.
-
-        Returns True to continue the launch and False to abort it. Aligning
-        may write WINSTEAM_CEF_GPU to the global config and change the
-        selected game GPU, then restart Windows Steam.
-
-        A restart asked for here stays owed until a launch carries it
-        (_launch clears it): a Play that stops at a later question leaves
-        the running client on the old interface GPU.
-        """
+        """Keep the game and accelerated Steam UI on one physical GPU; False stops the launch."""
         cfg = read_config()
         if cfg.get("WINSTEAM_CEF_MODE", "software") != "gpu":
             return True
-        # Acceleration that does not take effect ties nothing together: the
-        # interface renders in software and the game keeps its own GPU. That
-        # is the case on a Proton build that can present across GPUs neither
-        # by itself nor with the cross-GPU CEF payload, and for an interface
-        # GPU the desktop is not shown on. Big Picture follows the same
-        # rules. Same rules as winsteam-cef.sh and winsteam-game.sh.
+        # Where acceleration cannot take effect the interface is software: nothing to align.
         if not cef_gpu_usable():
             return True
 
-        # No interface GPU saved: this launcher picks the first one and
-        # saves it, whatever happens below. winsteam-game.sh, the other half
-        # of this rule, refuses gpu mode without one (exit 4) and sends the
-        # user to Settings, because a game launch must not write the config.
+        # No interface GPU saved: the first one is picked and saved; winsteam-game.sh refuses.
         interface_selector = cfg.get("WINSTEAM_CEF_GPU", "").strip()
         if not interface_selector:
             devices = gpumod.gpus()
@@ -1904,8 +1689,7 @@ class Launcher(QMainWindow):
                 except (OSError, ValueError) as error:
                     config_not_saved(self, error)
                     return False
-        # Asked about the GPU the interface will be drawn on, the default
-        # included: asked about an empty selector it never drops anything.
+        # Asked about the GPU the interface will be drawn on, the default included.
         if cef_cross_gpu(interface_selector):
             return True
         interface_gpu = gpumod.resolve(interface_selector)
@@ -1926,8 +1710,7 @@ class Launcher(QMainWindow):
 
         interface_label = gpumod.device_label(interface_gpu)
         game_label = gpumod.device_label(game_gpu)
-        # Overrides that send the sandbox to another GPU than the game's
-        # beat that choice, and would beat it as the interface's GPU too.
+        # Overrides that send the sandbox to another GPU than the game's beat that choice.
         alignment = choose_gpu_alignment(
             self, interface_label, game_label,
             gpumod.pinned_elsewhere(game_selector))
@@ -1969,9 +1752,7 @@ class Launcher(QMainWindow):
                 self, "Game needs updating",
                 update_texts(self._update_reason)[1])
             return
-        # Refuse rather than guess. Launching with no engine means the overlay
-        # setup step does nothing, and that surfaces much later as "the overlay
-        # doesn't work", with nothing pointing back here.
+        # Refuse rather than guess: with no engine the overlay setup step does nothing.
         if not self._renderer_resolved():
             QMessageBox.warning(
                 self, "Rendering engine unknown",
@@ -2012,12 +1793,7 @@ class Launcher(QMainWindow):
                     whose = ("Windows Steam is already running with the "
                              f"environment of <b>{nm}</b>.")
                 else:
-                    # Started by "Launch Windows Steam", the menu entry or a
-                    # steam:// link: no game's settings are in it. Without
-                    # the question here the launch script refuses, and Play
-                    # ends in "The game session failed" with two shell
-                    # commands for advice. That is the path of a first
-                    # session: client up, game installed, Play.
+                    # Started on its own, with no game's settings; the launch script would refuse.
                     whose = ("Windows Steam is already running on its own, "
                              "without any game's settings.")
                 if QMessageBox.question(
@@ -2032,22 +1808,17 @@ class Launcher(QMainWindow):
                     return
                 force = "1"
         if force:
-            # The restart ends the client this window started on its own;
-            # what its runner would say about that ("exited", "[client
-            # exited normally after 56s]") is not this launch's, and does not
-            # belong in its Run Log. It is let go, as a replaced launch is.
+            # The restart ends the client this window started, so its runner is let go quietly.
             client = self._client_runner
             if client is not None:
                 client.release()
         self.out.clear()
         self.out.appendPlainText(f"$ winsteam-game.sh {appid}")
-        # A launch this one replaces is let go, not ended: it still owes its
-        # own teardown, and says nothing more here.
+        # A launch this one replaces is let go, not ended: it still owes its own teardown.
         previous = self.proc
         if previous is not None:
             previous.release()
-        # The launch outlives this window (Runner has the story): its exit
-        # trap is what turns HDR off and puts the GPU profile back.
+        # The launch outlives this window: its exit trap turns HDR off and restores the GPU profile.
         self.proc = Runner(self, on_output=self.out.appendPlainText,
                            on_finished=self._game_finished,
                            log_path=env.log_dir / GAME_RUN_LOG)
@@ -2060,9 +1831,7 @@ class Launcher(QMainWindow):
         self.out.appendPlainText(f"[exited rc={code}]")
         if code == 0:
             return
-        # A non-zero exit here is the game session script failing; without
-        # this dialog the user is left with a blank panel and no idea what
-        # went wrong.
+        # A non-zero exit is the game session script failing; the dialog says what went wrong.
         summary, tail = failure_message(
             "winsteam-game.sh", code, 999, self.out.toPlainText(),
             log_path=env.log_dir / "winsteam-game.log")
@@ -2070,14 +1839,7 @@ class Launcher(QMainWindow):
                      log_path=env.log_dir / "winsteam-game.log").exec()
 
     def _follow_earlier_launch(self):
-        """A launch an earlier window started and that still runs: its
-        output from here on, in the Run Log.
-
-        A launch outlives the window that started it, and writes into
-        GAME_RUN_LOG as long as it runs; without this a new window shows an
-        empty Run Log meanwhile. It is found by the session's owner, and only
-        when that is a launch writing into this file (launch_writing_to).
-        """
+        """Follow in the Run Log a launch that an earlier window started and that still runs."""
         log_path = env.log_dir / GAME_RUN_LOG
         pid = launch_writing_to(env.state / "session-owner", log_path)
         if pid is None:
@@ -2107,18 +1869,12 @@ class Launcher(QMainWindow):
         self.out.appendPlainText("[the launch ended]")
 
     def _launch_coming_up(self):
-        """Whether a launch this window started is still running.
-
-        It outlives the window, so closing now leaves it to bring the client
-        up with nobody watching. Before the client is there no process of
-        the prefix exists yet, so the session check alone would let the
-        window close without a word."""
+        """Whether a launch this window started is still running; it outlives the window."""
         return any(runner is not None and runner.outliving
                    for runner in (self.proc, self._client_runner))
 
     def _coming_up_name(self):
-        """What the launch still coming up starts: the game's name, or ""
-        for the client on its own."""
+        """What the launch still coming up starts: the game's name, or "" for the client alone."""
         proc = self.proc
         if proc is not None and proc.outliving:
             return self._proc_game or "a game"
@@ -2129,8 +1885,7 @@ class Launcher(QMainWindow):
             event.accept()
             return
         if self._close_when_stopped:
-            # The stop the close question started is still running; the
-            # window closes when it has ended.
+            # The stop the close question started is still running; the window closes when it ends.
             event.ignore()
             return
         running = winsteam_session_running()
@@ -2151,11 +1906,7 @@ class Launcher(QMainWindow):
             self._stop_then_close()
 
     def _stop_then_close(self):
-        """Force Kill Steam, chosen in the close question: the stop runs in
-        the background as the button's does, and the window closes when it
-        has ended. In the window's own thread the window would answer
-        nothing, and say nothing, for as long as the stop takes (4.3 s with
-        a client up)."""
+        """Force Kill Steam from the close question: stop in the background, then close."""
         if not STOP_SCRIPT.is_file():
             self._could_not_stop_for_close(
                 f"The stop command is missing: {STOP_SCRIPT}")
@@ -2197,11 +1948,7 @@ class Launcher(QMainWindow):
 
 
 def main(argv: list[str]) -> int:
-    # PyQt calls qFatal() -- an immediate abort() -- when a Python exception
-    # escapes a slot and sys.excepthook is still the default one. For a config
-    # editor that means one bad slot takes the whole window down mid-edit and
-    # loses whatever was typed. Installing any custom hook suppresses the abort,
-    # so a bug shows up as a message instead of a coredump.
+    # A custom excepthook stops PyQt aborting the process when an exception escapes a slot.
     def hook(exc_type, exc, tb):
         traceback.print_exception(exc_type, exc, tb)
     sys.excepthook = hook
@@ -2210,16 +1957,7 @@ def main(argv: list[str]) -> int:
     app.setApplicationName("WinSteam")
     apply_app_theme(app, read_config())
 
-    # Make the running window carry the WinSteam mark too, not just the menu
-    # entry. Two separate mechanisms, because they fail in different places:
-    #
-    #   setDesktopFileName  on Wayland a window has no icon of its own. The
-    #                       compositor matches the surface's app id to a
-    #                       .desktop file and takes the icon from there, so
-    #                       without this the task bar shows a placeholder no
-    #                       matter what icon is set below.
-    #   setWindowIcon       used by X11, and by anything reading the window's
-    #                       own icon rather than its desktop entry.
+    # setDesktopFileName gives the Wayland task bar its icon; setWindowIcon covers X11.
     app.setDesktopFileName("winsteam-launcher")
     mark = env.home / "winsteam-mark.svg"
     icon = themed_svg_icon(mark) if mark.is_file() else QIcon.fromTheme("winsteam")

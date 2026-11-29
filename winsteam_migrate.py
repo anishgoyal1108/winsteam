@@ -22,8 +22,7 @@ usage: winsteam_migrate.py report                       what would move
        winsteam_migrate.py all [--apply]
 Nothing is written unless --apply is given."""
 
-# Regenerable inside a game prefix; copying these wastes time and can resurrect
-# stale shader caches that the game would rebuild anyway.
+# Regenerable inside a game prefix, so not worth copying.
 SKIP_DIRS = {
     "Temp", "Temporary Internet Files", "INetCache", "INetCookies", "History",
     "CrashDumps", "D3DSCache", "NVIDIA", "AMD", "Caches", "Cache",
@@ -32,8 +31,7 @@ SKIP_DIRS = {
 
 
 def linux_root():
-    """The Linux Steam install to migrate from. Explicit override wins so the
-    wizard can hand over a directory the user pointed at."""
+    """The Linux Steam install to migrate from; WINSTEAM_MIGRATE_FROM overrides the detected one."""
     o = os.environ.get("WINSTEAM_MIGRATE_FROM")
     if o:
         return Path(o)
@@ -48,9 +46,6 @@ def accounts(root: Path):
         return []
 
 
-# ---------------------------------------------------------------------------
-# a very small VDF reader -- enough for the text configs Steam writes
-# ---------------------------------------------------------------------------
 def vdf_apps_launchopts(path: Path) -> dict[str, str]:
     """{appid: launch options} from a localconfig.vdf."""
     out: dict[str, str] = {}
@@ -78,9 +73,7 @@ def split_command(opts: str) -> tuple[str, str]:
     """('leading', 'trailing') around %command%."""
     parts = COMMAND_RE.split(opts)
     if len(parts) > 2:
-        # Steam substitutes every occurrence, which a single LaunchOptions
-        # string cannot express. Hand the whole value back as leading so the
-        # caller reports it instead of writing half of it.
+        # Several placeholders cannot be expressed: hand it all back as leading, to be reported.
         return opts.strip(), ""
     if len(parts) == 2:
         return parts[0].strip(), parts[1].strip()
@@ -90,10 +83,7 @@ def split_command(opts: str) -> tuple[str, str]:
 
 ENV_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 
-# Shell metacharacters in the part after %command%. Steam appends that half to
-# the game's command line verbatim, so a post-launch shell command (a common
-# way to restore an HDR mode after the game exits) would be handed to the game
-# as arguments. That is worse than not migrating it.
+# After %command% these mean a shell command, which Steam would pass to the game as arguments.
 SHELL_META = (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")
 
 
@@ -132,12 +122,7 @@ class LaunchRow(TypedDict):
 
 
 def one_row_per_app(rows) -> tuple[list[LaunchRow], list[tuple[str, LaunchRow, LaunchRow]]]:
-    """(rows to write, disagreements) -- one row per appid.
-
-    The Windows client keeps one set of launch options per game, so several
-    accounts carrying different ones for the same appid cannot all be written.
-    Handing every row to the writer would let the last account silently win.
-    """
+    """(rows to write, disagreements): the Windows client keeps one set of options per appid."""
     kept: dict[str, LaunchRow] = {}
     disagreements: list[tuple[str, LaunchRow, LaunchRow]] = []
     for row in rows:
@@ -150,7 +135,6 @@ def one_row_per_app(rows) -> tuple[list[LaunchRow], list[tuple[str, LaunchRow, L
     return list(kept.values()), disagreements
 
 
-# ---------------------------------------------------------------------------
 def _gather_launchopts_rows(root: Path) -> list[LaunchRow]:
     """One row per (account, app) carrying the split launch options."""
     rows: list[LaunchRow] = []
@@ -179,9 +163,7 @@ def _report_launchopts(rows, disagreements):
         if r["unrepresentable"]:
             print(f"    !! needs attention (no %command% in Windows Steam): "
                   f"{' '.join(r['unrepresentable'])}")
-    # Multi-account is a first-class case here, and one appid can carry
-    # different options under each. There is one place to write them, so the
-    # disagreement is named rather than resolved by whichever came last.
+    # One appid can differ per account and there is one place to write, so the clash is named.
     for appid, kept, other in disagreements:
         print(f"\n  !! app {appid} has different launch options under "
               f"accounts {kept['account']} and {other['account']}:\n"
@@ -193,10 +175,7 @@ def _report_launchopts(rows, disagreements):
 
 def _launchopts_write_blocked():
     """A return code when the Windows client cannot be written to yet, else None."""
-    # LaunchOptions live in the Windows client's own localconfig.vdf, which it
-    # only writes after a successful login. Migrating before that has nowhere
-    # to write to, and reporting "wrote 0" makes it look like there was
-    # nothing to do rather than that it was too early.
+    # The Windows client only writes localconfig.vdf after a login, so earlier there is no target.
     if not list((env.steam_dir / "userdata").glob("*/config/localconfig.vdf")):
         print("\nThe Windows client has not logged in yet, so it has no "
               "localconfig.vdf to write into.\nLog in once, quit the client, "
@@ -210,8 +189,7 @@ def _launchopts_write_blocked():
     return None
 
 
-# How long one game's write may take before it is reported as failed and the
-# migration goes on to the next game.
+# Seconds one game's write may take before it counts as failed.
 SET_SECONDS = 60
 
 
@@ -263,7 +241,6 @@ def migrate_launchopts(apply_) -> int:
     return _write_launchopts(chosen)
 
 
-# ---------------------------------------------------------------------------
 def steamuser_dir(pfx: Path) -> Path | None:
     u = pfx / "drive_c" / "users"
     if not u.is_dir():
@@ -279,8 +256,7 @@ def steamuser_dir(pfx: Path) -> Path | None:
 
 
 def same_file(src: Path, dst: Path) -> bool:
-    """True when dst already holds src. copy2 keeps size and mtime, so a file
-    an earlier run migrated compares equal and is not copied a second time."""
+    """True when dst already holds src, as a file an earlier run migrated does."""
     try:
         return filecmp.cmp(src, dst, shallow=True)
     except OSError:
@@ -389,20 +365,16 @@ def _copy_save_plan(plan, dest_user):
                     shutil.copy2(p, d)
                     copied += 1
                 elif same_file(p, d):
-                    # An earlier run already brought this file across; copying
-                    # it again beside itself would just grow the prefix.
+                    # An earlier run already brought this file across.
                     already += 1
                 else:
-                    # Never clobber: the shared prefix may already hold a newer
-                    # save written by the Windows client.
+                    # Never clobber: the prefix may hold a newer save written by the Windows client.
                     alt = d.with_name(d.name + f".from-{appid}")
                     if not alt.exists():
                         shutil.copy2(p, alt)
                         skipped += 1
                     elif same_file(p, alt):
-                        # Set aside by an earlier run already. Counting it
-                        # as kept aside again would say "1 kept aside" at
-                        # every run, as if something new had been put there.
+                        # Set aside by an earlier run already, so not counted as kept aside again.
                         already += 1
                     else:
                         blocked += 1
@@ -412,10 +384,6 @@ def _copy_save_plan(plan, dest_user):
     return copied, skipped, already, blocked, failed
 
 
-# ---------------------------------------------------------------------------
-# Controller layouts and non-Steam games are kept per account, and they are
-# copied under the Linux account's id: the Windows client uses them only
-# when the same account signs in there.
 ACCOUNT_NOTE = ("the {what} go under the same account id as on Linux: the "
                 "Windows client uses them only when that account signs in.")
 
@@ -476,12 +444,8 @@ def _copy_pairs_keeping_existing(pairs):
     return copied, kept, failed
 
 
-# ---------------------------------------------------------------------------
 def migrate_nonsteam(apply_) -> int:
-    """shortcuts.vdf holds non-Steam games. It is binary VDF and its entries
-    carry Linux paths, which mean nothing inside the prefix -- so this copies
-    the file and reports that the exe paths need repointing, rather than
-    pretending a Linux path will resolve."""
+    """Copy shortcuts.vdf (non-Steam games) and report that its Linux exe paths need repointing."""
     root = linux_root()
     if root is None:
         print("no Linux Steam install to migrate from "
@@ -514,16 +478,13 @@ def migrate_nonsteam(apply_) -> int:
     copied = 0
     for s, d, _ in found:
         if d.is_file() and same_file(s, d):
-            # A copy an earlier run made. Backing it up would make a .bak of
-            # WinSteam's own copy, which is not the client's file the backup
-            # exists to keep (seen on a second --apply).
+            # A copy an earlier run made: backing it up would not keep the client's own file.
             print(f"shortcuts.vdf of account {s.parent.parent.name} was "
                   "copied already")
             continue
         d.parent.mkdir(parents=True, exist_ok=True)
         bak = d.with_name(d.name + ".bak")
-        # Only the client's own file is preserved, once: a later backup would
-        # overwrite it with what an earlier run wrote.
+        # Only the client's own file is backed up, once.
         if d.exists() and not bak.exists():
             shutil.copy2(d, bak)
         shutil.copy2(s, d)
@@ -533,7 +494,6 @@ def migrate_nonsteam(apply_) -> int:
     return 0
 
 
-# ---------------------------------------------------------------------------
 def report_all() -> int:
     root = linux_root()
     print(f"migrating from: {root}")

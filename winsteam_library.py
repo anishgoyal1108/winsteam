@@ -18,32 +18,26 @@ Nothing is written while the Steam client runs: the client rewrites the file whe
 
 
 def _vdf() -> Path:
-    """The client's libraryfolders.vdf, read live rather than snapshotted at
-    import."""
+    """The client's libraryfolders.vdf, read live rather than snapshotted at import."""
     return env.steam_dir / "steamapps" / "libraryfolders.vdf"
 
 EMPTY = '"libraryfolders"\n{\n}\n'
 
 
 def win_to_host(winpath) -> Path | None:
-    """Resolve a Windows path inside the prefix back to a host directory, via
-    the prefix's dosdevices links."""
+    """Resolve a Windows path inside the prefix to a host directory, via its dosdevices links."""
     m = re.match(r"^([A-Za-z]):[\\/](.*)$", winpath.replace("\\\\", "\\"))
     if not m:
         return None
     drive = env.prefix / "dosdevices" / (m.group(1).lower() + ":")
     # A letter with no link in dosdevices is not mapped in this prefix.
-    # resolve() is happy to hand back a path for it anyway, and the caller
-    # then reports a directory that does not exist as one it cannot use.
     if not drive.is_symlink() and not drive.exists():
         return None
     try:
         base = drive.resolve()
     except OSError:
         return None
-    # The rest is normalised here rather than handed to the filesystem: a
-    # path such as D:\..\..\etc otherwise resolves outside the drive it
-    # names.
+    # Normalised here so a path such as D:\..\..\etc cannot resolve outside its drive.
     parts: list[str] = []
     for piece in m.group(2).replace("\\", "/").split("/"):
         if piece in ("", "."):
@@ -58,13 +52,7 @@ def win_to_host(winpath) -> Path | None:
 
 
 def _recorded_contentid(host_dir: Path) -> str | None:
-    """The contentid the owning Steam has already given this folder, if any.
-
-    Inventing a different one makes the owning client disagree with its own
-    marker, and it then prunes the library on exit: adopting a library would
-    break the Steam it was adopted from. So a list that is there but cannot
-    be read raises OSError instead of letting a derived id be written.
-    """
+    """The contentid the owning Steam gave this folder, if any; OSError on an unreadable list."""
     want = str(host_dir).rstrip("/").lower()
     candidates = [host_dir / "steamapps" / "libraryfolders.vdf",
                   host_dir / "config" / "libraryfolders.vdf"]
@@ -89,16 +77,7 @@ def _recorded_contentid(host_dir: Path) -> str | None:
 
 
 def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]:
-    """The folder's contentid, and whether a marker had to be created.
-
-    Order matters: an existing marker is authoritative and is never rewritten,
-    then whatever the owning client already recorded, and only then a derived
-    value. Overwriting an existing marker is what corrupted a native library.
-
-    The label defaults to empty on purpose. This file may live inside the
-    user's own native Steam library, and a label is what that client displays
-    as the folder's name -- adopting a library should not rename it.
-    """
+    """The folder's contentid, and whether a marker was created; an existing marker is kept."""
     f = host_dir / "libraryfolder.vdf"
     if f.exists():
         try:
@@ -109,9 +88,7 @@ def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]
         m = re.search(r'"contentid"\s+"(\d+)"', text)
         if m:
             return m.group(1), False
-        # A marker with no contentid still belongs to somebody: the label in
-        # it is the folder's name in their client, and rewriting the file is
-        # exactly what corrupted a native library before.
+        # A marker with no contentid still belongs to another client, so it is not rewritten.
         print(f"warning: {f} exists but records no contentid; leaving it "
               "alone rather than overwriting it", file=sys.stderr)
         return None, False
@@ -131,8 +108,7 @@ def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]
                          f'\t"label"\t\t"{label}"\n'
                          "}\n").encode())
     except OSError as e:
-        # Reporting success here would write a libraryfolders.vdf entry whose
-        # contentid has no marker to reconcile against.
+        # Success here would register a contentid that has no marker to reconcile against.
         print(f"error: could not write {f}: {e.strerror}", file=sys.stderr)
         return None, False
     if not derived:
@@ -141,8 +117,7 @@ def ensure_marker_contentid(host_dir: Path, label="") -> tuple[str | None, bool]
 
 
 def read() -> str:
-    """The client's list, or EMPTY when it has none yet. A list that is
-    there but cannot be read raises OSError."""
+    """The client's list, or EMPTY when it has none yet; an unreadable one raises OSError."""
     try:
         return _vdf().read_text(errors="replace")
     except FileNotFoundError:
@@ -166,12 +141,7 @@ def entries(text) -> list[tuple[str, str]]:
 
 
 def used_indices(text):
-    """Every slot number already spoken for, whether or not it names a path.
-
-    entries() only sees a slot that is followed by a path line, so a block
-    without one was invisible and its number was handed out a second time,
-    leaving two records claiming one index.
-    """
+    """Every slot number already spoken for, whether or not it names a path."""
     return {m.group(1)
             for m in re.finditer(r'^\s*"(\d+)"\s*$', text, re.MULTILINE)}
 
@@ -183,14 +153,7 @@ def used_labels(text):
 
 
 def entry_label(host_dir: Path, text) -> str:
-    """A name for this library that tells it apart from the others.
-
-    Only this entry's label is set, never the marker inside the folder: that
-    marker is shared with whatever client owns the folder, and writing a label
-    there renames the library in the user's own Steam. Names collide because
-    the conventional name for a second library is "SteamLibrary" on every
-    drive, so a taken name is qualified by its parent folder, then a counter.
-    """
+    """A name for this library that tells it apart from the others, set on this entry only."""
     taken = used_labels(text)
     base = host_dir.name or "Library"
     if base not in taken:
@@ -237,19 +200,13 @@ def add(path) -> int:
         print(f"already registered: {path}")
         return 0
 
-    # Slot 0 is the client's own installation. Steam rewrites that slot to
-    # point at itself on first run, keeping whatever contentid was there, so an
-    # adopted library written into slot 0 is silently turned into an entry for
-    # the client's own directory rather than dropped. Adopted entries start at 1.
+    # Slot 0 is the client's own installation, which Steam rewrites, so adopted entries start at 1.
     used = used_indices(text)
     nxt = 1
     while str(nxt) in used:
         nxt += 1
 
-    # Where the new record will go, worked out before anything is written.
-    # Finding out only at the end that this file cannot be edited left the
-    # folder marker, and the seeded slot-0 marker, behind on a run that then
-    # refused to do anything.
+    # Where the new record goes, worked out before anything is written.
     lines = text.splitlines(keepends=True)
     insert_at = next(
         (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip() == "}"),
@@ -259,8 +216,7 @@ def add(path) -> int:
               file=sys.stderr)
         return 1
 
-    # The entry must carry the same contentid as the folder's own marker, or
-    # the client drops it the next time it writes this file.
+    # The entry must carry the contentid of the folder's own marker, or the client drops it.
     host = win_to_host(path)
     if host is None or not host.is_dir():
         print(f"cannot resolve {path} to a directory inside the prefix "
@@ -280,8 +236,7 @@ def add(path) -> int:
 
     block = entry_block(nxt, path, cid, total, entry_label(host, text))
 
-    # Seed slot 0 with the client's own install when nothing holds it yet, so
-    # the client has no reason to reclaim the slot from someone else.
+    # Seed slot 0 with the client's own install so it does not reclaim the slot from another entry.
     blocks = []
     if "0" not in used:
         self_win = "C:\\Program Files (x86)\\Steam"

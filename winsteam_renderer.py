@@ -42,14 +42,12 @@ usage: winsteam_renderer.py detect  APPID             print the detected engine
 
 
 def _pfx_steam() -> Path:
-    """The Windows Steam directory, read live rather than snapshotted at
-    import."""
+    """The Windows Steam directory, read live rather than snapshotted at import."""
     return env.steam_dir
 
 
 def _wineland() -> Path | None:
-    """The compat tool directory, read live rather than snapshotted at
-    import; None when no build is configured."""
+    """The compat tool directory, read live; None when no build is configured."""
     return env.tool_dir
 
 
@@ -57,11 +55,7 @@ NO_BUILD = "no Proton build is configured"
 
 
 def _steam_khronos_loader() -> dict[int, Path]:
-    """CEF Vulkan loaders shipped with Steam, keyed by bitness.
-
-    Steam currently ships only the 64-bit CEF loader. The legacy 32-bit path
-    is kept as a fast local source for installations that still have it.
-    """
+    """CEF Vulkan loaders shipped with Steam, keyed by bitness."""
     steam = _pfx_steam()
     return {
         64: steam / "bin" / "cef" / "cef.win64" / "vulkan-1.dll",
@@ -74,10 +68,7 @@ ENGINES = get_args(Renderer)
 # Marker so revert only ever removes a file we put there.
 MARKER = ".winsteam-overlay-loader"
 
-# Filenames revert must clean up next to a marker. Only vulkan-1.dll is
-# staged. winevulkan.dll is listed too: a loader under that name deadlocks
-# wined3d (it loads winevulkan.dll by name in-process), so one left beside a
-# marker must go.
+# Names revert removes beside a marker; a loader named winevulkan.dll deadlocks wined3d.
 LOADER_NAMES = ("vulkan-1.dll", "winevulkan.dll")
 
 
@@ -85,9 +76,6 @@ def log(*a):
     print(*a, file=sys.stderr)
 
 
-# ---------------------------------------------------------------------------
-# preparation
-# ---------------------------------------------------------------------------
 def effective_option_enabled(key):
     """Whether one environment switch is on, global then game."""
     return environment_enabled(effective_option_value(key))
@@ -147,14 +135,7 @@ def _khronos_loader(bits, apply):
 
 
 def prepare_vulkan_overlay(exe, apply=True, label="vulkan") -> dict[str, str]:
-    """Stage a real loader so Steam's implicit Vulkan layer can render.
-
-    The loader is always staged as vulkan-1.dll. Never stage it under
-    winevulkan.dll to catch a renderer that asks for that name first:
-    wined3d also loads winevulkan.dll by name in the same process and
-    deadlocks on a foreign loader. Patch the renderer's load order instead,
-    as patch 40 does for D7VK.
-    """
+    """Stage a real loader as vulkan-1.dll so Steam's implicit Vulkan layer can render."""
     if exe is None:
         log(f"  {label}: no game executable found for the Vulkan overlay")
         return {}
@@ -236,12 +217,7 @@ def prepare_vulkan(appid, apply=True):
 
 
 def merge_dlloverrides(ours) -> str:
-    """Combine with any WINEDLLOVERRIDES the game's own ENV= already sets.
-
-    Overriding wholesale would drop a game's existing entry (Black Ops III sets
-    dsound=n,b). Proton itself merges with ';', so we keep unrelated clauses
-    and replace only DLL names managed by the selected renderer.
-    """
+    """Combine with the WINEDLLOVERRIDES the game's ENV= sets, replacing only the DLLs named."""
     existing = effective_option_value("WINEDLLOVERRIDES") or ""
     replacements = [clause.strip() for clause in ours.split(";") if clause.strip()]
     names = {clause.partition("=")[0].strip().lower() for clause in replacements}
@@ -271,9 +247,7 @@ def prepare_d7vk(appid, apply=True) -> dict[str, str]:
         log("  renderer: enabling D7VK through the bundled Sarek build")
     else:
         log("  renderer: enabling the bundled D7VK Direct3D 3-7 path")
-    # The patch-40 D7VK build tries vulkan-1.dll before winevulkan.dll, so the
-    # real Khronos loader staged under that name inserts Steam's overlay layer
-    # and D7VK's frames composite exactly like a native-Vulkan title's.
+    # D7VK tries vulkan-1.dll first, so the staged Khronos loader inserts the overlay layer.
     environment = prepare_vulkan_overlay(
         detected_game_executable(appid), apply, "d7vk overlay"
     )
@@ -309,9 +283,7 @@ def prepare_dxwrapper_renderer(appid, apply=True) -> dict[str, str]:
             detected_game_executable(appid), False, "dxwrapper overlay"
         )
         return {"WINEDLLOVERRIDES": f"{mode}=n,b;d3d9=n,b"}
-    # dxwrapper converts the game to Direct3D 9, and the D3D9 backend that
-    # runs it is the DXVK build Proton supplies through its system DLL path.
-    # Without a configured build there is none at run time.
+    # The D3D9 backend dxwrapper needs is the DXVK of the configured Proton build.
     if _wineland() is None:
         log(f"  WARNING: dxwrapper could not be prepared: {NO_BUILD}")
         return {}
@@ -356,11 +328,7 @@ def _prepare_d3d8(apply):
 
 
 def prepare(appid, engine=None, apply=True) -> dict[str, str]:
-    """Set an engine up and return the environment to export.
-
-    apply=False reports without writing, so the result omits the
-    renderer-config values that only exist once the active file is written.
-    """
+    """Set an engine up and return the environment to export; apply=False only reports."""
     if not engine or engine == "auto":
         engine, _ = detect(appid)
         log(f"  renderer: detected '{engine or 'unknown'}'")
@@ -400,11 +368,6 @@ def prepare(appid, engine=None, apply=True) -> dict[str, str]:
         return config_environment
 
     if engine == "opengl":
-        # Steam's overlay reaches an OpenGL game by hooking wglSwapBuffers from
-        # gameoverlayrenderer64.dll, the same injection used for D3D9. It does
-        # not go anywhere near DXGI, and there is nothing to place next to the
-        # executable the way native
-        # Vulkan needs its loader. Nothing to set up.
         log("  renderer: OpenGL; the overlay hooks wglSwapBuffers, nothing to set up")
         return config_environment
 
@@ -413,18 +376,13 @@ def prepare(appid, engine=None, apply=True) -> dict[str, str]:
 
 
 def prepare_renderer_config(appid, engine, apply=True) -> dict[str, str]:
-    """Activate only the selected renderer's per-game compatibility file.
-
-    apply=False returns {} rather than the environment it would set, because
-    computing it is inseparable from writing the active file.
-    """
+    """Activate only the selected renderer's per-game compatibility file; {} when apply is false."""
     if engine not in set(ENGINES):
         return {}
     try:
         root = install_dir(appid)
         if not apply:
-            # Verification must not write an active file. The saved source
-            # file can still be inspected separately by the launcher.
+            # Verification must not write an active file.
             return {}
         environment = renderer_config.write_active_renderer_config(
             appid,

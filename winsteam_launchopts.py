@@ -33,13 +33,7 @@ class LaunchOptsError(Exception):
 
 
 def _read_lines(path):
-    """The file as lines, splitting on line feeds and nothing else.
-
-    splitlines() would also break on \\v, \\f, \\x85 and \\u2028, and its
-    inverse turns every CRLF in the file into a bare LF. surrogateescape keeps
-    bytes that are not valid UTF-8 intact, so the parts of the config that
-    were not asked about come back out byte for byte.
-    """
+    """The file as lines, split on line feeds only, with bytes that are not UTF-8 kept intact."""
     return path.read_bytes().decode("utf-8", "surrogateescape").split("\n")
 
 
@@ -48,22 +42,13 @@ def _write_lines(path, lines):
 
 
 def _active_account_id():
-    """The account the client is signed in to, as a userdata folder name.
-
-    Steam writes the 32-bit account id into the prefix registry -- the same
-    number the userdata directory is named for -- and zeroes it on logout, so
-    zero or absent means it cannot say.
-    """
+    """The account the client is signed in to, as a userdata folder name; None when signed out."""
     value = login.active_user()
     return str(value) if value else None
 
 
 def config_path() -> Path:
-    """The localconfig.vdf of the account the client will actually read.
-
-    Picking the lexicographically first user id wrote a real edit into a real
-    file that the signed-in account never reads, and reported success.
-    """
+    """The localconfig.vdf of the account the client will actually read."""
     hits = sorted(_steam().glob("userdata/*/config/localconfig.vdf"))
     if not hits:
         raise LaunchOptsError(f"no localconfig.vdf under {_steam()}/userdata")
@@ -93,12 +78,7 @@ def leading_space(line: str) -> str:
 
 
 def app_indent(lines, open_brace, close_brace) -> str:
-    """The indentation this file uses for an app block inside "apps".
-
-    Read from the file rather than assumed. A config indented any other way
-    made every app id fail to match on the way in, and a block written with
-    the wrong indent is then invisible to the reader that goes looking for it.
-    """
+    """The indentation this file uses for an app block inside "apps", read from the file."""
     for i in range(open_brace + 1, close_brace):
         m = re.match(r'^(\s*)"[^"]+"\s*$', lines[i])
         if m:
@@ -158,11 +138,7 @@ def set_launch_options(appid, value) -> None:
 
 
 def _backup_once(path):
-    """Best-effort backup, made once. Refreshing it on every write means that
-    after two edits the backup is itself an edited file, which is no use to
-    anyone trying to get back to what the client wrote. A .bak left behind
-    by a run under a different user is not a reason to refuse the edit --
-    copy2 would fail on it, and the actual config is what matters."""
+    """Best-effort backup, made once, so it stays the file as the client wrote it."""
     backup = path.with_name(path.name + ".bak")
     if not backup.exists():
         try:
@@ -173,13 +149,7 @@ def _backup_once(path):
 
 
 def remove_launch_options(appid) -> bool:
-    """Take an app's LaunchOptions line out, so that its block reads as one
-    that never had the line. True if a line was removed.
-
-    For reconcile, taking back what WinSteam wrote: an emptied line would
-    leave `"LaunchOptions" ""` in a block that had none before (seen in
-    Terraria's). Says nothing itself; reconcile says what it did.
-    """
+    """Take an app's LaunchOptions line out of its block; True if a line was removed."""
     if steam_client_running():
         raise LaunchOptsError("steam.exe is running: it rewrites localconfig.vdf on exit, so "
                               "this edit would be lost. Stop the client first.")
@@ -200,18 +170,12 @@ def remove_launch_options(appid) -> bool:
     return True
 
 
-# --- what WinSteam wrote -----------------------------------------------------
 def _record_path() -> Path:
     return env.state / "launch-options.json"
 
 
 def _configured_args() -> dict[str, str]:
-    """appid -> ARGS= for every game that has a block in the games file.
-
-    A games file that is there but cannot be read raises LaunchOptsError:
-    read as one with no games, every option WinSteam wrote would count as
-    emptied and be taken back.
-    """
+    """appid -> ARGS= for every game in the games file; LaunchOptsError when it cannot be read."""
     conf = GamesConf(env.games_conf)
     if conf.unreadable:
         raise LaunchOptsError(f"cannot read {env.games_conf}: {conf.unreadable}")
@@ -220,13 +184,7 @@ def _configured_args() -> dict[str, str]:
 
 
 def _seed_record() -> dict[str, str]:
-    """The notes for an install that has none yet.
-
-    Every game whose launch option in Steam is its ARGS= word for word
-    counts as written by WinSteam, since an install without notes cannot
-    tell. Without this, the arguments such an install already has could
-    never be taken back.
-    """
+    """Notes for an install that has none: games whose launch option equals their ARGS=."""
     record = {}
     for appid, args in _configured_args().items():
         if args and launch_options(appid) == args:
@@ -235,8 +193,7 @@ def _seed_record() -> dict[str, str]:
 
 
 def _load_record() -> dict[str, str]:
-    """The notes, seeded on first use. A file that cannot be read is no
-    notes at all: nothing is then taken back, which is the safe side."""
+    """The notes, seeded on first use; a file that cannot be read is no notes at all."""
     path = _record_path()
     if not path.exists():
         return _seed_record()
@@ -262,12 +219,7 @@ def note_written(appid: str, value: str) -> None:
 
 
 def reconcile() -> list[str]:
-    """Take back the launch options of games whose ARGS= is empty now.
-
-    Returns one line for each game looked at. Nothing is touched while the
-    client runs: it would write its own copy back on exit, so the notes are
-    kept for the next start.
-    """
+    """Take back the launch options of games whose ARGS= is empty now; returns what was done."""
     known = _record_path().exists()
     try:
         record = _load_record()
@@ -305,9 +257,7 @@ def list_all() -> None:
         if m and m.group(1) == indent:
             cur = m.group(2)
             continue
-        # Only ever attributed to an app block that was actually recognised:
-        # an id line that does not match would leave cur on the app before
-        # it and print one game's launch options under another game's id.
+        # Printed only under an app id that was recognised.
         m = re.match(r'^\s*"LaunchOptions"\s+"(.*)"\s*$', lines[i])
         if m and m.group(1) and cur is not None:
             print(f"  {cur}: {vdf_unescape(m.group(1))}")
