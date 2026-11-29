@@ -1668,10 +1668,15 @@ def dismiss_cdkey_dialog() -> bool:
 
 
 def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
-    """Answer Steam's CEF launch picker with Enter (or close ShowCDKey); True once a game starts."""
+    """Answer Steam's launch picker with Enter, never a licence agreement; True once a game starts."""
     for _ in range(3):
         if console_launch_line(appid, clog_size) != ("", ""):
             return True
+        waits = [line for line in console_appended(clog_size).splitlines()
+                 if "waiting for user response to" in line]
+        if waits and "ShowEula" in waits[-1]:
+            log("  the client shows a licence agreement: accept it there; no key is sent")
+            return False
         if "ShowCDKey" in console_appended(clog_size):
             if not dismiss_cdkey_dialog():
                 return False
