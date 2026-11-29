@@ -1,8 +1,6 @@
 name: Build package
 
-# Manual only. There is no push or pull_request trigger on purpose: the package
-# is built when a release is being prepared, not on every commit. Start it from
-# the Actions tab with "Run workflow".
+# Manual only: start it from the Actions tab when a release is prepared.
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +10,7 @@ on:
         default: "1"
 
 jobs:
-  # The package is not built from a tree whose tests fail, so a release cannot
-  # ship a regression that the suite already knows about.
+  # No package is built from a tree whose tests fail.
   test:
     uses: ./.github/workflows/tests.yml
 
@@ -31,8 +28,7 @@ jobs:
 
       - uses: actions/checkout@v5
 
-      # makepkg refuses to run as root, so the build runs as an unprivileged
-      # user that owns the checkout.
+      # makepkg refuses to run as root, so a user of its own owns the checkout and builds.
       - name: Prepare build user
         run: |
           useradd -m builder
@@ -51,8 +47,7 @@ jobs:
         run: |
           pkg=$(ls -1 winsteam-*.pkg.tar.zst | head -1)
           echo "Built $pkg"
-          # Fails the build if the payload is not what it should be, rather
-          # than shipping a package that installs nothing useful.
+          # A package without these files installs nothing useful, so the build fails.
           bsdtar -tf "$pkg" > listing.txt
           for want in \
               usr/bin/winsteam \

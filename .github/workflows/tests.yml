@@ -1,7 +1,6 @@
 name: Tests
 
-# Runs on every push and pull request, and is called by the package build so a
-# release can never be cut from a tree whose tests do not pass.
+# Runs on every push and pull request, and before every package build.
 on:
   push:
   pull_request:
@@ -10,8 +9,7 @@ on:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    # Arch, because that is what the package targets: the same python and the
-    # same PyQt6 the users get, rather than a pip build that drifts from it.
+    # Arch, the package's target: the python and PyQt6 its users get.
     container:
       image: archlinux:base-devel
 
@@ -24,9 +22,7 @@ jobs:
 
       - uses: actions/checkout@v5
 
-      # The tests of unreadable and unwritable files skip as root, and this
-      # container runs as root. The suite and its coverage report run as a
-      # user of their own that owns the checkout.
+      # Tests of unreadable files skip as root, so the suite runs as a user of its own.
       - name: Make an unprivileged user for the tests
         run: |
           useradd -m tester
@@ -41,15 +37,10 @@ jobs:
           done
           for f in *.sh patches/*.sh; do sh -n "$f"; done
 
-      # The modules mypy.ini lists are checked, so their annotations cannot
-      # drift. The bodies of a module's unannotated functions are checked
-      # once they type-check, by check_untyped_defs in its section there.
       - name: Type-check the modules mypy.ini lists
         run: mypy
 
-      # Much of the suite reports through unittest subTest. A runner that does
-      # not fail on a failing subtest would pass this whole job while ignoring
-      # thousands of assertions, so prove it fails before trusting it.
+      # A runner that ignores a failing subTest would pass this job with assertions unchecked.
       - name: Check the runner reports subtest failures
         run: |
           mkdir -p /tmp/probe
@@ -68,14 +59,12 @@ jobs:
           fi
           echo "subtest failures are reported"
 
-      # No display in CI, and none needed: every widget test drives Qt through
-      # the offscreen platform plugin.
+      # Widget tests drive Qt through the offscreen platform, so no display is needed.
       - name: Run the unit suite
         run: |
           runuser -u tester -- env QT_QPA_PLATFORM=offscreen python3 -m pytest tests -q --cov=. --cov=patches --cov-report=
 
-      # Reported without the tests themselves, which would otherwise inflate
-      # the figure to near 100% and hide a drop in what actually ships.
+      # The tests are left out of the figure: counted, they would hide a drop in shipped code.
       - name: Check how much of the shipped code is covered
         run: |
           runuser -u tester -- python3 -m coverage report --omit='tests/*' --show-missing \
