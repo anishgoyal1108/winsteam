@@ -1,50 +1,5 @@
 #!/bin/sh
-# winsteam-runtime.sh: WinSteam's own copy of the Steam Linux Runtime.
-#
-#   winsteam-runtime.sh status   which runtime a launch would use, and why
-#   winsteam-runtime.sh ensure   make sure the private copy exists and works
-#   winsteam-runtime.sh update   replace the private copy with Valve's current
-#   winsteam-runtime.sh path     print the runtime directory a launch would use
-#
-# WHY WINSTEAM KEEPS ITS OWN
-# Proton is started through the Steam Linux Runtime's _v2-entry-point, and
-# Steam installs that in the Steam library:
-#
-#   <Steam>/steamapps/common/<runtime>     (e.g. SteamLinuxRuntime_4)
-#
-# That library is shared with the Windows Steam client WinSteam runs, and the
-# Windows client treats every app in it as its own. The runtime has no Windows
-# depots, so the moment Valve publishes a runtime update and the Windows
-# client is the first to notice, it "updates" the app to nothing:
-#
-#   AppID 4183110 starting commit ... to "D:\Steam\steamapps\common\
-#   SteamLinuxRuntime_4" : 0 updated, 0 moved, 8003 deleted files
-#
-# (measured twice). _v2-entry-point is among the deleted files, so with only
-# the library's copy the session that does it is the last one that can
-# start: WinSteam deletes what WinSteam launches through, and stays broken
-# until the Linux client is started and told to validate the runtime.
-#
-# The private copy lives outside steamapps/, where neither client's content
-# system looks, so nothing either of them does to the library reaches it.
-# It is inside the Steam directory because that is the one place guaranteed
-# to be visible from Steam's Flatpak sandbox, where Proton actually runs.
-#
-# WHERE IT COMES FROM
-#   1. the library's copy, when that one is intact (no network needed), else
-#   2. Valve's own published build of the same runtime:
-#        <image index>/<channel>/<runtime>.tar.xz
-#      checked against the SHA256SUMS published beside it.
-#
-# Which runtime, and its image index, come from the configured build's
-# toolmanifest.vdf through patches/steam-runtimes.tsv (winsteam-env.sh).
-#
-#   WINSTEAM_RUNTIME_DIR      where the private copy lives
-#   WINSTEAM_RUNTIME_CHANNEL  which published build `update` and a download
-#                             take; default latest-container-runtime-depot,
-#                             the build Steam itself ships as stable
-#   WINSTEAM_RUNTIME_URL      the image index, for a mirror
-#   WINSTEAM_RUNTIME_TABLE    another table of runtimes
+# Keeps a private Steam Linux Runtime: the Windows client deletes the one in the shared library.
 set -u
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/winsteam-env.sh"
@@ -60,10 +15,7 @@ say() { echo "  $*"; }
     || die "no runtime is listed in ${WINSTEAM_RUNTIME_TABLE:-$WINSTEAM_HOME/patches/steam-runtimes.tsv}"
 
 version_of() {
-    # VERSIONS.txt is a tab-separated table; the "depot" row carries the
-    # overall version, and so does the row named after the runtime itself
-    # (its fourth column repeats its name). Absent or unreadable is not an
-    # error, just unknown.
+    # The version is in the depot row of VERSIONS.txt, or in the row named after the runtime.
     awk -F'\t' '($1 == "depot" || ($4 != "" && $1 == $4)) && $2 != "" { print $2; exit }' \
         "$1/VERSIONS.txt" 2>/dev/null
 }
@@ -73,14 +25,10 @@ describe() {
     printf '%s%s' "$1" "${_v:+ ($_v)}"
 }
 
-# An install is staged beside the destination, and the stage is a whole
-# runtime (700 MB): whatever ends this script, a failure, Ctrl-C or the
-# launcher being closed, takes the stage away again. Without this each
-# interrupted install would leave one behind.
+# The stage of an install, a whole runtime; whatever ends this script removes it.
 STAGE=
 cleanup() {
-    # Only a run that began an install has anything to take back; `status`
-    # and `path` write nothing, on the way out either.
+    # Only a run that began an install has anything to take back.
     [ -n "$STAGE" ] || return 0
     rm -rf "$STAGE" "$STAGE.x"
     restore_previous
@@ -90,19 +38,14 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# install_tree moves the working copy aside for the instant between its two
-# renames. A run that ends exactly there leaves no runtime under the real name
-# and a complete one under the other: that one is the runtime.
+# A run that ended between the two renames of install_tree left the runtime under .previous.
 restore_previous() {
     if [ ! -e "$WINSTEAM_RUNTIME_DIR" ] && [ -e "$WINSTEAM_RUNTIME_DIR.previous" ]; then
         mv "$WINSTEAM_RUNTIME_DIR.previous" "$WINSTEAM_RUNTIME_DIR"
     fi
 }
 
-# Stages a run left that could not clean up after itself (killed outright, a
-# power cut). The name ends in the process id of the run that made it; one
-# whose process is still there is another install in progress and is left
-# alone.
+# Removes stages left by killed runs; one whose process is still alive is left alone.
 sweep_stale_stages() {
     for _old in "$WINSTEAM_RUNTIME_DIR".new.*; do
         [ -e "$_old" ] || continue
@@ -114,8 +57,7 @@ sweep_stale_stages() {
     done
 }
 
-# Staged beside the destination so the final rename is atomic and on the same
-# filesystem. A failure leaves the previous private copy exactly as it was.
+# Staged beside the destination so the final rename is atomic; a failure keeps the old copy.
 install_tree() {
     _src=$1
     winsteam_runtime_healthy "$_src" || {
@@ -147,8 +89,7 @@ begin_stage() {
 snapshot_library() {
     begin_stage
     say "copying the Steam library's runtime"
-    # var/ is the runtime's own scratch space (unpacked copies it regenerates
-    # on demand); copying it would only carry over another session's state.
+    # var/ is scratch space the runtime regenerates, so it is not copied.
     cp -a "$WINSTEAM_LIBRARY_RUNTIME_DIR" "$STAGE" || die "copy failed"
     rm -rf "$STAGE/var"
     install_tree "$STAGE"
@@ -160,10 +101,7 @@ download() {
     _base="$WINSTEAM_RUNTIME_URL/$WINSTEAM_RUNTIME_CHANNEL"
     _cache="$WINSTEAM_CACHE/runtime"
     mkdir -p "$_cache" || die "cannot create $_cache"
-    # Fetched beside the list kept from the last time, which it replaces only
-    # once it has arrived. When it cannot be fetched (no network), the kept
-    # list still verifies an archive already in the cache, so `ensure` does
-    # not fail with a verified archive sitting right there.
+    # Without a network the checksum list kept from last time still verifies a cached archive.
     _offline=0
     if curl -fsSL --retry 3 -o "$_cache/SHA256SUMS.part" "$_base/SHA256SUMS"; then
         mv -f "$_cache/SHA256SUMS.part" "$_cache/SHA256SUMS" \
@@ -255,8 +193,7 @@ cmd_update() {
     say "installed $(describe "$WINSTEAM_RUNTIME_DIR")"
 }
 
-# The private copy lives in the Steam folder. Without one there is nowhere
-# to put it, and the stage's name would be relative to the working folder.
+# The private copy lives in the Steam folder, so installing needs one.
 case "${1:-status}" in
     ensure|update)
         [ -n "$WINSTEAM_RUNTIME_DIR" ] \
