@@ -46,4 +46,4 @@ It is also one launcher for the Wine compatibility layers and tools a game needs
 - The launcher lists the games of the account that last signed in to Windows Steam.
 - The overlay may not work in some 32-bit games, and X11 sessions are not the focus.
 
-[`patches/README.md`](patches/README.md) describes the patch modules, the build list and the measurements behind them.
+[`patches/README.md`](patches/README.md) describes the patch modules and the build list.
