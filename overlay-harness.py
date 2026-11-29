@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch one game under one declared renderer and report whether the Steam overlay worked on that path."""
+"""Launch one game under one declared renderer and report whether the Steam overlay worked."""
 import hashlib
 import json
 import os
@@ -59,16 +59,8 @@ def sha256(path: Path) -> str:
         return ""
 
 
-# --------------------------------------------------------------------------
-# reference hashes: what a mapped module's file must be to count as evidence
-# --------------------------------------------------------------------------
 def reference_hashes() -> dict[str, str]:
-    """sha256 -> provider label for every backend DLL a run may map.
-
-    Computed fresh from the active tool each run, never pinned: the point is
-    to identify what is on disk NOW, and a stale pin would misidentify a
-    module after a tool update.
-    """
+    """Map sha256 to a provider label for every backend DLL a run may map, hashed fresh each run."""
     refs = {
         REPO / "patches" / "data" / "d7vk-steam-overlay" / "ddraw.dll":
             "d7vk-ddraw-payload",
@@ -78,10 +70,7 @@ def reference_hashes() -> dict[str, str]:
         refs = {
             tool / "dxvk" / "i386-windows" / "d3d9.dll": "dxvk-d3d9",
             tool / "dxvk" / "i386-windows" / "d3d8.dll": "dxvk-d3d8",
-            # A 64-bit D3D9 game maps system32's copy, which is the tool's
-            # x86_64 build: same backend, different bytes. Without these a
-            # 64-bit title on DXVK reads as "unknown" and the run as
-            # WRONG-PATH (Outlast's OLGame.exe).
+            # A 64-bit D3D9 game maps the tool's x86_64 build: same backend, different bytes.
             tool / "dxvk" / "x86_64-windows" / "d3d9.dll": "dxvk-d3d9",
             tool / "dxvk" / "x86_64-windows" / "d3d8.dll": "dxvk-d3d8",
             tool / "d7vk" / "i386-windows" / "ddraw.dll": "d7vk-ddraw",
@@ -92,8 +81,7 @@ def reference_hashes() -> dict[str, str]:
     for path, label in refs.items():
         digest = sha256(path)
         if digest:
-            # The patched payload and the installed D7VK ddraw are the same
-            # bytes once patch 40 has applied; first label wins either way.
+            # The payload and the installed D7VK ddraw can be the same bytes; the first label wins.
             out.setdefault(digest, label)
     for loader in sorted(
             env.cache.glob("vulkan-runtime/*/x86/vulkan-1.dll")):
@@ -115,13 +103,7 @@ def prefix_d3d9_hash() -> str:
 
 
 def prefix_legacy_hashes() -> dict[str, str]:
-    """Provider labels of the prefix's own legacy DLL copies.
-
-    The session-start rewrite is the whole coexistence mechanism, so every
-    run records what Proton actually left in syswow64 -- labelled through
-    the same reference table the backend verdict uses, with the raw digest
-    kept for files no reference explains.
-    """
+    """Provider labels of the prefix's own legacy DLL copies, or a short digest when unknown."""
     refs = reference_hashes()
     out = {}
     for base in ("d3d8.dll", "ddraw.dll"):
@@ -131,16 +113,10 @@ def prefix_legacy_hashes() -> dict[str, str]:
     return out
 
 
-# --------------------------------------------------------------------------
-# static preconditions
-# --------------------------------------------------------------------------
 def run_quiet(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
     """Run a command, return (rc, combined output)."""
     try:
-        # errors="replace": Windows programs in the prefix print in the ANSI
-        # code page, and one trademark sign in a window title (cp1252 0x99,
-        # "Sekiro(TM)") is not UTF-8 -- strict decoding raises on it and
-        # takes the whole hotkey injection down with it.
+        # errors="replace": prefix programs print in the ANSI code page, which is not always UTF-8.
         p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
                            errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -167,8 +143,7 @@ def check(appid: str, renderer: str) -> int:
            "" if renderer in ALL_RENDERERS
            else "want: " + " ".join(sorted(ALL_RENDERERS)))
 
-    # With the app cache, as the launcher judges an install: a Linux build
-    # in a shared library can hold an .exe too.
+    # With the app cache, as the launcher judges an install: a Linux build can hold an .exe too.
     metadata = steam_game_metadata()
     games = installed_games(metadata)
     entry = games.get(appid)
@@ -203,25 +178,13 @@ def check(appid: str, renderer: str) -> int:
     return fail
 
 
-# --------------------------------------------------------------------------
-# configuring the launch: games.conf is how winsteam-game.sh is told
-# --------------------------------------------------------------------------
 def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
                    extra_conf: dict[str, str] | None = None,
                    purge: set[str] | None = None) -> None:
-    """Set RENDERER= (and merge ENV=) in the game's games.conf section.
-
-    GamesConf preserves comments and unrelated keys, and save() writes the
-    project's .bak beside the file first. ENV merging is by variable name so
-    a harness run does not stack duplicates onto a user's existing value.
-    extra_conf sets whole keys (ARGS= for launch switches, ...) verbatim.
-    purge drops named ENV variables that are absent from extra_env, so a
-    per-run value from an earlier run cannot leak into this one.
-    """
+    """Set RENDERER= and merge ENV= by variable name in the game's games.conf section."""
     for key, val in extra_env.items():
         if " " in val or " " in key:
-            # winsteam-game.sh exports $GAME_ENV unquoted; a space silently
-            # truncates the value and exports garbage. Refuse here instead.
+            # winsteam-game.sh exports $GAME_ENV unquoted, so a space would truncate the value.
             raise ValueError(f"ENV value may not contain spaces: {key}={val}")
     conf = GamesConf(env.games_conf)
     vals = conf.get(appid) or {}
@@ -239,21 +202,10 @@ def configure_conf(appid: str, renderer: str, extra_env: dict[str, str],
         + "".join(f" {k}={v}" for k, v in (extra_conf or {}).items()))
 
 
-# --------------------------------------------------------------------------
-# preparing the title: the game's OWN renderer selection, not WinSteam's
-# --------------------------------------------------------------------------
 def set_ini_key(path: Path, section: str, key: str, value: str) -> str:
-    """Set key=value inside [section] of a game ini, keeping line endings.
-
-    Replaces the first assignment of the key inside that section only; a
-    key that is not already present is a failure, not an append -- these
-    engines ignore keys outside the positions they wrote themselves, and a
-    silent append would report success while changing nothing.
-    Returns a one-line description for the evidence record.
-    """
+    """Set key=value in [section] of a game ini and keep its line endings; a missing key fails."""
     try:
-        # newline="" keeps \r\n visible; read_text would translate it away
-        # and the rewrite would silently convert the whole file to LF.
+        # newline="" keeps \r\n, so the rewrite does not convert the file to LF.
         with path.open("r", errors="replace", newline="") as f:
             raw = f.read()
     except OSError as e:
@@ -287,12 +239,7 @@ def set_ini_key(path: Path, section: str, key: str, value: str) -> str:
 
 
 def import_reg(path: Path) -> str:
-    """Import a .reg file into the prefix registry with regedit /S.
-
-    The path crosses into the prefix via the Z: drive; a generous timeout
-    because runinprefix may cold-start the pressure-vessel container.
-    Returns a one-line description for the evidence record.
-    """
+    """Import a .reg file into the prefix registry with regedit /S; returns a one-line note."""
     if not path.is_file():
         return f"FAILED: {path} does not exist"
     zpath = "Z:" + str(path).replace("/", "\\")
@@ -305,16 +252,7 @@ def import_reg(path: Path) -> str:
 
 
 def swap_exe(game_root: Path, target: str, source: str) -> str:
-    """Replace the Steam launch target with another exe from the game dir.
-
-    Fallout Tactics' Play entry runs TacticsLauncher.exe, which exits after
-    spawning the real game -- and this client only ever starts gameoverlayui
-    for the process it launched itself, so the overlay stays dark for any
-    child (measured: hook active in BOS_HR.exe, no UI spawn, no
-    hot-key watcher). Making the launch target BE the game is the fix; the
-    original is kept beside it as <target>.orig and a Steam validate also
-    restores it. Idempotent across runs.
-    """
+    """Copy another game exe over the Steam launch target; the original stays as <target>.orig."""
     dst, src = game_root / target, game_root / source
     orig = game_root / (target + ".orig")
     try:
@@ -331,13 +269,7 @@ def swap_exe(game_root: Path, target: str, source: str) -> str:
 
 
 def hide_file(game_root: Path, rel: str) -> str:
-    """Rename a game file aside so the prefix-staged one loads instead.
-
-    Both Fallouts ship a ddraw.dll beside the exe (the res-patch/extender
-    shim); the loader takes it before syswow64, so the D7VK payload is
-    never mapped and every run is WRONG-PATH. Renamed to <name>.disabled,
-    restored by renaming back or by a Steam validate. Idempotent.
-    """
+    """Rename a game file to <name>.disabled so the prefix's own copy loads instead."""
     src = game_root / rel
     dst = game_root / (rel + ".disabled")
     if not src.exists():
@@ -351,15 +283,7 @@ def hide_file(game_root: Path, rel: str) -> str:
 
 
 def link_file(game_root: Path, name: str, target: str) -> str:
-    """Symlink game_root/name -> target so a swapped-in exe finds its assets.
-
-    Moto Racer's real game binaries live in per-game subdirectories; the
-    swap puts game.exe at the collection root, where its relative data/
-    lookups miss (measured: the per-game .NET launcher died
-    writing <root>/data/config.txt). Wine resolves Linux symlinks, so one
-    link beside the swapped exe repairs the layout. Idempotent; a Steam
-    validate leaves the link alone (it is not depot content).
-    """
+    """Symlink game_root/name to target so a swapped-in exe finds its assets."""
     dst = game_root / name
     try:
         if dst.is_symlink():
@@ -375,15 +299,7 @@ def link_file(game_root: Path, name: str, target: str) -> str:
 
 
 def write_text_file(game_root: Path, rel: str, content: str) -> str:
-    """Write a small game config file verbatim, keeping the first original.
-
-    Moto Racer's game.exe takes its whole argument line from
-    data/config.txt -- writing that file is the .NET launcher's entire
-    launch step (measured), and its default line selects
-    -NoD3D, the software path. The tier under test needs the -D3D line,
-    so the harness takes over the launcher's job. Original kept once as
-    <rel>.orig; idempotent.
-    """
+    """Write a small game config file verbatim; the first original stays as <rel>.orig."""
     dst = game_root / rel
     orig = game_root / (rel + ".orig")
     try:
@@ -399,19 +315,12 @@ def write_text_file(game_root: Path, rel: str, content: str) -> str:
 
 
 def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
-    """Apply the title's own renderer-forcing config before launch.
-
-    configure_conf tells WinSteam which backend to stage; this tells the
-    GAME which renderer to ask for -- the ini key or registry value the
-    title itself reads. Both are needed: a game left on its stock choice
-    (Deus Ex ships selecting Glide) never touches the staged backend.
-    """
+    """Apply the title's own renderer selection (ini, registry, file edits) before launch."""
     notes: list[str] = []
     for rel, section, key, value in info.get("ini", ()):
         notes.append(set_ini_key(game_root / rel, section, key, value)
                      if game_root else "FAILED: no install root for ini edit")
-    # write before reg: a written .reg (Thief's virtual desktop) must
-    # exist before the import pass reaches it.
+    # Written before the reg pass: a .reg file written here must exist before its import.
     for rel, content in info.get("write", ()):
         notes.append(write_text_file(game_root, rel, content)
                      if game_root else "FAILED: no install root for write")
@@ -433,9 +342,6 @@ def prepare_title(info: dict, game_root: Path | None, rec: dict) -> None:
             log("  prepare: " + n)
 
 
-# --------------------------------------------------------------------------
-# launch and process tracking
-# --------------------------------------------------------------------------
 def steam_logs() -> Path:
     return env.steam_dir / "logs"
 
@@ -451,17 +357,7 @@ def snapshot(path: Path) -> tuple[int, float]:
 
 def launch_session(appid: str, launch_log: Path,
                    restart: bool = True) -> subprocess.Popen:
-    """Start winsteam-game.sh in the background with a forced restart.
-
-    The script blocks until the client exits, so it stays a background child
-    for the whole run; FORCE_RESTART=1 because a renderer only takes effect
-    at client start (games inherit steam.exe's environment).
-
-    restart=False instead dispatches steam://rungameid into the running
-    session -- the hatch winsteam-game.sh:186 documents. The game inherits
-    the session's environment verbatim; nothing recomputes renderer env or
-    prefix DLLs, which is exactly the property the coexistence test measures.
-    """
+    """Start winsteam-game.sh with a forced restart, or dispatch rungameid into the live session."""
     if not restart:
         out = launch_log.open("w")
         proc = subprocess.Popen(["sh", "./winsteam-url-handler.sh",
@@ -482,21 +378,11 @@ def launch_session(appid: str, launch_log: Path,
 
 
 def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
-    """(exe, installdir) from the newest game-process client line.
-
-    'Game process added' is logged at CreateProcess time and is the only
-    line some titles get (Fallout Tactics' launcher never produces the
-    'updated' line -- matching on that alone fails every scripted launch
-    while the launcher sits waiting for its Play click).
-    Only text appended after `since_size` counts, so a line from a previous
-    session of the same game cannot satisfy this launch.
-    """
+    """(exe, installdir) from the newest game-process line appended after since_size."""
     clog = steam_logs() / "console_log.txt"
     try:
         with clog.open("rb") as f:
-            # Steam rotates this log on client restart -- which FORCE_RESTART
-            # guarantees. A pre-launch snapshot larger than the fresh file
-            # would seek past everything; a rotated log is read from 0.
+            # Steam rotates this log on client restart; a rotated log is read from the start.
             if clog.stat().st_size < since_size:
                 since_size = 0
             f.seek(since_size)
@@ -508,9 +394,7 @@ def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
         if (f"Game process updated : AppID {appid} " not in line
                 and f"Game process added : AppID {appid} " not in line):
             continue
-        # The logged path can carry arguments after the exe; take the last
-        # .exe path component. Steam names the LAUNCHER here, which may not
-        # be the process that renders -- the directory is the reliable part.
+        # The line names the launcher, maybe with arguments; the directory is the reliable part.
         parts = [p for p in line.replace('"', "\\").split("\\")
                  if p.lower().endswith(".exe")]
         if parts:
@@ -522,12 +406,7 @@ def console_launch_line(appid: str, since_size: int) -> tuple[str, str]:
 
 
 def resolve_game_pid(exe: str, installdir: str) -> int | None:
-    """Host pid of the process rendering the game, newest match first.
-
-    Directory match first: Steam logs the launcher, and the child that
-    actually renders can be called anything. Never a bare pgrep -f -- the
-    shell that ran this script would self-match.
-    """
+    """Host pid of the process rendering the game, newest match first."""
     needle = f"\\{installdir}\\".encode() if installdir else None
     exe15 = exe[:15].encode() if exe else None
     best: tuple[float, int] | None = None
@@ -551,16 +430,7 @@ def resolve_game_pid(exe: str, installdir: str) -> int | None:
                 continue
             matched = comm == exe15
         if not matched and installdir and session_pid(pid):
-            # A launcher that starts the real game by a RELATIVE path
-            # (Outlast: OutlastLauncher.exe -> Binaries\Win64\OLGame.exe)
-            # leaves nothing to match by name, and the launcher itself is
-            # gone by the time anyone looks. Measured on the running game:
-            # comm is empty and the command line is
-            # " -installed -seekfreeloadingpcconsole" -- argv[0] is EMPTY,
-            # so there is no ".exe" in it either, and requiring one never
-            # matches. What is left is that
-            # the process belongs to the session and its working directory
-            # is the game's install tree.
+            # A game started by a relative path can have an empty comm and argv[0]: match its cwd.
             try:
                 cwd = os.readlink(Path(entry.path, "cwd"))
             except OSError:
@@ -585,15 +455,7 @@ def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
     return 0, ""
 
 
-# --------------------------------------------------------------------------
-# running Windows probes beside the game
-# --------------------------------------------------------------------------
-# Deliberately NOT winsteam-run-in-prefix.sh: that uses proton's `run` verb,
-# which re-runs update_prefix with the CURRENT environment -- measured
-# rewriting syswow64/ddraw.dll mid-session because the probe shell lacked
-# the game's PROTON_D7VK_DDRAW. `runinprefix` joins the wineserver
-# without touching prefix state, which is the only safe verb while a session
-# this harness did not configure is alive.
+# runinprefix joins the wineserver; proton's run verb would redo update_prefix with this env.
 _INPREFIX_SCRIPT = r'''
   S="$1"; PREFIX="$2"; TOOL="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
@@ -630,18 +492,9 @@ def prefix_windows() -> list[str]:
     return [ln for ln in out.splitlines() if ln.startswith("win pid=")]
 
 
-# --------------------------------------------------------------------------
-# overlay log capture
-# --------------------------------------------------------------------------
 def capture_overlay_logs(appid: str, tag: str,
                          renderer_snap: dict[str, tuple[int, float]]) -> dict:
-    """Copy the per-process overlay logs the moment they are worth keeping.
-
-    gameoverlay_renderer.txt belongs to whichever process attached LAST and
-    is clobbered by crash handlers, so it is copied immediately and the copy
-    is what every later assertion reads. A log identical to its pre-launch
-    snapshot (same size and mtime) is stale and does not count.
-    """
+    """Copy the overlay logs right away: the next process to attach overwrites the renderer log."""
     out = {}
     src = renderer_log(appid, renderer_snap)
     if snapshot(src) == renderer_snap.get(src.name):
@@ -673,11 +526,7 @@ def read_text(path: Path) -> str:
 
 
 def renderer_snapshots() -> dict[str, tuple[int, float]]:
-    """(size, mtime) of every overlay log slot, taken before a launch.
-
-    A slot still identical to this afterwards is a previous run's file --
-    same GameID and all -- and must not be mistaken for the new process.
-    """
+    """(size, mtime) of every overlay log slot before a launch; an unchanged slot is stale."""
     try:
         return {p.name: snapshot(p)
                 for p in steam_logs().glob("gameoverlay_renderer*.txt")}
@@ -687,22 +536,7 @@ def renderer_snapshots() -> dict[str, tuple[int, float]]:
 
 def renderer_log(appid: str,
                  stale: dict[str, tuple[int, float]] | None = None) -> Path:
-    """The overlay renderer log this game is writing.
-
-    The overlay keeps one log per attached process, in numbered slots:
-    gameoverlay_renderer.txt, gameoverlay_renderer.1.txt, ... Slot 0 is
-    simply whoever attached first, and that is not always the game. In a
-    session whose environment enables Steam's Vulkan layer (every d7vk and
-    vulkan launch), the client's own steamwebhelper.exe loads the layer too
-    and takes slot 0 under the session's GameID, pushing the game to slot 1
-    (measured on The Longest Journey, 6310: "Showing overlay" twice in
-    slot 1, so a poll of slot 0 alone calls the run a failure).
-
-    So: the newest slot whose header names this GameID, ignoring any slot
-    unchanged since the pre-launch snapshots in `stale`. Falls back to slot
-    0, which is where the game lands when nothing else attached, so callers
-    always get a path worth polling.
-    """
+    """Newest non-stale overlay log slot whose header names this GameID, slot 0 when none does."""
     logs = steam_logs()
     best: tuple[float, Path] | None = None
     try:
@@ -724,12 +558,8 @@ def renderer_log(appid: str,
     return best[1] if best else logs / "gameoverlay_renderer.txt"
 
 
-# --------------------------------------------------------------------------
-# D7VK log capture: which options really applied, and how many presents
-# --------------------------------------------------------------------------
 def d7vk_log_dir() -> Path:
-    # Matches the D7VK_LOG_PATH the harness sets (C:\windows\temp); the log
-    # file is <exe>_ddraw.log and only exists when that variable is set.
+    # The D7VK_LOG_PATH the harness sets; <exe>_ddraw.log files appear only when it is set.
     return env.prefix / "drive_c" / "windows" / "temp"
 
 
@@ -743,25 +573,7 @@ def clear_d7vk_logs() -> None:
 
 
 def collect_d7vk_logs(appid: str, tag: str, rec: dict) -> None:
-    """Copy this run's *_ddraw.log files and parse present evidence.
-
-    The instrumented payload logs "PresentCount: <kind> <site> n=<N>" at
-    debug on the first and every 256th present per site; the max n per site
-    is that site's count so far, and the per-kind totals distinguish zero
-    presents from suppressed ones. The echoed "ddraw.* = ..." option lines
-    are the proof of which options D7VK actually applied. All fields stay
-    empty against a payload without the instrumentation.
-
-    The Direct3D frontend is proven from stock D7VK logs: the info-level
-    "operating in D3DN compatibility mode" lines are cumulative-downgrade
-    flags, so the LAST one per exe log is that exe's effective mode; the
-    debug-level "D3DnDevice: Created a new device" lines prove the device
-    (and thus the D3D9/Vulkan swapchain the overlay needs) was actually
-    created -- compat/interface lines alone are not that proof (measured
-    on Fallout Tactics: three D3D7Interface objects and zero devices).
-    The frontend is attributed to the device-creating exe, so a
-    launcher's probe cannot mislabel the game's tier.
-    """
+    """Copy this run's *_ddraw.log files and parse presents, applied options and D3D frontend."""
     sites: dict[str, int] = {}
     options: list[str] = []
     shadow = False
@@ -869,9 +681,6 @@ def console_overlay_ui_started(clog_size: int) -> bool:
                for ln in tail.splitlines())
 
 
-# --------------------------------------------------------------------------
-# backend proof: what the game process actually mapped
-# --------------------------------------------------------------------------
 def mapped_files(pid: int) -> set[str]:
     """Unique file paths mapped into a process, from /proc/<pid>/maps."""
     out: set[str] = set()
@@ -887,25 +696,14 @@ def mapped_files(pid: int) -> set[str]:
 
 def backend_verdict(pid: int, renderer: str,
                     game_root: Path | None) -> tuple[bool | None, list[str]]:
-    """Did the process map the declared renderer's modules?
-
-    Identified by content, not by name: D7VK's ddraw.dll and wined3d's
-    ddraw.dll share a basename, and the only difference that matters is which
-    bytes are in the file the process mapped. None means it could not be
-    measured (process already gone).
-    """
+    """Whether the process mapped the declared renderer's modules, by file content; None if gone."""
     paths = mapped_files(pid)
     if not paths:
         return None, ["process not readable; no module list"]
     refs = reference_hashes()
 
     def providers(basename: str) -> list[tuple[str, str]]:
-        """Every (provider label, path) mapped under this basename.
-
-        All of them, not the first: a D7VK game maps BOTH the payload
-        ddraw.dll (syswow64) and wine's builtin (the proxy target for plain
-        DirectDraw), and picking one by set order flips the verdict.
-        """
+        """Every (label, path) mapped under this basename; a D7VK game maps two ddraw.dll."""
         return [(refs.get(sha256(Path(p)), "unknown"), p)
                 for p in sorted(paths)
                 if p.lower().endswith("/" + basename)]
@@ -953,8 +751,7 @@ def backend_verdict(pid: int, renderer: str,
         ok9, found9 = provider_any("d3d9.dll", "dxvk-d3d9")
         ok &= need(ok9, f"DXVK d3d9.dll (found: {found9})")
         return ok, notes
-    # dxvk / vkd3d: the corpus never routes here; presence of dxgi is enough
-    # to say the D3D10+ path was taken at all.
+    # dxvk / vkd3d: a mapped dxgi.dll is enough to say the D3D10+ path was taken.
     return need(any(p.lower().endswith("/dxgi.dll") for p in paths),
                 "dxgi.dll"), notes
 
@@ -964,13 +761,7 @@ LEGACY_DLLS = ("ddraw.dll", "d3d8.dll", "d3d9.dll", "opengl32.dll",
 
 
 def legacy_module_providers(pid: int) -> dict[str, list[str]]:
-    """Provider label + path for every mapped legacy-tier module.
-
-    Evidence, not verdict: backend_verdict answers only the declared
-    renderer's question, but a coexistence diagnosis needs every provider of
-    every legacy DLL the process mapped -- a wrong path shows up here as the
-    module that should not be present, whatever renderer the run declared.
-    """
+    """Provider label and path of every mapped legacy DLL, whatever renderer the run declared."""
     paths = mapped_files(pid)
     refs = reference_hashes()
     out: dict[str, list[str]] = {}
@@ -984,16 +775,7 @@ def legacy_module_providers(pid: int) -> dict[str, list[str]]:
 
 
 def proton_log_path() -> Path:
-    """Proton's per-session wine log (under PROTON_LOG=1): removed at
-    session start, then appended for the client and every rungameid launch
-    the session hosts.
-
-    Proton writes to $PROTON_LOG_DIR or $HOME -- and the session's HOME is
-    the flatpak app sandbox, not the user's (measured: a gate run's log
-    appeared in ~/.var/app/com.valvesoftware.Steam). Prefer
-    whichever candidate already holds the file so pre-run snapshots and
-    post-run reads agree on the same path.
-    """
+    """Proton's per-session wine log, in whichever candidate directory already holds the file."""
     name = f"steam-{env.appid}.log"
     candidates = []
     if os.environ.get("PROTON_LOG_DIR"):
@@ -1014,16 +796,7 @@ LOADDLL_RE = re.compile(
 
 def loaddll_events(installdir: str, since: int,
                    path: Path | None = None) -> dict:
-    """Ordered first-loads of the legacy-tier DLLs for the newest game pid.
-
-    /proc maps are unordered, so wine's +loaddll trace is the only place
-    load ORDER exists. Reads the proton session log from byte `since`
-    (from 0 if the file shrank -- proton removes it at session start;
-    unlike the overlay's renderer log this one is append-only, so offsets
-    are safe). The game's wine pid is the newest one that loaded a module
-    from the title's install dir. Evidence only, never fatal: an empty
-    dict means the session env carried no loaddll channel.
-    """
+    """Ordered first loads of the legacy DLLs for the newest game pid, from the +loaddll trace."""
     src = path or proton_log_path()
     try:
         if src.stat().st_size < since:
@@ -1062,21 +835,7 @@ def loaddll_events(installdir: str, since: int,
 
 
 class ModuleOrderSampler:
-    """First-seen order of legacy-tier modules, polled from /proc maps.
-
-    Wine's +loaddll channel cannot reach the harness here: PROTON_LOG
-    captures only the client bootstrap (~48 lines, measured on a
-    dual-load gate run) because the re-exec'd Steam client detaches its
-    stderr and games inherit the detached handles. Polling maps is the
-    honest fallback: a module loaded dynamically (a renderer picked from
-    a menu, an HRP mode engaging) orders cleanly at the poll interval,
-    while modules already present in a pid's first sample are static
-    imports -- their relative order lives in the PE import table, and
-    they are labeled INITIAL rather than given a fake ordering.
-
-    Follows resolve_game_pid each tick, so a launcher chain (Max Payne's
-    MFC frontend spawning the engine) yields one first-seen list per pid.
-    """
+    """First-seen order of legacy modules, polled from /proc maps; a first sample is INITIAL."""
 
     def __init__(self, installdir: str) -> None:
         self.installdir = installdir
@@ -1128,12 +887,7 @@ def parse_require(spec: str | None) -> list[tuple[str, str]]:
 
 def check_requirements(require: list[tuple[str, str]],
                        modules: dict[str, list[str]]) -> tuple[bool, list[str]]:
-    """Evaluate --require assertions against the mapped-module providers.
-
-    backend_verdict answers only the declared renderer's question; a
-    dual-load claim needs the OTHER backend asserted too, or a run that
-    quietly loaded just one records a PASS it did not earn.
-    """
+    """Evaluate --require assertions against the mapped-module providers."""
     ok = True
     notes: list[str] = []
     for label, base in require:
@@ -1147,12 +901,7 @@ def check_requirements(require: list[tuple[str, str]],
 
 def overlay_chain(pid: int, renderer: str,
                   game_root: Path | None) -> list[str]:
-    """Diagnostic state of the overlay's own machinery in the game process.
-
-    Separate from backend_verdict on purpose: a missing layer explains WHY
-    the overlay stayed dark, but it does not change WHICH rendering path the
-    game took -- conflating the two turns a plain FAIL into WRONG-PATH.
-    """
+    """Diagnostic state of the overlay's own modules in the game process, outside the verdict."""
     paths = mapped_files(pid)
     notes = []
 
@@ -1164,9 +913,7 @@ def overlay_chain(pid: int, renderer: str,
              for p in paths),
          "gameoverlayrenderer.dll / gameoverlayrenderer64.dll (the hook)")
     if renderer in ("d7vk", "vulkan"):
-        # The Windows PE layer, never the bare name: the Linux
-        # steamoverlayvulkanlayer.so also maps via the host loader and is
-        # inert for the Windows client -- matching it is a false positive.
+        # The Windows PE layer: the Linux steamoverlayvulkanlayer.so also maps and is inert here.
         note(any(p.lower().endswith("steamoverlayvulkanlayer.dll")
                  for p in paths), "SteamOverlayVulkanLayer.dll (PE)")
         note(bool(game_root) and any(
@@ -1175,37 +922,16 @@ def overlay_chain(pid: int, renderer: str,
     return notes
 
 
-# --------------------------------------------------------------------------
-# per-title knowledge the signals need
-# --------------------------------------------------------------------------
-# window:   substrings that identify the game's top-level window (default:
-#           the manifest name). Case-insensitive.
-# env:      extra per-run ENV= entries (no spaces in values).
-# frame_timeout: seconds to allow between process start and a window.
+# Per-title recipes: caption substrings ("window"), ENV= entries, frame_timeout in seconds.
 TITLES: dict[str, dict] = {
     "6310": {"window": ["The Longest Journey"]},
     "6850": {"window": ["Hitman", "hitman"]},
-    # The caption is "Hitman Contracts" -- no colon, so the manifest name
-    # "Hitman: Contracts" never matches (measured).
+    # The caption is "Hitman Contracts", without the colon of the manifest name.
     "247430": {"window": ["Hitman", "hitman"]},
-    # Steam's target is a WinForms launcher choosing between the original
-    # GameMaker build (D3D8, the tier subject) and the HotlineGL remaster;
-    # the client never starts gameoverlayui for a launcher's child (the
-    # Fallout Tactics rule), so the original build is swapped in directly.
+    # The client starts no overlay UI for a launcher's child, so the original build is swapped in.
     "219150": {"window": ["Hotline", "hotline"],
                "swap": [("HotlineMiami.exe", "HotlineMiami_Original.exe")]},
-    # Every launch parks on the client's ShowCDKey dialog ("don't show me
-    # this again" does not stick); the picker flag routes it to
-    # dismiss_cdkey_dialog. The game then fronts its own config dialog:
-    # OK pops a second, same-captioned "resolution has not been tested"
-    # prompt whose only buttons are Yes/No -- both must be answered before
-    # the engine starts, and nothing persists, so both steps run every
-    # launch.
-    # Windowed via the registry the config dialog persists to: fullscreen
-    # acquires an exclusive DirectInput keyboard that swallows Shift+Tab
-    # from every input path (in-prefix keybd_event AND a real compositor
-    # hold, measured -- the Hitman C47 pattern), while ui and
-    # the input hook stay healthy.
+    # Both config prompts are answered on every launch; windowed because fullscreen eats Shift+Tab.
     "254060": {"window": ["KnightShift", "Knight"], "picker": True,
                "click": [("KnightShift Config", "OK", 3),
                          ("KnightShift Config", "Yes", 8)],
@@ -1215,45 +941,16 @@ TITLES: dict[str, dict] = {
                           'Default]\n"FullScreen"=dword:00000000\n')],
                "reg": ["winsteam-ks-windowed.reg"],
                "frame_timeout": 240},
-    # Hitman.ini ships already selecting the Direct3D 7 renderer
-    # (DrawDll RenderD3D.dll, verified) -- no config edit needed; the
-    # sectionless ini is unreachable by set_ini_key anyway. No windowed
-    # lever on this stack either (no native option; a wine virtual desktop
-    # engages ui accounting but renders black) -- fullscreen, recorded as
-    # such.
+    # Hitman.ini already selects the Direct3D 7 renderer; no windowed mode works, so fullscreen.
     "6900": {"window": ["Hitman", "hitman"], "frame_timeout": 240},
-    # No "click" entry: Fallout Tactics' Play prompt is Steam's own multi-
-    # launch-config picker, drawn in the client's CEF UI -- unreachable by
-    # the Win32 clicker and pressed manually once per launch. The clicker
-    # stays for titles with NATIVE pre-game dialogs.
-    # TacticsLauncher.exe is a WinForms menu of textless image buttons
-    # (child #4 = Play, spawns BOS_HR.exe) -- but this client never starts
-    # gameoverlayui for a child process, so the launch target is swapped
-    # for the game itself and the click spec only serves a restored install.
-    # -window: exclusive-fullscreen FT presents via a flip chain the hook's
-    # ddraw wrap never sees (no ValveGetScreenSize, input hook never set
-    # up, overlay dark on a perfect chain); windowed mode presents via the
-    # primary-blit path the wrap DOES see, and stops the game minimizing
-    # itself the moment compositor focus is elsewhere.
+    # The launcher is swapped for the game; -window because the hook misses the fullscreen flip.
     "38420": {"window": ["Fallout", "BOS"], "picker": True,
               "swap": [("TacticsLauncher.exe", "BOS.exe")],
               "conf": {"ARGS": "-window"},
               "click": ("Fallout Tactics", "#4")},
-    # GoldSrc's D3D renderer is gone (hw.dll imports only OPENGL32.dll,
-    # measured); -gl selects hw.dll explicitly, -soft would be
-    # the DirectDraw software blit via sw.dll.
+    # -gl selects hw.dll, the OpenGL renderer; -soft would be the DirectDraw software blit.
     "70": {"window": ["Half-Life"], "conf": {"ARGS": "-gl"}},
-    # Both Fallouts ship the res-patch preset to GRAPHICS_MODE=2 (DirectX9)
-    # -- the exact wrong-tier auto-route WRONG-PATH exists to catch. Mode 0
-    # (basic) keeps the game's ORIGINAL DirectDraw path, which is the
-    # charter's DDraw 3 tier; mode 1, the patch's own DD7 blitter, dies
-    # with "QueryInterface Direct Draw 7 Failed" on this stack. UAC_AWARE=0
-    # keeps the settings in the game dir instead of a roaming copy.
-    # Fullscreen on purpose: the hook's DX7 wrap only sees the exclusive
-    # flip path (windowed blits never fire its present accounting), and
-    # the kwin focus-keeper handles the minimize-on-focus-loss trap.
-    # Steam's launch target is a launcher, so it is swapped for the game
-    # itself (same reason as Fallout Tactics).
+    # GRAPHICS_MODE=0 keeps the original DirectDraw path; fullscreen since the hook needs the flip.
     "38400": {"window": ["Fallout", "FALLOUT"], "picker": True,
               "swap": [("FalloutLauncher.exe", "falloutwHR.exe")],
               "hide": ["ddraw.dll"],
@@ -1266,60 +963,27 @@ TITLES: dict[str, dict] = {
               "ini": [("f2_res.ini", "MAIN", "UAC_AWARE", "0"),
                       ("f2_res.ini", "MAIN", "GRAPHICS_MODE", "0"),
                       ("f2_res.ini", "MAIN", "WINDOWED", "0")]},
-    # No windowed lever exists on this stack: DarkEngine 1.37 + ddfix
-    # has no windowed mode, and a per-app wine virtual desktop is an
-    # X11-era feature the wayland driver half-ignores (measured:
-    # still exclusive, scaling mangled, user-confirmed).
-    # Runs stay fullscreen, recorded as such.
+    # The engine has no windowed mode, so runs stay fullscreen.
     "211600": {"window": ["Thief", "THIEF"]},
-    # Pure DirectDraw with no Direct3D anywhere (RCT2.EXE imports DDRAW.dll
-    # and no d3d dll, measured): the tier's hard case. Steam
-    # launches the exe directly and the main menu presents continuously, so
-    # no swap and no click spec; the intro parade takes a while to a window.
+    # Pure DirectDraw with no Direct3D; the intro takes a while to reach a window.
     "285330": {"window": ["RollerCoaster", "Tycoon"],
                "frame_timeout": 240},
-    # The Peasants Rebellion original ("Historical Version"): KM_TPR.exe
-    # imports DDRAW.dll (a DirectDraw 5 title) and ships a game-dir
-    # ddraw.dll compat shim that would shadow the syswow64 payload -- hide
-    # it, exactly as both Fallouts. Steam launches the game exe directly.
+    # The game-dir ddraw.dll shim would shadow the syswow64 payload, so it is hidden.
     "253900": {"window": ["Knights", "KaM"],
                "hide": ["ddraw.dll"]},
-    # Steam launches the hardware-Direct3D build directly (appinfo lists
-    # D3DPopTB.exe and the D3DPopTBUW.exe expansion -- two launch options,
-    # so the CEF picker fronts it; Enter takes the base game). No swap
-    # needed. The install also ships a game-dir DDrawCompat ddraw.dll
-    # that would shadow the syswow64 payload -- hide it, exactly as both
-    # Fallouts and K&M.
-    # The menu is DirectInput: only real compositor input works. The ydo
-    # step pins the window flush-left (1920,0), so with the 640x480
-    # surface scaled 2.25x the TUTORIAL row sits at a fixed 2632,409.
-    # The first click lands on inert background art (skips a possible
-    # intro, syncs the game cursor); the tutorial level that follows is
-    # where the game finally creates its Direct3D device.
+    # The menu is DirectInput, so the clicks are real input at points fixed by the window pin.
     "2616430": {"window": ["Populous"], "picker": True,
                 "hide": ["ddraw.dll"],
                 "click": [("Populous", "ydo@2100,112", 3),
                           ("Populous", "ydo@2632,409", 45)],
                 "frame_timeout": 300},
-    # The renderer lives in the registry (Options\Renderer); the game's own
-    # Tweaks/*.reg are the documented import mechanism, so apply the shipped
-    # file rather than a hand-written value (1=DirectDraw 32bit, 2=D3D7).
-    # The frontend is MFC dialogs with real labelled Button children (no
-    # ddraw match renderer until a round starts); two clicks reach a CPU
-    # quick match, and the second needs a long settle for terrain
-    # generation before the frame wait has anything to look at.
+    # The shipped Tweaks .reg file selects the renderer; two clicks reach a CPU quick match.
     "217200": {"window": ["Worms Armageddon"],
                "reg": ["Tweaks/Renderer_DirectDraw_32bit.reg"],
                "click": [("Worms Armageddon", "Quick against comp", 8),
                          ("Worms Armageddon", "Quick Game against the CPU",
                           30)],
-               # Live renderer switch via the frontend's own options
-               # (Advanced -> Graphics dropdown -> Direct3D 9 shader).
-               # trigger_and_capture closes the overlay after drew, so
-               # the walk starts on the title screen; Escape is never
-               # sent blind because there it quits the game. Coordinates
-               # are 640x480 client space, measured; every
-               # warp@ step is drift-immune (in-prefix SetCursorPos).
+               # Renderer switch through the options menu; warp@ points are 640x480 client space.
                "phase2": [("Worms Armageddon", "ydokey:enter", 5),
                           ("Worms Armageddon", "warp@441,332", 4),
                           ("Worms Armageddon", "warp@548,381", 4),
@@ -1328,21 +992,7 @@ TITLES: dict[str, dict] = {
                           ("Worms Armageddon", "warp@158,216", 2),
                           ("Worms Armageddon", "warp@548,428", 3),
                           ("Worms Armageddon", "warp@319,308", 3)]},
-    # Steam's launch target is the collection launcher at the install root;
-    # the real games live in subdirectories, and every MotoRacer*.exe in
-    # them is another .NET config launcher (measured) -- the
-    # actual Moto Racer 1 binary is game.exe (imports DDRAW.dll; Direct3D
-    # 3 comes from IDirect3D QI on it). Swap it in and link its data/
-    # beside the swapped exe so relative lookups resolve. MR2+ probes use
-    # --swap= with the matching subdirectory exe.
-    # game.exe dies on a real MCI CD-audio error without DotEmu's winmm
-    # shim (data/delphine.err: "Class CD:MCI_PAUSE/MCI_PLAY error"); the
-    # shim implements MCI over the NN.wav track dumps beside it, and
-    # winmm is a builtin wine would otherwise win, hence the n,b
-    # override (merge_dlloverrides folds it into the renderer's own).
-    # The launcher hands the config.txt line to game.exe as command-line
-    # arguments (writing the file is only its persistence); without them
-    # the game exits right after creating its DDraw interfaces.
+    # game.exe replaces the launcher: it needs its data/ linked, the winmm shim and the arguments.
     "324110": {"window": ["Moto Racer", "MOTO RACER", "MotoRacer"],
                "conf": {"ARGS": "-us -D3D -CorrectRatioTextures "
                                 "-fullscreen"},
@@ -1355,13 +1005,7 @@ TITLES: dict[str, dict] = {
                "write": [("MotoRacer/data/config.txt",
                           "-us -D3D -CorrectRatioTextures -fullscreen")],
                "frame_timeout": 240},
-    # The MFC launcher persists its renderer pick in the registry; "CPU
-    # Driver"=1 is the software path presented via DirectDraw blits
-    # (measured: it never calls Direct3DCreate8). Forcing 0
-    # selects the depot's only engine driver (e2driver/ ships nothing but
-    # e2_d3d8_driver_mfc.dll -- no OpenGL build exists on Steam). The
-    # DirectShow intro hangs headlessly until Escape; a second Escape
-    # clears the graphic-novel splash.
+    # "CPU Driver"=0 selects the D3D8 driver, 1 the software path; Escape skips the intro.
     "12140": {"window": ["Max Payne"],
               "write": [("winsteam-mp-d3d8.reg",
                          'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\'
@@ -1379,16 +1023,7 @@ TITLES: dict[str, dict] = {
                         ("Max Payne", "key:esc", 8),
                         ("ActiveMovie", "key:esc", 5)],
               "frame_timeout": 300},
-    # Stock Steam install selects the Glide renderer (a charter non-goal
-    # with no 3dfx present); force the D3D7 device the d7vk tier tests.
-    # First prefix run pops a native "Deus Ex First-Time Configuration"
-    # dialog (#32770) that blocks the engine until dismissed.
-    # StartupFullscreen=False: windowed by user request (fullscreen
-    # alt-tab glitches), and it doubles as the tier's windowed datum.
-    # The 0.2.0 release matrix (modern renderers). Captions measured;
-    # where the store name and the caption share a plain-ASCII
-    # head, window_needle() would find it, and the entry is here only to
-    # say that somebody looked.
+    # Modern-renderer titles; some entries only repeat what window_needle() would find.
     "814380": {"window": ["Sekiro"]},
     "1627720": {"window": ["Lies of P", "LiesofP"], "frame_timeout": 300},
     "3489700": {"window": ["Stellar", "SB"], "frame_timeout": 300},
@@ -1405,14 +1040,7 @@ TITLES: dict[str, dict] = {
 
 
 def window_needle(name: str) -> str:
-    """A caption substring for a title that has no TITLES entry.
-
-    The store name is not the window caption: "Sekiro(TM): Shadows Die
-    Twice" runs in a window captioned "Sekiro". The leading run of plain
-    ASCII up to the first symbol or subtitle separator is the part the two
-    share, and it is also the only part that survives the trip through
-    GetWindowTextA and the ANSI code page inside the prefix.
-    """
+    """Caption substring for a title with no TITLES entry: the store name's leading plain ASCII."""
     head = re.split(r"[^\x20-\x7e]|[:\u2013\u2014-] ", name, maxsplit=1)[0]
     return head.strip() or name
 
@@ -1426,13 +1054,7 @@ def title_info(appid: str, name: str) -> dict:
     return info
 
 
-# --------------------------------------------------------------------------
-# overlay trigger: hold Shift+Tab inside the prefix, screenshot outside it
-# --------------------------------------------------------------------------
-# Compiled on demand so the harness is self-contained; keybd_event because
-# the overlay's hot-key watcher reads base input state, which PostMessage
-# never touches (measured working: "Detected hot-key via base input" in the
-# renderer log).
+# keybd_event, not PostMessage: the overlay's hot-key watcher reads base input state.
 _HOTKEY_C = r"""
 #include <windows.h>
 #include <stdio.h>
@@ -1476,14 +1098,7 @@ int main(int argc, char **argv) {
 """
 
 
-# Clicks a named button in a named window -- Steam's install-confirm dialogs
-# and the native pre-game launchers several corpus titles front (Fallout
-# Tactics asks for a "Play" click before the game starts). BM_CLICK only
-# reaches native Win32 controls with real text; image buttons (WinForms
-# PictureBox launchers carry no window text at all) are addressed as "#N"
-# by enumeration index and clicked with a synthesized WM_LBUTTON pair,
-# which needs no compositor focus -- keybd_event and real clicks do, and
-# a Wayland surface the compositor never presented gets neither.
+# Clicks a button by text (BM_CLICK) or by "#N" child index with posted mouse messages.
 _CLICKER_C = r"""
 #include <windows.h>
 #include <stdio.h>
@@ -1707,12 +1322,7 @@ def warpclick_exe() -> Path | None:
 
 
 def screenshot(dest: Path) -> bool:
-    """Capture the focused window, and only when it is a WinSteam one.
-
-    A desktop capture on a machine somebody is using shows their windows
-    stacked over the game (or just the focused terminal), which is neither
-    evidence nor ours to save.
-    """
+    """Capture the focused window, and only when it is a WinSteam one."""
     ok, what, _win = input_focus()
     if not ok:
         log(f"  screenshot skipped: {what}")
@@ -1722,28 +1332,14 @@ def screenshot(dest: Path) -> bool:
     return rc == 0 and dest.exists() and dest.stat().st_size > 0
 
 
-# --------------------------------------------------------------------------
-# host-side input: focus and picker driving via ydotool
-# --------------------------------------------------------------------------
-# The ShowCDKey dialog is a fixed-size client popup centered on the client's
-# monitor (the left one here); the two points are its "don't show me this
-# again" checkbox and its Close button. Machine-specific and not
-# discoverable on Wayland, hence the override hatch.
+# Screen points of the ShowCDKey dialog's checkbox and Close button; machine-specific.
 CDKEY_CLICKS = tuple(
     tuple(int(v) for v in p.split(","))
     for p in os.environ.get("HARNESS_CDKEY_CLICKS",
                             "864,603 956,645").split())
 
 
-# ydotool is a uinput device: its keys and clicks go to whatever window the
-# compositor has focused, exactly like a real keyboard. The harness runs on a
-# desktop somebody is using, and a KWin activation can lose the race against
-# their next click (measured: a Shift+Tab meant for a game landed
-# in the user's terminal). So every key press and every click first asks the
-# compositor which window holds focus, and goes out only when that window
-# belongs to the WinSteam Wine session. Ownership is decided by the window's
-# process, never by its caption: a browser tab or a terminal can be titled
-# anything, "Steam" included.
+# ydotool input lands in the focused window; ownership is decided by process, never by caption.
 def session_pid(pid: int) -> bool:
     """True when pid is a process of this WinSteam Wine session."""
     try:
@@ -1766,11 +1362,7 @@ def session_pids() -> list[int]:
 
 
 def kwin_active_window() -> dict | None:
-    """Caption, pid and frame geometry of the focused window.
-
-    {} when nothing holds focus, None when the compositor could not be
-    asked. Same print-to-journal channel as kwin_geometry.
-    """
+    """Caption, pid and frame geometry of the focused window; {} without focus, None on failure."""
     nonce = f"WSACT{os.getpid()}x{time.monotonic_ns() % 10**10}"
     js = ("var w = workspace.activeWindow;"
           "var g = w ? w.frameGeometry : null;"
@@ -1823,11 +1415,7 @@ def input_focus() -> tuple[bool, str, dict]:
 
 
 def ydotool(*args: str) -> bool:
-    """Send host input, to a WinSteam window or not at all.
-
-    Pointer moves and key releases pass unchecked: a refused release would
-    leave the key held down in whatever window took the focus.
-    """
+    """Send host input to a WinSteam window or not at all; moves and key releases pass unchecked."""
     press = (args[:1] == ("key",)
              and any(not a.endswith(":0") for a in args[1:]))
     click = args[:1] == ("click",)
@@ -1850,23 +1438,9 @@ def ydotool(*args: str) -> bool:
 
 
 def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> bool:
-    """Give the game's window compositor focus via KWin scripting.
-
-    A fullscreen DirectDraw game minimizes the moment it loses focus
-    (measured: ValveGetOutputBounds(-32000,...) while the user's browser
-    held focus, and the overlay stayed dark on a fully working chain), so
-    the injector needs the game focused BEFORE the hotkey. Activation by
-    caption needs no screen coordinates and no stray click into the game
-    world, and unminimizes a window a lost race already hid.
-
-    pin=(x,y) also moves the matched window there: the compositor places
-    a scaled game window centered on one session and flush-left on the
-    next (both observed), so an absolute-coordinate ydo click
-    spec is only meaningful once the window's origin is deterministic.
-    """
+    """Activate and unminimize the session's caption-matched windows; pin=(x, y) also moves them."""
     needles = json.dumps([m.lower() for m in matches])
-    # Captions are matched by substring, and "steam" also matches a browser
-    # tab about Steam: only the session's own windows are candidates.
+    # Captions match by substring, so only the session's own windows are candidates.
     pids = json.dumps(session_pids())
     move = ""
     if pin is not None:
@@ -1909,16 +1483,7 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
 
 
 def kwin_geometry(matches: list[str]) -> tuple[int, int, int, int] | None:
-    """Compositor frame geometry of the first caption-matched window.
-
-    KWin scripts cannot return values; print() lands in the journal, so a
-    nonce keyed to this call is echoed and grepped back out. Needed
-    because a frameGeometry WRITE is not honored for every Wayland client
-    (measured: Worms Armageddon ignores the pin while Populous
-    obeys it), and the compositor places windows differently per session
-    -- so window-relative click coordinates must be resolved at click
-    time from where the window actually is.
-    """
+    """Frame geometry of a caption-matched window, echoed through the journal with a nonce."""
     nonce = f"WSGEOM{os.getpid()}{int(time.time()) % 100000}"
     needles = json.dumps([m.lower() for m in matches])
     js = ("var L = workspace.windowList ? workspace.windowList()"
@@ -1972,8 +1537,7 @@ YDO_KEYS = {"enter": 28, "esc": 1, "space": 57, "tab": 15,
 
 
 def kwin_cursor_pos() -> tuple[int, int] | None:
-    """Where the compositor really put the pointer, via the same
-    KWin-script-print/journal channel as kwin_geometry."""
+    """Pointer position as the compositor reports it, through a KWin script and the journal."""
     nonce = f"WSCUR{os.getpid()}{int(time.time() * 1000) % 1000000}"
     js = (f"print('{nonce} ' + workspace.cursorPos.x"
           " + ' ' + workspace.cursorPos.y);")
@@ -2008,11 +1572,7 @@ def kwin_cursor_pos() -> tuple[int, int] | None:
 
 
 def ydotool_move_to(x: int, y: int) -> bool:
-    """Closed-loop pointer positioning: ydotool's -a absolute move is not
-    absolute under this compositor (measured: -a to 3001,644
-    left the cursor at 1921,1), so aim with relative moves and read the
-    real position back from KWin until it converges. Pointer acceleration
-    makes any single relative move inexact; the loop absorbs it."""
+    """Move the pointer to x,y with relative moves and read the position back until it converges."""
     gain = 1.0
     for _ in range(10):
         cur = kwin_cursor_pos()
@@ -2021,9 +1581,7 @@ def ydotool_move_to(x: int, y: int) -> bool:
         dx, dy = x - cur[0], y - cur[1]
         if abs(dx) <= 2 and abs(dy) <= 2:
             return True
-        # The compositor applies heavy pointer deceleration to uinput
-        # moves (measured gain ~0.04 for large deltas); estimate it from
-        # each move's observed effect and compensate on the next.
+        # The compositor decelerates uinput moves; estimate the gain from each move's effect.
         req_x, req_y = int(dx / gain), int(dy / gain)
         req_x = max(-8000, min(8000, req_x))
         req_y = max(-8000, min(8000, req_y))
@@ -2041,10 +1599,7 @@ def ydotool_move_to(x: int, y: int) -> bool:
 
 
 def focus_client_dialog() -> None:
-    """Give a client dialog compositor focus before a key is sent to it.
-
-    The dialog is activated last so it wins over the main client window.
-    """
+    """Focus a client dialog before a key is sent, last so it wins over the main client window."""
     kwin_activate(["steam"])
     kwin_activate(["steam dialog"])
     time.sleep(1)
@@ -2064,15 +1619,7 @@ def console_appended(since_size: int) -> str:
 
 
 def dismiss_cdkey_dialog() -> bool:
-    """Close the client's ShowCDKey dialog blocking a first launch.
-
-    It is the client's own popup on the client's monitor: the CEF Enter
-    flow aimed at the game screen never reaches it, and plain warped
-    clicks bounce off unless the client window is activated first
-    (measured on KnightShift). The jiggle mirrors click_phase's
-    ydo steps; the first point ticks "don't show me this again", though
-    the client shows the dialog again on the next launch regardless.
-    """
+    """Close the client's ShowCDKey dialog with real clicks after activating the client window."""
     if not kwin_activate(["Steam"]):
         return False
     time.sleep(2)
@@ -2088,15 +1635,7 @@ def dismiss_cdkey_dialog() -> bool:
 
 
 def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
-    """Try to answer Steam's CEF launch-option picker with its default.
-
-    The picker is drawn inside the client's CEF UI: invisible to Win32
-    enumeration and deaf to in-prefix synthetic input. Real input works:
-    focus the client's screen, press Enter (the default is Play). True when
-    a game process shows up afterwards. A launch parked on the ShowCDKey
-    dialog instead gets that dialog closed -- same CEF blindness, but the
-    dialog sits on the client's monitor, not the game's.
-    """
+    """Answer Steam's CEF launch picker with Enter (or close ShowCDKey); True once a game starts."""
     for _ in range(3):
         if console_launch_line(appid, clog_size) != ("", ""):
             return True
@@ -2112,24 +1651,8 @@ def dismiss_launch_picker(appid: str, clog_size: int) -> bool:
     return console_launch_line(appid, clog_size) != ("", "")
 
 
-# --------------------------------------------------------------------------
-# pre-game launcher driving
-# --------------------------------------------------------------------------
 def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
-    """Walk one click-step list; append attempt evidence into dest[key].
-
-    Buttons are named by text (BM_CLICK), by child index '#N' with a
-    synthesized WM_LBUTTON pair for image buttons that carry no text and
-    no compositor focus, by client coordinates '@X,Y' for owner-drawn
-    bitmap menus with no children, or 'ydo@X,Y' for real compositor input.
-    Each step is (window, button, settle_seconds); settle gives each new
-    screen time to draw before the next step looks for it. A step that
-    never lands stops the walk -- later steps would click blind on the
-    wrong screen -- and the return value says whether every step landed.
-
-    Shared by click_phase (launcher/frontend walk) and the phase-2
-    live-switch: same grammar, different evidence slot.
-    """
+    """Walk (window, button, settle) steps and log attempts in dest[key]; False on a miss."""
     clicker = clicker_exe()
     if clicker is None:
         return False
@@ -2137,10 +1660,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
     for step_no, (win_sub, btn_sub, settle) in enumerate(steps, 1):
         mark = f"[{step_no}] " if len(steps) > 1 else ""
         if btn_sub.startswith("ydokey:"):
-            # A real compositor keypress: WA's frontend title screen sits
-            # forever on posted WM_KEYDOWN but advances on real input
-            # (measured), the same DirectInput lesson as ydo@.
-            # "a+b" is a chord: press in order, release in reverse.
+            # A real compositor keypress for frontends that ignore posted keys; "a+b" is a chord.
             codes = [YDO_KEYS.get(k) for k in btn_sub[7:].split("+")]
             kwin_activate(info["window"])
             time.sleep(2)
@@ -2150,9 +1670,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                     + [f"{c}:0" for c in reversed(codes)]
                 ok = ydotool("key", *seq)
                 if not ok:
-                    # One retry: the daemon call flakes transiently
-                    # (measured: rc!=0 mid-run, rc==0 on the
-                    # same invocation moments later).
+                    # One retry: the ydotool daemon call can fail transiently.
                     time.sleep(2)
                     ok = ydotool("key", *seq)
             attempts.append(f"{mark}ydotool key {btn_sub[7:]} "
@@ -2163,11 +1681,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                 time.sleep(settle)
             continue
         if btn_sub.startswith("warp@"):
-            # In-prefix SetCursorPos + mouse_event at window CLIENT
-            # coords: exact in the game's own coordinate space, immune to
-            # the DirectInput cursor drift that makes real-input clicks
-            # miss small controls (measured: WA's renderer
-            # dropdown opens only this way).
+            # In-prefix SetCursorPos + mouse_event at client coordinates, exact for small controls.
             tool = warpclick_exe()
             rc_w, out_w = (run_in_prefix(tool, win_sub, btn_sub[5:],
                                          timeout=90)
@@ -2182,10 +1696,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                 time.sleep(settle)
             continue
         if btn_sub.startswith("ydo%"):
-            # Window-relative real click, resolved at click time: some
-            # Wayland clients ignore the pin move and the compositor
-            # places them differently per session, so absolute coords
-            # cannot be baked into a recipe for them.
+            # Window-relative real click, resolved now: some clients ignore the pin move.
             geom = kwin_geometry(info["window"])
             if geom is None:
                 attempts.append(f"{mark}ydotool%: geometry unresolved")
@@ -2204,12 +1715,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                 time.sleep(settle)
             continue
         if btn_sub.startswith("ydo@"):
-            # Real compositor-level input at absolute screen coords, for
-            # DirectInput engines whose own cursor tracks the hardware
-            # pointer: synthesized window messages fire wherever the REAL
-            # cursor is (measured: Populous clicked its own
-            # QUIT). Warp, then jiggle so motion events resync the game's
-            # cursor before the button goes down.
+            # Real input at screen coords for DirectInput engines; the jiggle syncs the game cursor.
             x, y = btn_sub[4:].split(",", 1)
             kwin_activate(info["window"], pin=(1920, 0))
             time.sleep(2)
@@ -2235,15 +1741,13 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
                                       "no button"))]
             attempts.extend(mark + h for h in hits[-2:])
             if not hits:
-                # An invisible failure is undiagnosable from the record;
-                # keep whatever the tool DID say (timeout, proton error).
+                # Keep whatever the tool printed so a failure can be diagnosed from the record.
                 attempts.append(f"{mark}clicker rc={rc}: "
                                 + " ".join(out.split())[:160])
             if any(h.startswith("clicked") for h in hits):
                 clicked = True
                 break
-            # A launcher that never appears (already dismissed, or Steam
-            # went straight to the game) should not eat the whole deadline.
+            # A launcher that never appears should not use up the whole deadline.
             misses = misses + 1 if any(
                 h.startswith("no window") for h in hits) else 0
             if misses >= 4:
@@ -2259,16 +1763,7 @@ def click_steps(info: dict, steps: list, dest: dict, key: str) -> bool:
 
 
 def click_phase(appid: str, info: dict, rec: dict) -> None:
-    """Drive a title's pre-game launcher or in-game frontend menu.
-
-    Runs after the game-pid wait: 'Game process added' is logged at
-    CreateProcess time, so the pid exists while the launcher UI is still
-    blocking, and starting the click deadline there avoids racing a
-    minutes-long cold client start. A click spec is (window, button), or
-    a list of (window, button, settle_seconds) steps clicked in order for
-    frontends that need several menu hops before the renderer under test
-    even loads (Worms Armageddon's match screen).
-    """
+    """Drive a title's pre-game launcher or frontend menu from its click spec."""
     spec = info.get("click")
     if not spec:
         return
@@ -2281,12 +1776,7 @@ def click_phase(appid: str, info: dict, rec: dict) -> None:
         log("    launcher: " + a)
 
 
-# --------------------------------------------------------------------------
-# frame evidence
-# --------------------------------------------------------------------------
-# What proves the game got past loading its API and actually presented:
-# these renderer-log lines fire on the present/screen path, not merely at
-# DLL attach. ("hooking" alone fires at LoadLibrary time and proves less.)
+# Renderer-log lines written on the present path, not merely at DLL attach.
 _ACTIVITY_MARKERS = ("ValveGetScreenSize", "SetCooperativeLevel",
                      "Creating IWrap", "Showing overlay")
 
@@ -2294,32 +1784,16 @@ _ACTIVITY_MARKERS = ("ValveGetScreenSize", "SetCooperativeLevel",
 def wait_for_frame(appid: str, matches: list[str], timeout: int,
                    stale_snap: dict[str, tuple[int, float]]) -> tuple[bool, str,
                                                            list[str]]:
-    """This GameID plus present-path activity in the live renderer log.
-
-    Polled host-side, because an in-prefix window probe costs a pressure-
-    vessel container start (measured minutes on a cold cache) and polling
-    through it wedges whole runs. Never a bare process check either: a hung
-    process still exists (a wedged one sits at 0% CPU, no window). One
-    window probe runs at the end, as evidence, win or lose.
-    """
+    """Poll the renderer log for this GameID plus present activity, then run one window probe."""
     deadline = time.time() + timeout
     ok = False
     polls = 0
     while time.time() < deadline:
-        # Keep the game compositor-focused while it starts: a fullscreen
-        # DirectDraw title that loses focus minimizes WITHOUT presenting a
-        # single frame, and until it presents the client never spawns
-        # gameoverlayui -- the overlay then stays dark on a perfect chain.
-        # Every 5th poll (~15s), so an attended user is not fought for
-        # focus more than necessary.
+        # Refocus every 5th poll: a fullscreen DirectDraw title that loses focus never presents.
         if polls % 5 == 0:
             kwin_activate(matches)
         polls += 1
-        # A log identical to its pre-launch snapshot is the PREVIOUS run's
-        # (same GameID and all) -- matching it would declare a frame while
-        # the new process is still starting, or already dead.
-        # Resolved on every poll: which slot the game writes is only known
-        # once it has attached.
+        # An unchanged log is the previous run's; the slot the game writes is resolved on each poll.
         rlog = renderer_log(appid, stale_snap)
         if snapshot(rlog) != stale_snap.get(rlog.name):
             text = read_text(rlog)
@@ -2334,9 +1808,6 @@ def wait_for_frame(appid: str, matches: list[str], timeout: int,
     return ok, win, windows
 
 
-# --------------------------------------------------------------------------
-# session teardown
-# --------------------------------------------------------------------------
 def stop_session() -> None:
     run_quiet(["sh", "./winsteam-url-handler.sh", "steam://exit"])
     for _ in range(30):
@@ -2347,40 +1818,14 @@ def stop_session() -> None:
     run_quiet(["sh", "./winsteam-stop.sh"])
 
 
-# --------------------------------------------------------------------------
-# installing a title through the Windows client
-# --------------------------------------------------------------------------
 def install_one(appid: str, verb: str = "install") -> int:
-    """Drive the client's install (or validate) flow for one appid, headlessly.
-
-    steam://install/<appid> (cold-starting the client if needed) opens a
-    confirm dialog drawn in the client's CEF UI -- invisible to Win32
-    enumeration and deaf to in-prefix synthetic input, exactly like the
-    launch picker. Real input works: focus the client's screen, press Enter
-    (the default is the Install/Next button). Pressing stops the moment the
-    download manifest exists, because an Enter into the plain library view
-    could launch whatever is selected.
-
-    verb="validate" dispatches steam://validate/<appid> instead, for a
-    manifest stuck on StateFlags 6 (update-required residue; seen on Thief
-    Gold and Moto Racer). It always dispatches --
-    a stale manifest can read as ready -- and it restores any .orig-swapped
-    or .disabled-hidden game files, so validate before a stage's runs,
-    never between them.
-
-    Afterwards the SteamLinuxRuntime entry point is re-checked: a client
-    that "validates" a shared library platform-mismatched can delete the
-    Linux runtime depots, and that breakage is invisible until the next
-    launch hangs.
-    """
+    """Drive the client's install or validate flow for one appid by pressing Enter on its dialog."""
     metadata = steam_game_metadata()
     entry = installed_games(metadata).get(appid)
     if verb == "install" and entry and install_state(entry[1], metadata) == READY:
         print(f"{appid} already installed: {entry[0]}")
         return 0
-    # The runtime a launch actually goes through. WinSteam keeps its own
-    # copy outside steamapps/, so it should not vanish; the check is the
-    # tripwire for the day that stops being true.
+    # The runtime a launch goes through; checked again once the install finishes.
     runtime = env.active_runtime_dir() / "_v2-entry-point"
     had_runtime = runtime.is_file()
 
@@ -2419,9 +1864,6 @@ def install_one(appid: str, verb: str = "install") -> int:
     return 1
 
 
-# --------------------------------------------------------------------------
-# results
-# --------------------------------------------------------------------------
 def append_result(record: dict) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with results_file().open("a") as f:
@@ -2439,10 +1881,7 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
         "signals": {s: None for s in SIGNALS},
         "evidence": {},
         "verdict": "INCONCLUSIVE",
-        # Direct3D frontend evidence, filled by collect_d7vk_logs (d7vk
-        # runs only): the effective compat mode, per-version device-object
-        # counts, whether any device (= D3D9/Vulkan swapchain) existed at
-        # all, and fullscreen/windowed as measured from the D7VK log.
+        # Direct3D frontend evidence, filled by collect_d7vk_logs on d7vk runs only.
         "d3d_frontend": None,
         "d3d_devices": {},
         "d3d_device_created": None,
@@ -2450,9 +1889,6 @@ def new_record(appid: str, name: str, renderer: str) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
-# the run itself
-# --------------------------------------------------------------------------
 def run_one(appid: str, renderer: str, keep_session: bool,
             force: bool, variant: str = "", dxvk_config: str = "",
             args_conf: str | None = None, d7vk_debug: bool = False,
@@ -2468,9 +1904,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             return 2
         log("preconditions failed, continuing under --force")
     if no_restart:
-        # The hatch joins a session; it cannot start one. Refusing here
-        # keeps the url handler from cold-starting a client that would
-        # inherit this shell's environment instead of a game's.
+        # The url handler would cold-start a client with this shell's environment, so refuse.
         rc, _out = run_quiet(["sh", "./winsteam-stop.sh", "--status"])
         if rc != 0:
             log("no-restart: no running session to launch into")
@@ -2507,10 +1941,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         rec["no_restart"] = True
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Per-run recipe overrides, mirroring --args: a variant run (Worms via
-    # its D3D7 registry file, Moto Racer 2 instead of 1) must not edit the
-    # base TITLES entry, whose next base run also self-heals whatever the
-    # override left behind (registry values, swapped exes).
+    # Per-run recipe overrides; a variant run must not edit the base TITLES entry.
     overrides: dict[str, list] = {}
     if reg_conf is not None:
         info["reg"] = overrides["reg"] = [r for r in reg_conf.split(",") if r]
@@ -2518,8 +1949,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         info["swap"] = overrides["swap"] = [
             tuple(s.split(":", 1)) for s in swap_conf.split(",") if ":" in s]
     if ini_conf is not None:
-        # ;-separated edits: a variant often needs two keys at once
-        # (Fallout HRP: GRAPHICS_MODE=2 plus WINDOWED=1).
+        # ;-separated edits: a variant often needs two keys at once.
         good: list[tuple] = []
         for edit in ini_conf.split(";"):
             parts = edit.split(":", 3)
@@ -2545,13 +1975,11 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         if d7vk_debug:
             extra_env["D7VK_LOG_LEVEL"] = "debug"
         if dxvk_config:
-            # Inline option list; D7VK parses DXVK_CONFIG after the
-            # materialized DXVK_CONFIG_FILE, so per-run options win.
+            # D7VK parses DXVK_CONFIG after DXVK_CONFIG_FILE, so per-run options win.
             extra_env["DXVK_CONFIG"] = dxvk_config
             rec["sweep"] = {"DXVK_CONFIG": dxvk_config}
         else:
-            # A previous sweep's value would persist in games.conf and
-            # silently turn a baseline run into that sweep again.
+            # A previous sweep's value would persist in games.conf and change a baseline run.
             purge.add("DXVK_CONFIG")
     extra_conf = dict(info["conf"])
     if args_conf is not None:
@@ -2559,11 +1987,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     configure_conf(appid, renderer, extra_env, extra_conf, purge=purge)
     prepare_title(info, game_root, rec)
     if no_restart and renderer in ("d7vk", "vulkan"):
-        # Session teardown unstages the marker-owned vulkan-1.dll, so an
-        # in-session launch re-runs the renderer prepare for its FILE
-        # half (the staged loader). The env half it prints is
-        # session-fixed and must ride in the first title's ENV= instead
-        # (vulkan-1 override + the layer's enable_environment key).
+        # Re-run the renderer prepare for its file half; the env half is fixed for the session.
         rc_p, out_p = run_quiet(["./winsteam_renderer.py", "prepare",
                                  appid, renderer])
         rec["evidence"]["prepare_in_session"] = (
@@ -2592,9 +2016,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                                                              clog_size)
             pid, _gdir = wait_for_game(appid, clog_size, timeout=510)
         if not pid:
-            # No return here: the record is saved, and the session stopped,
-            # by the one finish() below, after the finally has added what
-            # the run gathered.
+            # No return here: finish() below saves the record and stops the session.
             rec["notes"] = ["game process never resolved from console_log"]
             log("  FAIL to launch: no game process")
         else:
@@ -2604,9 +2026,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
             ok, win, windows = wait_for_frame(appid, info["window"],
                                               info["frame_timeout"],
                                               renderer_snap)
-            # The pid Steam reported may be a pre-game launcher whose Play
-            # click spawned the real renderer; the newest process in the game
-            # directory is the one whose modules prove the backend.
+            # Steam may name a launcher; the newest process in the game directory renders.
             pid = resolve_game_pid("", _gdir) or pid
             rec["pid"] = pid
             rec["signals"]["frame"] = ok
@@ -2617,8 +2037,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                     log("    saw: " + w)
             log(f"  frame: {ok}" + (f" ({win})" if win else ""))
 
-            # The renderer log is per-process and clobbered by the next attach;
-            # copy it the moment the frame question is settled, pass or fail.
+            # The next attach clobbers the renderer log, so copy it once the frame is settled.
             rec["evidence"].update(capture_overlay_logs(appid, tag,
                                                         renderer_snap))
             captured = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
@@ -2648,9 +2067,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
                 rec["signals"]["drew"] = trigger_and_capture(appid, tag, info,
                                                              rec)
                 if not rec["signals"]["ui"]:
-                    # gameoverlayui spawns on the game's first present, which
-                    # can trail the early ui check; ask again now that the
-                    # draw phase gave it every chance to appear.
+                    # gameoverlayui spawns on the first present, which can trail the earlier check.
                     rec["signals"]["ui"] = console_overlay_ui_started(clog_size)
                 if phase2_steps:
                     phase2_live_switch(appid, tag, info, rec, pid, renderer,
@@ -2673,13 +2090,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
 
 def trigger_and_capture(appid: str, tag: str, info: dict,
                         rec: dict) -> bool | None:
-    """Hold Shift+Tab in-prefix, screenshot mid-hold, confirm in the log.
-
-    Two attempts: keybd_event lands on whatever the compositor focused, so
-    a user typing elsewhere swallows attempt one -- attempt two clicks the
-    game's screen first to bring the game back into focus. Unattended runs
-    succeed on the first attempt and never generate the stray click.
-    """
+    """Hold Shift+Tab in-prefix, screenshot mid-hold and confirm in the log, with one retry."""
     exe = hotkey_exe()
     if exe is None:
         return None
@@ -2690,17 +2101,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
     lines: list[str] = []
 
     def shown_lines() -> set[str] | None:
-        """This game's timestamped "Showing overlay" lines, None if the log
-        is not this game's.
-
-        Never a byte-offset delta: the overlay rewrites the log IN PLACE
-        without truncating, so after a longer previous log the stat size
-        stays stale and a seek past it skips every new line (measured on
-        an in-session Hitman 2: the overlay showed twice at offsets below
-        the previous game's log size while the poll read nothing). New
-        lines carry fresh timestamps, so a set difference survives both
-        the stale tail and the in-place overwrite.
-        """
+        """This game's "Showing overlay" lines as a set (the log is rewritten in place), or None."""
         try:
             text = rlog.read_text(errors="replace")
         except OSError:
@@ -2709,8 +2110,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             return None
         return {ln for ln in text.splitlines() if "Showing overlay" in ln}
     for attempt in (1, 2):
-        # Focus BEFORE every attempt: without compositor focus a fullscreen
-        # DirectDraw title minimizes and the hotkey has nothing to land on.
+        # Focus before every attempt: an unfocused fullscreen DirectDraw title minimizes.
         if not kwin_activate(info["window"]):
             log("  kwin activation failed")
         if attempt == 2:
@@ -2722,9 +2122,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             ["python3", __file__, "inprefix", str(exe), match, "8000"],
             cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace")
-        # The injector holds the hotkey for 8s once its container spins up
-        # (a cold pressure-vessel start can take minutes); screenshot the
-        # moment the log says the overlay is up, not on a fixed sleep.
+        # Screenshot once the log shows the overlay: the injector's container can start slowly.
         deadline = time.time() + 240
         while time.time() < deadline:
             cur = shown_lines()
@@ -2742,19 +2140,14 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
         except subprocess.TimeoutExpired:
             injector.kill()
             out = "(injector timeout)"
-        # The in-prefix runner's stdout is mostly proton/protonfixes
-        # chatter; only the injector's own lines are evidence.
+        # Only the injector's own lines are evidence; the rest is proton chatter.
         lines += ([ln for ln in out.splitlines()
                    if ln.startswith("hotkey:")]
                   or out.strip().splitlines()[-2:])
         if drew:
             break
     if not drew:
-        # A DirectInput-exclusive engine never surfaces keybd_event state
-        # (KnightShift's EARTH2150 engine, measured: input hook
-        # set, injector held the keys, "Showing overlay" never came). Real
-        # compositor input is the one path such an engine cannot ignore --
-        # the same lesson click_phase's ydo steps encode for clicks.
+        # An exclusive DirectInput engine ignores keybd_event; real compositor input reaches it.
         log("  injector never registered; holding a real Shift+Tab")
         kwin_activate(info["window"])
         time.sleep(1)
@@ -2778,12 +2171,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             lines.append("hotkey: released"
                          + (" (drew)" if drew else " (no draw)"))
     if drew:
-        # Leave the overlay CLOSED: the hold that proved drew leaves it
-        # up, where it swallows every input path -- including the
-        # in-prefix injection phase 2 drives the game's own UI with. A
-        # real compositor tap toggles it regardless of the game's input
-        # model (it is the superset path); if the tap is lost the overlay
-        # merely stays up.
+        # Close the overlay again: left open it swallows the input phase 2 drives the game with.
         kwin_activate(info["window"])
         time.sleep(1)
         if ydotool("key", "42:1", "15:1"):
@@ -2807,26 +2195,12 @@ def phase2_live_switch(appid: str, tag: str, info: dict, rec: dict,
                        game_root: Path | None, steps: list,
                        require: list[tuple[str, str]],
                        sampler: "ModuleOrderSampler | None" = None) -> None:
-    """Drive an in-game renderer switch, then re-measure everything.
-
-    The dual-load acceptance test's live half: after the first overlay
-    measurement, walk the game's own options screens (real ydotool steps
-    -- a D3D frontend exposes no native Win32 buttons), then answer the
-    same questions again against the SAME process: which modules are
-    mapped now, what loaded during the switch (loaddll delta), does the
-    overlay still draw. A pid change is recorded, not hidden: a process
-    restart on switch kills the in-one-process claim and must show as
-    exactly that. When --require is set, the post-switch state is
-    authoritative for the backend signal (a dual claim proven only after
-    the switch is still proven in this process), and the drew signal
-    demands the overlay both before AND after the switch.
-    """
+    """Drive an in-game renderer switch, then repeat the module, loaddll and overlay checks."""
     p2: dict = {"steps_spec": [list(s) for s in steps], "evidence": {}}
     rec["phase2"] = p2
     p2["modules_before"] = legacy_module_providers(pid)
     if sampler is not None:
-        # Entries after this mark in evidence.module_order are what the
-        # switch itself loaded.
+        # Entries after this mark in evidence.module_order are what the switch loaded.
         p2["switch_at"] = f"t={sampler.elapsed()}s"
     pl_mark = snapshot(proton_log_path())[0]
     p2["completed"] = click_steps(info, steps, p2, "steps")
@@ -2878,9 +2252,6 @@ def finish(rec: dict, keep_session: bool) -> int:
     return 0 if rec["verdict"] == "PASS" else 1
 
 
-# --------------------------------------------------------------------------
-# CLI
-# --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
     global STAGE
     args = [a for a in argv[1:] if not a.startswith("--")]
@@ -2897,8 +2268,7 @@ def main(argv: list[str]) -> int:
         return 2
     cmd = args[0]
     if cmd == "inprefix":
-        # Internal re-entry point so trigger_and_capture can background the
-        # injector without a second quoting layer.
+        # Internal entry point so trigger_and_capture can background the injector.
         rc, out = run_in_prefix(args[1], *args[2:], timeout=120)
         print(out)
         return rc
