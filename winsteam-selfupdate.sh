@@ -1,39 +1,11 @@
 #!/bin/sh
-# winsteam-selfupdate.sh: check for and install a new release of WinSteam
-# itself (these scripts), as opposed to the Proton build they drive.
-#
-#   winsteam-selfupdate.sh check     exit 0 up to date, 10 a newer release
-#                                    `install` puts in here, 11 a newer
-#                                    release this copy takes from pacman or
-#                                    git instead, 12 the feed was not read
-#   winsteam-selfupdate.sh install   download and unpack the newest release
-#   winsteam-selfupdate.sh version   print the installed version
-#   winsteam-selfupdate.sh releases  print the releases page URL
-#
-# Updates come from published releases rather than a branch, so a user is never
-# tracking half-finished work and a local edit does not become a merge conflict.
-#
-# An installation owned by a package manager is never overwritten here. Files
-# under /usr belong to pacman, and replacing them behind its back leaves the
-# package database describing files that no longer exist. In that case this
-# reports what is available and points at the releases page instead.
-#
-# Neither is a git checkout: unpacking a release over one would leave a tree
-# git no longer describes, and the working copy's history is not this
-# script's to touch. A checkout is updated with git.
-#
-# `install` only ever moves forward: the newest release is installed when it
-# is newer than what is here. WINSTEAM_FORCE=1 installs it regardless (to
-# repair a damaged copy of the same version).
+# Checks for and installs a new release of WinSteam itself, not the Proton build it drives.
 set -u
 
 WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 . "$WINSTEAM_HOME_GUESS/winsteam-env.sh"
 
-# Where releases are published. Overridable so a fork can point elsewhere:
-# WINSTEAM_SELF_REPO names the repository, and WINSTEAM_GITHUB_API and
-# WINSTEAM_GITHUB say where the release feed and the tag archive are fetched
-# from. All three get their defaults in winsteam-env.sh.
+# Where releases are published; the repository and hosts get their defaults in winsteam-env.sh.
 RELEASES_URL="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/releases"
 VERSION_FILE="$WINSTEAM_HOME/VERSION"
 
@@ -77,8 +49,7 @@ version_gt() {
 }
 
 latest_release() {
-    # No repository configured means no feed to ask: report nothing rather
-    # than guessing at a URL that does not exist.
+    # No repository configured means no feed to ask.
     [ -n "$WINSTEAM_SELF_REPO" ] || return 1
     have curl || return 1
     curl -fsSL -m 25 "$WINSTEAM_GITHUB_API/repos/$WINSTEAM_SELF_REPO/releases/latest" \
@@ -88,8 +59,7 @@ latest_release() {
 cmd_check() {
     _cur=$(installed_version)
     _new=$(latest_release || true)
-    # Not "up to date": nothing is known about what is published, and exit 0
-    # would put this under "Up to date" in the settings window.
+    # Unknown is not up to date: exit 0 would show as up to date in the settings window.
     if [ -z "$_new" ]; then
         echo "WinSteam $_cur is installed."
         echo "Could not reach the release feed at $RELEASES_URL"
@@ -98,8 +68,7 @@ cmd_check() {
     if version_gt "${_new#v}" "$_cur"; then
         echo "Installed: $_cur"
         echo "Available: $_new"
-        # A copy `install` refuses has its own code, so that whoever asks
-        # does not offer an install that can only end in that refusal.
+        # A copy that install refuses has a code of its own, so callers do not offer the install.
         if package_managed; then
             echo
             echo "This copy was installed as a package, so update it with pacman"
@@ -123,8 +92,6 @@ cmd_check() {
 RELEASE_FILES=.winsteam-release-files
 
 # The replacement went wrong: put the copy kept before it back and stop.
-# cp, as the hand-written command does; the tree it writes into is the one
-# the failure left. The kept copy stays where it was.
 put_back() {
     exit_on_signals
     if cp -a "$_bk"/. "$WINSTEAM_HOME"/; then
@@ -139,9 +106,7 @@ cmd_install() {
     have curl || die "curl is required"
     have tar || die "tar is required"
 
-    # Forward only. The feed's newest release is not always newer than what
-    # is installed (a copy made from the development branch is ahead of it),
-    # and installing it then would be a step back called "updated".
+    # Forward only: the newest release can be older than a copy made from the development branch.
     _cur=$(installed_version)
     if [ "${WINSTEAM_FORCE:-0}" != 1 ] && ! version_gt "${_new#v}" "$_cur"; then
         echo "WinSteam $_cur is installed and the newest release is $_new: nothing to install."
@@ -179,9 +144,7 @@ cmd_install() {
         || die "release does not look like WinSteam; nothing was changed"
     rm -rf "$_src/.git"
 
-    # Keep the previous tree so a bad release can be rolled back by hand.
-    # Nothing is replaced unless that copy is complete: a copy that fails
-    # stops the update here.
+    # The previous tree is kept for rollback; nothing is replaced unless that copy is complete.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk" || die "cannot create $_bk"
     cp -a "$WINSTEAM_HOME"/. "$_bk"/ || {
@@ -190,30 +153,17 @@ cmd_install() {
     }
     _undo="The files as they were are in $_bk; put them back with:
   cp -a \"$_bk\"/. \"$WINSTEAM_HOME\"/"
-    # From here on the installed tree is being changed. A replacement that
-    # fails, or is interrupted (TERM, INT, HUP), puts the kept copy back by
-    # itself instead of leaving a tree that is half one release and half the
-    # other. Only a kill that cannot be caught still needs the command above.
+    # From here a failure or a caught signal puts the kept copy back.
     trap 'put_back "the update was interrupted"' HUP INT TERM
 
-    # Top-level files the release before this one installed, as it noted
-    # them. One the new release does not have is removed, and said: a
-    # dropped script could otherwise still be run, and a dropped module
-    # could shadow a package of the same name. A file it did not note is
-    # not ours to remove (a copy with no list noted nothing, so nothing is
-    # removed).
+    # Top-level files the previous release listed and the new one lacks are removed.
     _list="$WINSTEAM_HOME/$RELEASE_FILES"
     : > "$TMP/files"
     for _e in "$_src"/* "$_src"/.[!.]*; do
         [ -f "$_e" ] && printf '%s\n' "${_e##*/}"
     done | LC_ALL=C sort > "$TMP/files"
 
-    # A directory the release ships replaces the installed one; it is not
-    # merged into it. A file a release dropped would otherwise stay, and two
-    # kinds of leftover are not inert: the patch runner runs every module it
-    # finds in patches/, and Python prefers a leftover package directory to
-    # the module that replaced it. Files beside the directories are only
-    # ever added or overwritten, so a file of the user's there stays.
+    # A shipped directory replaces the installed one, so files a release dropped do not linger.
     : > "$TMP/gone"
     for _e in "$_src"/* "$_src"/.[!.]*; do
         [ -d "$_e" ] && [ ! -L "$_e" ] || continue
@@ -234,8 +184,7 @@ cmd_install() {
                 rm -f "${WINSTEAM_HOME:?}/$_f" && printf '  %s\n' "$_f"
             done >> "$TMP/gone"
     fi
-    # tar, not cp: it writes each file under a new inode, and this script is
-    # one of the files being replaced while the shell is still reading it.
+    # tar, not cp: it writes each file under a new inode, and this script is one of those files.
     (cd "$_src" && tar cf - .) | (cd "$WINSTEAM_HOME" && tar xf -) \
         || put_back "could not install the new files"
     cp "$TMP/files" "$_list" 2>/dev/null \
