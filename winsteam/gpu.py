@@ -1,31 +1,4 @@
-"""GPU enumeration and render-device selection, without assuming a particular
-machine's hardware.
-
-WHY THIS EXISTS
----------------
-A hardcoded PCI id for "the compositor GPU", or a profile switch that offers
-exactly "amd" or "nvidia", assumes every system has one of each. That is wrong
-even on the machine this was written on, which has three GPUs (a discrete AMD,
-an AMD integrated, and an NVIDIA).
-
-So: enumerate what is actually present, and let a game pick a device by an
-index or a vendor rather than by a name that only meant something here.
-
-HOW A DEVICE IS SELECTED
-------------------------
-Two mechanisms, because the drivers differ:
-
-  Mesa (AMD, Intel)   DRI_PRIME=<pci-id> picks the render node.
-  NVIDIA              __NV_PRIME_RENDER_OFFLOAD=1 plus
-                      __GLX_VENDOR_LIBRARY_NAME=nvidia, and for Vulkan
-                      VK_ICD_FILENAMES pinned to the NVIDIA ICD so the loader
-                      does not enumerate a different card first.
-
-Under Flatpak the same thing is expressed as a sandbox override instead, which
-is why an external profile script is used when one is configured: it can set
-overrides that outlive this process. Natively there is no sandbox, so the
-variables are simply exported into the session.
-"""
+"""GPU enumeration and render-device selection, without assuming one machine's hardware."""
 import os
 import re
 import shlex
@@ -44,27 +17,20 @@ VULKAN_ICD_DIRS = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d",
 
 
 def drm_root() -> Path:
-    """Where the DRM cards and connectors are listed.
-
-    WINSTEAM_SYS_DRM overrides it, as WINSTEAM_SYS_HID does for the HID
-    listing: a container's own /sys, or a tree describing another machine,
-    can then be read by the same code and the same command line.
-    """
+    """Where the DRM cards and connectors are listed; WINSTEAM_SYS_DRM overrides it."""
     override = os.environ.get("WINSTEAM_SYS_DRM")
     return Path(override) if override else DRM
 
 
 def vulkan_icd_dirs() -> tuple[str, ...]:
-    """Where Vulkan driver manifests are looked for: the loader's usual
-    places, or the colon-separated WINSTEAM_VULKAN_ICD_DIRS."""
+    """Where Vulkan driver manifests are looked for; WINSTEAM_VULKAN_ICD_DIRS overrides it."""
     override = os.environ.get("WINSTEAM_VULKAN_ICD_DIRS")
     if override:
         return tuple(part for part in override.split(":") if part)
     return VULKAN_ICD_DIRS
 
 
-# PCI vendor ids as the PCI-SIG assigns them, to a name a selector can use.
-# A vendor that is not listed is still enumerated, under its hex id.
+# PCI vendor ids to a name a selector can use; an unlisted vendor goes by its hex id.
 VENDORS = {
     "0x1002": "amd",
     "0x1022": "amd",
@@ -93,11 +59,7 @@ def _read(p: Path, default: str = "") -> str:
 
 
 def gpus() -> list[Gpu]:
-    """Every render-capable GPU, in kernel card order.
-
-    Reads sysfs rather than shelling out to lspci so it works in a minimal
-    container and needs no extra package.
-    """
+    """Every render-capable GPU, in kernel card order, read from sysfs."""
     out: list[Gpu] = []
     try:
         cards = sorted(drm_root().glob("card[0-9]*"),
@@ -118,10 +80,7 @@ def gpus() -> list[Gpu]:
         except OSError:
             pass  # no pci slot resolved; the card is still listed without one
         vend = VENDORS.get(vendor.lower(), vendor.lower().replace("0x", ""))
-        # boot_vga holds 0 or 1; it marks the GPU the firmware booted on, which
-        # is not the same as integrated. The file exists for every PCI GPU, so
-        # its value is what counts, not its presence. There is no portable way
-        # to identify an integrated part across vendors, so nothing is claimed.
+        # boot_vga marks the GPU the firmware booted on, which is not the same as integrated.
         out.append(Gpu(
             card=card.name,
             vendor=vend,
@@ -135,9 +94,7 @@ def gpus() -> list[Gpu]:
 
 
 def display_gpu() -> Gpu | None:
-    """The GPU that owns a connected connector, i.e. the one presenting the
-    desktop. Used as the default choice, because rendering on the card that is
-    already scanning out avoids a cross-GPU copy of every frame."""
+    """The GPU that owns a connected connector: the default, as it avoids a cross-GPU copy."""
     try:
         for conn in sorted(drm_root().glob("card[0-9]*-*")):
             if _read(conn / "status") != "connected":
@@ -153,30 +110,14 @@ def display_gpu() -> Gpu | None:
 
 
 def compositor_gpus() -> list[Gpu]:
-    """The cards behind the outputs the running compositor drives.
-
-    A connected connector is not enough to go by: a card can have something
-    plugged into it that the desktop does not use (a capture device on a
-    render-only card, a monitor kept for a virtual machine). The compositor is
-    asked which outputs it has, and those are matched to their cards. Empty
-    when the compositor cannot be asked.
-
-    Which outputs are the desktop's is display.desktop_outputs()'s to say,
-    for the HDR list and the launch alike; of those, the ones whose
-    connector has something connected count here.
-    """
-    # Imported here, not at the top: winsteam/display.py imports drm_root
-    # from this module at its top, and drm_root is defined below this
-    # module's imports, so a top-level import of display would fail whenever
-    # this module is imported first.
+    """The cards behind the outputs the running compositor drives; empty when it cannot be asked."""
+    # Imported here: winsteam/display.py imports drm_root from this module at its top.
     from winsteam import display
 
     try:
         live = display.desktop_outputs(display.outputs()) or set()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        # No compositor to ask, or an answer of the wrong shape ("outputs":
-        # null), is an answer: no compositor. display already turns a
-        # failed command or bad JSON into no answer.
+        # No compositor to ask, or an answer of the wrong shape, means no compositor.
         return []
     cards = set()
     try:
@@ -190,12 +131,7 @@ def compositor_gpus() -> list[Gpu]:
 
 
 def drives_display(selector: str | int | None) -> bool | None:
-    """Whether the selected GPU is one the desktop is shown on.
-
-    None when that cannot be told: the selector names no GPU here, or the
-    compositor cannot be asked and more than one card (or none) has a display
-    attached. Callers treat None as "do not assume", never as False.
-    """
+    """Whether the selected GPU is one the desktop is shown on; None when that cannot be told."""
     selected = resolve(selector)
     if selected is None:
         return None
@@ -229,26 +165,18 @@ def describe() -> str:
 
 
 def resolve(selector: str | int | None) -> Gpu | None:
-    """Map a profile selector onto a GPU record, or None.
-
-    Accepts what a user would actually write: a vendor name, an index, a PCI
-    id, or a card name. "auto" and "" mean "change nothing", which is the
-    default so that a machine with one GPU never has anything imposed on it.
-    """
+    """Map a selector (vendor, index, PCI id, card name) onto a GPU; None for "auto" and ""."""
     if selector is None or selector == "" or selector in ("auto", "default"):
         return None
     rows = gpus()
     sel = str(selector).strip().lower()
-    # isdecimal, not isdigit: int() rejects superscripts and the like, and the
-    # selector comes from a config file the user edits by hand.
+    # isdecimal, not isdigit: int() rejects superscripts, and the selector is edited by hand.
     if sel.isdecimal() and int(sel) < len(rows):
         return rows[int(sel)]
     for g in rows:
         if sel in (g.card, g.pci_id, g.pci_slot):
             return g
-    # A vendor with several cards: prefer the one driving the display, which
-    # is a signal that can actually be checked, unlike guessing at which part
-    # is integrated.
+    # A vendor with several cards: prefer the one that drives the display.
     same = [g for g in rows if g.vendor == sel]
     if same:
         disp = display_gpu()
@@ -297,11 +225,7 @@ def _nvidia_icd() -> str | None:
 
 
 def env_for(selector: str | int | None) -> dict[str, str]:
-    """Environment that points rendering at the selected GPU.
-
-    Returns {} when nothing should change, which is the common case: most
-    machines have one GPU and need no steering at all.
-    """
+    """Environment that points rendering at the selected GPU; {} when nothing should change."""
     g = resolve(selector)
     if g is None:
         return {}
@@ -313,21 +237,17 @@ def env_for(selector: str | int | None) -> dict[str, str]:
         }
         icd = _nvidia_icd()
         if icd:
-            # Without pinning the ICD the Vulkan loader can still enumerate
-            # another card first, which defeats the whole selection.
+            # Without the pinned ICD the Vulkan loader can enumerate another card first.
             env["VK_ICD_FILENAMES"] = icd
         return env
-    # Mesa drivers take a PCI id here; the "pci-" form is what recent Mesa
-    # documents and it is unambiguous when two cards share a vendor.
+    # The "pci-" form is unambiguous when two cards share a vendor.
     slot = g.pci_slot
     if slot:
         return {"DRI_PRIME": "pci-" + slot.replace(":", "_").replace(".", "_")}
     return {"DRI_PRIME": "1"}
 
 
-# The Vulkan driver manifests each vendor's cards are reached through, as the
-# loader names them. VK_LOADER_DRIVERS_DISABLE and VK_ICD_FILENAMES are matched
-# against file names like these, not against devices.
+# Vulkan driver manifest names per vendor; the loader variables match these names, not devices.
 VENDOR_ICD_MANIFESTS = {
     "nvidia": ("nvidia_icd.json", "nvidia_icd.x86_64.json", "nvidia_icd.i686.json"),
     "amd": ("radeon_icd.x86_64.json", "radeon_icd.i686.json", "radeon_icd.json",
@@ -338,12 +258,7 @@ VENDOR_ICD_MANIFESTS = {
 
 
 def _dri_prime_device(value: str) -> Gpu | None:
-    """The card a DRI_PRIME value names, or None when it names none here.
-
-    Mesa takes a vendor:device pair, a "pci-0000_01_00_0" tag, or a bare
-    number. The number counts from the card that would otherwise be used, so
-    it says nothing about which physical card is meant.
-    """
+    """The card a DRI_PRIME value names, or None; a bare number names no physical card."""
     text = value.strip().rstrip("!").lower()
     if not text or text.isdecimal():
         return None
@@ -358,17 +273,7 @@ def _dri_prime_device(value: str) -> Gpu | None:
 
 
 def pin_agrees(selector: str | int | None, key: str, value: str) -> bool:
-    """Whether a pinned GPU variable leaves a game on the GPU it selected.
-
-    Steam's Flatpak overrides beat the environment WinSteam exports, so a GPU
-    variable pinned there decides where the game renders. That only matters
-    when it steers somewhere else: a pin that selects the same physical card,
-    or disables only other vendors' drivers, changes nothing. Comparing the
-    strings would say "DRI_PRIME=10de:2b85 wins over this game's GPU choice"
-    about a game that chose that very card by its PCI slot.
-
-    False for anything that cannot be shown to agree, which keeps the warning.
-    """
+    """Whether a pinned GPU variable leaves a game on the GPU it selected; False when unproven."""
     game = resolve(selector)
     if game is None:
         return False
@@ -379,22 +284,17 @@ def pin_agrees(selector: str | int | None, key: str, value: str) -> bool:
         return pinned is not None and device_key(pinned) == device_key(game)
     manifests = VENDOR_ICD_MANIFESTS.get(game.vendor, ())
     if key == "VK_LOADER_DRIVERS_DISABLE":
-        # A list of globs over manifest names. It agrees as long as it does
-        # not switch off the driver the selected card needs.
+        # A list of globs over manifest names: it must not disable the selected card's driver.
         globs = [g.strip() for g in value.split(",") if g.strip()]
         if not manifests:
             return False
         return not any(fnmatchcase(name, glob)
                        for name in manifests for glob in globs)
     if key == "VK_ICD_FILENAMES":
-        # A list of manifests the loader uses instead of its search path. It
-        # agrees when the selected card's driver is on the list; a list of
-        # only another vendor's manifests leaves that card unreachable.
+        # A list of manifests the loader uses: the selected card's driver must be on it.
         names = [Path(part).name for part in re.split(r"[:;]", value) if part]
         return any(name in manifests for name in names)
-    # __NV_PRIME_RENDER_OFFLOAD, __GLX_VENDOR_LIBRARY_NAME and
-    # __VK_LAYER_NV_optimus only agree as the exact values env_for() sets for
-    # an NVIDIA card, which the equality test above already covered.
+    # The NVIDIA offload variables agree only as the exact values the equality test covered.
     return False
 
 
@@ -404,18 +304,7 @@ GPU_PIN_NAMES = ("DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD",
 
 
 def sandbox_pins() -> dict[str, str]:
-    """The GPU variables Steam's Flatpak overrides set, empty natively.
-
-    Read from the override files themselves, the way the launcher's
-    environment check does, so nothing is run to find out.
-
-    Empty too with a GPU profile script (WINSTEAM_GPU_TOOL): the script
-    rewrites the overrides for each game at launch, so what they hold now is
-    the last game's card and not where the next game will render. Read as
-    they stand, they would tell a game set to another card "the overrides
-    win" although the script switches them. winsteam-game.sh does not warn
-    about pins either when it has a script to run.
-    """
+    """The GPU variables Steam's Flatpak overrides set; empty natively or with a profile script."""
     if profile_script():
         return {}
     try:
@@ -428,12 +317,7 @@ def sandbox_pins() -> dict[str, str]:
 
 
 def pinned_elsewhere(selector: str | int | None) -> bool:
-    """Whether Steam's Flatpak overrides send rendering somewhere other than
-    the selected GPU.
-
-    The sandbox has the last word on these variables, so a selection the
-    overrides disagree with is not where anything started inside it renders.
-    """
+    """Whether Steam's Flatpak overrides send rendering somewhere other than the selected GPU."""
     return any(not pin_agrees(selector, key, value)
                for key, value in sandbox_pins().items())
 
@@ -445,25 +329,7 @@ def default_game_gpu(interface_selector: str | int | None = None) -> Gpu | None:
 
 def offered_game_gpu(interface_selector: str | int | None = None,
                      ) -> tuple[Gpu | None, str]:
-    """The GPU a game with no saved choice is offered: the one it would
-    start on if nothing were chosen for it, and what chose it: "interface",
-    "overrides", "display", or "" when nothing can be told. The launcher
-    says the first two on the card's row: the display card's row says so
-    already.
-
-    interface_selector is the GPU an accelerated Steam interface is drawn
-    on, empty when the interface is not accelerated. A game inherits the
-    client's graphics environment, so that GPU comes first; winsteam-game.sh
-    gives a game with no GPU of its own the same one. Without it, Steam's
-    Flatpak overrides decide where everything in the sandbox renders, and
-    the GPU they leave a game on is the answer. Only then the display GPU,
-    which avoids a cross-GPU copy of every frame.
-
-    The display GPU comes only after the other two. Where they point at
-    another card, offering it instead makes the first Play of every game ask
-    "GPU settings do not match", and the answer is the choice the overrides
-    beat (measured).
-    """
+    """The GPU offered to a game with no saved choice, and what chose it ("" when unknown)."""
     interface = resolve(interface_selector)
     if interface is not None:
         return interface, "interface"
@@ -479,15 +345,8 @@ def offered_game_gpu(interface_selector: str | int | None = None,
 
 
 def profile_script() -> str:
-    """An external profile helper, if the user configured one.
-
-    Flatpak needs overrides that outlive this process, so a machine using the
-    sandbox can point at a script that applies them. Nothing here depends on
-    that script existing.
-    """
-    # The environment, then the config file, as winsteam-env.sh has it: the
-    # launch script reads the setting from either, and this answer has to
-    # be the one the launch acts on.
+    """An external profile helper that applies Flatpak overrides, if the user configured one."""
+    # env.gpu_tool reads the environment, then the config file, as the launch script does.
     p = env.gpu_tool
     if p and os.access(p, os.X_OK):
         return p
@@ -515,11 +374,7 @@ COMMANDS = """\
 
 
 def current_profile() -> str:
-    """What the Flatpak override currently points at, as a vendor name.
-
-    Only meaningful under Flatpak; a native install has no persistent override
-    to read back, so it reports "auto".
-    """
+    """What the Flatpak override currently points at, as a vendor name; "auto" natively."""
     app = env.flatpak_app if perms.is_flatpak_backend(env) else ""
     if not app:
         return "auto"
@@ -546,8 +401,7 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     if interface_gpu is None or game_gpu is None:
         return 2
 
-    # Qt only here: confirm is the one verb with a window, and every other
-    # verb of this command line runs headless.
+    # Qt is imported only here: confirm is the one verb with a window.
     from PyQt6.QtWidgets import QApplication
     from winsteam.ui.theme import apply_app_theme
     from winsteam.ui.widgets import choose_gpu_alignment
@@ -555,9 +409,7 @@ def confirm_alignment(interface_selector: str, game_selector: str) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("WinSteam")
     apply_app_theme(app)
-    # The shell caller can only force the interface GPU onto the game, so
-    # the other answer is not offered (it would do what Cancel does), and
-    # anything but that one means "do not proceed".
+    # The shell caller can only force the interface GPU onto the game, so only that is offered.
     choice = choose_gpu_alignment(
         None,
         device_label(interface_gpu),
@@ -607,10 +459,7 @@ def main(argv: list[str]) -> int:
             return 2
         return confirm_alignment(argv[2], argv[3])
     if cmd == "cef-resolve":
-        # winsteam/compat.py decides, for the client start as for Settings
-        # and Play; the inputs are the settings winsteam-env.sh exported.
-        # Imported here: compat imports this module, and no other verb
-        # needs it.
+        # Imported here: compat imports this module, and no other verb needs it.
         from winsteam import compat
 
         values, code = compat.cef_resolve(

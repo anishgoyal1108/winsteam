@@ -1,37 +1,4 @@
-"""Two halves: what the build dropdowns know about Wine ABI compatibility,
-before a 320 MB download decides it for them, and how the Steam interface is
-rendered at every client start and game launch.
-
-`patches/30-wine-cross-gpu-cef.sh` replaces two Wine unix libraries with
-prebuilt ones, so it can only be applied to a release whose internal ABI
-matches the build those libraries came from. That verdict is a measurement of
-the extracted tree -- `winsteam_compat.py` -- which necessarily happens after
-the release has been downloaded and unpacked.
-
-The index closes that gap and nothing else. It is a small JSON file recording
-what a fingerprint of each measured release came out as, and the dropdowns
-offer *only* the whitelisted entries: a release that has not been measured
-compatible is not shown at all, instead of being offered and failing an
-install ten minutes later. It is still a *hint*: a stale entry, a re-tagged
-upstream release or an index from another payload must never be able to wave
-a mismatched payload through, so the patch module ignores it entirely and
-measures for itself.
-
-The committed copy under patches/ ships with the package. A fresher copy is
-fetched from WINSTEAM_COMPAT_INDEX_URL (by default the same file on the
-default branch of WinSteam's repository) into the cache and takes precedence
-per tag, which is how a release measured later becomes known without shipping
-a new package. A copy measured against other patches than the installed ones
-is not read (winsteam_compat.patchset), and `off` turns the fetch off.
-
-The index half is never on the way to starting Steam or a game:
-winsteam-update.sh asks the address from `check` and `update`, at most once a
-day, and the settings window asks when its button is pressed. The rendering
-half is on it: cef_resolve, with CEF_PAYLOAD and the checks around it,
-decides at every client start and game launch, through winsteam-cef.sh
-calling `winsteam_gpu.py cef-resolve`. It asks the GPU probes, which is why
-this module imports winsteam.gpu.
-"""
+"""The compatibility index behind the build dropdowns, and how the Steam interface is rendered."""
 
 from __future__ import annotations
 
@@ -41,10 +8,7 @@ from pathlib import Path
 
 from winsteam import gpu
 from winsteam.env import env
-# The parser lives with the code that writes the index, so a schema change
-# cannot leave the two halves reading it differently. Both files sit in the
-# same directory in every layout -- the repo, and /usr/lib/winsteam -- so this
-# import works wherever the other one does.
+# The parser lives with the code that writes the index, so both read one schema.
 from winsteam_compat import (FOREIGN, MALFORMED, UNREACHABLE, Index,
                              index_address_off, merge_indexes,
                              native_cross_gpu, refresh_index, whitelisted)
@@ -56,9 +20,7 @@ INDEX_NOT_READ = (UNREACHABLE, MALFORMED, FOREIGN)
 
 
 def index_files() -> list[Path]:
-    """Newest-first: the fetched copy, then the one that shipped. With
-    fetching turned off the fetched copy is not read either, the same as
-    winsteam-update.sh."""
+    """Newest first: the fetched copy unless fetching is off, then the one that shipped."""
     shipped = Path(env.home) / "patches" / CACHE_NAME
     if index_address_off(env.compat_index_url):
         return [shipped]
@@ -66,17 +28,12 @@ def index_files() -> list[Path]:
 
 
 def load_index() -> Index:
-    """tag -> {status, fingerprint, reason, cef_gpu, epoch}, empty when
-    nothing is readable."""
+    """tag -> {status, fingerprint, reason, cef_gpu, epoch}, empty when nothing is readable."""
     return merge_indexes(index_files())
 
 
 def wineland_releases() -> list[str]:
-    """Whitelisted build tags, newest first.
-
-    Read in this process from the index files winsteam-update.sh list
-    --plain merges (index_files): the fetched copy when fetching is on, then
-    the one that shipped. Nothing is run and nothing waits."""
+    """Whitelisted build tags, newest first, read from the index files without waiting."""
     return whitelisted(load_index())
 
 
@@ -84,26 +41,17 @@ CEF_PAYLOAD = ("win32u.so", "winewayland.so")
 
 
 def _setting(name: str, default: str = "") -> str:
-    """A WINSTEAM_* setting as the shell scripts see it: winsteam-env.sh
-    exports every WINSTEAM_* line of the config file, a variable in the
-    environment beats the file, and an empty one counts as unset."""
+    """A WINSTEAM_* setting as the shell scripts see it: the environment beats the config file."""
     return os.environ.get(name) or env.cfg.get(name) or default
 
 
 def cef_force_gpu() -> bool:
-    """WINSTEAM_CEF_FORCE_GPU=1: the acceleration rules below are waived,
-    for measuring them. Not a setting the windows offer."""
+    """WINSTEAM_CEF_FORCE_GPU=1 waives the acceleration rules below; no window offers it."""
     return _setting("WINSTEAM_CEF_FORCE_GPU", "0") == "1"
 
 
 def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
-    """Whether the cross-GPU CEF payload is installed in a build.
-
-    What `patches/30-wine-cross-gpu-cef.sh active` answers: the build's two
-    installed libraries are byte-identical to the payload this tree carries.
-    A payload another WinSteam version installed is not active: nothing can
-    vouch for it. Defaults to the configured build.
-    """
+    """Whether a build's two libraries are byte-identical to this tree's cross-GPU CEF payload."""
     if tool_dir is None:
         tool_dir = env.tool_dir
         if tool_dir is None:
@@ -119,12 +67,7 @@ def cef_payload_active(tool_dir: str | Path | None = None) -> bool:
 
 
 def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
-    """Whether GPU acceleration of the Steam interface can take effect.
-
-    What `patches/30-wine-cross-gpu-cef.sh usable` answers: the payload is
-    installed, or the build's own winewayland does not need it. Or
-    WINSTEAM_CEF_FORCE_GPU=1 waives the fallback (cef_force_gpu).
-    """
+    """Whether GPU acceleration of the Steam interface can take effect in a build."""
     if cef_force_gpu():
         return True
     if cef_payload_active(tool_dir):
@@ -135,15 +78,7 @@ def cef_gpu_usable(tool_dir: str | Path | None = None) -> bool:
 
 
 def cef_interface_gpu(config) -> str:
-    """The selector of the GPU an accelerated Steam interface is drawn on,
-    or "" when the interface is not accelerated.
-
-    `config` is the settings as read_config returns them. The conditions are
-    the ones Launcher.ensure_gpu_alignment and winsteam-game.sh apply before
-    they tie a game to the interface GPU: the mode is "gpu", acceleration can
-    take effect in the build, and the selected GPU does not drop it. Big
-    Picture follows the same rules as desktop mode (winsteam-cef.sh).
-    """
+    """The selector of the GPU the accelerated Steam interface is drawn on, or "" for software."""
     if config.get("WINSTEAM_CEF_MODE", "software") != "gpu":
         return ""
     selector = config.get("WINSTEAM_CEF_GPU", "").strip()
@@ -154,20 +89,12 @@ def cef_interface_gpu(config) -> str:
 
 OFF_DISPLAY = "display"
 PINNED_ELSEWHERE = "sandbox"
-# Not a reason to drop anything: the interface renders on a GPU the desktop
-# is not shown on, and the installed payload carries its frames across.
+# The interface renders on a GPU the desktop is not shown on; the payload carries its frames.
 BRIDGED = "bridged"
 
 
 def cef_cross_gpu_state(selector: str | None) -> str:
-    """How an accelerated interface on this GPU relates to the display: ""
-    when it is drawn on a GPU the desktop is shown on (or that cannot be
-    told), BRIDGED when it is not and the payload carries it across, else
-    the reason acceleration is dropped (see cef_cross_gpu).
-
-    Settings shows a note for every non-empty answer; only the last two mean
-    software rendering.
-    """
+    """An interface GPU's relation to the display: "", BRIDGED, or why acceleration is dropped."""
     raw = _cef_off_display(selector)
     if raw and cef_payload_active():
         return BRIDGED
@@ -175,22 +102,7 @@ def cef_cross_gpu_state(selector: str | None) -> str:
 
 
 def _cef_off_display(selector: str | None) -> str:
-    """Whether the interface is known not to render on a display GPU:
-    OFF_DISPLAY, PINNED_ELSEWHERE or "".
-
-    With the interface on one GPU and the display on another, the Steam window keeps the
-    desktop compositor at about 26 of 32 cores from its first frame, in
-    desktop mode as much as in Big Picture (measured on
-    wineland-11.0-20261124, RTX 5090 and RX 9060 XT).
-
-    OFF_DISPLAY: the selected GPU is known not to be one the desktop is shown
-    on. PINNED_ELSEWHERE: Steam's Flatpak overrides send rendering to another
-    GPU than the selected one, so the selection says nothing about where the
-    interface would be drawn, whatever the desktop answers. Only what is
-    known counts: a selector that names no GPU drops nothing, and a desktop
-    that cannot be asked is not OFF_DISPLAY. WINSTEAM_CEF_FORCE_GPU=1
-    waives both.
-    """
+    """OFF_DISPLAY or PINNED_ELSEWHERE when the interface is known not to be on a display GPU."""
     if cef_force_gpu():
         return ""
     if not selector:
@@ -203,9 +115,7 @@ def _cef_off_display(selector: str | None) -> str:
 
 
 def cef_cross_gpu(selector: str | None) -> bool:
-    """Whether a configured GPU acceleration is dropped for this interface
-    GPU: cef_cross_gpu_state is OFF_DISPLAY or PINNED_ELSEWHERE, not "" or
-    BRIDGED (with the cross-GPU payload installed it never is dropped)."""
+    """Whether acceleration is dropped for this interface GPU: OFF_DISPLAY or PINNED_ELSEWHERE."""
     return cef_cross_gpu_state(selector) not in ("", BRIDGED)
 
 
@@ -218,11 +128,7 @@ SOFTWARE_FLAG = "-cef-disable-gpu"
 
 
 def cef_frame_limit(value: str) -> tuple[str, str]:
-    """For an interface accelerated across GPUs: (what to add to
-    DXVK_CONFIG, what to add to the decision line) for a
-    WINSTEAM_CEF_FRAME_LIMIT value. 0 or off is no limit; DXVK applies a
-    [steamwebhelper.exe] section to that program alone, so the games the
-    client starts are not limited."""
+    """(DXVK_CONFIG addition, decision-line text) for a WINSTEAM_CEF_FRAME_LIMIT value."""
     if value in ("0", "off"):
         return "", ""
     if not value or not value.isascii() or not value.isdigit():
@@ -235,22 +141,7 @@ def cef_frame_limit(value: str) -> tuple[str, str]:
 def cef_resolve(mode: str, selector: str, *, tool: str = "",
                 tool_dir: str | Path | None = None,
                 frame_limit: str = "120") -> tuple[dict[str, str], int]:
-    """How the Steam client's interface is rendered at a client start.
-
-    The values winsteam-cef.sh exports, by name: WINSTEAM_CEF_FLAG (the
-    client argument, or ""), WINSTEAM_CEF_ENV (the GPU's environment),
-    WINSTEAM_CEF_RESOLVED (one line for the logs), WINSTEAM_CEF_DXVK_CONFIG
-    (the frame limit) and WINSTEAM_CEF_CROSS_WHY (why the interface is not
-    on a display GPU, said also when the payload carries it across). With
-    them 0, or 1 when acceleration could take effect but the selection names
-    no GPU here: the client is not started then.
-
-    "gpu" is software when the build cannot present across GPUs
-    (cef_gpu_usable), or when the interface would not render on a GPU the
-    desktop is shown on and the payload is not there to carry it
-    (_cef_off_display, cef_payload_active). Big Picture has no rule of its
-    own. The saved preference is never changed here.
-    """
+    """How the interface is rendered at a client start: (values winsteam-cef.sh exports, status)."""
     values = dict.fromkeys(("WINSTEAM_CEF_FLAG", "WINSTEAM_CEF_ENV",
                             "WINSTEAM_CEF_RESOLVED", "WINSTEAM_CEF_DXVK_CONFIG",
                             "WINSTEAM_CEF_CROSS_WHY"), "")
@@ -284,8 +175,7 @@ def cef_resolve(mode: str, selector: str, *, tool: str = "",
                                           in environment.items())
     resolved = f"GPU acceleration, {selector}"
     if why:
-        # Not a fallback: the frames take the longer way, and a log shows
-        # which path was measured.
+        # Not a fallback: the log line names the longer path the frames take.
         resolved += f", shown through system memory ({why})"
         dxvk, said = cef_frame_limit(frame_limit)
         values["WINSTEAM_CEF_DXVK_CONFIG"] = dxvk
@@ -296,17 +186,7 @@ def cef_resolve(mode: str, selector: str, *, tool: str = "",
 
 def refresh_outcome(force: bool = False,
                     timeout: int = 10) -> tuple[str, str]:
-    """Fetch a newer index; (outcome, a sentence saying how it went).
-
-    The outcome is one of winsteam_compat's: updated, unchanged, fresh, off,
-    unreachable, malformed, foreign. Asked at most once a day unless `force`.
-    Failure changes nothing: an unreachable or refused index leaves the
-    copies that are here deciding as before.
-
-    This waits for the network, up to `timeout` seconds. The one caller in
-    a window is the settings button, which is pressed to ask; everything
-    else goes through winsteam-update.sh in a process of its own.
-    """
+    """Fetch a newer index, at most once a day unless `force`; (outcome, a sentence about it)."""
     return refresh_index(env.compat_index_url,
                          Path(env.cache) / CACHE_NAME,
                          Path(env.home) / "patches" / CACHE_NAME,

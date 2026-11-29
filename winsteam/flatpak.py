@@ -1,24 +1,4 @@
-"""What the Flatpak sandbox does to the environment on its way in.
-
-WinSteam sets a game's variables on the host and lets `flatpak run` carry them
-into the sandbox. That works for anything the sandbox has no opinion about,
-and silently does not for anything it does. Measured against the installed
-Steam Flatpak:
-
-    host PROTON_LOG=0, override PROTON_LOG=1  -> the game sees 1
-    host DXVK_HUD=fps, no override            -> the game sees fps
-    host MESA_VK_DEVICE_SELECT=..., unset-environment -> the game sees nothing
-
-So a sandbox assignment beats the host, and an empty value or an
-unset-environment entry erases the host value rather than blanking it. Neither
-is visible from inside WinSteam's editor, which is the whole reason this
-module exists.
-
-WinSteam never writes any of this. It grants filesystem and device access with
-`flatpak override --filesystem=` and `--device=`, and passes LD_PRELOAD for a
-single run with `flatpak run --env=`; it has never persisted an [Environment]
-entry. Everything found here came from somewhere else, usually Flatseal.
-"""
+"""What the Flatpak sandbox assigns and clears in the environment a game is started with."""
 
 import os
 import subprocess
@@ -36,8 +16,7 @@ class SandboxEnvironment:
     assigned: dict[str, str] = field(default_factory=dict)
     cleared: frozenset[str] = frozenset()
     origin: dict[str, str] = field(default_factory=dict)
-    # The file that had the last word, so a message can name something the
-    # user can actually open. The manifest has no editable path.
+    # The file that had the last word, for a message; empty for the manifest.
     origin_path: dict[str, str] = field(default_factory=dict)
     app: str = APP
 
@@ -65,12 +44,7 @@ def _parse_sections(text: str) -> dict[str, list[str]]:
 
 
 def parse_layer(text: str) -> tuple[dict[str, str], set[str]]:
-    """One file's contribution: what it assigns and what it removes.
-
-    An empty value is a removal rather than an empty string. That is what the
-    installed Steam Flatpak's own metadata does with MESA_GLSL_CACHE_DIR, and
-    a host value for it does not survive into the sandbox.
-    """
+    """One file's contribution: what it assigns and what it removes (an empty value removes)."""
     sections = _parse_sections(text)
     assigned: dict[str, str] = {}
     cleared: set[str] = set()
@@ -97,15 +71,7 @@ def parse_layer(text: str) -> tuple[dict[str, str], set[str]]:
 
 def override_paths(app: str = APP, *, home: Path | None = None,
                    system: Path | None = None) -> list[tuple[str, Path]]:
-    """The override files flatpak reads, in the order it applies them.
-
-    Global before app-specific and system before user, so the last file to
-    mention a variable is the one that wins.
-
-    The two installations are found the way flatpak finds them:
-    FLATPAK_SYSTEM_DIR, and FLATPAK_USER_DIR or $XDG_DATA_HOME/flatpak, with
-    its defaults when those are unset. An explicit home or system wins.
-    """
+    """The override files flatpak reads, in the order it applies them: the last mention wins."""
     environ = os.environ
     if system is None:
         system = Path(environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak")
