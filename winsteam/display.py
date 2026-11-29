@@ -1,40 +1,4 @@
-"""Display enumeration and HDR control that does not assume a desktop.
-
-WHY THIS EXISTS
----------------
-The first version of this tool called kscreen-doctor directly. That works on
-KDE and nowhere else, and it also assumed every machine has an HDR-capable
-monitor. Both assumptions are invisible until someone runs it on GNOME, on a
-wlroots compositor, or on a laptop panel with no HDR at all, at which point the
-HDR switch silently does nothing and the game runs in SDR with no explanation.
-
-Two separate questions, answered separately:
-
-  CAN this output do HDR?    From the monitor's EDID, read out of DRM sysfs.
-                             No compositor involved, so it is the same answer
-                             on every desktop and works with none running.
-
-  TURN HDR on for it.        Compositor specific, because there is no common
-                             protocol for it yet. One backend per compositor,
-                             and an honest "unsupported" when there is no way
-                             to do it rather than a command that returns 0
-                             while doing nothing.
-
-BACKENDS
---------
-  kde        kscreen-doctor output.<name>.hdr.enable and .wcg.enable
-  hyprland   hyprctl keyword monitor ...,cm,hdr  (Hyprland 0.45+)
-  sway       swaymsg output <name> hdr on        (wlroots colour management)
-  gnome      detected, but Mutter exposes no supported CLI for this, so the
-             user is told to use Settings rather than being lied to
-  none       enumeration still works; control reports unsupported
-
-WCG
----
-Wide colour gamut is a separate switch from HDR on KDE. Enabling HDR without it
-gives the brightness range but leaves the colour primaries at sRGB, which is
-why this sets both by default.
-"""
+"""Enumerate displays from DRM and switch HDR through whichever compositor is running."""
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -46,16 +10,12 @@ from pathlib import Path
 
 from winsteam.game_env.options import NVIDIA_HDR_NATIVE
 from winsteam.vulkan_layers import layer_installed
-# The DRM tree, and its WINSTEAM_SYS_DRM override, have one owner: the cards
-# and the connectors are read from the same tree.
+# The DRM tree and its WINSTEAM_SYS_DRM override are owned by winsteam.gpu.
 from winsteam.gpu import drm_root
 
 TIMEOUT = 8          # every compositor call is bounded; none of them may hang
 
 
-# ---------------------------------------------------------------------------
-# EDID: what the monitor itself claims
-# ---------------------------------------------------------------------------
 def _edid_eotf(edid: bytes):
     """The CTA-861 HDR static-metadata EOTF bitmask, or None if not present."""
     eotf = None
@@ -63,9 +23,7 @@ def _edid_eotf(edid: bytes):
         blk = edid[off:off + 128]
         if len(blk) < 4 or blk[0] != 0x02:
             continue
-        # A monitor can report a truncated block, or one whose declared length
-        # runs past its end. Reading past it would take out the whole display
-        # listing for one bad EDID.
+        # A truncated or overlong block must not break the whole display listing.
         end = min(blk[2], len(blk))
         i = 4
         while i < end:
@@ -80,12 +38,7 @@ def _edid_eotf(edid: bytes):
 
 
 def _edid_hdr(edid: bytes) -> tuple[bool, tuple[str, ...]]:
-    """(hdr_capable, (eotf names)) from the CTA-861 HDR static metadata block.
-
-    Extended tag 0x06 inside a data block of type 7. Its first payload byte is
-    a bitmask of supported electro-optical transfer functions; PQ or HLG is
-    what "this monitor does HDR" actually means.
-    """
+    """(hdr_capable, (eotf names)) from the CTA-861 HDR static metadata block."""
     if len(edid) < 128:
         return False, ()
     eotf = _edid_eotf(edid)
@@ -104,7 +57,7 @@ def _edid_hdr(edid: bytes) -> tuple[bool, tuple[str, ...]]:
 
 
 def _connector_name(sysfs_name: str) -> str:
-    """card1-DP-2 -> DP-2, which is what every compositor calls it."""
+    """Strip the card prefix from a sysfs connector name, as every compositor names it."""
     return sysfs_name.split("-", 1)[1] if "-" in sysfs_name else sysfs_name
 
 
@@ -154,9 +107,6 @@ def drm_outputs() -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# which compositor, if any
-# ---------------------------------------------------------------------------
 def backend() -> str:
     desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " "
             + os.environ.get("XDG_SESSION_DESKTOP", "")).lower()
@@ -168,8 +118,7 @@ def backend() -> str:
         return "kde" if shutil.which("kscreen-doctor") else "none"
     if "gnome" in desk:
         return "gnome"
-    # No session variables, e.g. run from a plain shell: fall back to whatever
-    # control tool is installed rather than giving up.
+    # With no session variables, fall back to whichever control tool is installed.
     for name, tool in (("kde", "kscreen-doctor"), ("hyprland", "hyprctl"),
                        ("sway", "swaymsg")):
         if shutil.which(tool):
@@ -190,9 +139,6 @@ def _run(cmd, timeout=TIMEOUT):
         return None
 
 
-# ---------------------------------------------------------------------------
-# per-compositor state
-# ---------------------------------------------------------------------------
 def _json(cmd, expect, timeout=TIMEOUT):
     """Run a compositor query and decode its JSON, or None on any failure."""
     r = _run(cmd, timeout=timeout)
@@ -262,16 +208,10 @@ def _sway_state():
 
 
 def outputs() -> list[Output]:
-    """Connectors with capability from EDID and live state from the compositor.
-
-    EDID is the authority on what the panel can do; the compositor is the
-    authority on what is currently on. Neither alone is enough.
-    """
+    """Connectors with capability from EDID and live state from the compositor."""
     base: dict[str, dict] = {}
     for o in drm_outputs():
-        # Two cards can expose the same connector name (a render GPU and a
-        # scanout GPU both showing DP-1). The connected one is the display
-        # the user is actually looking at.
+        # Two cards can expose the same connector name; the connected one is the display in use.
         prior = base.get(o["name"])
         if prior is None or (o["connected"] and not prior["connected"]):
             base[o["name"]] = o
@@ -290,15 +230,7 @@ def outputs() -> list[Output]:
 
 
 def desktop_outputs(rows: Sequence[Output] | None = None) -> set[str] | None:
-    """The names of the outputs the running compositor reported, or None
-    when it cannot be asked or did not answer.
-
-    A connected connector is not always part of the desktop. A capture device
-    on a card that only renders, or a monitor kept for a virtual machine, is
-    plugged in and has an EDID like any other, and the compositor shows
-    nothing on it. Its own list is what says which outputs it drives; where
-    there is no such list, nothing is ruled out.
-    """
+    """Names of the outputs the compositor drives, or None when it gave no list."""
     rows = outputs() if rows is None else rows
     names = {o.name for o in rows if o.source not in ("", "drm")}
     return names or None
@@ -306,47 +238,22 @@ def desktop_outputs(rows: Sequence[Output] | None = None) -> set[str] | None:
 
 def hdr_skip_reason(output: Output, driven: set[str] | None,
                     enable: bool = True) -> str | None:
-    """Why the HDR switch passes over `output`, or None when it acts on it.
-
-    `driven` is desktop_outputs() for the same rows. The answer completes a
-    sentence that starts with the output's name. winsteam_hdr.py skips by
-    it, and the launcher warns by it, so the two cannot disagree.
-    """
-    # Connected is what matters: an output the desktop reports but has
-    # nothing plugged into would otherwise read as fine.
+    """Why the HDR switch passes over `output`, or None when it acts on it."""
+    # An output the desktop reports with nothing plugged in must not read as fine.
     if not output.connected:
         return "is not connected"
-    # Switching off stays permissive: for the outputs below it is a
-    # harmless no-op.
+    # Switching off stays permissive: for the outputs below it is a harmless no-op.
     if not enable:
         return None
     if not output.hdr_capable:
         return "does not report HDR support in its EDID"
     if driven is not None and output.name not in driven:
-        # Plugged in, and nothing of the desktop is on it: a capture device,
-        # or a monitor something else uses. The compositor's tool exits 0
-        # for an output it does not have, so without this the switch was
-        # reported as done.
+        # The compositor's tool exits 0 for an output it does not drive, so it is skipped here.
         return "is connected, but the desktop does not use it"
     return None
 
 
-# ---------------------------------------------------------------------------
-# the desktop's primary monitor
-# ---------------------------------------------------------------------------
-# Wine opens a game on its primary monitor, and takes the output at the
-# top-left corner unless WAYLANDDRV_PRIMARY_MONITOR names another. The Proton
-# build asks the desktop itself, but from inside Steam's runtime, where the
-# desktop's tools do not exist (and, as a Flatpak, cannot be reached), so the
-# answer never arrived and a game opened on the left-hand monitor whatever
-# the desktop called primary. WinSteam asks out here, before the runtime.
-#
-# What "primary" means is the desktop's own notion and nothing else:
-#   kde        the enabled, connected output with priority 1
-#   gnome      the output Mutter flags as primary
-#   hyprland   none: there is no such setting, so nothing is passed
-#   sway       none, likewise
-# The two that have one are read with the same query the Proton build makes.
+# Wine opens a game on its primary monitor; the desktop is asked here, outside Steam's runtime.
 PRIMARY_TIMEOUT = 3      # asked at every client start; a busy desktop is not waited for
 
 _MUTTER_RESOURCES = (
@@ -366,9 +273,7 @@ def _kde_primaries():
 
 
 def _gnome_primaries():
-    # GetResources: (serial, crtcs, outputs, modes, max width, max height).
-    # An output is (id, winsys id, current crtc, possible crtcs, name, modes,
-    # clones, properties); one with no crtc shows nothing.
+    # GetResources returns six fields; outputs are the third, and one with no crtc shows nothing.
     reply = _json(list(_MUTTER_RESOURCES), dict, PRIMARY_TIMEOUT)
     data = reply.get("data") if reply is not None else None
     if not isinstance(data, list) or len(data) != 6 or not isinstance(data[2], list):
@@ -388,12 +293,7 @@ def _gnome_primaries():
 
 
 def primary_output() -> str | None:
-    """The one output the desktop calls primary, or None.
-
-    None when the desktop has no such notion, cannot be asked, or does not
-    give exactly one usable name: a guess here would move a game to a monitor
-    nobody chose.
-    """
+    """The one output the desktop calls primary, or None when there is not exactly one."""
     names = {"kde": _kde_primaries,
              "gnome": _gnome_primaries}.get(backend(), list)()
     if len(names) == 1 and isinstance(names[0], str) and names[0]:
@@ -401,15 +301,8 @@ def primary_output() -> str | None:
     return None
 
 
-# ---------------------------------------------------------------------------
-# turning it on
-# ---------------------------------------------------------------------------
 def set_hdr(names: str | Sequence[str], enable: bool = True, wcg: bool = True) -> list[tuple[str, bool, str]]:
-    """Switch HDR for one or more outputs. Returns [(name, ok, detail)].
-
-    Several outputs are handled in one call because a multi-monitor setup wants
-    them to change together, not one game-launch at a time.
-    """
+    """Switch HDR for one or more outputs in one call. Returns [(name, ok, detail)]."""
     if isinstance(names, str):
         names = [names]
     names = [n for n in names if n]
@@ -425,9 +318,7 @@ def set_hdr(names: str | Sequence[str], enable: bool = True, wcg: bool = True) -
 
 
 def _set_hdr_kde(names, enable, wcg):
-    # One invocation so the compositor applies them as a single change;
-    # kscreen-doctor exits 0 for an unknown output, so the caller checks the
-    # name against the enumeration rather than trusting the exit code.
+    # One invocation applies all outputs together; exit code 0 does not prove the output exists.
     verb = "enable" if enable else "disable"
     args = []
     for n in names:
@@ -493,14 +384,7 @@ def describe() -> str:
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# NVIDIA: HDR needs a layer on older drivers
-# ---------------------------------------------------------------------------
-# Wayland HDR on NVIDIA went through vk-hdr-layer until the driver gained
-# native support. Before that release the layer plus ENABLE_HDR_WSI=1 is what
-# makes an HDR swapchain work at all. The release, NVIDIA_HDR_NATIVE, is
-# written once, beside the option texts that name it
-# (winsteam.game_env.options), and imported at the top of this file.
+# On NVIDIA drivers older than NVIDIA_HDR_NATIVE, HDR needs vk-hdr-layer and ENABLE_HDR_WSI=1.
 
 # Redirectable for the same reason the DRM tree is: so this can be read anywhere.
 NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
@@ -508,15 +392,13 @@ NVIDIA_VERSION = Path("/proc/driver/nvidia/version")
 
 def nvidia_driver_version() -> tuple[int, int, int] | None:
     """(major, minor, patch) or None when no NVIDIA driver is loaded."""
-    # WINSTEAM_NVIDIA_VERSION_FILE names another file to read, for a tree
-    # that describes a machine other than this one.
+    # WINSTEAM_NVIDIA_VERSION_FILE names another file to read.
     p = Path(os.environ.get("WINSTEAM_NVIDIA_VERSION_FILE") or NVIDIA_VERSION)
     try:
         text = p.read_text(errors="replace")
     except OSError:
         return None
-    # The open module writes "Kernel Module for x86_64  610.57.04", the
-    # proprietary one "Kernel Module  580.95.05".
+    # The open module adds "for x86_64" before the version; the proprietary one does not.
     m = re.search(
         r"Kernel Module(?:\s+for\s+\S+)?\s+([0-9]+)\.([0-9]+)(?:\.([0-9]+))?",
         text,
@@ -535,12 +417,5 @@ def nvidia_needs_hdr_layer() -> bool:
 
 
 def hdr_layer_installed() -> bool:
-    """Whether a layer that ENABLE_HDR_WSI actually switches on is present.
-
-    Matched by what the layer manifest says rather than by package or file
-    name: the layer has shipped as vk-hdr-layer, vk-hdr-layer-kwin6 and
-    VkLayer_FROG_hdr_wsi, and every one of them declares the same enable
-    variable. Warning "install vk-hdr-layer" at someone who already has it,
-    under a different name, is worse than not warning at all.
-    """
+    """Whether a layer that ENABLE_HDR_WSI switches on is present, under any package name."""
     return layer_installed("ENABLE_HDR_WSI")
