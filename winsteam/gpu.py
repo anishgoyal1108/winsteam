@@ -1,4 +1,5 @@
 """GPU enumeration and render-device selection, without assuming one machine's hardware."""
+import json
 import os
 import re
 import shlex
@@ -213,14 +214,42 @@ def device_label(device: Gpu | None) -> str:
     return f"{vendor} ({details})" if details else vendor
 
 
+# The architecture a driver manifest's file name can carry, and other spellings of the same one.
+_ICD_NAME_ARCH = re.compile(r"(?<![a-z0-9])(x86_64|amd64|i[3-6]86|aarch64|arm64)(?![a-z0-9])")
+_ARCH_SPELLINGS = {"amd64": "x86_64", "arm64": "aarch64",
+                   "i386": "i686", "i486": "i686", "i586": "i686"}
+
+
+def _machine() -> str:
+    """This machine's architecture, as the kernel names it."""
+    return os.uname().machine
+
+
+def _icd_rank(path: Path) -> int | None:
+    """0 for a manifest named for this machine, 1 for one that names none, None for another's."""
+    rank = 1
+    named = _ICD_NAME_ARCH.search(path.name.lower())
+    if named:
+        if _ARCH_SPELLINGS.get(named.group(1), named.group(1)) != _machine():
+            return None
+        rank = 0
+    try:
+        bits = json.loads(path.read_text(errors="replace"))["ICD"]["library_arch"]
+    except (OSError, ValueError, LookupError, TypeError):
+        return rank
+    return rank if str(bits) == ("64" if sys.maxsize > 2 ** 32 else "32") else None
+
+
 def _nvidia_icd() -> str | None:
-    """Path to the NVIDIA Vulkan ICD, or None."""
+    """Path to the NVIDIA Vulkan ICD for this machine's architecture, or None."""
     for base in vulkan_icd_dirs():
         d = Path(base)
         if not d.is_dir():
             continue
-        for f in sorted(d.glob("*nvidia*.json")):
-            return str(f)
+        ranked = sorted((rank, str(f)) for f in d.glob("*nvidia*.json")
+                        if (rank := _icd_rank(f)) is not None)
+        if ranked:
+            return ranked[0][1]
     return None
 
 

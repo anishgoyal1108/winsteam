@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -581,6 +582,108 @@ class NvidiaIcdTests(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertTrue(Path(found).is_file())
         self.assertIn("nvidia", Path(found).name)
+
+    def found(self, machine="x86_64"):
+        """The manifest chosen on a machine of this architecture, as a path below the fixture."""
+        with patch.object(gpu, "_machine", return_value=machine, create=True):
+            found = gpu._nvidia_icd()
+        return found and "/" + str(Path(found).relative_to(self.drm.sysroot))
+
+    def test_the_manifest_of_this_machines_architecture_wins_over_a_32_bit_one(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
+        expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
+
+        self.assertEqual(self.found(), expected)
+
+    def test_a_manifest_of_another_architecture_alone_is_not_chosen(self):
+        for name in ("nvidia_icd.i686.json", "nvidia_icd.i386.json",
+                     "nvidia_icd.i586.json", "nvidia_icd.aarch64.json",
+                     "nvidia_icd.arm64.json", "nvidia_icd.I686.json"):
+            with self.subTest(name=name):
+                fixture = DrmFixture(self)
+                fixture.icd("usr/share/vulkan/icd.d", name)
+
+                with patch.object(gpu, "_machine", return_value="x86_64", create=True):
+                    self.assertIsNone(gpu._nvidia_icd())
+
+    def test_a_manifest_named_for_this_machine_goes_before_a_plain_one(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.json")
+        expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
+
+        self.assertEqual(self.found(), expected)
+
+    def test_another_spelling_of_this_machines_architecture_counts(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
+        expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.amd64.json")
+
+        self.assertEqual(self.found(), expected)
+        self.assertEqual(self.found("i686"), "/usr/share/vulkan/icd.d/nvidia_icd.i686.json")
+        self.assertIsNone(self.found("aarch64"))
+
+    def test_every_spelling_leads_to_its_machine(self):
+        for name, machine in (("amd64", "x86_64"), ("arm64", "aarch64"), ("i386", "i686"),
+                              ("i486", "i686"), ("i586", "i686"), ("i686", "i686")):
+            with self.subTest(name=name):
+                self.drm = DrmFixture(self)
+                expected = self.drm.icd("usr/share/vulkan/icd.d", f"nvidia_icd.{name}.json")
+                self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.json")
+                self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.zz.json")
+
+                self.assertEqual(self.found(machine), expected)
+
+    def test_each_machine_gets_its_own_manifest(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.aarch64.json")
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i386.json")
+
+        self.assertEqual(self.found("aarch64"),
+                         "/usr/share/vulkan/icd.d/nvidia_icd.aarch64.json")
+        self.assertEqual(self.found("i686"), "/usr/share/vulkan/icd.d/nvidia_icd.i386.json")
+        self.assertEqual(self.found("x86_64"), "/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json")
+
+    def test_a_folder_with_only_another_architecture_is_passed_over(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
+        expected = self.drm.icd("etc/vulkan/icd.d", "nvidia_icd.json")
+
+        self.assertEqual(self.found(), expected)
+
+    def test_a_word_inside_a_longer_name_is_not_an_architecture(self):
+        for name in ("nvidia_ci686.json", "nvidia_i686x.json", "nvidia_icd.i6860.json"):
+            with self.subTest(name=name):
+                self.drm = DrmFixture(self)
+                expected = self.drm.icd("usr/share/vulkan/icd.d", name)
+
+                self.assertEqual(self.found(), expected)
+
+    def test_a_plain_manifest_that_says_it_is_32_bit_is_not_chosen(self):
+        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.json",
+                     '{"ICD": {"library_path": "libGLX_nvidia.so.0", "library_arch": "32"}}')
+
+        self.assertEqual(self.found(), None if sys.maxsize > 2 ** 32
+                         else "/usr/share/vulkan/icd.d/nvidia_icd.json")
+
+    def test_a_plain_manifest_that_says_it_is_64_bit_is_chosen_on_a_64_bit_machine(self):
+        expected = self.drm.icd(
+            "usr/share/vulkan/icd.d", "nvidia_icd.json",
+            '{"ICD": {"library_path": "libGLX_nvidia.so.0", "library_arch": 64}}')
+
+        self.assertEqual(self.found(), expected if sys.maxsize > 2 ** 32 else None)
+
+    def test_a_manifest_this_user_cannot_read_is_judged_by_its_name(self):
+        expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.json")
+        (self.drm.sysroot / expected.lstrip("/")).chmod(0)
+
+        self.assertEqual(self.found(), expected)
+
+    def test_a_manifest_that_cannot_be_read_as_one_is_judged_by_its_name(self):
+        for body in ("not json", "[]", '{"ICD": []}', '{"ICD": {"library_path": "x"}}', "7"):
+            with self.subTest(body=body):
+                fixture = DrmFixture(self)
+                expected = fixture.icd("usr/share/vulkan/icd.d", "nvidia_icd.json", body)
+
+                found = gpu._nvidia_icd()
+
+                self.assertEqual(found, str(fixture.sysroot / expected.lstrip("/")))
 
     def test_a_vulkan_path_that_is_a_file_rather_than_a_directory_is_skipped(self):
         stray = self.drm.sysroot / "usr/share/vulkan"
