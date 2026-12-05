@@ -250,10 +250,15 @@ fi
 
 # GameMode as gamemoderun does it: the client is started with the preload, so it and the game register.
 GAME_PRELOAD=""
+# Whether a library is where a distribution keeps its 64-bit ones; only the tests name another root.
+gamemode_library() {
+    for _gl in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu; do
+        [ -e "${WINSTEAM_GAMEMODE_ROOT:-}$_gl/$1" ] && return 0
+    done
+    return 1
+}
 if [ "$GAME_GAMEMODE" = "1" ]; then
-    if command -v gamemoderun >/dev/null 2>&1 || \
-       [ -e /usr/lib/libgamemodeauto.so.0 ] || \
-       [ -e /usr/lib/x86_64-linux-gnu/libgamemodeauto.so.0 ]; then
+    if command -v gamemoderun >/dev/null 2>&1 || gamemode_library libgamemodeauto.so.0; then
         # Not a variable of the game: the wrapper preloads it into the client alone.
         GAME_PRELOAD=libgamemodeauto.so.0
         echo "  gamemode: game will register itself (libgamemodeauto preloaded)"

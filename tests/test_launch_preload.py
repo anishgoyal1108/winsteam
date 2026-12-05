@@ -167,6 +167,7 @@ class LaunchCase(unittest.TestCase):
             "WINSTEAM_CEF_MODE": "software",
             "WINSTEAM_HIDRAW_AUTO": "0",
             "WINSTEAM_TOOLS_LIBRARY": "off",
+            "WINSTEAM_GAMEMODE_ROOT": str(self.base / "root"),
             "SAFE_FORCE": "1",
             "FORCE_INSTALL_STATE": "1",
         })
@@ -269,6 +270,71 @@ class PreloadTests(LaunchCase):
         self.launch(LD_PRELOAD=EARLIER)
 
         self.assertEqual(self.preloads(CLIENT), {EARLIER})
+
+
+# What the launch scripts run besides the stand-ins, for a PATH that holds no gamemoderun.
+HOST_TOOLS = (
+    "sh", "python3", "awk", "sed", "grep", "head", "tail", "tr", "cut", "ls", "wc", "cat",
+    "dirname", "basename", "sort", "env", "mkdir", "rm", "mv", "cp", "date", "id", "uname",
+    "readlink", "find", "stat", "touch", "sleep", "pgrep", "ps", "tee", "setsid", "kill",
+    "uniq", "cmp", "true", "false", "expr", "mktemp", "ln", "chmod", "od", "xargs", "nohup",
+)
+
+
+class GameModeSearchTests(LaunchCase):
+    """Without gamemoderun on PATH, GameMode counts as installed when its library is found."""
+
+    FOLDERS = ("usr/lib", "usr/lib64", "usr/lib/x86_64-linux-gnu")
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / "gamemoderun").unlink()
+        plain = self.base / "plain"
+        plain.mkdir()
+        for name in HOST_TOOLS:
+            found = shutil.which(name)
+            if found and not (self.bin / name).exists():
+                (plain / name).symlink_to(found)
+        self.path = f"{self.bin}{os.pathsep}{plain}"
+
+    def library_in(self, folder, name=LIBRARY):
+        (self.base / "root" / folder).mkdir(parents=True, exist_ok=True)
+        (self.base / "root" / folder / name).write_text("")
+
+    def test_the_library_is_found_in_every_folder_a_distribution_keeps_it_in(self):
+        for folder in self.FOLDERS:
+            with self.subTest(folder=folder):
+                shutil.rmtree(self.base / "root", ignore_errors=True)
+                self.record.unlink(missing_ok=True)
+                self.library_in(folder)
+
+                output = self.launch(PATH=self.path)
+
+                self.assertNotIn("GameMode is not installed", output)
+                self.assertIn(LIBRARY, "".join(self.preloads(CLIENT)))
+
+    def test_with_the_library_nowhere_gamemode_is_skipped_and_the_launch_says_so(self):
+        output = self.launch(PATH=self.path)
+
+        self.assertIn("gamemode: requested but GameMode is not installed, skipping", output)
+        self.assertEqual(self.preloads(CLIENT), {""})
+
+    def test_another_library_in_those_folders_is_not_gamemode(self):
+        for folder in self.FOLDERS:
+            self.library_in(folder, "libgamemodeauto.so.9")
+
+        output = self.launch(PATH=self.path)
+
+        self.assertIn("GameMode is not installed", output)
+        self.assertEqual(self.preloads(CLIENT), {""})
+
+    def test_gamemoderun_on_the_path_is_enough(self):
+        executable(self.bin / "gamemoderun", "#!/bin/sh\nexit 1\n")
+
+        output = self.launch(PATH=self.path)
+
+        self.assertNotIn("GameMode is not installed", output)
+        self.assertIn(LIBRARY, "".join(self.preloads(CLIENT)))
 
 
 class FlatpakPreloadTests(LaunchCase):
