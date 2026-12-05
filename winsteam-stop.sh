@@ -77,6 +77,13 @@ client_pids() {
     done | sort -u
 }
 
+# The wine servers of this prefix.
+server_pids() {
+    for _p in $(pgrep -u "$CURRENT_UID" -x wineserver 2>/dev/null); do
+        process_uses_prefix "$_p" && printf '%s\n' "$_p"
+    done
+}
+
 # Every process below a pid, children first found first.
 descendants() {
     _queue=$1
@@ -201,18 +208,18 @@ if [ "$MODE" != "--force" ] && [ -n "$(client_pids)" ]; then
     log "after asking: $(client_pids | tr '\n' ' ')"
 fi
 
-# 3. wineserver -k takes down the CEF children and anything else that holds the prefix.
-WS="$WINSTEAM_TOOL_DIR/files/bin/wineserver"
-if [ -x "$WS" ] && [ -d "$WINSTEAM_PREFIX" ]; then
+# 3. The wine server takes down the CEF children and anything else that holds the prefix.
+SERVER_WAIT=${WINSTEAM_STOP_SERVER_WAIT:-5}
+_servers=$(server_pids | tr '\n' ' ')
+if [ -n "$_servers" ]; then
     echo "shutting down the wine prefix..."
-    # Run where Proton ran: under Flatpak the server socket lives in the sandbox namespace.
-    winsteam_run_shell '
-        WINEPREFIX="$1"; WS="$2"
-        export WINEPREFIX
-        "$WS" -k 2>/dev/null || true
-    ' "$WINSTEAM_PREFIX" "$WS" >>"$LOG" 2>&1
-    log "wineserver -k issued"
-    sleep 2
+    # The signal "wineserver -k" sends, from here: no program of the build has to run on this system.
+    for p in $_servers; do signal INT "$p" "wine server"; done
+    if ! wait_gone server_pids "$SERVER_WAIT"; then
+        _servers=$(server_pids | tr '\n' ' ')
+        echo "  the wine server (pid ${_servers% }) did not shut down in ${SERVER_WAIT}s; stopping what is left directly"
+        log "wine server still up after ${SERVER_WAIT}s: $_servers"
+    fi
 fi
 
 # 4. Whatever is left is killed; membership is by environment, so the game and wineserver count.

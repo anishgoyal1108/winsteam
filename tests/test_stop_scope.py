@@ -26,7 +26,12 @@ def note(word):
 def term(*_):
     note("TERM")
     sys.exit(0)
+def interrupted(*_):
+    note("INT")
+    if "stays" not in sys.argv[3:]:
+        sys.exit(0)
 signal.signal(signal.SIGTERM, term)
+signal.signal(signal.SIGINT, interrupted)
 note("up")
 while True:
     if os.path.exists(record + ".exit"):
@@ -317,6 +322,150 @@ class AskToExitTests(StopTestCase):
         self.assertFalse(self.calls.exists())
         self.assertIsNone(client.poll())
         self.assertEqual(record.read_text(), "up\n")
+
+
+# A wineserver of the build that cannot run here, as on a system with an older C library.
+UNUSABLE = """#!/bin/sh
+echo run >> "{ran}"
+echo "wineserver: /lib/libc.so.6: version GLIBC_2.38 not found" >&2
+exit 1
+"""
+
+
+class WineServerTests(StopTestCase):
+    """The wine server of this prefix is asked to shut down by signal, from the script itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran = self.base / "build-wineserver-ran"
+        tool = self.base / "steam" / "compatibilitytools.d" / "a-build"
+        (tool / "files" / "bin").mkdir(parents=True)
+        (tool / "proton").write_text("")
+        server = tool / "files" / "bin" / "wineserver"
+        server.write_text(UNUSABLE.format(ran=self.ran))
+        server.chmod(0o755)
+
+    def stop(self, *args, **extra):
+        extra.setdefault("WINSTEAM_TOOL", "a-build")
+        extra.setdefault("WINSTEAM_STOP_SERVER_WAIT", "3")
+        return super().stop(*args, **extra)
+
+    def test_it_gets_the_signal_its_own_command_would_send(self):
+        record = self.base / "server.rec"
+        server = self.client("wineserver", self.prefix, record)
+
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(record.read_text(), "up\nINT\n")
+        self.assertEqual(server.wait(timeout=10), 0)
+        self.assertIn("shutting down the wine prefix...\n", result.stdout)
+        self.assertIn(f"INT -> wine server pid {server.pid}\n", self.log())
+        self.assertNotIn("KILL", self.log())
+        self.assertNotIn("did not shut down", result.stdout)
+
+    def test_a_clean_stop_asks_it_too(self):
+        record = self.base / "server.rec"
+        server = self.client("wineserver", self.prefix, record)
+
+        result = self.stop()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(record.read_text(), "up\nINT\n")
+        self.assertEqual(server.wait(timeout=10), 0)
+
+    def test_no_program_of_the_build_is_run(self):
+        self.client("wineserver", self.prefix, self.base / "server.rec")
+
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.ran.exists())
+        self.assertNotIn("GLIBC", result.stdout + result.stderr + self.log())
+
+    def test_without_a_build_it_is_asked_all_the_same(self):
+        record = self.base / "server.rec"
+        self.client("wineserver", self.prefix, record)
+
+        result = self.stop("--force", WINSTEAM_TOOL="",
+                           WINSTEAM_COMPAT_DIR=str(self.base / "no-builds"))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(record.read_text(), "up\nINT\n")
+
+    def test_the_wine_server_of_another_prefix_is_left_alone(self):
+        record = self.base / "server.rec"
+        server = self.client("wineserver", self.other, record)
+
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(record.read_text(), "up\n")
+        self.assertIsNone(server.poll())
+        self.assertNotIn("shutting down the wine prefix", result.stdout)
+        self.assertNotIn("wine server", self.log())
+
+    def test_another_program_of_this_prefix_is_not_sent_the_request(self):
+        record = self.base / "device.rec"
+        device = self.client("winedevice.exe", self.prefix, record)
+
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(record.read_text(), "up\n")
+        self.assertEqual(device.wait(timeout=10), -signal.SIGKILL)
+        self.assertNotIn("shutting down the wine prefix", result.stdout)
+
+    def test_one_that_stays_is_named_and_then_stopped_with_the_rest(self):
+        record = self.base / "server.rec"
+        server = self.client("wineserver", self.prefix, record, "stays")
+
+        result = self.stop("--force", WINSTEAM_STOP_SERVER_WAIT="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"  the wine server (pid {server.pid}) did not shut down in 1s; "
+                      "stopping what is left directly\n", result.stdout)
+        self.assertEqual(record.read_text(), "up\nINT\n")
+        self.assertEqual(server.wait(timeout=10), -signal.SIGKILL)
+        self.assertIn(f"wine server still up after 1s: {server.pid} \n", self.log())
+        self.assertIn(f"KILL -> leftover pid {server.pid}\n", self.log())
+
+    def test_it_is_waited_for_as_long_as_the_setting_says(self):
+        record = self.base / "server.rec"
+        self.client("wineserver", self.prefix, record, "stays")
+
+        started = time.monotonic()
+        result = self.stop("--force", WINSTEAM_STOP_SERVER_WAIT="2")
+        took = time.monotonic() - started
+
+        self.assertIn("did not shut down in 2s", result.stdout)
+        self.assertGreaterEqual(took, 2)
+
+    def test_unless_told_otherwise_it_is_given_five_seconds(self):
+        self.client("wineserver", self.prefix, self.base / "server.rec", "stays")
+
+        result = super().stop("--force", WINSTEAM_TOOL="a-build")
+
+        self.assertIn("did not shut down in 5s", result.stdout)
+
+    def test_a_program_that_outlives_the_server_is_not_blamed_on_it(self):
+        server = self.client("wineserver", self.prefix, self.base / "server.rec")
+        device = self.client("winedevice.exe", self.prefix, self.base / "device.rec")
+
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("did not shut down", result.stdout)
+        self.assertEqual(server.wait(timeout=10), 0)
+        self.assertEqual(device.wait(timeout=10), -signal.SIGKILL)
+        self.assertEqual((self.base / "device.rec").read_text(), "up\n")
+
+    def test_with_no_wine_server_nothing_is_said_about_one(self):
+        result = self.stop("--force")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "Windows Steam is stopped.\n")
+        self.assertNotIn("wine", self.log())
 
 
 class UnreadableTests(StopTestCase):
