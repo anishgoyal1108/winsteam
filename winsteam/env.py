@@ -144,6 +144,14 @@ def in_flatpak_data(path: str | Path) -> bool:
     return "/.var/app/" in f"/{path}"
 
 
+def root_path(spelled: str | Path) -> str:
+    """A Steam root with its links followed, unless that hides that it is a Flatpak's."""
+    real = os.path.realpath(spelled)
+    if in_flatpak_data(spelled) and not in_flatpak_data(real):
+        return str(spelled)
+    return real
+
+
 def flatpak_app_installed(app: str, home: Path) -> bool:
     """Whether Flatpak has the app, read from its own folders; never without the flatpak command."""
     if not shutil.which("flatpak"):
@@ -171,13 +179,7 @@ def _pick_steam_root(home: Path, sandboxed: bool) -> str | None:
             n = 0
         if n > best_n:
             best, best_n = str(c), n
-    if best is None:
-        return None
-    real = os.path.realpath(best)
-    # A Flatpak root that leads out of the app's folder keeps the spelling that says it is one.
-    if in_flatpak_data(best) and not in_flatpak_data(real):
-        return best
-    return real
+    return root_path(best) if best is not None else None
 
 
 def steam_dir_of(prefix_root: Path) -> Path:
@@ -397,9 +399,13 @@ class Env:
         out = []
         if self.steam_root:
             out.append(self.steam_root)
+        seen = {os.path.realpath(root) for root in out}
         for p in self.extra_libraries:
+            # A folder named twice, or the root by another name, is listed once.
+            real = os.path.realpath(p)
             # The Linux-only tools library is never the Windows client's.
-            if p not in out and not (p / ".winsteam-linux-tools").exists():
+            if real not in seen and not (p / ".winsteam-linux-tools").exists():
+                seen.add(real)
                 out.append(p)
         return out
 
@@ -537,7 +543,8 @@ def assign_drive_letters(
     # s: and t: are left out because Proton recreates or deletes them on every launch.
     pool = [c for c in "defghijklmnopqruvwxy" if c not in taken]
     for path in paths:
-        parent = str(Path(path).parent)
+        # Compared as the drive links are: with every link followed.
+        parent = os.path.realpath(Path(path).parent)
         assigned = existing.get(parent)
         if assigned is None:
             assigned = pool.pop(0) if pool else "?"

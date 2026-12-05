@@ -21,6 +21,9 @@ DEBIAN = ".steam/debian-installation"
 SNAP = "snap/steam/common/.local/share/Steam"
 # What winsteam-env.sh runs, for a PATH that holds these and no flatpak.
 SHELL_TOOLS = ("sh", "ls", "wc", "dirname", "sed", "awk", "head", "grep", "tr", "cat")
+# The sh of the machine that runs the tests, which a PATH made for a test does not change.
+SH = shutil.which("sh") or "/bin/sh"
+LIST = '. "$1/winsteam-env.sh"; winsteam_library_list'
 SHOW = '. "$1/winsteam-env.sh"; printf "%s\\n%s\\n" "$WINSTEAM_STEAM_ROOT" "$WINSTEAM_FLATPAK"'
 
 
@@ -93,16 +96,37 @@ class RootCase(unittest.TestCase):
         return (str(resolved.steam_root) if resolved.steam_root else "",
                 "1" if resolved.flatpak else "0")
 
-    def shell_view(self, home=None, **variables):
-        """(Steam root, Flatpak mode) as a script that sources winsteam-env.sh sees them."""
+    def shell(self, script, home, variables):
+        """The lines a script prints after it sourced winsteam-env.sh."""
+        variables = dict(variables)
+        folder = variables.pop("cwd", None)
         environment = self.environment(home or self.home, variables)
         environment.update(WINSTEAM_HOME=str(ROOT), WINSTEAM_PYTHON=sys.executable,
                            WINSTEAM_PYTHON_CHECKED=sys.executable)
-        done = subprocess.run(["sh", "-u", "-c", SHOW, "_", str(ROOT)], env=environment,
-                              capture_output=True, text=True, timeout=30)
+        done = subprocess.run([SH, "-u", "-c", script, "_", str(ROOT)], env=environment,
+                              capture_output=True, text=True, timeout=30, cwd=folder)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
-        root, mode = done.stdout.split("\n")[:2]
+        return done.stdout.split("\n")[:-1]
+
+    def shell_view(self, home=None, **variables):
+        """(Steam root, Flatpak mode) as a script that sources winsteam-env.sh sees them."""
+        root, mode = self.shell(SHOW, home, variables)
         return root, mode
+
+    def libraries(self, home=None, **variables):
+        """The libraries a session mounts, after holding Python and the shell to one list."""
+        named = {key: value for key, value in variables.items() if key != "cwd"}
+        with patch.dict(os.environ, self.environment(home or self.home, named), clear=True):
+            resolved = winsteam.env.Env()
+            resolved._resolve()
+            listed = [str(path) for path in resolved.library_roots]
+        self.assertEqual(self.shell(LIST, home, variables), listed)
+        return listed
+
+    def detected(self, home=None):
+        """The folders the wizard reports."""
+        with patch.dict(os.environ, self.environment(home or self.home, {}), clear=True):
+            return [found["path"] for found in detect.detect()]
 
     def both(self, home=None, **variables):
         """What Python and the shell resolve, after holding the two to one answer."""
@@ -344,3 +368,108 @@ class LeftoverFlatpakTests(RootCase):
         native = self.steam(NATIVE, games=3)
 
         self.assertEqual(self.both(), (str(native), "0"))
+
+
+class LinkedHomeTests(RootCase):
+    """A home folder reached through a link: every part names a folder by one path."""
+
+    def setUp(self):
+        super().setUp()
+        self.linked = self.base / "linked-home"
+        self.linked.symlink_to(self.home)
+
+    def test_the_launcher_and_the_wizard_name_one_root(self):
+        self.steam(NATIVE, games=1)
+
+        root, _mode = self.both(self.linked)
+
+        self.assertEqual(self.detected(self.linked), [root])
+        self.assertEqual(root, str(self.home / NATIVE))
+
+    def test_the_wizard_names_the_folder_a_debian_packages_links_lead_to(self):
+        self.steam(DEBIAN, games=1)
+        self.link(OLDER, "debian-installation")
+        self.link(".steam/root", "debian-installation")
+
+        self.assertEqual(self.detected(), [str(self.home / DEBIAN)])
+        self.assertEqual(self.detected(), [self.both()[0]])
+
+    def test_the_wizard_keeps_the_flatpak_spelling_of_a_root_that_leads_out(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
+        self.link(FLATPAK, self.steam("disk/Steam", games=1))
+
+        self.assertEqual(self.detected(), [str(self.home / FLATPAK)])
+        self.assertEqual(self.detected(), [self.both()[0]])
+
+    def test_a_library_named_through_the_link_is_listed_once(self):
+        self.steam(NATIVE, games=1)
+        self.steam("Games")
+        named = f"{self.linked}/{NATIVE}:{self.linked}/Games:{self.home}/Games"
+
+        self.assertEqual(self.libraries(self.linked, WINSTEAM_LIBRARIES=named),
+                         [str(self.home / NATIVE), f"{self.linked}/Games"])
+
+    def test_a_named_root_is_not_a_library_again_by_its_other_name(self):
+        self.steam(NATIVE)
+        typed = f"{self.linked}/{NATIVE}"
+
+        self.assertEqual(
+            self.libraries(WINSTEAM_STEAM_ROOT=typed,
+                           WINSTEAM_LIBRARIES=f"{self.home}/{NATIVE}:{typed}"),
+            [typed])
+
+    def test_a_folder_that_is_not_there_is_listed_once_too(self):
+        root = self.steam(NATIVE)
+        missing = f"{self.base}/gone/a:{self.base}/gone/a:{self.base}/gone/b"
+
+        self.assertEqual(self.libraries(WINSTEAM_LIBRARIES=missing),
+                         [str(root), f"{self.base}/gone/a", f"{self.base}/gone/b"])
+
+    def test_without_a_root_the_folder_a_script_runs_in_is_still_a_library(self):
+        library = self.steam("Games")
+
+        self.assertEqual(self.libraries(WINSTEAM_LIBRARIES=str(library), cwd=library),
+                         [str(library)])
+
+    def test_libraries_that_differ_are_all_listed(self):
+        root = self.steam(NATIVE)
+        first, second = self.steam("Games"), self.steam("More")
+
+        self.assertEqual(self.libraries(WINSTEAM_LIBRARIES=f"{first}:{second}"),
+                         [str(root), str(first), str(second)])
+
+
+class LinkedDriveTests(RootCase):
+    """A library keeps its drive letter whichever way its folder is named."""
+
+    def setUp(self):
+        super().setUp()
+        self.linked = self.base / "linked-home"
+        self.linked.symlink_to(self.home)
+        self.prefix = self.base / "prefix"
+        self.drives = self.prefix / "pfx" / "dosdevices"
+        self.drives.mkdir(parents=True)
+        (self.home / "Games").mkdir()
+
+    def letters(self, *folders):
+        return [letter for _path, letter in
+                winsteam.env.assign_drive_letters(list(folders), self.prefix)]
+
+    def test_a_library_named_through_a_link_keeps_the_drive_of_its_folder(self):
+        (self.drives / "f:").symlink_to(self.home)
+
+        self.assertEqual(self.letters(self.linked / "Games"), ["f"])
+
+    def test_two_names_of_one_folder_share_a_letter(self):
+        self.assertEqual(self.letters(self.home / "Games", self.linked / "More"), ["d", "d"])
+
+    def test_folders_that_differ_get_letters_of_their_own(self):
+        self.assertEqual(self.letters(self.home / "Games", self.base / "disk" / "Games"),
+                         ["d", "e"])
+
+    def test_the_library_is_returned_as_it_was_named(self):
+        named = self.linked / "Games"
+
+        self.assertEqual(winsteam.env.assign_drive_letters([named], self.prefix),
+                         [(str(named), "d")])

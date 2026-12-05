@@ -375,16 +375,30 @@ export WINSTEAM_GAMES_CONF
 : "${WINSTEAM_LIBRARIES:=}"
 export WINSTEAM_LIBRARIES
 
+# A folder's path with every link followed; the path as given when it cannot be entered.
+winsteam_physical() {
+    { [ -n "$1" ] && (CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P); } || printf '%s\n' "$1"
+}
+
 # Every library to mount, one per line: the detected install first, then the added ones.
 winsteam_library_list() {
     [ -n "${WINSTEAM_STEAM_ROOT:-}" ] && printf '%s\n' "$WINSTEAM_STEAM_ROOT"
     [ -n "$WINSTEAM_LIBRARIES" ] || return 0
+    _ll_seen=$(winsteam_physical "${WINSTEAM_STEAM_ROOT:-}")
     # The trailing newline matters: without it read drops the last entry.
     printf '%s\n' "$WINSTEAM_LIBRARIES" | tr ':' '\n' | while IFS= read -r _l; do
         [ -n "$_l" ] || continue
-        [ "$_l" = "${WINSTEAM_STEAM_ROOT:-}" ] && continue
+        # A folder named twice, or the root by another name, is listed once.
+        _ll_real=$(winsteam_physical "$_l")
+        case "
+$_ll_seen
+" in *"
+$_ll_real
+"*) continue ;; esac
         # The Linux-only tools library is never the Windows client's.
         [ -e "$_l/.winsteam-linux-tools" ] && continue
+        _ll_seen="$_ll_seen
+$_ll_real"
         printf '%s\n' "$_l"
     done
 }

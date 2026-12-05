@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from winsteam.env import STEAM_ROOT_CANDIDATES, in_flatpak_data
+from winsteam.env import STEAM_ROOT_CANDIDATES, in_flatpak_data, root_path
 
 from winsteam.steamfiles import vdf_unescape
 
@@ -140,7 +140,8 @@ def detect() -> list[SteamInstall]:
             continue
         if real in seen:
             continue
-        seen[real] = describe(path, kind)
+        # Named as a launch names it, so the wizard and the launcher show one path.
+        seen[real] = describe(Path(root_path(path)), kind)
     out = list(seen.values())
     out.sort(key=lambda d: (d["games"], d["manifests"]), reverse=True)
     return out
