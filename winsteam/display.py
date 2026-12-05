@@ -126,6 +126,28 @@ def backend() -> str:
     return "none"
 
 
+GAMESCOPE_SESSION = (
+    "This is a gamescope session (Game Mode). WinSteam is made for the desktop session and "
+    "is not tested here: switch to the desktop to play through it.")
+X11_SESSION = (
+    "This is an X11 session. WinSteam is made for a Wayland session: with native Wayland on "
+    "(Settings, Display backend) the client and games do not appear here, and with it off "
+    "X11 is not tested.")
+
+
+def session_advice(environ=None) -> str:
+    """What to tell the user in a session WinSteam is not made for; "" in a Wayland desktop."""
+    environ = os.environ if environ is None else environ
+    if ("gamescope" in environ.get("XDG_CURRENT_DESKTOP", "").lower()
+            or environ.get("GAMESCOPE_WAYLAND_DISPLAY")):
+        return GAMESCOPE_SESSION
+    if environ.get("WAYLAND_DISPLAY"):
+        return ""
+    if environ.get("XDG_SESSION_TYPE", "").lower() == "x11" or environ.get("DISPLAY"):
+        return X11_SESSION
+    return ""
+
+
 def _tool_env() -> dict[str, str]:
     """The environment for a desktop tool: ours without the Qt platform chosen for our windows."""
     return {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}

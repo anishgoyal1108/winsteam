@@ -274,6 +274,8 @@ class Launcher(QMainWindow):
         self._offered_gpu: str | None = None
         self._default_gpu = ""
         self.hdr_backend = "none"
+        # What the warning line says about a session that is not a Wayland desktop.
+        self.session_note = display.session_advice()
         # The rows the desktop reported, None until its answer arrives.
         self.outputs: list[display.Output] | None = None
         self._hdr_want: list[str] = []
@@ -1323,6 +1325,8 @@ class Launcher(QMainWindow):
             msgs.append("HDR is selected, but this desktop has no supported way "
                         "to switch it from a script. Turn HDR on in your "
                         "display settings before launching.")
+        if self.session_note:
+            msgs.append(self.session_note)
         return msgs
 
     def _style_warning_box(self):

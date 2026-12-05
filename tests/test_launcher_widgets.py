@@ -156,7 +156,7 @@ def launcher_stand_in(**attrs):
         _install_states={}, _art_icons={}, _layers=None, _sandbox=None,
         _offered_gpu=None, _default_gpu="", hdr_backend="none",
         outputs=None, _hdr_want=[], _not_installed=False,
-        _needs_update=False, _update_reason="", _update_tag="",
+        _needs_update=False, _update_reason="", _update_tag="", session_note="",
     )
     state.update(attrs)
     return SimpleNamespace(**state)
@@ -752,6 +752,29 @@ class WarningBannerTests(LauncherWidgetTest):
         ):
             launcher.Launcher.check_warnings(window, "220", installdir, hdr)
         self.verdict_asked = asked
+
+    def test_the_word_about_the_session_follows_the_games_own_warnings(self):
+        window = self.make_window(outputs=[])
+        window.session_note = "about the session"
+
+        self.check(window, "Half-Life 2", ["DP-1"])
+
+        lines = window.warn.text().split("\n")
+        self.assertGreater(len(lines), 1)
+        self.assertIn("DP-1", lines[0])
+        self.assertEqual(lines[-1], "about the session")
+        self.assertTrue(window.launch_btn.isEnabled())
+
+    def test_the_word_about_the_session_alone_shows_the_line_and_keeps_play(self):
+        window = self.make_window(outputs=[output_row("DP-1")])
+        window.session_note = "about the session"
+
+        self.check(window, "Half-Life 2", [])
+
+        self.assertEqual(window.warn.text(), "about the session")
+        self.assertFalse(window.warn_box.isHidden())
+        self.assertTrue(window.launch_btn.isEnabled())
+        self.assertEqual(window.warn_box.property("tone"), "warning")
 
     def test_a_ready_game_shows_no_warning_and_can_be_launched(self):
         window = self.make_window(outputs=[output_row("DP-1")])
@@ -3978,13 +4001,22 @@ class InstallStateButtonTests(LauncherWidgetTest):
 class LauncherConstructionTests(LauncherWidgetTest):
     """One real construction, so the builders and the stand-ins used elsewhere cannot drift."""
 
-    def construct(self, unreadable=False, installed=None):
+    SESSION_VARIABLES = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE",
+                         "XDG_CURRENT_DESKTOP", "GAMESCOPE_WAYLAND_DISPLAY")
+
+    def construct(self, unreadable=False, installed=None, session=None):
         conf = self.dir / "games.conf"
         if unreadable:
             conf.mkdir()
         else:
             conf.write_text("[220]\nNAME=Half-Life 2\n")
+        # A Wayland desktop unless a test names another session, whatever runs the tests.
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in self.SESSION_VARIABLES}
+        environment.update({"WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland"}
+                           if session is None else session)
         with (
+            patch.dict(os.environ, environment, clear=True),
             patch.object(launcher, "_games_conf", lambda: conf),
             patch.object(games_module, "steam_game_metadata",
                          return_value={}),
@@ -4040,6 +4072,38 @@ class LauncherConstructionTests(LauncherWidgetTest):
         launcher.Launcher._show_warnings(window, ["DP-1"])
 
         self.assertIn("DP-1", window.warn.text())
+
+    def test_on_a_wayland_desktop_nothing_is_said_about_the_session(self):
+        window = self.construct()
+        window._needs_update = window._not_installed = False
+
+        launcher.Launcher._show_warnings(window, [])
+
+        self.assertEqual(getattr(window, "session_note", None), "")
+        self.assertEqual(window.warn.text(), "")
+        self.assertTrue(window.warn_box.isHidden())
+
+    def test_a_session_that_is_not_a_wayland_desktop_is_said_in_the_warning_line(self):
+        sessions = (
+            ({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"},
+             "This is an X11 session. WinSteam is made for a Wayland session: with native "
+             "Wayland on (Settings, Display backend) the client and games do not appear here, "
+             "and with it off X11 is not tested."),
+            ({"XDG_CURRENT_DESKTOP": "gamescope", "WAYLAND_DISPLAY": "gamescope-0"},
+             "This is a gamescope session (Game Mode). WinSteam is made for the desktop "
+             "session and is not tested here: switch to the desktop to play through it."),
+        )
+        for session, said in sessions:
+            with self.subTest(session=session):
+                window = self.construct(session=session)
+                window._needs_update = window._not_installed = False
+
+                launcher.Launcher._show_warnings(window, [])
+
+                self.assertEqual(window.warn.text(), said)
+                self.assertFalse(window.warn_box.isHidden())
+                self.assertTrue(window.launch_btn.isEnabled())
+                self.assertFalse(window.launch_btn.isHidden())
 
     def test_a_readable_games_file_opens_without_a_message(self):
         window = self.construct()
