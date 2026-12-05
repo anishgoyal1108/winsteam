@@ -119,6 +119,15 @@ refresh_menu() {
     fi
 }
 
+# With no entry left the caches of the menu say nothing and go; with one left they are made again.
+forget_menu() {
+    if [ -n "$(find "$APPS" -name '*.desktop' 2>/dev/null | sed -n 1p)" ]; then
+        refresh_menu
+    else
+        rm -f "$APPS/mimeinfo.cache" "$APPS/intent.cache"
+    fi
+}
+
 if [ "$UNINSTALL" = 1 ]; then
     _manifest="$LIBDIR/packaging/manifest"
     [ -r "$_manifest" ] || _manifest="$SRC/packaging/manifest"
@@ -132,7 +141,7 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ "$PREFIX" != "$HOME/.local" ]; then
         rmdir "$BINDIR" "$PREFIX/lib" "$PREFIX" 2>/dev/null || :
     fi
-    refresh_menu
+    forget_menu
     if [ -d "$LIBDIR" ]; then
         say "WinSteam is removed, but $LIBDIR holds files this script did not install:"
         find "$LIBDIR" ! -type d | sed -n '1,10s/^/  /p'

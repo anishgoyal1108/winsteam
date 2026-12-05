@@ -500,12 +500,20 @@ class UninstallTests(InstallerCase):
                          {"/data home/applications/winsteam-launcher.desktop": 0o644})
         self.assertIn(f"left: {entry} (an entry of another install)\n", result.stdout)
 
-    def test_the_menu_is_refreshed_after_the_entries_are_gone(self):
+    def test_with_an_entry_left_the_menu_is_refreshed_after_this_installs_are_gone(self):
         self.installed()
+        self.user_files()
 
         self.installed("--uninstall")
 
         self.assertEqual(self.box.calls("menu"), [str(self.box.data / "applications")] * 2)
+
+    def test_with_no_entry_left_there_is_nothing_to_index(self):
+        self.installed()
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.box.calls("menu"), [str(self.box.data / "applications")])
 
     def test_with_nothing_installed_it_removes_nothing_and_makes_nothing(self):
         files = self.user_files()
@@ -555,6 +563,101 @@ class UninstallTests(InstallerCase):
 
         self.assertEqual(len(self.box.calls("python")), asked)
         self.assertEqual(self.box.files(), {})
+
+
+# Indexes a folder as the real tool does: it leaves a cache file there.
+MENU_CACHE = """#!/bin/sh
+printf '%s\\n' "$*" >> {box}/menu-calls
+printf '[MIME Cache]\\n' > "$1/mimeinfo.cache"
+"""
+
+
+class MenuCacheTests(InstallerCase):
+    """The caches the menu's index leaves in the applications folder go with the last entry."""
+
+    def setUp(self):
+        super().setUp()
+        self.box.tool("update-desktop-database", MENU_CACHE)
+        self.apps = self.box.data / "applications"
+
+    def other(self, relative, text="[Desktop Entry]\nName=Other\n"):
+        path = self.apps / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_an_install_leaves_the_cache_its_index_made(self):
+        self.installed()
+
+        self.assertEqual((self.apps / "mimeinfo.cache").read_text(), "[MIME Cache]\n")
+
+    def test_after_an_uninstall_with_no_entry_left_no_cache_is_left(self):
+        self.installed()
+        (self.apps / "intent.cache").write_text("cache\n")
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.box.files(), {})
+        self.assertEqual(self.box.calls("menu"), [str(self.apps)])
+
+    def test_another_programs_entry_keeps_the_caches_and_they_are_made_again(self):
+        self.installed()
+        entry = self.other("other.desktop")
+        (self.apps / "intent.cache").write_text("cache\n")
+        (self.apps / "mimeinfo.cache").write_text("stale\n")
+
+        self.installed("--uninstall")
+
+        self.assertEqual(sorted(self.box.files()), [
+            "/data home/applications/intent.cache", "/data home/applications/mimeinfo.cache",
+            "/data home/applications/other.desktop"])
+        self.assertEqual(entry.read_text(), "[Desktop Entry]\nName=Other\n")
+        self.assertEqual((self.apps / "mimeinfo.cache").read_text(), "[MIME Cache]\n")
+        self.assertEqual((self.apps / "intent.cache").read_text(), "cache\n")
+
+    def test_a_game_shortcut_is_an_entry_too(self):
+        self.installed()
+        self.other("winsteam-10.desktop",
+                   "[Desktop Entry]\nName=A game\nX-WinSteam-Generated=true\n")
+
+        self.installed("--uninstall")
+
+        self.assertEqual(sorted(self.box.files()), [
+            "/data home/applications/mimeinfo.cache",
+            "/data home/applications/winsteam-10.desktop"])
+
+    def test_an_entry_in_a_folder_below_counts(self):
+        self.installed()
+        self.other("wine/Programs/tool.desktop")
+
+        self.installed("--uninstall")
+
+        self.assertIn("/data home/applications/mimeinfo.cache", self.box.files())
+
+    def test_a_file_that_is_no_entry_keeps_no_cache_and_stays(self):
+        self.installed()
+        self.other("defaults.list", "[Default Applications]\n")
+        self.other("desktop-notes", "not an entry\n")
+
+        self.installed("--uninstall")
+
+        self.assertEqual(sorted(self.box.files()), [
+            "/data home/applications/defaults.list", "/data home/applications/desktop-notes"])
+
+    def test_the_shared_folder_itself_stays(self):
+        self.installed(prefix=False)
+
+        self.installed("--uninstall", prefix=False)
+
+        self.assertEqual(self.box.files(), {})
+        self.assertTrue(self.apps.is_dir())
+
+    def test_without_the_folder_nothing_is_made(self):
+        result = self.installed("--uninstall")
+
+        self.assertEqual(result.stderr, "")
+        self.assertFalse(self.apps.exists())
+        self.assertEqual(self.box.calls("menu"), [])
 
 
 if __name__ == "__main__":
