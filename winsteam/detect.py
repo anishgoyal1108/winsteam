@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from winsteam.env import STEAM_ROOT_CANDIDATES
+from winsteam.env import STEAM_ROOT_CANDIDATES, in_flatpak_data
 
 from winsteam.steamfiles import vdf_unescape
 
@@ -19,6 +19,7 @@ HINT = (
     "'config'. Common locations:\n"
     "  ~/.local/share/Steam                                   (native install)\n"
     "  ~/.steam/steam                                         (older native)\n"
+    "  ~/.steam/debian-installation                           (Debian, Ubuntu)\n"
     "  ~/.var/app/com.valvesoftware.Steam/.local/share/Steam  (Flatpak)\n"
     "  ~/snap/steam/common/.local/share/Steam                 (Snap)\n"
     "  /run/media/<you>/<disk>/SteamLibrary                   (second disk)"
@@ -28,24 +29,11 @@ HINT = (
 def candidate_roots() -> list[tuple[Path, str]]:
     """Every place a Steam install is plausibly installed, in priority order."""
     home = Path.home()
-    candidates = [
-        # Shared with the rest of the tool so the two candidate lists cannot drift apart.
-        *((home / rel, "flatpak" if "/.var/app/" in f"/{rel}" else "native")
-          for rel in STEAM_ROOT_CANDIDATES),
-        (home / ".local/share/Steam", "native"),
-        (home / ".steam/steam", "native"),
-        (home / ".steam/root", "native"),
-        (home / "snap/steam/common/.local/share/Steam", "snap"),
-    ]
-    # The shared list repeats paths spelled out above, so duplicates are dropped.
-    out: list[tuple[Path, str]] = []
-    seen: set[Path] = set()
-    for path, kind in candidates:
-        if path in seen:
-            continue
-        seen.add(path)
-        out.append((path, kind))
-    return out
+    # The list a launch picks from, so the wizard and a launch know the same places.
+    return [(home / rel,
+             "flatpak" if in_flatpak_data(rel)
+             else "snap" if rel.startswith("snap/") else "native")
+            for rel in STEAM_ROOT_CANDIDATES]
 
 
 def score(path: Path):

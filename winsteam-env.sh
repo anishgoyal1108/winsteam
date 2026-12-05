@@ -108,19 +108,31 @@ export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
 if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
     _ws_best=""; _ws_best_n=-1
     for _c in \
-        "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
-        "$HOME/.var/app/com.valvesoftware.Steam/data/Steam" \
-        "$HOME/.local/share/Steam" \
-        "$HOME/.steam/steam"
+        ".var/app/com.valvesoftware.Steam/.local/share/Steam" \
+        ".var/app/com.valvesoftware.Steam/data/Steam" \
+        ".local/share/Steam" \
+        ".steam/steam" \
+        ".steam/root" \
+        ".steam/debian-installation" \
+        "snap/steam/common/.local/share/Steam"
     do
-        [ -d "$_c/steamapps" ] || continue
-        _ws_n=$(ls -1 "$_c/steamapps"/*.acf 2>/dev/null | wc -l)
+        [ -d "$HOME/$_c/steamapps" ] || continue
+        _ws_n=$(ls -1 "$HOME/$_c/steamapps"/*.acf 2>/dev/null | wc -l)
         if [ "$_ws_n" -gt "$_ws_best_n" ]; then
             _ws_best=$_c; _ws_best_n=$_ws_n
         fi
     done
-    WINSTEAM_STEAM_ROOT=$_ws_best
-    unset _ws_best _ws_best_n _ws_n
+    WINSTEAM_STEAM_ROOT=${_ws_best:+$HOME/$_ws_best}
+    if [ -n "$_ws_best" ] \
+       && _ws_real=$(CDPATH= cd -P -- "$WINSTEAM_STEAM_ROOT" 2>/dev/null && pwd -P); then
+        # A Flatpak root that leads out of the app's folder keeps the spelling that says it is one.
+        case "$_ws_best:$_ws_real" in
+            .var/app/*:*/.var/app/*) WINSTEAM_STEAM_ROOT=$_ws_real ;;
+            .var/app/*) ;;
+            *) WINSTEAM_STEAM_ROOT=$_ws_real ;;
+        esac
+    fi
+    unset _ws_best _ws_best_n _ws_n _ws_real
 fi
 export WINSTEAM_STEAM_ROOT
 

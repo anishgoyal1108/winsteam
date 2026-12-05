@@ -132,7 +132,15 @@ STEAM_ROOT_CANDIDATES = (
     ".var/app/com.valvesoftware.Steam/data/Steam",
     ".local/share/Steam",
     ".steam/steam",
+    ".steam/root",
+    ".steam/debian-installation",
+    "snap/steam/common/.local/share/Steam",
 )
+
+
+def in_flatpak_data(path: str | Path) -> bool:
+    """Whether a path lies in a Flatpak app's own data folder."""
+    return "/.var/app/" in f"/{path}"
 
 
 def _pick_steam_root(home: Path) -> str | None:
@@ -148,7 +156,13 @@ def _pick_steam_root(home: Path) -> str | None:
             n = 0
         if n > best_n:
             best, best_n = str(c), n
-    return best
+    if best is None:
+        return None
+    real = os.path.realpath(best)
+    # A Flatpak root that leads out of the app's folder keeps the spelling that says it is one.
+    if in_flatpak_data(best) and not in_flatpak_data(real):
+        return best
+    return real
 
 
 def steam_dir_of(prefix_root: Path) -> Path:
@@ -247,7 +261,7 @@ class Env:
         fp = get("WINSTEAM_FLATPAK")
         if fp is None:
             # Any path inside a Flatpak per-app data directory is a sandboxed install.
-            fp = "1" if self.steam_root and "/.var/app/" in str(self.steam_root) else "0"
+            fp = "1" if self.steam_root and in_flatpak_data(self.steam_root) else "0"
         self.flatpak = fp == "1"
 
         # None without a setting or a Steam root: an empty Path would mean the working directory.
