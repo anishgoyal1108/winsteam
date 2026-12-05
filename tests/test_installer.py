@@ -298,6 +298,43 @@ class PythonTests(InstallerCase):
         self.assertTrue((self.box.lib / "venv/bin/python3").is_file())
 
 
+class KindTests(InstallerCase):
+    """The word in the install's folder that tells the updater how this copy came."""
+
+    def test_an_install_says_it_came_by_the_installer(self):
+        self.installed()
+
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "installer\n")
+
+    def test_a_second_run_writes_the_word_again_over_another_routes(self):
+        self.installed()
+        (self.box.lib / manifest.KIND_FILE).write_text("appimage\n")
+
+        self.installed()
+
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "installer\n")
+        self.assertEqual(self.box.files(), self.box.expected())
+
+    def test_uninstall_takes_the_word_away_whatever_it_says(self):
+        for word in ("installer\n", "appimage\n", "something else\n"):
+            with self.subTest(word):
+                self.installed()
+                (self.box.lib / manifest.KIND_FILE).write_text(word)
+
+                self.installed("--uninstall")
+
+                self.assertEqual(self.box.files(), {})
+                self.assertFalse(self.box.lib.exists())
+
+    def test_uninstall_of_a_folder_with_no_list_of_its_own_takes_the_word_away_too(self):
+        self.installed()
+        (self.box.lib / "packaging/manifest").unlink()
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.box.files(), {})
+
+
 class UpgradeTests(InstallerCase):
     def older_install(self):
         """An install whose manifest lists a module and a command the new one no longer has."""

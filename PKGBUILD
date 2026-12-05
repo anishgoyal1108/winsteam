@@ -51,7 +51,7 @@ package() {
     cd "$startdir"
 
     # One list for every install route: packaging/manifest, staged by packaging/stage.sh.
-    sh packaging/stage.sh "$pkgdir" "$_libdir" /usr/bin
+    sh packaging/stage.sh --kind pacman "$pkgdir" "$_libdir" /usr/bin
 
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 patches/data/d7vk-steam-overlay/LICENSE \

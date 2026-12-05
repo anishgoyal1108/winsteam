@@ -42,6 +42,16 @@ if [ "${WINSTEAM_ENV_ONLY:-}" = python ]; then
     return 0
 fi
 
+# The route that installed this copy, from the word it left in the folder; empty for a checkout.
+WINSTEAM_INSTALL_KIND=""
+if [ -r "$WINSTEAM_HOME/.winsteam-install" ]; then
+    read -r WINSTEAM_INSTALL_KIND < "$WINSTEAM_HOME/.winsteam-install" || :
+    case "$WINSTEAM_INSTALL_KIND" in
+        installer|appimage|pacman|rpm|deb) ;;
+        *) WINSTEAM_INSTALL_KIND="" ;;
+    esac
+fi
+
 WINSTEAM_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam"
 WINSTEAM_CONFIG="${WINSTEAM_CONFIG:-$WINSTEAM_CONFIG_DIR/config}"
 if [ -r "$WINSTEAM_CONFIG" ]; then

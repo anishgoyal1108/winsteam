@@ -9,14 +9,6 @@ WINSTEAM_HOME_GUESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 RELEASES_URL="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/releases"
 VERSION_FILE="$WINSTEAM_HOME/VERSION"
 
-# True when these files came from a package rather than a checkout.
-package_managed() {
-    case "$WINSTEAM_HOME" in
-        /usr/*|/opt/*) return 0 ;;
-    esac
-    have pacman && pacman -Qo "$WINSTEAM_HOME/winsteam_launcher.py" >/dev/null 2>&1
-}
-
 # True when these files are a git working copy (a worktree's .git is a file).
 git_checkout() {
     [ -e "$WINSTEAM_HOME/.git" ]
@@ -48,17 +40,68 @@ version_gt() {
     [ "$_hi" = "$1" ]
 }
 
-latest_release() {
+# What the feed says about the newest release; empty when it was not read.
+FEED=
+read_feed() {
     # No repository configured means no feed to ask.
     [ -n "$WINSTEAM_SELF_REPO" ] || return 1
     have curl || return 1
-    curl -fsSL -m 25 "$WINSTEAM_GITHUB_API/repos/$WINSTEAM_SELF_REPO/releases/latest" \
-        2>/dev/null | sed -n 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/p' | head -1
+    curl -fsSL -m 25 "$WINSTEAM_GITHUB_API/repos/$WINSTEAM_SELF_REPO/releases/latest" 2>/dev/null
+}
+
+latest_release() {
+    printf '%s\n' "$FEED" | sed -n 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/p' | head -1
+}
+
+# The release's file whose name ends as asked, from the addresses the feed lists; nothing when none does.
+release_file() {
+    printf '%s\n' "$FEED" | tr ',{}[]' '\n\n\n\n\n' \
+        | sed -n 's/^[[:space:]]*"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\/\([A-Za-z0-9._+~-]*\)"[[:space:]]*$/\1/p' \
+        | while IFS= read -r _name; do
+              case "$_name" in
+                  *"$1") printf '%s\n' "$_name"; break ;;
+              esac
+          done
+}
+
+# Says how a copy that is not replaced from here gets the release; fails for one that is.
+elsewhere() {
+    if git_checkout; then
+        echo "This copy is a git checkout, so it is updated with git and not from here:"
+        echo "  git -C \"$WINSTEAM_HOME\" pull"
+        return 0
+    fi
+    case "$WINSTEAM_INSTALL_KIND" in
+        installer) return 1 ;;
+        pacman) _with=pacman; _end=.pkg.tar.zst; _run="sudo pacman -U" ;;
+        rpm) _with=dnf; _end=.rpm; _run="sudo dnf install" ;;
+        deb) _with=apt; _end=.deb; _run="sudo apt install" ;;
+        appimage)
+            _file=$(release_file .AppImage)
+            echo "This copy was installed by the AppImage, so the newer AppImage updates it."
+            echo "Download ${_file:-the .AppImage file} from:"
+            echo "  $RELEASES_URL/tag/$1"
+            echo "and run it: it replaces this copy and keeps your settings."
+            return 0 ;;
+        *)
+            echo "This copy has no record of how it was installed, so it is not replaced from here."
+            echo "Download winsteam-${1#v}.tar.gz from:"
+            echo "  $RELEASES_URL/tag/$1"
+            echo "unpack it and run its install.sh."
+            return 0 ;;
+    esac
+    _file=$(release_file "$_end")
+    echo "This copy was installed as a package, so it is updated with $_with and not from here."
+    echo "Download ${_file:-the $_end file} from:"
+    echo "  $RELEASES_URL/tag/$1"
+    echo "and install it:"
+    echo "  $_run ./${_file:-winsteam*$_end}"
 }
 
 cmd_check() {
     _cur=$(installed_version)
-    _new=$(latest_release || true)
+    FEED=$(read_feed || true)
+    _new=$(latest_release)
     # Unknown is not up to date: exit 0 would show as up to date in the settings window.
     if [ -z "$_new" ]; then
         echo "WinSteam $_cur is installed."
@@ -69,17 +112,9 @@ cmd_check() {
         echo "Installed: $_cur"
         echo "Available: $_new"
         # A copy that install refuses has a code of its own, so callers do not offer the install.
-        if package_managed; then
+        if _advice=$(elsewhere "$_new"); then
             echo
-            echo "This copy was installed as a package, so update it with pacman"
-            echo "rather than from here. Download the package from:"
-            echo "  $RELEASES_URL"
-            return 11
-        elif git_checkout; then
-            echo
-            echo "This copy is a git checkout, so update it with git rather than"
-            echo "from here:"
-            echo "  git -C \"$WINSTEAM_HOME\" pull"
+            printf '%s\n' "$_advice"
             return 11
         fi
         return 10
@@ -88,23 +123,30 @@ cmd_check() {
     return 0
 }
 
-# The top-level files of the installed release, one per line; see cmd_install.
-RELEASE_FILES=.winsteam-release-files
-
-# The replacement went wrong: put the copy kept before it back and stop.
+# The replacement went wrong: take what it left away, put the copy kept before it back and stop.
 put_back() {
     exit_on_signals
-    if cp -a "$_bk"/. "$WINSTEAM_HOME"/; then
+    for _e in "${WINSTEAM_HOME:?}"/* "${WINSTEAM_HOME:?}"/.[!.]*; do
+        [ "$_e" = "$WINSTEAM_HOME/venv" ] || rm -rf "$_e"
+    done
+    if cp -a "$_bk/lib"/. "$WINSTEAM_HOME"/ && (cd / && tar -xf "$_bk/outside.tar"); then
         die "$1; the files as they were are back in place (a copy stays in $_bk)"
     fi
     die "$1, and putting the files back failed too: $WINSTEAM_HOME may be incomplete. $_undo"
 }
 
+# The copy of the current files could not be made: nothing was replaced yet.
+not_kept() {
+    rm -rf "$_bk"
+    die "could not keep a copy of the current files in $WINSTEAM_STATE; nothing was changed"
+}
+
 cmd_install() {
-    _new=$(latest_release || true)
-    [ -n "$_new" ] || die "could not reach the release feed at $RELEASES_URL"
     have curl || die "curl is required"
     have tar || die "tar is required"
+    FEED=$(read_feed || true)
+    _new=$(latest_release)
+    [ -n "$_new" ] || die "could not reach the release feed at $RELEASES_URL"
 
     # Forward only: the newest release can be older than a copy made from the development branch.
     _cur=$(installed_version)
@@ -113,99 +155,90 @@ cmd_install() {
         return 0
     fi
 
-    if package_managed; then
-        echo "$WINSTEAM_HOME belongs to a package, so it is not replaced here."
-        echo "Install $_new with pacman instead. The package is attached to:"
-        echo "  $RELEASES_URL/tag/$_new"
+    if _advice=$(elsewhere "$_new"); then
+        printf '%s\n' "$_advice"
         exit 3
     fi
-    if git_checkout; then
-        echo "$WINSTEAM_HOME is a git checkout, so it is not replaced here."
-        echo "Update it to $_new with git instead:"
-        echo "  git -C \"$WINSTEAM_HOME\" pull"
-        exit 3
-    fi
+    have sha256sum || die "sha256sum is required to verify the download"
+
+    # The installer keeps a copy in PREFIX/lib/winsteam and is run again with that PREFIX.
+    case "$WINSTEAM_HOME" in
+        /*/lib/winsteam) _prefix=${WINSTEAM_HOME%/lib/winsteam} ;;
+        *) die "$WINSTEAM_HOME is not a folder the installer made (PREFIX/lib/winsteam); nothing was changed" ;;
+    esac
 
     TMP="$WINSTEAM_CACHE/selfupdate"
     rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
-    _url="$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/archive/refs/tags/$_new.tar.gz"
-    echo "downloading $_url"
-    curl -fL -m 300 -o "$TMP/pkg.tar.gz" "$_url" || die "download failed; nothing was changed"
+    _file="winsteam-${_new#v}.tar.gz"
+    _from="$RELEASES_URL/download/$_new"
+    echo "downloading $_from/$_file"
+    curl -fL -m 300 -o "$TMP/$_file" "$_from/$_file" || die "download failed; nothing was changed"
+    curl -fsSL -m 60 -o "$TMP/SHA256SUMS" "$_from/SHA256SUMS" \
+        || die "could not download the release's SHA256SUMS; nothing was changed"
+    _want=$(awk -v file="$_file" '{ name = $2; sub(/^\*/, "", name) }
+        name == file { print tolower($1); exit }' "$TMP/SHA256SUMS")
+    [ -n "$_want" ] || die "the release's SHA256SUMS does not list $_file; nothing was changed"
+    _got=$(sha256sum < "$TMP/$_file" | cut -d' ' -f1)
+    [ "$_want" = "$_got" ] \
+        || die "$_file does not have the checksum SHA256SUMS gives for it; nothing was changed"
     mkdir "$TMP/x" || die "cannot create $TMP/x"
-    tar -xzf "$TMP/pkg.tar.gz" -C "$TMP/x" \
+    tar -xzf "$TMP/$_file" -C "$TMP/x" \
         || die "could not unpack the release; nothing was changed"
 
-    # The tag archive unpacks into a single directory named for the tag.
+    # The release unpacks into a single directory named for it.
     _src=$TMP/x
     for _d in "$TMP"/x/*/; do
         [ -f "$_d/winsteam_launcher.py" ] && { _src=${_d%/}; break; }
     done
-    [ -f "$_src/winsteam_launcher.py" ] \
-        || die "release does not look like WinSteam; nothing was changed"
-    rm -rf "$_src/.git"
+    for _need in winsteam_launcher.py install.sh packaging/stage.sh packaging/manifest; do
+        [ -f "$_src/$_need" ] || die "release does not look like WinSteam; nothing was changed"
+    done
 
     # The previous tree is kept for rollback; nothing is replaced unless that copy is complete.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
-    mkdir -p "$_bk" || die "cannot create $_bk"
-    cp -a "$WINSTEAM_HOME"/. "$_bk"/ || {
-        rm -rf "$_bk"
-        die "could not keep a copy of the current files in $WINSTEAM_STATE; nothing was changed"
-    }
+    mkdir -p "$_bk/lib" || die "cannot create $_bk"
+    # The Python environment stays where it is: the installer keeps one that works.
+    for _e in "$WINSTEAM_HOME"/* "$WINSTEAM_HOME"/.[!.]*; do
+        [ -e "$_e" ] || [ -L "$_e" ] || continue
+        [ "$_e" = "$WINSTEAM_HOME/venv" ] && continue
+        cp -a "$_e" "$_bk/lib/" || not_kept
+    done
+    # The commands, menu entries and icons the installed copy's own list names are kept too.
+    case "${XDG_DATA_HOME:-}" in
+        /*) _data=${XDG_DATA_HOME%/} ;;
+        *) _data="$HOME/.local/share" ;;
+    esac
+    sh "$_src/packaging/stage.sh" --list --manifest "$WINSTEAM_HOME/packaging/manifest" \
+        "" "$WINSTEAM_HOME" "$_prefix/bin" "$_data" > "$TMP/listed" || not_kept
+    while IFS= read -r _path; do
+        case "$_path" in "$WINSTEAM_HOME"/*) continue ;; esac
+        [ -f "$_path" ] && printf '%s\n' "${_path#/}"
+    done < "$TMP/listed" > "$TMP/outside"
+    (cd / && tar -cf "$_bk/outside.tar" -T "$TMP/outside") || not_kept
     _undo="The files as they were are in $_bk; put them back with:
-  cp -a \"$_bk\"/. \"$WINSTEAM_HOME\"/"
+  cp -a \"$_bk/lib\"/. \"$WINSTEAM_HOME\"/ && tar -xf \"$_bk/outside.tar\" -C /"
     # From here a failure or a caught signal puts the kept copy back.
     trap 'put_back "the update was interrupted"' HUP INT TERM
 
-    # Top-level files the previous release listed and the new one lacks are removed.
-    _list="$WINSTEAM_HOME/$RELEASE_FILES"
-    : > "$TMP/files"
-    for _e in "$_src"/* "$_src"/.[!.]*; do
-        [ -f "$_e" ] && printf '%s\n' "${_e##*/}"
-    done | LC_ALL=C sort > "$TMP/files"
-
-    # A shipped directory replaces the installed one, so files a release dropped do not linger.
-    : > "$TMP/gone"
-    for _e in "$_src"/* "$_src"/.[!.]*; do
-        [ -d "$_e" ] && [ ! -L "$_e" ] || continue
-        _n=${_e##*/}
-        [ -d "$WINSTEAM_HOME/$_n" ] || continue
-        (cd "$WINSTEAM_HOME" && find "$_n" -type f ! -path '*/__pycache__/*') \
-            | while IFS= read -r _f; do
-                  [ -e "$_src/$_f" ] || printf '  %s\n' "$_f"
-              done >> "$TMP/gone"
-        rm -rf "${WINSTEAM_HOME:?}/$_n" \
-            || put_back "could not replace $WINSTEAM_HOME/$_n"
-    done
-    if [ -f "$_list" ]; then
-        LC_ALL=C sort "$_list" | LC_ALL=C comm -23 - "$TMP/files" |
-            while IFS= read -r _f; do
-                case "$_f" in ""|*/*|.|..) continue ;; esac
-                [ -f "$WINSTEAM_HOME/$_f" ] || continue
-                rm -f "${WINSTEAM_HOME:?}/$_f" && printf '  %s\n' "$_f"
-            done >> "$TMP/gone"
+    # The release's own installer replaces the files; this script goes on from its old copy.
+    if ! sh "$_src/install.sh" --prefix "$_prefix" > "$TMP/install.log" 2>&1; then
+        cat "$TMP/install.log" >&2
+        put_back "the installer of $_new failed"
     fi
-    # tar, not cp: it writes each file under a new inode, and this script is one of those files.
-    (cd "$_src" && tar cf - .) | (cd "$WINSTEAM_HOME" && tar xf -) \
-        || put_back "could not install the new files"
-    cp "$TMP/files" "$_list" 2>/dev/null \
-        || echo "note: could not write $_list; the next update cannot tell which files this release installed" >&2
     exit_on_signals
     echo "updated to $_new"
-    if [ -s "$TMP/gone" ]; then
-        echo "no longer installed, because $_new does not have them:"
-        cat "$TMP/gone"
-    fi
     echo "previous version kept at $_bk"
 }
 
 usage() {
     cat <<'EOF'
 usage: winsteam-selfupdate.sh check       look for a newer WinSteam release
-       winsteam-selfupdate.sh install     download and unpack the newest release
+       winsteam-selfupdate.sh install     download, verify and install the newest release
        winsteam-selfupdate.sh version     print the installed version
        winsteam-selfupdate.sh releases    print the address of the releases page
 check exits 0 when up to date, 10 when install can put a newer release in here,
-11 when a newer release comes from pacman or git instead, 12 when the feed was not read.
+11 when a newer release comes another way (a package, the AppImage, git),
+12 when the feed was not read.
 EOF
 }
 

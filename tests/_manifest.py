@@ -8,6 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "packaging" / "manifest"
 STAGE = ROOT / "packaging" / "stage.sh"
+# The file in an install's folder that names the route it came by, and the routes there are.
+KIND_FILE = ".winsteam-install"
+KINDS = ("installer", "appimage", "pacman", "rpm", "deb")
 
 # What a route's scripts call; a PATH of these alone has no icon converter.
 STAGING_TOOLS = (
@@ -55,9 +58,9 @@ def icon_path(size):
     return f"icons/hicolor/{size}x{size}/apps/winsteam.png"
 
 
-def installed(libdir, bindir, datadir, raster=True, path=MANIFEST):
-    """Every path the manifest puts in a tree, with its mode."""
-    found = {}
+def installed(libdir, bindir, datadir, raster=True, path=MANIFEST, kind=False):
+    """Every path the manifest puts in a tree, with its mode; with a kind, the file that names it."""
+    found = {f"{libdir}/{KIND_FILE}": 0o644} if kind else {}
     for kind, *words in entries(path):
         if kind == "module":
             found[f"{libdir}/{words[0]}"] = 0o755
@@ -193,7 +196,7 @@ class InstallerBox:
         binaries = folders.get("bin", self.bin)
         data = folders.get("data", self.data)
         return {"/" + str(Path(path).relative_to(self.base)): mode
-                for path, mode in installed(lib, binaries, data).items()}
+                for path, mode in installed(lib, binaries, data, kind=True).items()}
 
     def files(self):
         """Every file in the home, the data folder, the prefix and the scratch folder, with its mode."""

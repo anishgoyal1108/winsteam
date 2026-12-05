@@ -533,6 +533,58 @@ class StageTests(StageFixture):
         self.assertFalse((self.base / "bin3/tool").is_symlink())
         self.assertEqual(staged_text(lib / "tool.sh"), self.FILES["tool.sh"])
 
+    def test_without_a_kind_no_word_is_left(self):
+        self.staged(str(self.dest), "/lib/x", "/usr/bin")
+
+        self.assertFalse((self.dest / "lib/x" / manifest.KIND_FILE).exists())
+        self.assertNotIn(manifest.KIND_FILE, self.staged("--list", "", "/lib/x", "/usr/bin").stdout)
+
+    def test_each_kind_is_left_as_one_word_all_can_read(self):
+        for kind in manifest.KINDS:
+            with self.subTest(kind):
+                dest = self.base / kind
+                result = subprocess.run(
+                    ["sh", "-c", 'umask 077; exec sh "$@"', "_", str(self.script), "--kind", kind,
+                     str(dest), "/lib/x", "/usr/bin"], capture_output=True, text=True,
+                    env=dict(os.environ, PATH=self.path))
+
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                self.assertEqual(staged_text(dest / "lib/x" / manifest.KIND_FILE), kind + "\n")
+                self.assertEqual((dest / "lib/x" / manifest.KIND_FILE).stat().st_mode & 0o777, 0o644)
+
+    def test_a_kind_is_the_only_thing_it_adds_and_the_list_names_it_last(self):
+        self.staged("--kind", "rpm", str(self.dest), "/lib/x", "/usr/bin")
+        self.staged(str(self.base / "plain"), "/lib/x", "/usr/bin")
+        plain = self.staged("--list", "", "/lib/x", "/usr/bin").stdout
+
+        self.assertEqual(manifest.tree(self.dest),
+                         dict(manifest.tree(self.base / "plain"), **{"/lib/x/.winsteam-install": 0o644}))
+        self.assertEqual(self.staged("--kind", "rpm", "--list", str(self.dest), "/lib/x", "/usr/bin").stdout,
+                         "".join(f"{self.dest}{line}\n" for line in plain.split())
+                         + f"{self.dest}/lib/x/.winsteam-install\n")
+
+    def test_a_kind_is_noted_also_where_the_list_puts_nothing_into_the_folder(self):
+        self.write_manifest("command tool tool.sh\n")
+
+        self.staged("--kind", "pacman", str(self.dest), "/lib/x", "/usr/bin")
+
+        self.assertEqual(manifest.tree(self.dest),
+                         {"/usr/bin/tool": 0o755, "/lib/x/.winsteam-install": 0o644})
+
+    def test_a_second_staging_writes_the_word_again_and_never_through_a_link(self):
+        victim = self.base / "victim"
+        victim.write_text("not ours\n")
+        (self.dest / "lib/x").mkdir(parents=True)
+        os.symlink(victim, self.dest / "lib/x" / manifest.KIND_FILE)
+
+        self.staged("--kind", "deb", str(self.dest), "/lib/x", "/usr/bin")
+        self.assertEqual(staged_text(self.dest / "lib/x" / manifest.KIND_FILE), "deb\n")
+        self.staged("--kind", "appimage", str(self.dest), "/lib/x", "/usr/bin")
+
+        self.assertEqual(staged_text(self.dest / "lib/x" / manifest.KIND_FILE), "appimage\n")
+        self.assertFalse((self.dest / "lib/x" / manifest.KIND_FILE).is_symlink())
+        self.assertEqual(victim.read_text(), "not ours\n")
+
     def test_another_manifest_can_be_named(self):
         other = self.base / "other-manifest"
         other.write_text("data notes.txt\nfuture thing\n")
@@ -557,11 +609,19 @@ class StageRefusalTests(StageFixture):
         return result
 
     def test_too_few_or_too_many_folders_is_usage(self):
-        self.refused(2, "usage: stage.sh [--list] [--manifest FILE] DESTDIR LIBDIR BINDIR [DATADIR]",
-                     str(self.dest), "/lib/x")
+        self.refused(2, "usage: stage.sh [--list] [--manifest FILE] [--kind WORD] "
+                     "DESTDIR LIBDIR BINDIR [DATADIR]", str(self.dest), "/lib/x")
+        self.refused(2, "usage: stage.sh", "--kind")
         self.refused(2, "usage: stage.sh", str(self.dest), "/a", "/b", "/c", "/d")
         self.refused(2, "usage: stage.sh", "--what", str(self.dest), "/a", "/b")
         self.refused(2, "usage: stage.sh", "--manifest")
+        self.assertFalse(self.dest.exists())
+
+    def test_a_word_that_is_no_kind_is_refused_before_anything_is_staged(self):
+        for word in ("snap", "", "Pacman", "rpm deb"):
+            with self.subTest(word):
+                self.refused(2, f"stage.sh: not an install kind: {word}\n",
+                             "--kind", word, str(self.dest), "/lib/x", "/usr/bin")
         self.assertFalse(self.dest.exists())
 
     def test_a_folder_that_is_not_absolute_is_refused(self):
@@ -606,11 +666,13 @@ class StageRefusalTests(StageFixture):
                      str(self.dest), "/lib/x", "/usr/bin")
 
 
-def staged_route(base):
-    """stage.sh by itself, as the RPM, DEB and AppImage builds will call it."""
-    result = stage(str(base / "root"), "/usr/lib/winsteam", "/usr/bin",
-                   path=manifest.staging_path(base / "bin"))
-    return result, base / "root", ("/usr/lib/winsteam", "/usr/bin", "/usr/share"), {}
+def staged_route(kind):
+    """stage.sh by itself with a kind, as the RPM, DEB and AppImage builds will call it."""
+    def build(base):
+        result = stage("--kind", kind, str(base / "root"), "/usr/lib/winsteam", "/usr/bin",
+                       path=manifest.staging_path(base / "bin"))
+        return result, base / "root", ("/usr/lib/winsteam", "/usr/bin", "/usr/share"), {}
+    return build
 
 
 def package_route(base):
@@ -633,7 +695,8 @@ def installer_route(base):
 
 
 # Each install route builds its tree in a folder and names where things went and what it adds.
-ROUTES = {"stage": staged_route, "package": package_route, "installer": installer_route}
+ROUTES = {"pacman": package_route, "installer": installer_route,
+          "rpm": staged_route("rpm"), "deb": staged_route("deb"), "appimage": staged_route("appimage")}
 
 
 class EveryRouteTests(unittest.TestCase):
@@ -642,16 +705,25 @@ class EveryRouteTests(unittest.TestCase):
             with self.subTest(route=name), tempfile.TemporaryDirectory() as directory:
                 result, root, folders, added = build(Path(directory))
                 expected = dict({str(path).removeprefix(str(root)): mode for path, mode
-                                 in manifest.installed(*folders).items()}, **added)
+                                 in manifest.installed(*folders, kind=True).items()}, **added)
 
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertGreaterEqual(len(expected), 140)
                 self.assertEqual(manifest.tree(root), expected)
 
+    def test_every_route_leaves_its_own_word_in_the_folder_and_there_is_a_route_for_each(self):
+        self.assertEqual(sorted(ROUTES), sorted(manifest.KINDS))
+        for name, build in ROUTES.items():
+            with self.subTest(route=name), tempfile.TemporaryDirectory() as directory:
+                _result, root, folders, _added = build(Path(directory))
+                lib = Path(str(root) + str(folders[0])) if name != "installer" else Path(folders[0])
+
+                self.assertEqual(staged_text(lib / manifest.KIND_FILE), name + "\n")
+
     def test_the_package_stages_through_the_one_script_and_keeps_no_list_of_its_own(self):
         body = PKGBUILD[PKGBUILD.index("package() {"):]
 
-        self.assertIn('    sh packaging/stage.sh "$pkgdir" "$_libdir" /usr/bin\n', body)
+        self.assertIn('    sh packaging/stage.sh --kind pacman "$pkgdir" "$_libdir" /usr/bin\n', body)
         self.assertNotIn("_modules", PKGBUILD)
         self.assertNotIn("_commands", PKGBUILD)
         self.assertNotIn("winsteam_launcher.py", PKGBUILD)

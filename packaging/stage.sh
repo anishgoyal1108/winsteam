@@ -6,7 +6,7 @@ umask 022
 
 usage() {
     cat >&2 <<'EOF'
-usage: stage.sh [--list] [--manifest FILE] DESTDIR LIBDIR BINDIR [DATADIR]
+usage: stage.sh [--list] [--manifest FILE] [--kind WORD] DESTDIR LIBDIR BINDIR [DATADIR]
 
   DESTDIR   where the tree is built; empty to install in place
   LIBDIR    the folder the scripts share, such as /usr/lib/winsteam
@@ -15,6 +15,8 @@ usage: stage.sh [--list] [--manifest FILE] DESTDIR LIBDIR BINDIR [DATADIR]
 
   --list           print every path the manifest names in the tree and copy nothing
   --manifest FILE  read FILE in place of the manifest beside this script
+  --kind WORD      note in LIBDIR/.winsteam-install which route installed the tree:
+                   installer, appimage, pacman, rpm or deb
 EOF
     exit 2
 }
@@ -24,10 +26,18 @@ die() { echo "stage.sh: $*" >&2; exit 1; }
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 MANIFEST="$SRC/packaging/manifest"
 LIST=0
+KIND=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --list) LIST=1; shift ;;
         --manifest) [ $# -ge 2 ] || usage; MANIFEST=$2; shift 2 ;;
+        --kind)
+            [ $# -ge 2 ] || usage
+            case "$2" in
+                installer|appimage|pacman|rpm|deb) KIND=$2 ;;
+                *) echo "stage.sh: not an install kind: $2" >&2; exit 2 ;;
+            esac
+            shift 2 ;;
         --) shift; break ;;
         -?*) usage ;;
         *) break ;;
@@ -189,6 +199,17 @@ while read -r kind first second rest || [ -n "${kind:-}" ]; do
             fi ;;
     esac
 done < "$MANIFEST"
+
+# The updater reads this word to know how this copy is replaced by a newer one.
+if [ -n "$KIND" ]; then
+    if [ "$LIST" = 1 ]; then
+        printf '%s\n' "$DESTDIR$LIBDIR/.winsteam-install"
+    else
+        mkdir -p "$DESTDIR$LIBDIR"
+        rm -f "$DESTDIR$LIBDIR/.winsteam-install"
+        printf '%s\n' "$KIND" > "$DESTDIR$LIBDIR/.winsteam-install"
+    fi
+fi
 
 if [ -n "$SKIPPED" ]; then
     echo "stage.sh: no rsvg-convert, so the icon is installed as SVG only (sizes left out:$SKIPPED)" >&2

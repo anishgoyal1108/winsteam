@@ -123,6 +123,7 @@ if [ "$UNINSTALL" = 1 ]; then
     _manifest="$LIBDIR/packaging/manifest"
     [ -r "$_manifest" ] || _manifest="$SRC/packaging/manifest"
     remove_listed "$_manifest"
+    rm -f "$LIBDIR/.winsteam-install"
     rm -rf "$VENV"
     remove_empty "$LIBDIR"
     for _size in "$DATADIR"/icons/hicolor/*/apps; do
@@ -185,7 +186,7 @@ fi
 if [ -r "$LIBDIR/packaging/manifest" ]; then
     remove_listed "$LIBDIR/packaging/manifest"
 fi
-sh "$STAGE" "" "$LIBDIR" "$BINDIR" "$DATADIR"
+sh "$STAGE" --kind installer "" "$LIBDIR" "$BINDIR" "$DATADIR"
 refresh_menu
 
 say "WinSteam $(cat "$LIBDIR/VERSION" 2>/dev/null) is installed in $LIBDIR"
