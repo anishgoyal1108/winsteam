@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QMessageBox, QPushButton, QWidget,
 )
 
+from winsteam.env import env
 from winsteam.game_env.catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam.game_env.options import (
     ENV_CATEGORY_ORDER, OPTION_BY_PAIR, VALUED_KEYS,
@@ -231,8 +232,9 @@ class EnvironmentSection(SettingsSection):
                     key in chosen_values if valued else pair in current
                 )
                 box.setProperty("pair", pair)
-                if option and option.detail:
-                    box.setToolTip(option.detail)
+                detail = option.detail_for(env.flatpak) if option else ""
+                if detail:
+                    box.setToolTip(detail)
                 if pair == "PROTON_DXVK_SAREK=1":
                     box.toggled.connect(self._warn_about_sarek)
                 self.boxes.append(box)
@@ -269,7 +271,7 @@ class EnvironmentSection(SettingsSection):
         # Set now: waiting for textChanged would save a loaded, unedited pin as the plain switch.
         box.setProperty("pair", f"{option.key}={field.text().strip() or option.value}")
         field.setPlaceholderText(option.value_label)
-        field.setToolTip(option.detail)
+        field.setToolTip(option.detail_for(env.flatpak))
         field.setMaximumWidth(140)
         field.setAccessibleName(f"{option.key} {option.value_label}")
         field.textChanged.connect(

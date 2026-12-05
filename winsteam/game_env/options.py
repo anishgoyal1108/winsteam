@@ -44,6 +44,13 @@ class EnvOption:
     detail: str = ""
     # A non-empty label makes the value editable: a checkbox plus a small field.
     value_label: str = ""
+    # What only holds while Steam is a Flatpak; shown after the detail there and nowhere else.
+    flatpak_detail: str = ""
+
+    def detail_for(self, flatpak: bool) -> str:
+        """The detail to show for a Steam that is, or is not, a Flatpak."""
+        return " ".join(part for part in (
+            self.detail, self.flatpak_detail if flatpak else "") if part)
 
     @property
     def key(self):
@@ -62,6 +69,7 @@ def _option(
     category: str = "Compatibility",
     detail: str = "",
     value_label: str = "",
+    flatpak_detail: str = "",
 ) -> EnvOption:
     return EnvOption(
         pair,
@@ -71,6 +79,7 @@ def _option(
         category,
         detail,
         value_label,
+        flatpak_detail,
     )
 
 
@@ -97,10 +106,12 @@ ENV_OPTIONS = (
             detail="One limit, or several separated by commas to cycle between them with MangoHud's toggle key. 0 removes the cap. This is MangoHud's own limiter and is separate from the renderer's.",
             value_label="fps"),
     _option("MANGOHUD_CONFIGFILE=/path/to/MangoHud.conf", "Read MangoHud settings from a specific file", category="Monitoring",
-            detail="The games run inside the Steam Flatpak, so this has to name a file the sandbox can open. A path under your home directory is not readable there unless you have granted it with flatpak override, and MangoHud falls back to its own defaults without saying so.",
+            detail="MangoHud falls back to its own defaults without saying so when it cannot open the file.",
+            flatpak_detail="The games run inside the Steam Flatpak, so this has to name a file the sandbox can open: a path under your home directory is not readable there unless you have granted it with flatpak override.",
             value_label="path"),
     _option("MANGOHUD_PRESETSFILE=/path/to/presets.conf", "Read MangoHud presets from a specific file", category="Monitoring",
-            detail="Presets are the layouts MangoHud's toggle key cycles through. The same sandbox rule as the config file applies: the Steam Flatpak has to be able to open the path.",
+            detail="Presets are the layouts MangoHud's toggle key cycles through.",
+            flatpak_detail="The same sandbox rule as the config file applies: the Steam Flatpak has to be able to open the path.",
             value_label="path"),
     _option("MANGOHUD_LOG_LEVEL=debug", "Raise the MangoHud log level", category="Logging",
             detail="One of trace, debug, info, warn or error. Only useful when MangoHud is not appearing and you want to know why.",
@@ -182,7 +193,8 @@ ENV_OPTIONS = (
     _option("ENABLE_VKBASALT=1", "Enable the vkBasalt post-processing layer", VULKAN_BACKED, category="Display and scaling",
             detail="Turns on the vkBasalt Vulkan layer. What it actually does is set in the renderer's Advanced tab, which writes a per-game vkBasalt.conf and points the layer at it."),
     _option("ENABLE_VKSUMI=1", "Enable the vkSumi colour grading layer", VULKAN_BACKED, category="Display and scaling",
-            detail="Runtime colour grading, the Linux answer to the driver-level controls in NVIDIA Freestyle or AMD Adrenalin: brightness, contrast, saturation, temperature and a 3-band lift. It is not bundled with Proton, so the layer has to be installed somewhere the Steam Flatpak can load it. Settings live in the renderer's Advanced tab."),
+            detail="Runtime colour grading, the Linux answer to the driver-level controls in NVIDIA Freestyle or AMD Adrenalin: brightness, contrast, saturation, temperature and a 3-band lift. It is not bundled with Proton, so the layer has to be installed. Settings live in the renderer's Advanced tab.",
+            flatpak_detail="The layer has to be somewhere the Steam Flatpak can load it."),
     _option("ENABLE_HDR_WSI=1", "Enable the HDR WSI layer", VULKAN_BACKED, category="Display and scaling",
             detail=f"Only needed on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}, and only when the Vulkan HDR layer (the VK_hdr_layer project) is installed. Newer NVIDIA drivers and Mesa present HDR without it. WinSteam checks the installed driver and offers to add this for you when HDR is switched on for a display."),
     _option("PROTON_WAYLAND_CURSOR_SCALE=2", "Scale the mouse cursor Wine draws", category="Display and scaling",

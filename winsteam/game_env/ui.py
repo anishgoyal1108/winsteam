@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from winsteam.env import env
 from winsteam.game_env.catalog import KNOWN_NAMES, MANAGED_GPU_NAMES
 from winsteam.game_env.options import (
     ENV_CATEGORY_ORDER,
@@ -427,7 +428,8 @@ class GameEnvironmentPanel(QWidget):
         elif not supported:
             set_tone(box, "unknown")
             status = "This variable is not supported by the selected rendering engine or GPU. Selecting it will add a launch warning."
-        box.setToolTip("\n\n".join(part for part in (option.detail, status) if part))
+        box.setToolTip("\n\n".join(part for part in (
+            option.detail_for(env.flatpak), status) if part))
         box.toggled.connect(self._changed)
         row_layout.addWidget(box, 1)
         if valued:
