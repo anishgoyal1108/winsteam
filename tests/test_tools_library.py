@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import winsteam.env
 import winsteam_tools_library as cli
+from tests._manifest import modules as installed_modules
 from winsteam import detect, tools_library
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -817,10 +818,7 @@ class WrapperHookTests(unittest.TestCase):
 
 class PackagedTests(unittest.TestCase):
     def test_the_package_installs_the_command_the_wrapper_runs(self):
-        text = (ROOT / "PKGBUILD").read_text()
-        block = re.search(r"local _modules=\(\n(.*?)\n\s*\)", text, re.S)
-
-        self.assertIn("winsteam_tools_library.py", block.group(1).split())
+        self.assertIn("winsteam_tools_library.py", installed_modules())
         self.assertTrue(os.access(ROOT / "winsteam_tools_library.py", os.X_OK))
 
 

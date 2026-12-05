@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._manifest import modules as installed_modules
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "someone/winsteam-fork"
 
@@ -466,8 +468,7 @@ class SelfUpdateTests(FeedTestCase):
         script = (ROOT / "winsteam-selfupdate.sh").read_text()
         self.assertIn('[ -f "$_d/winsteam_launcher.py" ]', script)
         self.assertIn('[ -f "$_src/winsteam_launcher.py" ]', script)
-        package = (ROOT / "PKGBUILD").read_text()
-        self.assertIn("winsteam_launcher.py", package)
+        self.assertIn("winsteam_launcher.py", installed_modules())
 
     def test_the_default_hosts_are_githubs(self):
         result = self.selfupdate("releases", WINSTEAM_GITHUB="",

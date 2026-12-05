@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from tests._manifest import modules as installed_modules
 from winsteam import linux_mapping
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -314,9 +315,7 @@ class CommandTests(MappingCase):
         self.assertEqual(self.run_command("add").returncode, 2)
 
     def test_the_package_installs_it_executable(self):
-        text = (ROOT / "PKGBUILD").read_text()
-        block = re.search(r"local _modules=\(\n(.*?)\n\s*\)", text, re.S)
-        self.assertIn("winsteam_linux_mapping.py", block.group(1).split())
+        self.assertIn("winsteam_linux_mapping.py", installed_modules())
         self.assertTrue(os.access(ROOT / "winsteam_linux_mapping.py", os.X_OK))
 
 

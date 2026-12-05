@@ -1,0 +1,154 @@
+# Kinds: module PATH, data PATH [MODE], command NAME MODULE, desktop NAME, icon SIZE SOURCE
+
+module gen-game-shortcuts.sh
+module install-prefix-graphics.sh
+module reapply-wineland-patches.sh
+module run-winsteam-safe.sh
+module winsteam-cef.sh
+module winsteam-env.sh
+module winsteam-game.sh
+module winsteam-run-in-prefix.sh
+module winsteam-runtime.sh
+module winsteam-selfupdate.sh
+module winsteam-setup.sh
+module winsteam-stop.sh
+module winsteam-update.sh
+module winsteam-url-handler.sh
+module winsteam_compat.py
+module winsteam_detect.py
+module winsteam_games.py
+module winsteam_gpu.py
+module winsteam_hdr.py
+module winsteam_hid.py
+module winsteam_icon.py
+module winsteam_launcher.py
+module winsteam_launchopts.py
+module winsteam_library.py
+module winsteam_linux_mapping.py
+module winsteam_login.py
+module winsteam_migrate.py
+module winsteam_perms.py
+module winsteam_renderer.py
+module winsteam_tools_library.py
+module winsteam_vksumi.py
+
+module patches/10-proton-native-steam.sh
+module patches/30-wine-cross-gpu-cef.sh
+module patches/40-d7vk-steam-overlay.sh
+
+data LICENSE
+data VERSION
+data packaging/manifest
+data winsteam-logo.svg
+data winsteam-mark.svg
+data icons/arrow-in.svg
+data icons/arrow-out.svg
+data icons/bolt.svg
+data icons/chevron-right.svg
+data icons/chip.svg
+data icons/cog.svg
+data icons/display.svg
+data icons/download.svg
+data icons/folder.svg
+data icons/help.svg
+data icons/minus.svg
+data icons/monitor.svg
+data icons/play.svg
+data icons/plus.svg
+data icons/refresh.svg
+data icons/save.svg
+data icons/search.svg
+data icons/sun.svg
+data icons/tag.svg
+data icons/terminal.svg
+data icons/undo.svg
+data icons/warning.svg
+
+data winsteam/__init__.py
+data winsteam/appinfo.py
+data winsteam/atomicfile.py
+data winsteam/compat.py
+data winsteam/detect.py
+data winsteam/display.py
+data winsteam/env.py
+data winsteam/files.py
+data winsteam/flatpak.py
+data winsteam/game_env/__init__.py
+data winsteam/game_env/catalog.py
+data winsteam/game_env/issues.py
+data winsteam/game_env/options.py
+data winsteam/game_env/ui.py
+data winsteam/game_env/validation.py
+data winsteam/games.py
+data winsteam/gpu.py
+data winsteam/hid.py
+data winsteam/launcher_ui.py
+data winsteam/linux_mapping.py
+data winsteam/login.py
+data winsteam/logs.py
+data winsteam/perms.py
+data winsteam/pinned_archive.py
+data winsteam/renderer/__init__.py
+data winsteam/renderer/config.py
+data winsteam/renderer/detect.py
+data winsteam/renderer/dxwrapper.py
+data winsteam/renderer/options.py
+data winsteam/renderer/ui.py
+data winsteam/review.py
+data winsteam/settings/__init__.py
+data winsteam/settings/backup.py
+data winsteam/settings/dialog.py
+data winsteam/settings/services.py
+data winsteam/settings/ui.py
+data winsteam/severity.py
+data winsteam/steamfiles.py
+data winsteam/tools_library.py
+data winsteam/ui/__init__.py
+data winsteam/ui/art.py
+data winsteam/ui/icons.py
+data winsteam/ui/theme.py
+data winsteam/ui/widgets.py
+data winsteam/ui/wizard.py
+data winsteam/ui/wizard_ui.py
+data winsteam/vulkan_layers.py
+data winsteam/vulkan_runtime.py
+
+data patches/compat-components.json
+data patches/compat-fingerprint
+data patches/compat-index.json
+data patches/data/d7vk-steam-overlay/LICENSE
+data patches/data/d7vk-steam-overlay/ddraw.dll 755
+data patches/data/d7vk-steam-overlay/provenance
+data patches/data/wine-cross-gpu-cef/built-against
+data patches/data/wine-cross-gpu-cef/provenance
+data patches/data/wine-cross-gpu-cef/win32u.so 755
+data patches/data/wine-cross-gpu-cef/winewayland.so 755
+data patches/data/wineland-local-proton.patch
+data patches/steam-runtimes.tsv
+
+command winsteam winsteam_launcher.py
+command winsteam-launcher winsteam_launcher.py
+command winsteam-setup winsteam-setup.sh
+command winsteam-game winsteam-game.sh
+command winsteam-stop winsteam-stop.sh
+command winsteam-detect winsteam_detect.py
+command winsteam-migrate winsteam_migrate.py
+command winsteam-library winsteam_library.py
+command winsteam-update winsteam-update.sh
+command winsteam-runtime winsteam-runtime.sh
+command winsteam-hdr winsteam_hdr.py
+command winsteam-gpu winsteam_gpu.py
+command winsteam-url-handler winsteam-url-handler.sh
+
+desktop winsteam-launcher
+desktop winsteam-url-handler
+
+icon scalable winsteam-mark.svg
+icon 16 winsteam-mark.svg
+icon 22 winsteam-mark.svg
+icon 24 winsteam-mark.svg
+icon 32 winsteam-mark.svg
+icon 48 winsteam-mark.svg
+icon 64 winsteam-mark.svg
+icon 128 winsteam-mark.svg
+icon 256 winsteam-mark.svg

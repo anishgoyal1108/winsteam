@@ -6,6 +6,8 @@ import tokenize
 import unittest
 from pathlib import Path
 
+from tests._manifest import installed_code
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # (file, literal) -> why it is in code. Literals are compared in lower case.
@@ -44,14 +46,10 @@ SHAPES = {
 
 
 def shipped_files():
-    """The code the package installs, read from the PKGBUILD's own list."""
-    text = (ROOT / "PKGBUILD").read_text()
-    block = re.search(r"local _modules=\(\n(.*?)\n\s*\)", text, re.S)
-    assert block, "PKGBUILD no longer lists its modules the way this reads"
-    files = [ROOT / name for name in block.group(1).split()]
-    files += sorted((ROOT / "winsteam").rglob("*.py"))
-    files += sorted((ROOT / "patches").glob("*.sh"))
-    return [path for path in files if "__pycache__" not in path.parts]
+    """The code an install holds, read from the install manifest."""
+    files = installed_code()
+    assert len(files) >= 80, "the install manifest no longer lists the code the way this reads"
+    return files
 
 
 def python_code(text):
