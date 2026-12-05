@@ -373,11 +373,14 @@ class LauncherEntryTests(unittest.TestCase):
     """The menu entry the setup step writes runs the launcher with the chosen interpreter."""
 
     SETUP = (ROOT / "winsteam-setup.sh").read_text()
+    SHARED = (ROOT / "winsteam-env.sh").read_text()
 
     def entry_line(self, python, home):
-        function = re.search(r"^desktop_word\(\) \{\n.*?^\}\n", self.SETUP, re.M | re.S)
-        self.assertIsNotNone(function, "winsteam-setup.sh has no desktop_word")
-        line = re.search(r"^Exec=\$\(desktop_word .*winsteam_launcher\.py.*$", self.SETUP, re.M)
+        function = re.search(r"^winsteam_desktop_word\(\) \{\n.*?^\}\n", self.SHARED,
+                             re.M | re.S)
+        self.assertIsNotNone(function, "winsteam-env.sh has no winsteam_desktop_word")
+        line = re.search(r"^Exec=\$\(winsteam_desktop_word .*winsteam_launcher\.py.*$",
+                         self.SETUP, re.M)
         self.assertIsNotNone(line, "the launcher entry does not quote its words")
         script = function.group(0) + 'cat <<EOF\n' + line.group(0) + '\nEOF\n'
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
@@ -401,6 +404,8 @@ class LauncherEntryTests(unittest.TestCase):
             'Exec="/home/a b/lib/venv/bin/python3" "/home/a b/lib/winsteam_launcher.py"\n')
         self.assertEqual(self.entry_line("python3", "/o$d/100%"),
                          'Exec=python3 "/o\\\\$d/100%%/winsteam_launcher.py"\n')
+        self.assertEqual(self.entry_line("python3", '/a`b"c'),
+                         'Exec=python3 "/a\\\\`b\\\\"c/winsteam_launcher.py"\n')
 
 
 class StartedPythonTests(unittest.TestCase):

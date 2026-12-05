@@ -677,16 +677,6 @@ keep_handler() {
     fi
 }
 
-# One Exec= word, quoted by the desktop entry rules when it holds a character they reserve.
-desktop_word() {
-    case "$1" in
-        *[!A-Za-z0-9_./:@+,=-]*)
-            printf '"%s"' "$(printf '%s' "$1" \
-                | sed -e 's/["`$\\]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')" ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
-
 install_desktop() {
     mkdir -p "$_apps"
     # The icon goes in before the entries that reference it, or their readers cache the miss.
@@ -703,7 +693,7 @@ Type=Application
 Name=WinSteam URL Handler
 GenericName=Steam Link Handler
 Comment=Routes steam:// links to the Windows Steam client
-Exec=$WINSTEAM_HOME/winsteam-url-handler.sh %u
+Exec=$(winsteam_desktop_word "$WINSTEAM_HOME/winsteam-url-handler.sh") %u
 Icon=winsteam
 Terminal=false
 NoDisplay=true
@@ -717,7 +707,7 @@ Type=Application
 Name=WinSteam
 GenericName=Windows Steam Launcher
 Comment=Per-game settings and launcher for the Windows Steam client
-Exec=$(desktop_word "$WINSTEAM_PYTHON") $(desktop_word "$WINSTEAM_HOME/winsteam_launcher.py")
+Exec=$(winsteam_desktop_word "$WINSTEAM_PYTHON") $(winsteam_desktop_word "$WINSTEAM_HOME/winsteam_launcher.py")
 Icon=winsteam
 Terminal=false
 StartupNotify=true

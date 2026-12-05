@@ -36,6 +36,31 @@ def entry(exec_line, extra=""):
             f"Exec={exec_line}\n{extra}")
 
 
+def exec_words(path):
+    """The words of an entry's Exec line, read by the desktop entry rules."""
+    value = re.search(r"^Exec=(.*)$", Path(path).read_text(), re.M).group(1)
+    # The line is a string value first: a backslash escapes the character after it.
+    value = re.sub(r"\\(.)", r"\1", value)
+    words, word, quoted, at = [], None, False, 0
+    while at < len(value):
+        character = value[at]
+        if quoted and character == "\\":
+            at += 1
+            word += value[at]
+        elif character == '"':
+            quoted, word = not quoted, word or ""
+        elif character == " " and not quoted:
+            if word is not None:
+                words.append(word)
+            word = None
+        else:
+            word = (word or "") + character
+        at += 1
+    if word is not None:
+        words.append(word)
+    return [word.replace("%%", "%") for word in words]
+
+
 class SetupStagesTestCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -689,6 +714,73 @@ class HandlerKeptTests(SetupStagesTestCase):
 
         self.assertIn("WARNING: steam:// links: steam.desktop could not be "
                       "written down as the default", result.stdout)
+
+
+class InstallFolderNameTests(SetupStagesTestCase):
+    """Menu entries and game shortcuts start their program wherever the install folder is."""
+
+    DESKTOP_ONLY = ["run", *[a for a in NO_STAGE if a != "--no-desktop"]]
+
+    def install_in(self, name):
+        """Move the install to a folder of this name, with the programs the entries start."""
+        moved = self.base / name
+        shutil.move(str(self.home), str(moved))
+        self.home = moved
+        for program in ("winsteam-url-handler.sh", "winsteam-game.sh"):
+            self.script(self.home / program, "exit 0")
+        (self.home / "winsteam_launcher.py").write_text("")
+        (self.steam / "steamapps" / "appmanifest_70.acf").write_text(
+            '"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Half-Life"\n}\n')
+
+    def entries(self):
+        """The Exec words of the handler entry, the launcher entry and one game shortcut."""
+        made = self.setup(*self.DESKTOP_ONLY, "--shortcuts")
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        return [exec_words(self.apps / f"winsteam-{name}.desktop")
+                for name in ("url-handler", "launcher", "70")]
+
+    def test_in_a_folder_with_a_space_each_entry_starts_a_program_that_exists(self):
+        self.install_in("my install")
+
+        handler, launcher, game = self.entries()
+
+        self.assertEqual(handler, [str(self.home / "winsteam-url-handler.sh"), "%u"])
+        self.assertEqual(launcher, ["python3", str(self.home / "winsteam_launcher.py")])
+        self.assertEqual(game, [str(self.home / "winsteam-game.sh"), "70"])
+        for words in (handler, game):
+            self.assertTrue(os.access(words[0], os.X_OK), words[0])
+        self.assertTrue(Path(launcher[1]).is_file())
+
+    def test_characters_the_entry_rules_reserve_come_through(self):
+        self.install_in("o$d `q` 100% \\ \"x\"")
+
+        handler, launcher, game = self.entries()
+
+        self.assertEqual(handler, [str(self.home / "winsteam-url-handler.sh"), "%u"])
+        self.assertEqual(launcher[1], str(self.home / "winsteam_launcher.py"))
+        self.assertEqual(game, [str(self.home / "winsteam-game.sh"), "70"])
+
+    def test_a_plain_folder_is_written_without_quotes(self):
+        self.install_in("plain-install_1.0")
+
+        self.entries()
+
+        for name, line in (("url-handler", f"Exec={self.home}/winsteam-url-handler.sh %u\n"),
+                           ("70", f"Exec={self.home}/winsteam-game.sh 70\n")):
+            with self.subTest(entry=name):
+                self.assertIn(line, (self.apps / f"winsteam-{name}.desktop").read_text())
+
+    @unittest.skipUnless(shutil.which("desktop-file-validate"), "desktop-file-validate is not here")
+    def test_the_entries_of_a_folder_with_a_space_are_valid(self):
+        self.install_in("my install")
+        self.entries()
+
+        for name in ("url-handler", "launcher", "70"):
+            with self.subTest(entry=name):
+                checked = subprocess.run(
+                    ["desktop-file-validate", str(self.apps / f"winsteam-{name}.desktop")],
+                    capture_output=True, text=True)
+                self.assertEqual((checked.returncode, checked.stdout), (0, ""))
 
 
 class PreflightWordsTests(SetupStagesTestCase):

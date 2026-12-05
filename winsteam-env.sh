@@ -419,6 +419,16 @@ export WINSTEAM_SELF_REPO
 : "${WINSTEAM_COMPAT_INDEX_URL:=$WINSTEAM_GITHUB/$WINSTEAM_SELF_REPO/raw/HEAD/patches/compat-index.json}"
 export WINSTEAM_COMPAT_INDEX_URL
 
+# One Exec= word, quoted by the desktop entry rules when it holds a character they reserve.
+winsteam_desktop_word() {
+    case "$1" in
+        *[!A-Za-z0-9_./:@+,=-]*)
+            printf '"%s"' "$(printf '%s' "$1" \
+                | sed -e 's/["`$\\]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 winsteam_env_dump() {
     for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \
               WINSTEAM_CACHE WINSTEAM_STEAM_ROOT WINSTEAM_FLATPAK \
