@@ -1183,6 +1183,22 @@ class PermissionPageTests(WizardCase):
                       self.wiz.perm_status.text())
         self.assertEqual(self.command_rows(), [])
 
+    def test_an_unanswered_probe_names_the_command_as_this_copy_runs_it(self):
+        with patch.object(wizard.perms, "check", return_value=[]), \
+                patch.object(
+                    wizard.perms, "missing_capabilities",
+                    side_effect=wizard.perms.ProbeUnavailable("no flatpak")), \
+                patch.object(wizard.env, "home", Path("/opt/a copy/lib/winsteam")), \
+                patch.object(wizard.sys, "executable", "/opt/a copy/lib/winsteam/venv/bin/python3"):
+            self.wiz.refresh_perms()
+
+        said = [label.text() for label in self.wiz.perm_box.findChildren(wizard.QLabel)
+                if "Re-check" in label.text()]
+        self.assertEqual(said, [
+            "Press Re-check to try again. If this keeps happening, run this in a terminal "
+            "for the details:\n'/opt/a copy/lib/winsteam/venv/bin/python3' "
+            "'/opt/a copy/lib/winsteam/winsteam_perms.py'"])
+
     def test_a_broken_capability_probe_is_not_taken_for_an_unreachable_sandbox(self):
         ok = requirement("Wine prefix", self.prefix_root, "write", ok=True)
         with patch.object(wizard.perms, "check", return_value=[ok]), \

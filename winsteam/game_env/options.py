@@ -184,7 +184,7 @@ ENV_OPTIONS = (
     _option("ENABLE_VKSUMI=1", "Enable the vkSumi colour grading layer", VULKAN_BACKED, category="Display and scaling",
             detail="Runtime colour grading, the Linux answer to the driver-level controls in NVIDIA Freestyle or AMD Adrenalin: brightness, contrast, saturation, temperature and a 3-band lift. It is not bundled with Proton, so the layer has to be installed somewhere the Steam Flatpak can load it. Settings live in the renderer's Advanced tab."),
     _option("ENABLE_HDR_WSI=1", "Enable the HDR WSI layer", VULKAN_BACKED, category="Display and scaling",
-            detail=f"Only needed on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}, and only when the vk-hdr-layer package is installed. Newer NVIDIA drivers and Mesa present HDR without it. WinSteam checks the installed driver and offers to add this for you when HDR is switched on for a display."),
+            detail=f"Only needed on NVIDIA drivers older than {_NVIDIA_HDR_NATIVE_TEXT}, and only when the Vulkan HDR layer (the VK_hdr_layer project) is installed. Newer NVIDIA drivers and Mesa present HDR without it. WinSteam checks the installed driver and offers to add this for you when HDR is switched on for a display."),
     _option("PROTON_WAYLAND_CURSOR_SCALE=2", "Scale the mouse cursor Wine draws", category="Display and scaling",
             detail="A factor from 0.25 to 8, fractions included, applied to Wine's bitmap cursors without changing the game's resolution or mouse sensitivity. It does not resize a cursor the game draws into its own picture or one the desktop controls. Only the native Wayland driver reads it, so it does nothing under the XWayland Display backend.",
             value_label="scale"),

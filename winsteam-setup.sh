@@ -127,13 +127,24 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # What is missing, in words: the wizard shows these as they are.
 need() { MISSING="${MISSING:+$MISSING; }$1"; }
 
+# Where this copy gets the Python module from: its distribution's package, or its installer again.
+pefile_from() {
+    case "$WINSTEAM_INSTALL_KIND" in
+        pacman) echo "the package python-pefile" ;;
+        rpm|deb) echo "the package python3-pefile" ;;
+        installer) echo "run the release's install.sh again, which brings it" ;;
+        appimage) echo "run the AppImage again, which brings it" ;;
+        *) echo "pip install pefile, or your distribution's package of it" ;;
+    esac
+}
+
 preflight() {
     MISSING=""
     for c in curl tar "$WINSTEAM_PYTHON"; do
         have "$c" || need "the command $c"
     done
     "$WINSTEAM_PYTHON" -c "import pefile" 2>/dev/null \
-        || need "the Python module pefile (python-pefile)"
+        || need "the Python module pefile ($(pefile_from))"
     [ -n "$WINSTEAM_STEAM_ROOT" ] \
         || need "a Steam installation (none was found; WINSTEAM_STEAM_ROOT names one)"
     # Flatpak is a dependency only when Steam is a Flatpak.

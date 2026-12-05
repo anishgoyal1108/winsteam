@@ -1570,6 +1570,16 @@ class PatchModuleTests(unittest.TestCase):
                     list((tool / compat.UNIX_DIR).glob("*.winsteam-*")), [])
 
 
+class MissingModuleTests(unittest.TestCase):
+    def test_without_pefile_the_dll_reader_names_the_module_and_no_package(self):
+        with patch.dict(sys.modules, {"pefile": None}):
+            with self.assertRaises(compat.CompatError) as caught:
+                compat.syscall_table(Path("win32u.dll"))
+
+        self.assertEqual(str(caught.exception),
+                         "the Python module pefile is required to read win32u.dll")
+
+
 class WorksTests(unittest.TestCase):
     """works() is the whitelist verdict: do the required patches fit, CEF payload aside."""
 

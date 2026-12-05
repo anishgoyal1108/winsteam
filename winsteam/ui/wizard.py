@@ -1,6 +1,7 @@
 """The first-run wizard: one question per page, nothing destructive until every choice is made."""
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -721,7 +722,8 @@ class SetupWizard(QDialog):
             ui.set_tone(self.perm_status, "warning")
             self.perm_layout.addWidget(ui.body(
                 "Press Re-check to try again. If this keeps happening, run "
-                "'python3 winsteam_perms.py' in a terminal for the details.",
+                "this in a terminal for the details:\n"
+                + shlex.join([sys.executable, str(env.home / "winsteam_perms.py")]),
                 "muted"))
         elif outcome == "ok":
             self._perm_ok = True

@@ -96,8 +96,8 @@ def syscall_table(dll: Path) -> list[tuple[str, int, int | None]]:
     """(name, ordinal, syscall number) per win32u.dll export, the number read from its stub."""
     try:
         import pefile
-    except ImportError as exc:  # pragma: no cover - preflight requires it
-        raise CompatError("python-pefile is required to read win32u.dll") from exc
+    except ImportError as exc:
+        raise CompatError("the Python module pefile is required to read win32u.dll") from exc
     try:
         pe = pefile.PE(str(dll), fast_load=True)
         pe.parse_data_directories(

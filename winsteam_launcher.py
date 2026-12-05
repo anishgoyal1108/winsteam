@@ -1635,8 +1635,9 @@ class Launcher(QMainWindow):
                 self, "The HDR layer is not installed",
                 f"{preamble}\n\n"
                 "The layer ENABLE_HDR_WSI switches on is not installed "
-                "anywhere the Vulkan loader looks. Install vk-hdr-layer "
-                "(vk-hdr-layer-kwin6 on KDE), or turn HDR off for this "
+                "anywhere the Vulkan loader looks. Install the Vulkan HDR "
+                "layer (the VK_hdr_layer project; distributions package it "
+                "under names like vk-hdr-layer), or turn HDR off for this "
                 "game, otherwise HDR will not reach it.")
             return True
         if envs.get("ENABLE_HDR_WSI") != "1":

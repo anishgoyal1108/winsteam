@@ -6,6 +6,7 @@ import tokenize
 import unittest
 from pathlib import Path
 
+from tests import _manifest as manifest
 from tests._manifest import installed_code
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,6 +240,45 @@ class NoHardcodingTests(unittest.TestCase):
                      "data/d7vk-steam-overlay/provenance"):
             with self.subTest(name=name):
                 self.assertTrue((ROOT / "patches" / name).is_file())
+
+
+class DistributionWordingTests(unittest.TestCase):
+    """What an install prints suits every distribution: no helper or package only one of them has."""
+
+    ONE_DISTRIBUTION = re.compile(
+        r"\b(?:yay|paru|makepkg|pacman -S\w*|vk-hdr-layer-kwin6|python-pyqt6|qt6-svg|qt6-qtsvg"
+        r"|apt-get|rpm-ostree|zypper)\b")
+
+    def installed_text(self):
+        names = [words[1] for words in manifest.entries() if words[0] in ("module", "data")
+                 and words[1].endswith((".sh", ".py"))]
+        self.assertGreaterEqual(len(names), 60)
+        return {name: (ROOT / name).read_text() for name in names}
+
+    def test_no_installed_file_names_a_helper_or_package_of_one_distribution(self):
+        found = {name: sorted(set(self.ONE_DISTRIBUTION.findall(text)))
+                 for name, text in self.installed_text().items()
+                 if self.ONE_DISTRIBUTION.search(text)}
+
+        self.assertEqual(found, {})
+
+    def test_a_package_manager_is_named_only_where_the_install_kind_is_known(self):
+        naming = {name for name, text in self.installed_text().items()
+                  if re.search(r"\b(?:pacman|dnf|apt)\b", text)}
+        package = {name for name, text in self.installed_text().items()
+                   if re.search(r"python3?-pefile", text)}
+
+        self.assertEqual(naming, {"winsteam-env.sh", "winsteam-selfupdate.sh", "winsteam-setup.sh"})
+        self.assertEqual(package, {"winsteam-setup.sh"})
+
+    def test_the_hdr_layer_option_names_the_layer_by_its_project(self):
+        from winsteam.game_env.options import ENV_OPTIONS
+
+        option, = [option for option in ENV_OPTIONS if option.key == "ENABLE_HDR_WSI"]
+
+        self.assertIn("and only when the Vulkan HDR layer (the VK_hdr_layer project) is installed.",
+                      option.detail)
+        self.assertNotIn("package", option.detail)
 
 
 if __name__ == "__main__":

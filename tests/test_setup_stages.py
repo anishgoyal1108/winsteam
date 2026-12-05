@@ -2,8 +2,10 @@
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1049,6 +1051,47 @@ class PreflightToolTests(SetupStagesTestCase):
         self.assertEqual(self.missing(result), ["missing: the command curl; the command tar",
                                                 "@@DONE fail missing: the command curl; the command tar"])
         self.assertNotEqual(result.returncode, 0)
+
+
+class PreflightModuleTests(SetupStagesTestCase):
+    """What a copy whose Python lacks pefile is told, by the route the copy came."""
+
+    def setUp(self):
+        super().setUp()
+        self.python = self.base / "python-without-pefile"
+        self.script(self.python, 'case "$2" in "import pefile") exit 1 ;; esac\n'
+                    f'exec {shlex.quote(sys.executable)} "$@"')
+
+    def told(self, word, python=None):
+        kind = self.home / ".winsteam-install"
+        kind.unlink(missing_ok=True)
+        if word is not None:
+            kind.write_text(word)
+        result = self.setup("preflight", WINSTEAM_PYTHON=str(python or self.python))
+        return [line for line in result.stdout.splitlines() if line.startswith("missing: ")]
+
+    def test_a_package_copy_is_told_its_distributions_package(self):
+        for word, package in (("pacman\n", "python-pefile"), ("rpm\n", "python3-pefile"),
+                              ("deb\n", "python3-pefile")):
+            with self.subTest(kind=word):
+                self.assertEqual(self.told(word),
+                                 [f"missing: the Python module pefile (the package {package})"])
+
+    def test_a_copy_that_brings_its_own_python_modules_is_told_to_run_what_brought_them(self):
+        self.assertEqual(self.told("installer\n"), [
+            "missing: the Python module pefile (run the release's install.sh again, which brings it)"])
+        self.assertEqual(self.told("appimage\n"), [
+            "missing: the Python module pefile (run the AppImage again, which brings it)"])
+
+    def test_a_copy_with_no_word_is_told_both_ways_and_no_one_distributions_name(self):
+        for word in (None, "snap\n"):
+            with self.subTest(kind=word):
+                self.assertEqual(self.told(word), [
+                    "missing: the Python module pefile (pip install pefile, or your "
+                    "distribution's package of it)"])
+
+    def test_a_python_that_has_the_module_is_told_nothing(self):
+        self.assertEqual(self.told("pacman\n", python=sys.executable), [])
 
 
 class AdoptedInstallCompatDirTests(SetupStagesTestCase):

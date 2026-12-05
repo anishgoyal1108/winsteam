@@ -3423,6 +3423,17 @@ class HdrAdviceTests(LauncherWidgetTest):
         self.assertEqual(window.env_panel.assignments, {})
         self.assertIn("not installed", warning.call_args.args[2])
 
+    def test_the_missing_layer_is_named_by_its_project_and_no_one_distributions_package(self):
+        window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
+
+        _result, _question, warning = self.advise_warned(window)
+
+        said = warning.call_args.args[2]
+        self.assertIn("Install the Vulkan HDR layer (the VK_hdr_layer project; distributions "
+                      "package it under names like vk-hdr-layer), or turn HDR off for this game, "
+                      "otherwise HDR will not reach it.", said)
+        self.assertNotIn("kwin6", said)
+
     def test_an_installed_layer_is_not_advertised_as_missing(self):
         window = self.make_window(["DP-1"], {"DXVK_HDR": "1"})
 
