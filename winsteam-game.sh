@@ -20,15 +20,6 @@ log() { printf '%s [game] %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 # First value of KEY= in a config section, the rule GamesConf applies.
 conf_field() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -1; }
 
-# The LD_PRELOAD that registers a game with GameMode, appended to a preload already in effect.
-gamemode_preload() {
-    if [ -n "$1" ]; then
-        printf 'LD_PRELOAD=%s:libgamemodeauto.so.0' "$1"
-    else
-        printf 'LD_PRELOAD=libgamemodeauto.so.0'
-    fi
-}
-
 # Same rules as GamesConf: a header with trailing spaces counts, and only the first block is read.
 sect=$(awk -v want="[$APPID]" '
     { line = $0; sub(/[ \t]+$/, "", line) }
@@ -227,13 +218,14 @@ if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
     flatpak_env_warnings "$GAME_ENV ${WINSTEAM_GLOBAL_ENV:-}"
 fi
 
-# GameMode as gamemoderun does it: the preload is inherited, so client and game register themselves.
+# GameMode as gamemoderun does it: the client is started with the preload, so it and the game register.
+GAME_PRELOAD=""
 if [ "$GAME_GAMEMODE" = "1" ]; then
     if command -v gamemoderun >/dev/null 2>&1 || \
        [ -e /usr/lib/libgamemodeauto.so.0 ] || \
        [ -e /usr/lib/x86_64-linux-gnu/libgamemodeauto.so.0 ]; then
-        # Append rather than assign: something else may already be preloaded.
-        GAME_ENV="$GAME_ENV $(gamemode_preload "${LD_PRELOAD:-}")"
+        # Not a variable of the game: the wrapper preloads it into the client alone.
+        GAME_PRELOAD=libgamemodeauto.so.0
         echo "  gamemode: game will register itself (libgamemodeauto preloaded)"
         log "gamemode via LD_PRELOAD=libgamemodeauto.so.0"
     else
@@ -445,13 +437,17 @@ fi
 
 if [ "$running" = "0" ]; then
     echo "  starting Windows Steam with this game's environment..."
-    # shellcheck disable=SC2086
-    if [ -n "$GAME_ENV" ]; then
-        export $GAME_ENV
-    fi
     printf '%s' "$APPID" > "$STATE"
-    # The wrapper records whose session this is; a start without the name is the client on its own.
-    WINSTEAM_SESSION_APPID="$APPID" "$DIR/run-winsteam-safe.sh" >>"$LOG" 2>&1 &
+    # The game's variables are exported in the wrapper's process alone, so no helper here inherits one.
+    (
+        # Read first: a variable of the game may be named like one of this script's own.
+        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID"
+        # shellcheck disable=SC2086
+        [ -z "$GAME_ENV" ] || export $GAME_ENV
+        # The wrapper records whose session this is; a start without the name is the client on its own.
+        export WINSTEAM_GAME_PRELOAD="$2" WINSTEAM_SESSION_APPID="$3"
+        exec "$1"
+    ) >>"$LOG" 2>&1 &
     safe_pid=$!
     n=0
     while [ $n -lt 120 ]; do

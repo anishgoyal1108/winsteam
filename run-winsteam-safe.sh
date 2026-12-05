@@ -185,10 +185,16 @@ winsteam_run_shell '
   if [ -n "${WINSTEAM_CEF_DXVK_CONFIG:-}" ]; then
     export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}$WINSTEAM_CEF_DXVK_CONFIG"
   fi
+  # GameMode registers whatever preloads its library: the entry point and what it starts, nothing earlier.
+  if [ -n "${WINSTEAM_GAME_PRELOAD:-}" ]; then
+    set -- env "LD_PRELOAD=${LD_PRELOAD:+$LD_PRELOAD:}$WINSTEAM_GAME_PRELOAD"
+  else
+    set --
+  fi
   n=0
   while [ $n -lt 6 ]; do
     n=$((n+1))
-    "$RT/_v2-entry-point" --verb=waitforexitandrun -- \
+    "$@" "$RT/_v2-entry-point" --verb=waitforexitandrun -- \
       "$TOOL/proton" waitforexitandrun \
       "C:\\Program Files (x86)\\Steam\\steam.exe" $CEF
     rc=$?; echo "ITER=$n RC=$rc"

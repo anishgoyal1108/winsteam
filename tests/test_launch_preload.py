@@ -1,0 +1,339 @@
+"""A launch gives GameMode's preload and the game's variables to the client, not to its own helpers."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APPID = "220"
+LIBRARY = "libgamemodeauto.so.0"
+# A library every process can load, standing in for a preload the caller already had.
+EARLIER = "libm.so.6"
+# The entry point stand-in names itself with the verb it was given: this one starts the client.
+CLIENT = "entry waitforexitandrun"
+
+# Writes down who ran and with which LD_PRELOAD and FIXTURE_VALUE, then goes on as the real tool.
+RECORDER = """#!/bin/sh
+printf '%s\\t%s\\t%s\\n' {name} "${{LD_PRELOAD-}}" "${{FIXTURE_VALUE-}}" >> "{record}"
+{then}
+"""
+
+# The client is whichever process the proton stand-in says it is, and only while that one lives.
+PGREP = """[ "$*" = "-x steam.exe" ] || exit 1
+pid=$(cat "{pid}" 2>/dev/null) || exit 1
+kill -0 "$pid" 2>/dev/null || exit 1
+echo "$pid"
+"""
+
+# Runs the shell the sandbox would run, with the variables --env names, on the host.
+FLATPAK = """[ "$1" = run ] || exit 0
+shift
+options=""
+while :; do
+    case "$1" in
+        --env=*) export "${{1#--env=}}"; options="$options $1"; shift ;;
+        --command=sh) shift ;;
+        *) break ;;
+    esac
+done
+printf 'flatpak run%s\\n' "$options" >> "{flatpak}"
+shift
+exec sh "$@"
+"""
+
+ENTRY_POINT = """while [ "$1" != -- ]; do shift; done; shift
+exec "$@"
+"""
+
+# The client stays up until the launch has slept once after the game was dispatched.
+PROTON = """#!{python}
+# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub
+import json, os, sys, time
+base = {base!r}
+verb = sys.argv[1]
+with open(base + "/record", "a") as record:
+    record.write("proton %s\\t%s\\t%s\\n" % (verb, os.environ.get("LD_PRELOAD", ""),
+                                         os.environ.get("FIXTURE_VALUE", "")))
+with open(base + "/environment-" + verb + ".json", "w") as seen:
+    json.dump(dict(os.environ), seen)
+{logging}
+if verb != "waitforexitandrun":
+    sys.exit(0)
+with open(base + "/client.pid", "w") as pid:
+    pid.write(str(os.getpid()))
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline:
+    names = [line.split("\\t")[0] for line in open(base + "/record")]
+    if "proton runinprefix" in names and "sleep" in names[names.index("proton runinprefix"):]:
+        break
+    time.sleep(0.02)
+{leaving}
+os.unlink(base + "/client.pid")
+"""
+
+
+def executable(path, text):
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+class LaunchCase(unittest.TestCase):
+    """The launch scripts as they are, over stand-ins for Proton, the runtime and a few system tools."""
+
+    PROTON_LOGGING = ""
+    PROTON_LEAVING = ""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.record = self.base / "record"
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        for name in ("sleep", "pgrep", "grep", "flatpak"):
+            real = shutil.which(name) or f"/usr/bin/{name}"
+            then = {"sleep": f'exec "{real}" 0.05',
+                    "pgrep": PGREP.format(pid=self.base / "client.pid"),
+                    "flatpak": FLATPAK.format(flatpak=self.base / "flatpak"),
+                    }.get(name, f'exec "{real}" "$@"')
+            executable(self.bin / name, RECORDER.format(
+                name=name, record=self.record, then=then))
+        # GameMode counts as installed wherever the test runs, and nothing reaches a desktop.
+        for name in ("gamemoderun", "notify-send", "kscreen-doctor"):
+            executable(self.bin / name, "#!/bin/sh\nexit 1\n")
+        # Not a library, so the loader gives up on the name and no process registers anywhere.
+        (self.base / "lib").mkdir()
+        (self.base / "lib" / LIBRARY).write_text("not a library\n")
+        (self.base / "run").mkdir()
+        self.steam = self.base / "steam"
+        tool = self.steam / "compatibilitytools.d" / "a-build"
+        tool.mkdir(parents=True)
+        executable(tool / "proton", PROTON.format(
+            python=sys.executable, base=str(self.base),
+            logging=self.PROTON_LOGGING, leaving=self.PROTON_LEAVING))
+        runtime = self.base / "runtime"
+        (runtime / "pressure-vessel" / "bin").mkdir(parents=True)
+        executable(runtime / "pressure-vessel" / "bin" / "pressure-vessel-wrap",
+                   "#!/bin/sh\n")
+        (runtime / "x_platform_1" / "files").mkdir(parents=True)
+        (runtime / "x_platform_1" / "files" / "a").write_text("")
+        (runtime / "x_platform_1" / "usr-mtree.txt.gz").write_text("")
+        executable(runtime / "_v2-entry-point", RECORDER.format(
+            name='"entry ${1#--verb=}"', record=self.record, then=ENTRY_POINT))
+        (self.base / "modules").mkdir()
+        (self.base / "modules" / "10-fits.sh").write_text("exit 0\n")
+        (self.base / "config").write_text("")
+        self.game()
+
+    def game(self, *lines):
+        """The game's section: GameMode on unless a line says otherwise."""
+        body = ["NAME=Fixture Game", *lines]
+        if not any(line.startswith("GAMEMODE=") for line in lines):
+            body.append("GAMEMODE=1")
+        (self.base / "games.conf").write_text(
+            f"[{APPID}]\n" + "\n".join(body) + "\n")
+
+    def environment(self, **extra):
+        dropped = ("FORCE_RESTART", "NO_LAUNCH", "LD_PRELOAD", "PROTON_LOG",
+                   "PROTON_LOG_DIR", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY",
+                   "WAYLAND_DISPLAY", "WAYLANDDRV_PRIMARY_MONITOR",
+                   "FIXTURE_VALUE", "SteamGameId")
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith("WINSTEAM_") and key not in dropped}
+        environment.update({
+            "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
+            "HOME": str(self.base / "user"),
+            "XDG_CONFIG_HOME": str(self.base / "user" / "config"),
+            "XDG_RUNTIME_DIR": str(self.base / "run"),
+            "LD_LIBRARY_PATH": str(self.base / "lib"),
+            "WINSTEAM_HOME": str(ROOT),
+            "WINSTEAM_CONFIG": str(self.base / "config"),
+            "WINSTEAM_GAMES_CONF": str(self.base / "games.conf"),
+            "WINSTEAM_STATE": str(self.base / "state"),
+            "WINSTEAM_CACHE": str(self.base / "cache"),
+            "WINSTEAM_STEAM_ROOT": str(self.steam),
+            "WINSTEAM_FLATPAK": "0",
+            "WINSTEAM_TOOL": "a-build",
+            "WINSTEAM_RUNTIME_DIR": str(self.base / "runtime"),
+            "WINSTEAM_APPID": "7777777",
+            "WINSTEAM_PATCH_DIR": str(self.base / "modules"),
+            "WINSTEAM_COMPAT_INDEX_URL": "off",
+            "WINSTEAM_CEF_MODE": "software",
+            "WINSTEAM_HIDRAW_AUTO": "0",
+            "WINSTEAM_TOOLS_LIBRARY": "off",
+            "SAFE_FORCE": "1",
+            "FORCE_INSTALL_STATE": "1",
+        })
+        environment.update(extra)
+        return environment
+
+    def run_tree(self, command, **extra):
+        """Run a command in a session of its own, end whatever it left, and say what was left."""
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, start_new_session=True, env=self.environment(**extra))
+        try:
+            output, _ = process.communicate(timeout=90)
+        finally:
+            left = subprocess.run(
+                ["ps", "-o", "pid=,args=", "-s", str(process.pid)],
+                capture_output=True, text=True).stdout
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        self.assertEqual(left, "", "the run left processes behind")
+        return process.returncode, output
+
+    def launch(self, **extra):
+        code, output = self.run_tree(
+            ["sh", str(ROOT / "winsteam-game.sh"), APPID], **extra)
+        self.assertEqual(code, 0, output)
+        return output
+
+    def recorded(self):
+        """(who, LD_PRELOAD, FIXTURE_VALUE) for every recorded run, in order."""
+        return [tuple(line.split("\t"))
+                for line in self.record.read_text().splitlines()]
+
+    def seen_by(self, verb):
+        """The environment the proton stand-in had for one verb."""
+        return json.loads(
+            (self.base / f"environment-{verb}.json").read_text())
+
+    def preloads(self, who):
+        return {preload for name, preload, _value in self.recorded()
+                if name == who}
+
+    def helpers_after_the_client_started(self):
+        """The recorded helpers from the client's start on, by name."""
+        names = [name for name, _preload, _value in self.recorded()]
+        return set(names[names.index(CLIENT):])
+
+
+class PreloadTests(LaunchCase):
+    """GameMode's library is preloaded into the client's entry point and nowhere else."""
+
+    def test_the_client_gets_the_library_and_the_helpers_do_not(self):
+        self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {LIBRARY})
+        self.assertEqual(self.seen_by("waitforexitandrun")["LD_PRELOAD"],
+                         LIBRARY)
+        for helper in ("sleep", "pgrep", "grep", "entry runinprefix",
+                       "proton runinprefix"):
+            with self.subTest(helper=helper):
+                self.assertEqual(self.preloads(helper), {""})
+                self.assertIn(helper, self.helpers_after_the_client_started())
+
+    def test_it_follows_a_preload_the_caller_already_had(self):
+        self.launch(LD_PRELOAD=EARLIER)
+
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        for helper in ("sleep", "pgrep", "grep", "proton runinprefix"):
+            with self.subTest(helper=helper):
+                self.assertEqual(self.preloads(helper), {EARLIER})
+
+    def test_it_follows_a_preload_from_the_games_own_environment(self):
+        self.game(f"ENV=LD_PRELOAD={EARLIER}")
+
+        self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertEqual(self.preloads("sleep"), {""})
+
+    def test_it_follows_a_preload_from_the_global_environment(self):
+        self.launch(WINSTEAM_GLOBAL_ENV=f"LD_PRELOAD={EARLIER}")
+
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertEqual(self.preloads("sleep"), {""})
+
+    def test_without_gamemode_nothing_is_preloaded(self):
+        self.game("GAMEMODE=0")
+
+        self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {""})
+        self.assertNotIn("LD_PRELOAD", self.seen_by("waitforexitandrun"))
+
+    def test_without_gamemode_the_callers_preload_is_left_as_it_was(self):
+        self.game("GAMEMODE=0")
+
+        self.launch(LD_PRELOAD=EARLIER)
+
+        self.assertEqual(self.preloads(CLIENT), {EARLIER})
+
+
+class FlatpakPreloadTests(LaunchCase):
+    """Under Flatpak the library is set inside the sandbox, on the entry point alone."""
+
+    def options(self):
+        """The --env options of each flatpak run, in order."""
+        return (self.base / "flatpak").read_text().splitlines()
+
+    def test_neither_flatpak_nor_the_sandbox_shell_gets_the_library(self):
+        self.launch(WINSTEAM_FLATPAK="1")
+
+        self.assertEqual(self.preloads(CLIENT), {LIBRARY})
+        self.assertEqual(self.preloads("flatpak"), {""})
+        self.assertEqual(self.preloads("proton runinprefix"), {""})
+        self.assertEqual(set(self.options()), {"flatpak run"})
+
+    def test_the_callers_preload_still_crosses_with_env(self):
+        self.launch(WINSTEAM_FLATPAK="1", LD_PRELOAD=EARLIER)
+
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertNotIn(LIBRARY, " ".join(self.preloads("flatpak")))
+        self.assertEqual(set(self.options()),
+                         {f"flatpak run --env=LD_PRELOAD={EARLIER}"})
+
+
+class GameEnvironmentTests(LaunchCase):
+    """The game's variables go to the client's wrapper and stay out of the launch's own shell."""
+
+    def test_the_client_gets_them_and_the_later_helpers_do_not(self):
+        self.game("ENV=FIXTURE_VALUE=1 DXVK_HUD=fps")
+
+        self.launch()
+
+        client = self.seen_by("waitforexitandrun")
+        self.assertEqual((client["FIXTURE_VALUE"], client["DXVK_HUD"]),
+                         ("1", "fps"))
+        values = {name: {value for who, _preload, value in self.recorded()
+                         if who == name}
+                  for name in (CLIENT, "sleep", "proton runinprefix")}
+        self.assertEqual(values, {CLIENT: {"1"}, "sleep": {""},
+                                  "proton runinprefix": {""}})
+        self.assertNotIn("DXVK_HUD", self.seen_by("runinprefix"))
+
+    def test_a_variable_named_like_one_of_the_scripts_own_changes_nothing(self):
+        self.game("ENV=LOG=/nonexistent/log APPID=1 DIR=/nonexistent "
+                  "GAME_PRELOAD=/nonexistent/other.so")
+
+        output = self.launch()
+
+        self.assertIn(f"dispatching steam://rungameid/{APPID}", output)
+        log = (self.base / "state" / "logs" / "winsteam-game.log").read_text()
+        self.assertIn(f"dispatched rungameid/{APPID} rc=0", log)
+        self.assertIn("client exited", log)
+        client = self.seen_by("waitforexitandrun")
+        self.assertEqual(client["WINSTEAM_SESSION_APPID"], APPID)
+        self.assertEqual(client["LD_PRELOAD"], LIBRARY)
+
+    def test_the_wrapper_is_told_whose_session_it_is(self):
+        self.launch()
+
+        self.assertEqual(
+            self.seen_by("waitforexitandrun")["WINSTEAM_SESSION_APPID"], APPID)
+        self.assertNotIn("WINSTEAM_SESSION_APPID", self.seen_by("runinprefix"))
+
+
+if __name__ == "__main__":
+    unittest.main()

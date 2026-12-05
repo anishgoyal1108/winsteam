@@ -1801,7 +1801,7 @@ class FlatpakRemovedVariableCallTests(unittest.TestCase):
         at = self.SOURCE.index(self.BLOCK.group(0))
 
         self.assertGreater(at, self.SOURCE.index('GAME_ENV=$(conf_field ENV'))
-        for own in ('GAME_ENV="$GAME_ENV $(gamemode_preload',
+        for own in ('GAME_PRELOAD=libgamemodeauto.so.0',
                     'GAME_ENV="$GAME_ENV $GPU_ENV"'):
             with self.subTest(added=own):
                 self.assertLess(at, self.SOURCE.index(own))
@@ -2378,28 +2378,6 @@ class WrapperSessionStepsTests(unittest.TestCase):
         self.assertIn('winsteam_launchopts.py" args "$APPID" "$GAME_ARGS"',
                       game)
         self.assertNotIn('winsteam_launchopts.py" set ', game)
-
-
-class GamemodePreloadTests(unittest.TestCase):
-    """gamemode_preload builds the LD_PRELOAD that registers a game."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.FUNC = _extract_function("gamemode_preload")
-
-    def preload(self, current):
-        script = f'{self.FUNC}\ngamemode_preload "$1"'
-        return subprocess.run(["sh", "-c", script, "sh", current],
-                              capture_output=True, text=True,
-                              timeout=10).stdout
-
-    def test_with_nothing_preloaded_it_sets_the_library_alone(self):
-        self.assertEqual(self.preload(""), "LD_PRELOAD=libgamemodeauto.so.0")
-
-    def test_an_existing_preload_is_kept_and_appended_to(self):
-        self.assertEqual(
-            self.preload("/opt/thing.so"),
-            "LD_PRELOAD=/opt/thing.so:libgamemodeauto.so.0")
 
 
 class GameHelperCallTests(unittest.TestCase):

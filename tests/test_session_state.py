@@ -217,10 +217,12 @@ class GameScriptTests(unittest.TestCase):
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
 
     def test_the_wrapper_is_started_with_the_games_name(self):
-        self.assertRegex(
-            self.SOURCE,
-            r'\n    WINSTEAM_SESSION_APPID="\$APPID" '
-            r'"\$DIR/run-winsteam-safe\.sh" >>"\$LOG" 2>&1 &\n')
+        self.assertIn(
+            '\n        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID"\n',
+            self.SOURCE)
+        self.assertIn(
+            'WINSTEAM_SESSION_APPID="$3"\n        exec "$1"\n    ) >>"$LOG" 2>&1 &\n',
+            self.SOURCE)
         # And nowhere without it.
         starts = re.findall(r'^.*"\$DIR/run-winsteam-safe\.sh".*$',
                             self.SOURCE, re.M)
