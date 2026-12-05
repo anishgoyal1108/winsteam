@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1429,6 +1430,41 @@ class CompositorShapeTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 with patch.object(display, "_run", return_value=self.reply(payload)):
                     self.assertEqual(display._sway_state(), {})
+
+
+
+class ReadmeHdrTests(unittest.TestCase):
+    """The README names a desktop for HDR switching only when a launch can switch it there."""
+
+    README = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    BACKENDS = {"KDE Plasma": "kde", "GNOME": "gnome", "Hyprland": "hyprland", "Sway": "sway"}
+
+    def named(self):
+        """The desktops in the README's sentence on HDR switching."""
+        sentence = re.search(r"HDR switching supports ([^.;]+)[.;]", self.README)
+        self.assertIsNotNone(sentence, "the README no longer says where HDR switching works")
+        return [name.strip() for name in re.split(r",| and ", sentence.group(1)) if name.strip()]
+
+    def switched(self, backend):
+        """Whether a launch reports success there when the desktop's tool accepts the request."""
+        accepted = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch.object(display, "backend", return_value=backend), \
+                patch.object(display, "_run", return_value=accepted):
+            return [ok for _name, ok, _detail in display.set_hdr(["DP-1"], True)]
+
+    def test_every_desktop_it_names_can_be_switched_from_a_launch(self):
+        named = self.named()
+
+        self.assertGreaterEqual(len(named), 3)
+        for name in named:
+            with self.subTest(desktop=name):
+                self.assertIn(name, self.BACKENDS)
+                self.assertEqual(self.switched(self.BACKENDS[name]), [True])
+
+    def test_gnome_is_told_to_turn_hdr_on_by_hand(self):
+        self.assertEqual(self.switched("gnome"), [False])
+        self.assertNotIn("GNOME", self.named())
+        self.assertIn("on GNOME, turn HDR on in Settings > Displays before a launch.", self.README)
 
 
 if __name__ == "__main__":
