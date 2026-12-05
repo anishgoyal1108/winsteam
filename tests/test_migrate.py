@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -741,7 +742,7 @@ class DoLaunchOptsTests(MigrateTestCase):
         self.assertEqual(rc, 0)
         tool = str(self.fx.tools / "winsteam_launchopts.py")
         self.assertIn(
-            ["python3", tool, "set", "570", "-novid -console"], self.calls
+            [sys.executable, tool, "set", "570", "-novid -console"], self.calls
         )
         self.assertIn("wrote LaunchOptions for 1 game(s)", out.getvalue())
 
@@ -1527,14 +1528,14 @@ class SafetyTests(MigrateTestCase):
             migrate.migrate_nonsteam(True)
         self.assertEqual(snapshot(self.fx.linux), linux_before)
 
-    def test_only_python3_and_pgrep_are_ever_executed(self):
+    def test_only_this_python_and_pgrep_are_ever_executed(self):
         self.build_everything()
         self.fx.windows_login()
         with captured():
             migrate.migrate_launchopts(True)
         self.assertTrue(self.calls)
         for call in self.calls:
-            self.assertIn(call[0], ("pgrep", "python3"))
+            self.assertIn(call[0], ("pgrep", sys.executable))
         for forbidden in ("sudo", "pkexec", "flatpak", "sh", "bash"):
             self.assertFalse(
                 any(forbidden in part for call in self.calls for part in call),

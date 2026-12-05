@@ -201,7 +201,7 @@ def _write_launchopts(chosen):
             continue
         try:
             result = subprocess.run(
-                ["python3", str(tool), "set", r["appid"], r["trailing"]],
+                [sys.executable, str(tool), "set", r["appid"], r["trailing"]],
                 capture_output=True, text=True, timeout=SET_SECONDS)
         except subprocess.TimeoutExpired:
             failed += 1

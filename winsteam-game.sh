@@ -56,7 +56,7 @@ fi
 : "${GAME_GAMEMODE:=0}"
 # With no NAME=, the game is named as Steam names it.
 if [ -z "$GAME_NAME" ]; then
-    GAME_NAME=$(python3 "$DIR/winsteam_games.py" name "$APPID" 2>>"$LOG" | head -1)
+    GAME_NAME=$("$WINSTEAM_PYTHON" "$DIR/winsteam_games.py" name "$APPID" 2>>"$LOG" | head -1)
 fi
 : "${GAME_NAME:=appid $APPID}"
 
@@ -65,7 +65,7 @@ echo "launching: $GAME_NAME ($APPID)"
 
 # A game whose install cannot start yet is refused, as in the launcher; NO_LAUNCH=1 is let through.
 if [ "${FORCE_INSTALL_STATE:-0}" != 1 ] && [ "${NO_LAUNCH:-0}" != 1 ]; then
-    _why=$(python3 "$DIR/winsteam_games.py" refusal "$APPID" 2>>"$LOG")
+    _why=$("$WINSTEAM_PYTHON" "$DIR/winsteam_games.py" refusal "$APPID" 2>>"$LOG")
     _rc=$?
     if [ "$_rc" = 5 ] && [ -n "$_why" ]; then
         printf '%s cannot start yet.\n\n%s\n\nTo start it all the same: FORCE_INSTALL_STATE=1 %s %s\n' \
@@ -86,7 +86,7 @@ fi
 # hdr enable|disable OUTPUTS, comma separated, through the display module.
 hdr() {
     [ -n "$2" ] || return 0
-    out=$(python3 "$DIR/winsteam_hdr.py" "$1" "$2" 2>&1); rc=$?
+    out=$("$WINSTEAM_PYTHON" "$DIR/winsteam_hdr.py" "$1" "$2" 2>&1); rc=$?
     HDR_SAID=$out
     printf '%s\n' "$out" >>"$LOG"
     printf '%s\n' "$out" | sed 's/^/  /'
@@ -154,7 +154,7 @@ changed=""
 FINGERPRINT=""
 if [ "$running" = "1" ] && [ "${FORCE_RESTART:-0}" != "1" ]; then
     if [ "$prev" = "$APPID" ]; then
-        changed=$(python3 "$DIR/winsteam_games.py" changed "$APPID" 2>>"$LOG")
+        changed=$("$WINSTEAM_PYTHON" "$DIR/winsteam_games.py" changed "$APPID" 2>>"$LOG")
         _rc=$?
         if [ "$_rc" != 0 ] && [ "$_rc" != 3 ]; then
             echo "WARNING: $GAME_NAME's settings could not be compared with the running session's (exit $_rc; see $LOG). The session is used as it is." >&2
@@ -163,7 +163,7 @@ if [ "$running" = "1" ] && [ "${FORCE_RESTART:-0}" != "1" ]; then
         fi
         unset _rc
     fi
-elif ! FINGERPRINT=$(python3 "$DIR/winsteam_games.py" fingerprint "$APPID" 2>>"$LOG"); then
+elif ! FINGERPRINT=$("$WINSTEAM_PYTHON" "$DIR/winsteam_games.py" fingerprint "$APPID" 2>>"$LOG"); then
     FINGERPRINT=""
     log "the session's settings could not be recorded; the next launch of this game will ask"
 fi
@@ -277,7 +277,7 @@ flatpak_pin_warnings() {
         _pin=$(printf '%s\n' "$_ov" | grep -m1 "^$_k=." || true)
         [ -n "$_pin" ] || continue
         case " $GPU_ENV " in *" $_pin "*) continue ;; esac
-        python3 "$DIR/winsteam_gpu.py" pin-agrees "$GAME_GPU" "$_pin" \
+        "$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" pin-agrees "$GAME_GPU" "$_pin" \
             2>/dev/null && continue
         _pins="${_pins:+$_pins, }$_pin"
         _unset="$_unset --unset-env=$_k"
@@ -319,7 +319,7 @@ case "$CEF_EFFECTIVE" in
     gpu)
         # No interface GPU saved: refused, as a game launch does not write the config.
         if [ -z "$WINSTEAM_CEF_GPU" ] ||
-           ! python3 "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
+           ! "$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" env "$WINSTEAM_CEF_GPU" >/dev/null 2>&1; then
             echo "ERROR: GPU acceleration for the Steam interface needs a valid GPU selection." >&2
             echo "Open WinSteam Settings and choose a Steam interface GPU." >&2
             exit 4
@@ -327,10 +327,10 @@ case "$CEF_EFFECTIVE" in
         if [ -z "$GAME_GPU" ] || [ "$GAME_GPU" = "auto" ]; then
             GAME_GPU=$WINSTEAM_CEF_GPU
             log "gpu: game follows accelerated interface GPU $GAME_GPU"
-        elif ! python3 "$DIR/winsteam_gpu.py" same \
+        elif ! "$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" same \
                  "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
             if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ||
-               ! python3 "$DIR/winsteam_gpu.py" confirm \
+               ! "$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" confirm \
                    "$WINSTEAM_CEF_GPU" "$GAME_GPU"; then
                 echo "ERROR: the game GPU must match the accelerated Steam interface GPU." >&2
                 echo "Change either GPU in the WinSteam launcher or Settings." >&2
@@ -346,12 +346,12 @@ esac
 i_own_session || take_session
 
 if [ -n "$GAME_GPU" ] && [ "$GAME_GPU" != "auto" ]; then
-    GPU_ENV=$(python3 "$DIR/winsteam_gpu.py" env "$GAME_GPU" 2>>"$LOG")
+    GPU_ENV=$("$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" env "$GAME_GPU" 2>>"$LOG")
     if [ -z "$GPU_ENV" ]; then
         echo "  WARNING: no GPU matches '$GAME_GPU' on this machine - leaving it alone" >&2
         log "gpu: no match for '$GAME_GPU'"
     elif [ "${WINSTEAM_FLATPAK:-0}" = 1 ] && [ -x "${WINSTEAM_GPU_TOOL:-/nonexistent}" ]; then
-        GPU_PREV=$(python3 "$DIR/winsteam_gpu.py" current 2>>"$LOG")
+        GPU_PREV=$("$WINSTEAM_PYTHON" "$DIR/winsteam_gpu.py" current 2>>"$LOG")
         if [ "$GPU_PREV" = "$GAME_GPU" ]; then
             echo "  gpu: already on $GAME_GPU"; log "gpu: already $GAME_GPU"
             GPU_PREV=""
@@ -378,7 +378,7 @@ if [ -f "$DIR/winsteam_renderer.py" ]; then
     _rerr="${TMPDIR:-/tmp}/.winsteam-render.$$"
     # The helper gets the game ENV so it merges WINEDLLOVERRIDES instead of replacing it.
     RENDER_OUT=$(WINSTEAM_GAME_ENV="$GAME_ENV" \
-                 python3 "$DIR/winsteam_renderer.py" prepare "$APPID" \
+                 "$WINSTEAM_PYTHON" "$DIR/winsteam_renderer.py" prepare "$APPID" \
                  "${GAME_RENDERER:-auto}" 2>"$_rerr")
     if [ -s "$_rerr" ]; then
         cat "$_rerr"
@@ -440,7 +440,7 @@ fi
 # ARGS go to LaunchOptions in localconfig.vdf, written only while the client is down.
 if [ -n "$GAME_ARGS" ] && [ -f "$DIR/winsteam_launchopts.py" ]; then
     if [ "$running" = "0" ]; then
-        if python3 "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
+        if "$WINSTEAM_PYTHON" "$DIR/winsteam_launchopts.py" args "$APPID" "$GAME_ARGS" >>"$LOG" 2>&1; then
             echo "  args: launch options set"
             log "args set: $GAME_ARGS"
         else
@@ -455,7 +455,7 @@ fi
 
 # A Proton mapping keeps the Linux client from changing this game; not for NO_LAUNCH=1.
 if [ "${NO_LAUNCH:-0}" != 1 ] && [ -f "$DIR/winsteam_linux_mapping.py" ]; then
-    _lm=$(python3 "$DIR/winsteam_linux_mapping.py" add "$APPID" 2>>"$LOG")
+    _lm=$("$WINSTEAM_PYTHON" "$DIR/winsteam_linux_mapping.py" add "$APPID" 2>>"$LOG")
     if [ -n "$_lm" ]; then
         echo "  linux client: $_lm"
         log "linux client: $_lm"

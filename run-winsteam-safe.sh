@@ -111,7 +111,7 @@ fi
 # The raw HID list is resolved outside the runtime: the kernel module table is not in the sandbox.
 HIDRAW_LIST=$WINSTEAM_HIDRAW
 HIDRAW_WHY="the configured list only, the device scan did not run"
-if _hid=$(python3 "$WINSTEAM_HOME/winsteam_hid.py" raw-list 2>/dev/null); then
+if _hid=$("$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_hid.py" raw-list 2>/dev/null); then
     HIDRAW_LIST=$(printf '%s\n' "$_hid" | sed -n 1p)
     HIDRAW_WHY=$(printf '%s\n' "$_hid" | sed -n 2p)
 fi
@@ -125,7 +125,7 @@ else
     case " ${WINSTEAM_GLOBAL_ENV:-} " in
         *" WAYLANDDRV_PRIMARY_MONITOR="*)
             PRIMARY_WHY="set in the global environment" ;;
-        *)  if _mon=$(python3 "$WINSTEAM_HOME/winsteam_hdr.py" primary 2>/dev/null) \
+        *)  if _mon=$("$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_hdr.py" primary 2>/dev/null) \
                     && [ -n "$_mon" ]; then
                 export WAYLANDDRV_PRIMARY_MONITOR="$_mon"
                 PRIMARY_WHY="the desktop's primary monitor"
@@ -136,13 +136,13 @@ fi
 
 # Launch options WinSteam wrote for a game whose ARGS is now empty are taken back here.
 if ! client_running; then
-    python3 "$WINSTEAM_HOME/winsteam_launchopts.py" reconcile 2>&1 |
+    "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_launchopts.py" reconcile 2>&1 |
         sed 's/^/launch options: /'
 fi
 
 # The Windows client removes Linux runtimes and Protons it finds, so they are moved out first.
 if ! client_running && [ -n "${WINSTEAM_TOOLS_LIBRARY_DIR:-}" ]; then
-    python3 "$WINSTEAM_HOME/winsteam_tools_library.py" move 2>&1 |
+    "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_tools_library.py" move 2>&1 |
         sed 's/^/tools library: /'
 fi
 

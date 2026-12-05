@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,7 +35,7 @@ class ScanTests(unittest.TestCase):
             ["sh", "-c", SCAN + '\nprintf "%s|%s" "$HIDRAW_LIST" "$HIDRAW_WHY"'],
             capture_output=True, text=True, timeout=30,
             env={"PATH": os.environ["PATH"], "WINSTEAM_HOME": str(self.home),
-                 "WINSTEAM_HIDRAW": configured})
+                 "WINSTEAM_HIDRAW": configured, "WINSTEAM_PYTHON": sys.executable})
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split("|")
 

@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 from html import escape
 from pathlib import Path
@@ -1130,7 +1131,7 @@ class SetupWizard(QDialog):
 
     def _migrate_launchopts(self):
         r = subprocess.run(
-            ["python3", str(env.home / "winsteam_migrate.py"), "launchopts",
+            [sys.executable, str(env.home / "winsteam_migrate.py"), "launchopts",
              "--apply"], capture_output=True, text=True, timeout=180)
         lines = [l for l in (r.stdout or "").splitlines() if l.strip()]
         if r.returncode != 0:
@@ -1229,7 +1230,7 @@ class SetupWizard(QDialog):
         script = env.home / "winsteam_launcher.py"
         try:
             # No pipe: once this returns nothing drains it, and a launcher that writes would block.
-            proc = subprocess.Popen(["python3", str(script)],
+            proc = subprocess.Popen([sys.executable, str(script)],
                                     start_new_session=True,
                                     stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL)

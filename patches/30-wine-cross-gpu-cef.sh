@@ -74,7 +74,7 @@ actual_tag=$(awk '{print $2}' "$TARGET/version" 2>/dev/null || true)
     exit 1
 }
 fits=0
-verdict=$(python3 "$COMPAT" check "$TARGET" 2>&1) || fits=$?
+verdict=$("${WINSTEAM_PYTHON:-python3}" "$COMPAT" check "$TARGET" 2>&1) || fits=$?
 case "$fits" in
     0) ;;
     1)

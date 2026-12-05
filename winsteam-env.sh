@@ -9,6 +9,39 @@ if [ -z "${WINSTEAM_HOME:-}" ]; then
 fi
 export WINSTEAM_HOME
 
+# One interpreter for every script and helper: the environment's, the install's own, then the system's.
+if [ -z "${WINSTEAM_PYTHON:-}" ]; then
+    if [ -x "$WINSTEAM_HOME/venv/bin/python3" ]; then
+        WINSTEAM_PYTHON="$WINSTEAM_HOME/venv/bin/python3"
+    elif [ -x "$WINSTEAM_HOME/python/bin/python3" ]; then
+        WINSTEAM_PYTHON="$WINSTEAM_HOME/python/bin/python3"
+    else
+        WINSTEAM_PYTHON=python3
+    fi
+fi
+export WINSTEAM_PYTHON
+# Asked once per process tree; an interpreter that does not answer is left to the script that needs it.
+if [ "${WINSTEAM_PYTHON_CHECKED:-}" != "$WINSTEAM_PYTHON" ]; then
+    _ws_py=$("$WINSTEAM_PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) \
+        || _ws_py=""
+    case "$_ws_py" in
+        [0-9]*.[0-9]*)
+            if [ "${_ws_py%%.*}" -lt 3 ] 2>/dev/null \
+               || { [ "${_ws_py%%.*}" -eq 3 ] && [ "${_ws_py#*.}" -lt 10 ]; } 2>/dev/null; then
+                echo "WinSteam needs Python 3.10 or newer; $WINSTEAM_PYTHON is Python $_ws_py" >&2
+                exit 1
+            fi
+            WINSTEAM_PYTHON_CHECKED=$WINSTEAM_PYTHON
+            export WINSTEAM_PYTHON_CHECKED ;;
+    esac
+    unset _ws_py
+fi
+# A command wrapper asks for the interpreter and nothing else of this file.
+if [ "${WINSTEAM_ENV_ONLY:-}" = python ]; then
+    unset WINSTEAM_ENV_ONLY
+    return 0
+fi
+
 WINSTEAM_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/winsteam"
 WINSTEAM_CONFIG="${WINSTEAM_CONFIG:-$WINSTEAM_CONFIG_DIR/config}"
 if [ -r "$WINSTEAM_CONFIG" ]; then

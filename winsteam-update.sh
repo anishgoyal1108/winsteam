@@ -13,7 +13,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 have curl    || die "curl is required"
 have tar     || die "tar is required"
-have python3 || die "python3 is required"
+have "$WINSTEAM_PYTHON" || die "python3 is required"
 
 # The v3 build needs AVX2 and crashes at launch without it, so the CPU flags are read.
 pick_variant() {
@@ -58,31 +58,31 @@ esac
 # Asks for a newer index at most once a day; silent, bounded, and never a reason to fail.
 index_daily() {
     [ -n "$INDEX_FETCHED" ] || return 0
-    python3 "$COMPAT" index-refresh "$WINSTEAM_COMPAT_INDEX_URL" \
+    "$WINSTEAM_PYTHON" "$COMPAT" index-refresh "$WINSTEAM_COMPAT_INDEX_URL" \
         "$INDEX_FETCHED" "$INDEX_SHIPPED" >/dev/null 2>&1
     return 0
 }
 
 # Whitelisted builds, newest first.
 whitelist_tags() {
-    python3 "$COMPAT" index-whitelist \
+    "$WINSTEAM_PYTHON" "$COMPAT" index-whitelist \
         ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
 whitelist_status() {
-    python3 "$COMPAT" index-status "$1" \
+    "$WINSTEAM_PYTHON" "$COMPAT" index-status "$1" \
         ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
 # Why an entry is not whitelisted, in the index's own words; empty if unsaid.
 whitelist_reason() {
-    python3 "$COMPAT" index-reason "$1" \
+    "$WINSTEAM_PYTHON" "$COMPAT" index-reason "$1" \
         ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
 # The build epoch the index records for a tag; empty when it has none.
 whitelist_epoch() {
-    python3 "$COMPAT" index-epoch "$1" \
+    "$WINSTEAM_PYTHON" "$COMPAT" index-epoch "$1" \
         ${INDEX_FETCHED:+"$INDEX_FETCHED"} "$INDEX_SHIPPED" 2>/dev/null
 }
 
@@ -107,11 +107,11 @@ cmd_index() {
                 return 3
             fi
             _force=; [ "$1" = --refresh ] && _force=--force
-            python3 "$COMPAT" index-refresh $_force \
+            "$WINSTEAM_PYTHON" "$COMPAT" index-refresh $_force \
                 "$WINSTEAM_COMPAT_INDEX_URL" "$INDEX_FETCHED" "$INDEX_SHIPPED"
             ;;
         '')
-            python3 "$COMPAT" index-info "$WINSTEAM_COMPAT_INDEX_URL" \
+            "$WINSTEAM_PYTHON" "$COMPAT" index-info "$WINSTEAM_COMPAT_INDEX_URL" \
                 "${INDEX_FETCHED:-$WINSTEAM_CACHE/compat-index.json}" \
                 "$INDEX_SHIPPED"
             ;;

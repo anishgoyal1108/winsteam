@@ -77,7 +77,7 @@ ADOPT_LIB="${WINSTEAM_STEAM_ROOT:-}"
 if [ -n "$MIGRATE_FROM" ]; then
     export WINSTEAM_MIGRATE_FROM="$MIGRATE_FROM"
     ADOPT_LIB="$MIGRATE_FROM"
-    if python3 "$WINSTEAM_HOME/winsteam_detect.py" --check "$MIGRATE_FROM" --json \
+    if "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_detect.py" --check "$MIGRATE_FROM" --json \
          2>/dev/null | grep -q '"full_install": true'; then
         _old_root=${WINSTEAM_STEAM_ROOT:-}
         export WINSTEAM_STEAM_ROOT="$MIGRATE_FROM"
@@ -129,10 +129,10 @@ need() { MISSING="${MISSING:+$MISSING; }$1"; }
 
 preflight() {
     MISSING=""
-    for c in curl tar patch python3; do
+    for c in curl tar patch "$WINSTEAM_PYTHON"; do
         have "$c" || need "the command $c"
     done
-    python3 -c "import pefile" 2>/dev/null \
+    "$WINSTEAM_PYTHON" -c "import pefile" 2>/dev/null \
         || need "the Python module pefile (python-pefile)"
     [ -n "$WINSTEAM_STEAM_ROOT" ] \
         || need "a Steam installation (none was found; WINSTEAM_STEAM_ROOT names one)"
@@ -360,7 +360,7 @@ run_setup() {
             # The client rewrites this file on exit, so an edit now is lost.
             say "  WARNING: steam.exe is running; not editing libraryfolders.vdf"
         else
-            python3 "$WINSTEAM_HOME/winsteam_library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
+            "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_library.py" add "$_winpath" >>"$SETUP_LOG" 2>&1 \
                 && say "  registered $_winpath" \
                 || say "  WARNING: could not register $_winpath (see $SETUP_LOG)"
         fi
@@ -374,7 +374,7 @@ run_setup() {
     _mig="$WINSTEAM_HOME/winsteam_migrate.py"
     if [ "$DO_MIG_LAUNCHOPTS" = 1 ]; then
     step "Migrating launch options"
-    python3 "$_mig" launchopts --apply 2>&1 | tee -a "$SETUP_LOG"
+    "$WINSTEAM_PYTHON" "$_mig" launchopts --apply 2>&1 | tee -a "$SETUP_LOG"
     say "note: anything using %command% or a wrapper cannot be represented by"
     say "      Windows Steam and was reported above rather than dropped"
     fi
@@ -382,19 +382,19 @@ run_setup() {
 
     if [ "$DO_MIG_SAVES" = 1 ]; then
     step "Migrating saves and compatdata"
-    python3 "$_mig" saves --apply 2>&1 | tee -a "$SETUP_LOG"
+    "$WINSTEAM_PYTHON" "$_mig" saves --apply 2>&1 | tee -a "$SETUP_LOG"
     fi
     pct 78
 
     if [ "$DO_MIG_CONTROLLERS" = 1 ]; then
     step "Migrating controller layouts"
-    python3 "$_mig" controllers --apply 2>&1 | tee -a "$SETUP_LOG"
+    "$WINSTEAM_PYTHON" "$_mig" controllers --apply 2>&1 | tee -a "$SETUP_LOG"
     fi
     pct 80
 
     if [ "$DO_MIG_NONSTEAM" = 1 ]; then
     step "Migrating non-Steam games"
-    python3 "$_mig" nonsteam --apply 2>&1 | tee -a "$SETUP_LOG"
+    "$WINSTEAM_PYTHON" "$_mig" nonsteam --apply 2>&1 | tee -a "$SETUP_LOG"
     fi
     pct 82
 
@@ -425,14 +425,14 @@ run_setup() {
         say "WARNING: install-prefix-graphics.sh missing; prefix may use wined3d"
     fi
     if [ -f "$WINSTEAM_HOME/winsteam/renderer/dxwrapper.py" ]; then
-        PYTHONPATH="$WINSTEAM_HOME" python3 -m winsteam.renderer.dxwrapper install \
+        PYTHONPATH="$WINSTEAM_HOME" "$WINSTEAM_PYTHON" -m winsteam.renderer.dxwrapper install \
             >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: dxwrapper install reported an error (see $SETUP_LOG)"
     else
         say "WARNING: the dxwrapper module is missing. dxwrapper is unavailable"
     fi
     if [ -f "$WINSTEAM_HOME/winsteam/vulkan_runtime.py" ]; then
-        PYTHONPATH="$WINSTEAM_HOME" python3 -m winsteam.vulkan_runtime install \
+        PYTHONPATH="$WINSTEAM_HOME" "$WINSTEAM_PYTHON" -m winsteam.vulkan_runtime install \
             >>"$SETUP_LOG" 2>&1 \
             || say "WARNING: Vulkan overlay runtime install failed. See $SETUP_LOG"
     else
@@ -440,7 +440,7 @@ run_setup() {
     fi
     # Proton does not carry vkSumi, so it is installed here; a failure is never fatal.
     if [ -f "$WINSTEAM_HOME/winsteam_vksumi.py" ]; then
-        _vksumi=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" install 2>>"$SETUP_LOG")
+        _vksumi=$("$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_vksumi.py" install 2>>"$SETUP_LOG")
         say "  vkSumi colour grading layer: ${_vksumi:-install failed, see $SETUP_LOG}"
     else
         say "WARNING: winsteam_vksumi.py is missing. vkSumi is unavailable"
@@ -666,11 +666,21 @@ keep_handler() {
     fi
 }
 
+# One Exec= word, quoted by the desktop entry rules when it holds a character they reserve.
+desktop_word() {
+    case "$1" in
+        *[!A-Za-z0-9_./:@+,=-]*)
+            printf '"%s"' "$(printf '%s' "$1" \
+                | sed -e 's/["`$\\]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 install_desktop() {
     mkdir -p "$_apps"
     # The icon goes in before the entries that reference it, or their readers cache the miss.
     if [ -f "$WINSTEAM_HOME/winsteam_icon.py" ]; then
-        python3 "$WINSTEAM_HOME/winsteam_icon.py" 2>&1 | while IFS= read -r _l; do
+        "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_icon.py" 2>&1 | while IFS= read -r _l; do
             say "$_l"
         done
     else
@@ -696,7 +706,7 @@ Type=Application
 Name=WinSteam
 GenericName=Windows Steam Launcher
 Comment=Per-game settings and launcher for the Windows Steam client
-Exec=python3 $WINSTEAM_HOME/winsteam_launcher.py
+Exec=$(desktop_word "$WINSTEAM_PYTHON") $(desktop_word "$WINSTEAM_HOME/winsteam_launcher.py")
 Icon=winsteam
 Terminal=false
 StartupNotify=true
@@ -718,7 +728,7 @@ verify_install() {
     client_exe >/dev/null && _chk "Windows Steam client" OK || _chk "Windows Steam client" MISSING
     [ -d "$WINSTEAM_PREFIX/drive_c" ] && _chk "wine prefix" OK || _chk "wine prefix" MISSING
     # Reported but never fatal: without vkSumi there is one option fewer.
-    _vks=$(python3 "$WINSTEAM_HOME/winsteam_vksumi.py" status 2>/dev/null)
+    _vks=$("$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_vksumi.py" status 2>/dev/null)
     printf '  %-42s %s\n' "vkSumi colour grading layer" "${_vks:-not installed}"
     # Another handler fails verification only when this run was asked to take the links over.
     _h=$(xdg-mime query default x-scheme-handler/steam 2>/dev/null)
@@ -730,7 +740,7 @@ verify_install() {
         printf '  %-42s %s\n' "steam:// handler" "${_h:-none} (not WinSteam, left as it is)"
     fi
     # The sandbox requirement list the wizard checks; it prints the override commands needed.
-    if python3 "$WINSTEAM_HOME/winsteam_perms.py"; then
+    if "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_perms.py"; then
         _chk "sandbox requirements" OK
     else
         _chk "sandbox requirements" INCOMPLETE

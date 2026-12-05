@@ -140,7 +140,7 @@ fi
 
 # Cut the retired d3d9 copy out of proton in place: its backup lacks later changes and may be gone.
 if grep -qF "$OLD_MARKER" "$PROTON"; then
-    python3 - "$PROTON" "$OLD_MARKER" <<'EOF'
+    "${WINSTEAM_PYTHON:-python3}" - "$PROTON" "$OLD_MARKER" <<'EOF'
 import ast, os, sys
 from pathlib import Path
 

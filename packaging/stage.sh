@@ -80,8 +80,12 @@ put() {
 # Wrappers, not symlinks: a script reads its folder from $0, which a symlink would misstate.
 wrapper() {
     case "$2" in
-        *.py) _run='exec python3 "$WINSTEAM_HOME/'$2'" "$@"' ;;
-        *)    _run='exec sh "$WINSTEAM_HOME/'$2'" "$@"' ;;
+        *.py)
+            # Only the interpreter is taken from winsteam-env.sh: its other exports would read as the user's.
+            _run='WINSTEAM_ENV_ONLY=python
+. "$WINSTEAM_HOME/winsteam-env.sh"
+exec "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/'$2'" "$@"' ;;
+        *)  _run='exec sh "$WINSTEAM_HOME/'$2'" "$@"' ;;
     esac
     mkdir -p "$DESTDIR$BINDIR"
     rm -f "$DESTDIR$BINDIR/$1"
@@ -133,7 +137,6 @@ EOF
             ;;
         *) die "the manifest names a menu entry this script cannot write: $1" ;;
     esac
-    chmod 644 "$DESTDIR$APPS/$1.desktop"
 }
 
 # The icon is the mark without the wordmark, which is unreadable at panel sizes.
@@ -181,7 +184,6 @@ while read -r kind first second rest || [ -n "${kind:-}" ]; do
                 mkdir -p "$(dirname -- "$DESTDIR$path")"
                 rm -f "$DESTDIR$path"
                 rsvg-convert -w "$first" -h "$first" -o "$DESTDIR$path" "$SRC/$second"
-                chmod 644 "$DESTDIR$path"
             else
                 SKIPPED="$SKIPPED $first"
             fi ;;

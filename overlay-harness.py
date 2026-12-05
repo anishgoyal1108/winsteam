@@ -2157,7 +2157,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             time.sleep(1)
         base = shown_lines() or set()
         injector = subprocess.Popen(
-            ["python3", __file__, "inprefix", str(exe), match, "8000"],
+            [sys.executable, __file__, "inprefix", str(exe), match, "8000"],
             cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace")
         # Screenshot once the log shows the overlay: the injector's container can start slowly.

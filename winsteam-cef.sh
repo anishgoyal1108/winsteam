@@ -8,7 +8,7 @@ winsteam_cef_resolve() {
     WINSTEAM_CEF_RESOLVED=""
     WINSTEAM_CEF_DXVK_CONFIG=""
     WINSTEAM_CEF_CROSS_WHY=""
-    _cef_out=$(python3 "$WINSTEAM_HOME/winsteam_gpu.py" cef-resolve)
+    _cef_out=$("$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_gpu.py" cef-resolve)
     _cef_rc=$?
     case "$_cef_out" in
         *WINSTEAM_CEF_RESOLVED=*)

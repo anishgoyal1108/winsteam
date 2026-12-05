@@ -1580,6 +1580,7 @@ class FlatpakPinWarningTests(unittest.TestCase):
         environment = dict(os.environ)
         environment.update({
             "PATH": f"{self.dir / 'bin'}:{environment['PATH']}",
+            "WINSTEAM_PYTHON": sys.executable,
             "OVERRIDES_FILE": str(self.dir / "overrides"),
             "ASKED_FILE": str(self.dir / "asked"),
             "AGREES": "\n".join(agrees),
@@ -2038,7 +2039,7 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
             f"GAME_HDR='{hdr}'\nGAME_ENV='{game_env}'\nHDR_FILE=/dev/null\n"
             + self.block()
             + "\nprintf 'ENV=%s\\n' \"$GAME_ENV\"\n")
-        env = {"PATH": os.environ["PATH"], "SAID": said}
+        env = {"PATH": os.environ["PATH"], "SAID": said, "WINSTEAM_PYTHON": sys.executable}
         env.update(environment)
         result = subprocess.run(["sh", "-c", script], capture_output=True,
                                 text=True, timeout=30, env=env)
@@ -2119,7 +2120,8 @@ class HdrPrimaryMonitorTests(unittest.TestCase):
                 + _extract_function("hdr_accepted") + "\n"
                 + 'hdr enable "$GAME_HDR" >/dev/null\nhdr_accepted "$HDR_SAID"\n')
             result = subprocess.run(["sh", "-c", script], capture_output=True,
-                                    text=True, timeout=30)
+                                    text=True, timeout=30,
+                                    env=dict(os.environ, WINSTEAM_PYTHON=sys.executable))
 
         self.assertEqual(result.stdout, "DP-2\n", result.stderr)
 
@@ -2247,7 +2249,8 @@ class WrapperSessionStepsTests(unittest.TestCase):
             + body)
 
     def run_step(self, step, tail, **environment):
-        env = {"PATH": os.environ["PATH"], "WINSTEAM_HOME": str(self.home)}
+        env = {"PATH": os.environ["PATH"], "WINSTEAM_HOME": str(self.home),
+               "WINSTEAM_PYTHON": sys.executable}
         env.update(environment)
         result = subprocess.run(["sh", "-uc", step + "\n" + tail],
                                 capture_output=True, text=True, timeout=30,
@@ -2333,7 +2336,7 @@ class WrapperSessionStepsTests(unittest.TestCase):
 
     # Launch options
     def reconcile(self, client_up):
-        step = self.cut("if ! client_running; then\n    python3 "
+        step = self.cut('if ! client_running; then\n    "$WINSTEAM_PYTHON" '
                         '"$WINSTEAM_HOME/winsteam_launchopts.py" reconcile',
                         "\nwinsteam_own_appcache\n")
         return self.run_step(
@@ -2381,7 +2384,7 @@ class WrapperSessionStepsTests(unittest.TestCase):
 
 
 class GameHelperCallTests(unittest.TestCase):
-    """winsteam-game.sh runs its helpers with python3, so one that lost its exec bit still runs."""
+    """winsteam-game.sh runs its helpers with the interpreter, so one that lost its exec bit still runs."""
 
     SOURCE = (ROOT / "winsteam-game.sh").read_text()
 
@@ -2410,7 +2413,7 @@ class GameHelperCallTests(unittest.TestCase):
     def run_block(self, helper, tail, **environment):
         env = {"PATH": os.environ["PATH"], "DIR": str(self.dir),
                "APPID": "105600", "LOG": str(self.log),
-               "TMPDIR": str(self.dir)}
+               "TMPDIR": str(self.dir), "WINSTEAM_PYTHON": sys.executable}
         env.update(environment)
         script = ('log() { echo "LOG $*" >> "$LOG"; }\n'
                   + self.block(helper) + "\n" + tail)
@@ -2471,7 +2474,7 @@ class GameHelperCallTests(unittest.TestCase):
                                    r'(?!\])', block, re.M)
                 self.assertTrue(calls, block)
                 for call in calls:
-                    self.assertTrue(call.endswith("python3 "), call)
+                    self.assertTrue(call.endswith('"$WINSTEAM_PYTHON" '), call)
 
 
 if __name__ == "__main__":

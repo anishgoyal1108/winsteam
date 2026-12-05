@@ -375,7 +375,8 @@ class HdrListTests(Case):
             + re.search(r'^        hdr disable .*$', function("cleanup"),
                         re.M).group(0).strip() + "\n")
         result = subprocess.run(["sh", "-c", script], capture_output=True,
-                                text=True, timeout=30)
+                                text=True, timeout=30,
+                                env=dict(os.environ, WINSTEAM_PYTHON=sys.executable))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls.read_text(), "disable DP-1,HDMI-A-1\n")

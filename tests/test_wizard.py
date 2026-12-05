@@ -2079,7 +2079,7 @@ class DonePageTests(WizardCase):
         with patch.object(wizard.subprocess, "Popen", return_value=proc) as popen:
             self.wiz._launch_launcher_and_close()
         self.assertEqual(popen.call_args.args[0],
-                         ["python3", str(self.tools / "winsteam_launcher.py")])
+                         [sys.executable, str(self.tools / "winsteam_launcher.py")])
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
 

@@ -58,7 +58,7 @@ fi
 
 # -r -: no reject file, because a build the patch does not fit is retried at every launch.
 if patch -p0 -F3 -r - "$PROTON" < "$PAYLOAD" \
-   && python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PROTON" \
+   && "${WINSTEAM_PYTHON:-python3}" -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PROTON" \
    && is_applied; then
     rm -f "$PROTON.winsteam-previous"
     echo "    applied and syntax-checked"

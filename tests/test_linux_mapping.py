@@ -337,8 +337,8 @@ class GameStartTests(unittest.TestCase):
                             "if os.environ.get('SAY'):\n"
                             "    print(os.environ['SAY'])\n")
             tool.chmod(0o644)
-            env = {"PATH": os.environ["PATH"], "CALLS": str(d / "calls"),
-                   "DIR": str(d), "APPID": "105600", "LOG": str(d / "log")}
+            env = {"PATH": os.environ["PATH"], "CALLS": str(d / "calls"), "DIR": str(d),
+                   "APPID": "105600", "LOG": str(d / "log"), "WINSTEAM_PYTHON": sys.executable}
             env.update(environment)
             result = subprocess.run(
                 ["sh", "-c", 'log() { echo "LOG $*" >> "$LOG"; }\n' + self.BLOCK.group(0)],

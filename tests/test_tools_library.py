@@ -5,6 +5,7 @@ import io
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -778,7 +779,7 @@ class WrapperHookTests(unittest.TestCase):
         return subprocess.run(
             ["sh", "-c", script], capture_output=True, text=True, timeout=30,
             env={"PATH": os.environ["PATH"], "WINSTEAM_HOME": str(self.home),
-                 "WINSTEAM_TOOLS_LIBRARY_DIR": where})
+                 "WINSTEAM_TOOLS_LIBRARY_DIR": where, "WINSTEAM_PYTHON": sys.executable})
 
     def test_the_move_runs_before_a_start_and_its_lines_are_labelled(self):
         result = self.hook('import sys\nprint("moved", sys.argv[1])\n',

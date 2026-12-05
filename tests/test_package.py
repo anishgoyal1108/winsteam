@@ -254,6 +254,15 @@ class StagedTreeTests(unittest.TestCase):
                          "export WINSTEAM_HOME\n"
                          'exec sh "$WINSTEAM_HOME/winsteam-game.sh" "$@"\n')
 
+    def test_a_python_command_takes_its_interpreter_from_the_environment_file(self):
+        self.assertEqual(staged_text(self.dest / "usr/bin/winsteam-launcher"),
+                         "#!/bin/sh\n"
+                         "WINSTEAM_HOME='/usr/lib/winsteam'\n"
+                         "export WINSTEAM_HOME\n"
+                         "WINSTEAM_ENV_ONLY=python\n"
+                         '. "$WINSTEAM_HOME/winsteam-env.sh"\n'
+                         'exec "$WINSTEAM_PYTHON" "$WINSTEAM_HOME/winsteam_launcher.py" "$@"\n')
+
     def test_the_menu_entries_run_the_commands_by_name(self):
         apps = self.dest / "usr/share/applications"
 
@@ -312,6 +321,7 @@ class StageFixture(unittest.TestCase):
                 "\n"
                 "module tool.sh\n"
                 "module tool.py\n"
+                "module winsteam-env.sh\n"
                 "data notes.txt\n"
                 "data lib/blob.so 755\n"
                 "command tool tool.sh\n"
@@ -338,6 +348,7 @@ class StageFixture(unittest.TestCase):
             (self.source / name).parent.mkdir(parents=True, exist_ok=True)
             (self.source / name).write_text(text)
             (self.source / name).chmod(0o600)
+        shutil.copy(ROOT / "winsteam-env.sh", self.source / "winsteam-env.sh")
         self.path = manifest.staging_path(self.base / "bin")
         self.dest = self.base / "dest"
 
@@ -360,6 +371,7 @@ class StageTests(StageFixture):
 
         self.assertEqual(manifest.tree(self.dest), {
             "/lib/x/tool.sh": 0o755, "/lib/x/tool.py": 0o755, "/lib/x/notes.txt": 0o644,
+            "/lib/x/winsteam-env.sh": 0o755,
             "/lib/x/lib/blob.so": 0o755, "/usr/bin/tool": 0o755, "/usr/bin/tool-py": 0o755,
             "/usr/share/applications/winsteam-launcher.desktop": 0o644,
             "/usr/share/applications/winsteam-url-handler.desktop": 0o644,
@@ -395,6 +407,8 @@ class StageTests(StageFixture):
         self.assertTrue((self.dest / "home/u/data/applications/winsteam-launcher.desktop").is_file())
         self.assertFalse((self.dest / "opt/v/share").exists())
         self.assertTrue((self.dest / "share/applications/winsteam-launcher.desktop").is_file())
+        self.assertIn("\n/share/applications/winsteam-launcher.desktop\n",
+                      self.staged("--list", "", "/top", "/bin").stdout)
 
     def test_a_wrapper_hands_the_folder_and_the_arguments_to_its_module(self):
         lib = self.base / "it's a $HOME/lib"
@@ -407,6 +421,44 @@ class StageTests(StageFixture):
 
         self.assertEqual(shell.stdout, f"{lib}|a b|c|")
         self.assertEqual(python.stdout, f"{lib}|a b|c\n")
+
+    def test_a_python_wrapper_runs_the_installs_own_interpreter_when_there_is_one(self):
+        lib = self.base / "own lib"
+        self.staged("", str(lib), str(self.base / "own bin"))
+        own = lib / "venv/bin/python3"
+        own.parent.mkdir(parents=True)
+        own.write_text('#!/bin/sh\ncase "$1" in -c) echo 3.12 ;; *) printf \'own|%s|\' "$@" ;; esac\n')
+        own.chmod(0o755)
+
+        result = subprocess.run([str(self.base / "own bin/tool-py"), "a b"],
+                                capture_output=True, text=True)
+
+        self.assertEqual((result.stdout, result.stderr), (f"own|{lib}/tool.py|own|a b|", ""))
+
+    def test_a_python_wrapper_gives_its_module_the_interpreter_and_no_other_setting(self):
+        (self.source / "tool.py").write_text(
+            "import os\nprint(sorted(k for k in os.environ if k.startswith('WINSTEAM_')))\n")
+        self.staged("", str(self.base / "lib"), str(self.base / "bin4"))
+
+        result = subprocess.run([str(self.base / "bin4/tool-py")], capture_output=True, text=True,
+                                env={"PATH": os.environ["PATH"], "HOME": str(self.base)})
+
+        self.assertEqual(result.stdout,
+                         "['WINSTEAM_HOME', 'WINSTEAM_PYTHON', 'WINSTEAM_PYTHON_CHECKED']\n")
+
+    def test_a_python_wrapper_refuses_an_interpreter_too_old_before_the_module_runs(self):
+        lib = self.base / "old lib"
+        self.staged("", str(lib), str(self.base / "old bin"))
+        own = lib / "venv/bin/python3"
+        own.parent.mkdir(parents=True)
+        own.write_text('#!/bin/sh\ncase "$1" in -c) echo 3.9 ;; *) echo ran ;; esac\n')
+        own.chmod(0o755)
+
+        result = subprocess.run([str(self.base / "old bin/tool-py")], capture_output=True, text=True)
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr,
+                         f"WinSteam needs Python 3.10 or newer; {own} is Python 3.9\n")
 
     def test_a_wrapper_exports_the_folder_to_what_its_module_starts(self):
         (self.source / "tool.sh").write_text('sh -c \'printf %s "$WINSTEAM_HOME"\'\n')
@@ -468,11 +520,17 @@ class StageTests(StageFixture):
         os.symlink(victim, lib / "notes.txt")
         (lib / "tool.sh").write_text("old\n")
         (lib / "tool.sh").chmod(0o444)
+        for linked in ("bin3/tool", "share/applications/winsteam-launcher.desktop",
+                       "share/icons/hicolor/16x16/apps/winsteam.png"):
+            (self.base / linked).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(victim, self.base / linked)
         self.staged("", str(lib), str(self.base / "bin3"))
         self.staged("", str(lib), str(self.base / "bin3"))
 
         self.assertEqual(victim.read_text(), "not ours\n")
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o644)
         self.assertFalse((lib / "notes.txt").is_symlink())
+        self.assertFalse((self.base / "bin3/tool").is_symlink())
         self.assertEqual(staged_text(lib / "tool.sh"), self.FILES["tool.sh"])
 
     def test_another_manifest_can_be_named(self):
