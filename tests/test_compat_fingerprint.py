@@ -1601,6 +1601,72 @@ class WorksTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("does not apply", why)
 
+    def stock_proton(self):
+        """A script the payload's hunks all fit, with the D7VK switch and without the marker."""
+        from test_proton_patch import PATCH, preimage
+        return preimage(PATCH.read_text()) + 'if "d7vkddraw" in compat_config: pass\n'
+
+    def works_without_patch(self, tool):
+        """`works` run on a PATH that holds no patch program."""
+        from test_proton_patch import tools_path
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "winsteam_compat.py"), "works", str(tool)],
+            capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, PATH=tools_path(self.tmp / "tools")))
+
+    def test_without_the_patch_program_a_stock_script_the_patch_fits_works(self):
+        tool = make_tree(self.tmp / "build", proton=self.stock_proton())
+
+        result = self.works_without_patch(tool)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "WinSteam's required patches fit this build\n", ""))
+        self.assertEqual((tool / "proton").read_text(), self.stock_proton())
+
+    def test_without_the_patch_program_a_script_the_patch_does_not_fit_does_not(self):
+        tool = make_tree(self.tmp / "build", proton=UNPATCHABLE_PROTON)
+
+        result = self.works_without_patch(tool)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "the native-Steam proton patch does not apply\n", ""))
+
+    def test_without_the_patch_program_the_kept_original_is_what_is_tried(self):
+        tool = make_tree(self.tmp / "build", proton=UNPATCHABLE_PROTON)
+        (tool / "proton.orig").write_text(self.stock_proton())
+
+        self.assertEqual(self.works_without_patch(tool).returncode, 0)
+
+    def test_without_the_patch_program_a_payload_that_cannot_be_read_is_no_verdict(self):
+        self.assertTrue(hasattr(compat, "diff_fits"), "winsteam_compat has no diff_fits")
+        tool = make_tree(self.tmp / "build", proton=self.stock_proton())
+        patches = self.tmp / "patches"
+        shutil.copytree(ROOT / "patches" / "data" / "d7vk-steam-overlay",
+                        patches / "data" / "d7vk-steam-overlay")
+
+        with patch.object(compat.shutil, "which", return_value=None):
+            with self.assertRaises(compat.CompatError) as caught:
+                compat.works(tool, patches)
+
+        self.assertIn("wineland-local-proton.patch", str(caught.exception))
+
+    @unittest.skipUnless(shutil.which("patch"), "no patch program")
+    def test_with_the_patch_program_it_is_asked_and_the_helper_is_not(self):
+        self.assertTrue(hasattr(compat, "diff_fits"), "winsteam_compat has no diff_fits")
+        tool = make_tree(self.tmp / "build", proton=self.stock_proton())
+        real = subprocess.run
+        calls = []
+
+        def run(argv, **keywords):
+            calls.append(argv[:7])
+            return real(argv, **keywords)
+
+        with patch.object(compat, "diff_fits", side_effect=AssertionError("asked")), \
+                patch.object(compat.subprocess, "run", run):
+            self.assertEqual(compat.works(tool, ROOT / "patches"), (True, ""))
+
+        self.assertEqual(calls, [["patch", "--dry-run", "-s", "-p0", "-F3", "-o", "/dev/null"]])
+
     def test_a_proton_without_d7vk_support_does_not(self):
         tool = make_tree(
             self.tmp / "build",

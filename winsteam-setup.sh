@@ -129,7 +129,7 @@ need() { MISSING="${MISSING:+$MISSING; }$1"; }
 
 preflight() {
     MISSING=""
-    for c in curl tar patch "$WINSTEAM_PYTHON"; do
+    for c in curl tar "$WINSTEAM_PYTHON"; do
         have "$c" || need "the command $c"
     done
     "$WINSTEAM_PYTHON" -c "import pefile" 2>/dev/null \

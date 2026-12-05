@@ -8,6 +8,9 @@ TARGET=${2:?usage: $0 MODE TOOL_DIR}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 PAYLOAD="$ROOT/data/wineland-local-proton.patch"
 PROTON="$TARGET/proton"
+# WINSTEAM_HOME first: with WINSTEAM_PATCH_DIR set, the parent of patches/ holds no python.
+COMPAT="${WINSTEAM_HOME:-$(dirname -- "$ROOT")}/winsteam_compat.py"
+[ -f "$COMPAT" ] || COMPAT="$(dirname -- "$ROOT")/winsteam_compat.py"
 
 [ -f "$PAYLOAD" ] || { echo "ERROR: missing payload: $PAYLOAD" >&2; exit 1; }
 [ -f "$PROTON" ] || { echo "ERROR: missing proton script: $PROTON" >&2; exit 1; }
@@ -17,9 +20,26 @@ is_applied() {
     grep -qE 'bypassing (the )?builtin steam\.exe stub' "$PROTON" 2>/dev/null
 }
 
+# Without the patch program, winsteam_compat.py places the hunks the same way, with no fuzz.
+have_patch() { command -v patch >/dev/null 2>&1; }
+run_python() { "${WINSTEAM_PYTHON:-python3}" "$@"; }
+
 # -f, not --batch: --batch ignores -R for an unapplied patch and calls a stock proton patched.
 is_current() {
-    patch -f -s -p0 -R -F0 --dry-run "$PROTON" < "$PAYLOAD" >/dev/null 2>&1
+    if have_patch; then
+        patch -f -s -p0 -R -F0 --dry-run "$PROTON" < "$PAYLOAD" >/dev/null 2>&1
+    else
+        run_python "$COMPAT" diff-applied "$PROTON" "$PAYLOAD" >/dev/null 2>&1
+    fi
+}
+
+# -r -: no reject file, because a build the patch does not fit is retried at every launch.
+put_in() {
+    if have_patch; then
+        patch -p0 -F3 -r - "$PROTON" < "$PAYLOAD"
+    else
+        run_python "$COMPAT" apply-diff "$PROTON" "$PAYLOAD"
+    fi
 }
 
 if [ "$MODE" = check ]; then
@@ -56,9 +76,8 @@ else
     [ -f "$PROTON.orig" ] || cp -p "$PROTON" "$PROTON.orig"
 fi
 
-# -r -: no reject file, because a build the patch does not fit is retried at every launch.
-if patch -p0 -F3 -r - "$PROTON" < "$PAYLOAD" \
-   && "${WINSTEAM_PYTHON:-python3}" -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PROTON" \
+if put_in \
+   && run_python -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PROTON" \
    && is_applied; then
     rm -f "$PROTON.winsteam-previous"
     echo "    applied and syntax-checked"

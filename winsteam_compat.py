@@ -7,13 +7,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
 import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
 from collections.abc import Sequence
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
 
 # Bumped when the component set changes; part of the hashed input, so old indexes do not match.
 SCHEMA = 1
@@ -544,6 +546,163 @@ def whitelisted(index: Index) -> list[str]:
     return sorted(tags, key=order, reverse=True)
 
 
+HUNK_HEADER = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+NO_NEWLINE = b"\\"
+
+
+class Hunk(NamedTuple):
+    """One hunk of a unified diff: where each side starts, and its lines as (sign, bytes)."""
+    old_start: int
+    new_start: int
+    body: list[tuple[bytes, bytes]]
+
+
+def _lines(data: bytes) -> list[bytes]:
+    """Lines with their newline; a last line without one stays without."""
+    parts = data.split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
+def parse_diff(data: bytes) -> list[Hunk]:
+    """The hunks of a unified diff of one file; anything else in it is an error."""
+    lines = _lines(data)
+    at = 0
+    while at < len(lines) and not lines[at].startswith(b"@@ "):
+        at += 1
+    hunks: list[Hunk] = []
+    while at < len(lines):
+        header = HUNK_HEADER.match(lines[at])
+        if not header:
+            raise CompatError(f"not a unified diff of one file (line {at + 1})")
+        old_start, old_count, new_start, new_count = (
+            1 if number is None else int(number) for number in header.groups())
+        # A side that starts at line 0 makes or removes a file, which the patch program treats apart.
+        if not old_start or not new_start:
+            raise CompatError(f"the diff makes or empties a file (line {at + 1})")
+        at += 1
+        body: list[tuple[bytes, bytes]] = []
+        while old_count or new_count:
+            sign = lines[at][:1] if at < len(lines) else b""
+            if sign not in (b" ", b"-", b"+"):
+                raise CompatError(f"a hunk of the diff ends early (line {at + 1})")
+            old_count -= sign != b"+"
+            new_count -= sign != b"-"
+            if old_count < 0 or new_count < 0:
+                raise CompatError(f"a hunk of the diff is longer than it says (line {at + 1})")
+            body.append((sign, lines[at][1:]))
+            at += 1
+            if at < len(lines) and lines[at].startswith(NO_NEWLINE):
+                body[-1] = (sign, body[-1][1].removesuffix(b"\n"))
+                at += 1
+        hunks.append(Hunk(old_start, new_start, body))
+    if not hunks:
+        raise CompatError("the diff has no hunk")
+    return hunks
+
+
+def _locate(lines: list[bytes], pattern: list[bytes], first: int, guess: int,
+            frozen: int, lead: int, trail: int) -> int | None:
+    """The line a hunk goes at by GNU patch's search with no fuzz, or None."""
+    def fits(where: int) -> bool:
+        return where >= 1 and lines[where - 1:where - 1 + len(pattern)] == pattern
+
+    last = len(lines) - len(pattern) + 1
+    low = frozen + 1
+    # Less context before than after means the top of the file, less after than before its end.
+    if lead < trail and first <= 1:
+        return 1 if fits(1) else None
+    if trail < lead:
+        return last if last >= low and fits(last) else None
+    down = guess - low
+    for offset in range(max(last - guess, down) + 1):
+        if fits(guess + offset):
+            return guess + offset
+        if 0 < offset <= down and fits(guess - offset):
+            return guess - offset
+    return None
+
+
+def patched(data: bytes, diff: bytes, reverse: bool = False) -> bytes | None:
+    """`data` with the diff put in, or taken out again; None when a hunk does not fit exactly."""
+    lines = _lines(data)
+    out: list[bytes] = []
+    frozen = 0
+    drift = 0
+    for hunk in parse_diff(diff):
+        body = hunk.body
+        first = hunk.old_start
+        if reverse:
+            body = [({b"-": b"+", b"+": b"-"}.get(sign, sign), line) for sign, line in body]
+            first = hunk.new_start
+        pattern = [line for sign, line in body if sign != b"+"]
+        first += not pattern
+        signs = [sign for sign, _ in body]
+        lead = next((i for i, sign in enumerate(signs) if sign != b" "), len(signs))
+        trail = next((i for i, sign in enumerate(reversed(signs)) if sign != b" "), len(signs))
+        where = _locate(lines, pattern, first, first + drift, frozen, lead, trail)
+        if where is None:
+            return None
+        drift = where - first
+        passed = 0
+        for sign, line in body:
+            if sign == b" ":
+                passed += 1
+                continue
+            upto = where + passed - 1
+            if upto < frozen:
+                return None
+            out += lines[frozen:upto]
+            frozen = upto
+            if sign == b"-":
+                frozen += 1
+                passed += 1
+            else:
+                out.append(line)
+    out += lines[frozen:]
+    # Only the last line may lack its newline; the patch program gives one to any other.
+    return b"".join(line if line.endswith(b"\n") else line + b"\n"
+                    for line in out[:-1]) + b"".join(out[-1:])
+
+
+def _diff_inputs(target: str | Path, diff: str | Path) -> tuple[bytes, bytes]:
+    try:
+        return Path(target).read_bytes(), Path(diff).read_bytes()
+    except OSError as exc:
+        raise CompatError(f"cannot read {exc.filename}: {exc.strerror}") from exc
+
+
+def diff_fits(target: str | Path, diff: str | Path) -> bool:
+    """Whether the diff goes into the file without fuzz; nothing is written."""
+    return patched(*_diff_inputs(target, diff)) is not None
+
+
+def diff_applied(target: str | Path, diff: str | Path) -> bool:
+    """Whether the file holds the diff, in that it comes out again without fuzz."""
+    return patched(*_diff_inputs(target, diff), reverse=True) is not None
+
+
+def apply_diff(target: str | Path, diff: str | Path) -> bool:
+    """Put the diff into the file, all of it or nothing; False when a hunk does not fit."""
+    target = Path(target)
+    result = patched(*_diff_inputs(target, diff))
+    if result is None:
+        return False
+    # A new file renamed over the old one, as the patch program does, with the old one's mode.
+    scratch = target.with_name(f"{target.name}.winsteam-new.{os.getpid()}")
+    try:
+        scratch.write_bytes(result)
+        scratch.chmod(stat.S_IMODE(target.stat().st_mode))
+        scratch.replace(target)
+    except OSError as exc:
+        raise CompatError(f"cannot write {target}: {exc}") from exc
+    finally:
+        scratch.unlink(missing_ok=True)
+    return True
+
+
 # What patches/10-proton-native-steam.sh leaves behind, and greps for.
 PROTON_MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
 
@@ -585,14 +744,19 @@ def unfit(tool_dir: str | Path, patches_dir: str | Path) -> list[str]:
     if not PROTON_MARKER.search(text):
         source = stock_proton if stock_proton.is_file() else proton
         payload = patches / "data" / "wineland-local-proton.patch"
-        try:
-            result = subprocess.run(
-                ["patch", "--dry-run", "-s", "-p0", "-F3", "-o", "/dev/null",
-                 str(source), "-i", str(payload)],
-                capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise CompatError(f"cannot run patch: {exc}") from exc
-        if result.returncode != 0:
+        if shutil.which("patch"):
+            try:
+                result = subprocess.run(
+                    ["patch", "--dry-run", "-s", "-p0", "-F3", "-o", "/dev/null",
+                     str(source), "-i", str(payload)],
+                    capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise CompatError(f"cannot run patch: {exc}") from exc
+            fits = result.returncode == 0
+        else:
+            # Without the patch program the same placement is tried here, with no fuzz.
+            fits = diff_fits(source, payload)
+        if not fits:
             found.append("the native-Steam proton patch does not apply")
     if "d7vkddraw" not in text:
         # Which D7VK such a build carries, if any, is then beside the point.
@@ -665,7 +829,9 @@ def main(argv: list[str]) -> int:
               "                                  the ones in this tree)\n"
               "  index-refresh [--force] URL CACHE SHIPPED\n"
               "                                  fetch a newer index\n"
-              "  index-info URL CACHE SHIPPED    where the index comes from",
+              "  index-info URL CACHE SHIPPED    where the index comes from\n"
+              "  apply-diff FILE DIFF            put a diff in, with no fuzz\n"
+              "  diff-applied FILE DIFF          does the file hold that diff",
               file=sys.stderr)
         return 2
     command = argv[1]
@@ -774,6 +940,14 @@ def main(argv: list[str]) -> int:
         if command == "index-info":
             print("\n".join(index_info(argv[2], argv[3], argv[4])))
             return 0
+        if command == "apply-diff":
+            if apply_diff(argv[2], argv[3]):
+                return 0
+            print(f"the diff does not go into {argv[2]} without fuzz; "
+                  "nothing was written", file=sys.stderr)
+            return 1
+        if command == "diff-applied":
+            return 0 if diff_applied(argv[2], argv[3]) else 1
         if command == "index-whitelist":
             # One tag per line, newest build first.
             for tag in whitelisted(merge_indexes(argv[2:])):

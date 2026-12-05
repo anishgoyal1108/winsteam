@@ -364,7 +364,7 @@ class NoBarePythonTests(unittest.TestCase):
         setup = (ROOT / "winsteam-setup.sh").read_text()
         update = (ROOT / "winsteam-update.sh").read_text()
 
-        self.assertIn('for c in curl tar patch "$WINSTEAM_PYTHON"; do', setup)
+        self.assertIn('for c in curl tar "$WINSTEAM_PYTHON"; do', setup)
         self.assertIn('"$WINSTEAM_PYTHON" -c "import pefile"', setup)
         self.assertIn('have "$WINSTEAM_PYTHON" || die "python3 is required"', update)
 

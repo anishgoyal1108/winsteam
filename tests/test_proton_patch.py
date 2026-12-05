@@ -4,12 +4,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "patches" / "10-proton-native-steam.sh"
+COMPAT = ROOT / "winsteam_compat.py"
 PATCH = ROOT / "patches" / "data" / "wineland-local-proton.patch"
 MARKER = re.compile(r"bypassing (the )?builtin steam\.exe stub")
 
@@ -32,6 +34,25 @@ def preimage(text):
         lines += [f"# filler {len(lines)} {n}" for n in range(8)]
     lines.append("'''")
     return "\n".join(lines) + "\n"
+
+
+def tools_path(directory, *more):
+    """A PATH of what the module calls, and no patch program on it."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("sh", "grep", "cp", "mv", "rm", "dirname", *more):
+        if not (directory / name).exists():
+            os.symlink(shutil.which(name), directory / name)
+    return str(directory)
+
+
+def recorder(path, record, real):
+    """A program that notes its arguments, one call a line, and then runs the real one."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{record}'\nexec '{real}' \"$@\"\n")
+    path.chmod(0o755)
+    return str(path)
 
 
 class PatchContentTests(unittest.TestCase):
@@ -98,9 +119,23 @@ class ModuleTestCase(unittest.TestCase):
         self.proton.write_text(preimage(PATCH.read_text()))
         self.proton.chmod(0o755)
 
-    def run_module(self, mode, module=MODULE):
-        return subprocess.run(["sh", str(module), mode, str(self.tool)],
-                              capture_output=True, text=True, timeout=60)
+    # Whether the module finds the patch program; without it the helper beside it does the work.
+    PATCH_ON_PATH = True
+
+    def environment(self, **extra):
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith("WINSTEAM_")}
+        environment["WINSTEAM_PYTHON"] = sys.executable
+        if not self.PATCH_ON_PATH:
+            environment["PATH"] = tools_path(self.tmp / "tools")
+            environment["WINSTEAM_HOME"] = str(ROOT)
+        environment.update(extra)
+        return {key: value for key, value in environment.items() if value is not None}
+
+    def run_module(self, mode, module=MODULE, tool=None, **extra):
+        return subprocess.run(["sh", str(module), mode, str(tool or self.tool)],
+                              capture_output=True, text=True, timeout=60,
+                              env=self.environment(**extra))
 
     def older_module(self):
         """The same module with the patch lacking its newest hunk, the overlay-layer one."""
@@ -233,6 +268,168 @@ class OlderPatchTests(ModuleTestCase):
         self.assertIn("no", result.stderr)
         self.assertIn("proton.orig", result.stderr)
         self.assertEqual(self.proton.read_text(), self.older)
+
+
+class ApplyWithoutPatchTests(ApplyTests):
+    """The same on a PATH with no patch program."""
+
+    PATCH_ON_PATH = False
+
+
+class OlderPatchWithoutPatchTests(OlderPatchTests):
+    """The same on a PATH with no patch program."""
+
+    PATCH_ON_PATH = False
+
+
+class FallbackTests(ModuleTestCase):
+    """The module with and without the patch program: who is asked, and that both write the same."""
+
+    def other_tool(self, name, text=None):
+        tool = self.tmp / name
+        tool.mkdir()
+        (tool / "proton").write_text(self.proton.read_text() if text is None else text)
+        (tool / "proton").chmod(0o755)
+        return tool
+
+    def without_patch(self, **extra):
+        extra.setdefault("PATH", tools_path(self.tmp / "tools"))
+        extra.setdefault("WINSTEAM_HOME", str(ROOT))
+        return extra
+
+    def files(self, tool):
+        return {path.name: (path.read_bytes(), path.stat().st_mode & 0o777)
+                for path in Path(tool).iterdir()}
+
+    def test_both_ways_write_the_same_files(self):
+        other = self.other_tool("other")
+
+        with_patch = self.run_module("apply")
+        without = self.run_module("apply", tool=other, **self.without_patch())
+
+        self.assertEqual(with_patch.returncode, 0, with_patch.stderr)
+        self.assertEqual((without.returncode, without.stderr), (0, ""))
+        self.assertEqual(without.stdout, "    applied and syntax-checked\n")
+        self.assertEqual(self.files(other), self.files(self.tool))
+        self.assertEqual(sorted(self.files(other)), ["proton", "proton.orig"])
+        self.assertEqual(self.files(other)["proton"][1], 0o755)
+
+    def test_both_ways_agree_on_a_script_whose_lines_moved(self):
+        first, rest = self.proton.read_text().split("\n", 1)
+        moved = first + "\n" + "# a line above\n" * 5 + rest
+        self.proton.write_text(moved)
+        other = self.other_tool("other")
+
+        with_patch = self.run_module("apply")
+        without = self.run_module("apply", tool=other, **self.without_patch())
+
+        self.assertEqual((with_patch.returncode, without.returncode), (0, 0),
+                         with_patch.stderr + without.stderr)
+        self.assertEqual(self.files(other), self.files(self.tool))
+        self.assertEqual(self.run_module("check", tool=other, **self.without_patch()).returncode, 0)
+        self.assertEqual(self.run_module("check", tool=other).returncode, 0)
+        self.assertEqual(self.run_module("check", **self.without_patch()).returncode, 0)
+
+    def needs_fuzz(self):
+        """The fixture with the first context line of the second hunk changed."""
+        _header, body = hunks(PATCH.read_text())
+        block = "".join(line[1:] + "\n" for line in body[1].splitlines()[1:]
+                        if line.startswith((" ", "-")))
+        stock = self.proton.read_text()
+        self.assertEqual(stock.count(block), 1)
+        first = block.split("\n", 1)[0]
+        return stock.replace(block, block.replace(first, first + "  # moved on", 1))
+
+    def test_a_hunk_the_patch_program_places_by_fuzz_is_refused_without_it(self):
+        stock = self.needs_fuzz()
+        self.proton.write_text(stock)
+        other = self.other_tool("other")
+
+        with_patch = self.run_module("apply")
+        without = self.run_module("apply", tool=other, **self.without_patch())
+
+        self.assertEqual(with_patch.returncode, 0, with_patch.stderr)
+        self.assertIn("fuzz", with_patch.stdout)
+        self.assertEqual(without.returncode, 1)
+        self.assertIn(f"the diff does not go into {other}/proton without fuzz", without.stderr)
+        self.assertIn(f"ERROR: proton patch failed; restored {other}/proton.orig", without.stderr)
+        self.assertEqual((other / "proton").read_text(), stock)
+        self.assertEqual(sorted(self.files(other)), ["proton", "proton.orig"])
+        self.assertEqual(self.run_module("check", tool=other, **self.without_patch()).returncode, 1)
+
+    def test_without_the_patch_program_the_helper_is_asked_by_the_chosen_interpreter(self):
+        record = self.tmp / "python-calls"
+        python = recorder(self.tmp / "stand-in/python", record, sys.executable)
+
+        applied = self.run_module("apply", **self.without_patch(WINSTEAM_PYTHON=python))
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(record.read_text().splitlines()[:2], [
+            f"{COMPAT} diff-applied {self.proton} {PATCH}",
+            f"{COMPAT} apply-diff {self.proton} {PATCH}"])
+
+    def test_with_the_patch_program_it_is_asked_and_the_helper_is_not(self):
+        calls = self.tmp / "patch-calls"
+        record = self.tmp / "python-calls"
+        recorder(self.tmp / "front/patch", calls, shutil.which("patch"))
+        python = recorder(self.tmp / "stand-in/python", record, sys.executable)
+
+        applied = self.run_module("apply", WINSTEAM_PYTHON=python, WINSTEAM_HOME=str(ROOT),
+                                  PATH=f"{self.tmp / 'front'}{os.pathsep}{os.environ['PATH']}")
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(calls.read_text().splitlines(), [
+            f"-f -s -p0 -R -F0 --dry-run {self.proton}", f"-p0 -F3 -r - {self.proton}"])
+        self.assertNotIn("winsteam_compat.py", record.read_text())
+
+    def test_without_an_interpreter_named_it_is_python3(self):
+        directory = tools_path(self.tmp / "with-python")
+        record = self.tmp / "python-calls"
+        recorder(Path(directory) / "python3", record, sys.executable)
+
+        applied = self.run_module("apply", **self.without_patch(PATH=directory, WINSTEAM_PYTHON=None))
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn(f"{COMPAT} apply-diff {self.proton} {PATCH}\n", record.read_text())
+
+    def test_the_helper_is_found_beside_the_patches_folder_without_winsteam_home(self):
+        applied = self.run_module("apply", **self.without_patch(WINSTEAM_HOME=None))
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(self.run_module("check", **self.without_patch(WINSTEAM_HOME=None)).returncode, 0)
+
+    def test_a_winsteam_home_without_the_helper_leaves_the_one_beside_the_patches_folder(self):
+        empty = self.tmp / "empty home"
+        empty.mkdir()
+
+        applied = self.run_module("apply", **self.without_patch(WINSTEAM_HOME=str(empty)))
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+    def test_the_helper_in_winsteam_home_comes_before_the_one_beside_the_patches_folder(self):
+        module = self.older_module()
+        (module.parent / "data" / PATCH.name).write_text(PATCH.read_text())
+        (module.parent.parent / "winsteam_compat.py").write_text("raise SystemExit(7)\n")
+
+        applied = self.run_module("apply", module, **self.without_patch())
+
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+    def test_with_no_helper_anywhere_nothing_is_changed_and_the_reason_is_shown(self):
+        module = self.older_module()
+        stock = self.proton.read_text()
+        empty = self.tmp / "empty home"
+        empty.mkdir()
+
+        checked = self.run_module("check", module, **self.without_patch(WINSTEAM_HOME=str(empty)))
+        applied = self.run_module("apply", module, **self.without_patch(WINSTEAM_HOME=str(empty)))
+
+        self.assertEqual((checked.returncode, checked.stderr),
+                         (1, "    proton native-Steam patch is missing\n"))
+        self.assertEqual(applied.returncode, 1)
+        self.assertIn("winsteam_compat.py", applied.stderr)
+        self.assertIn("ERROR: proton patch failed; restored", applied.stderr)
+        self.assertEqual(self.proton.read_text(), stock)
 
 
 @unittest.skipUnless(

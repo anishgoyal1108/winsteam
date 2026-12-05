@@ -1021,6 +1021,36 @@ class HandlerEntryHideTests(SetupStagesTestCase):
                          self.text("steam.desktop").splitlines())
 
 
+class PreflightToolTests(SetupStagesTestCase):
+    """What the preflight names as missing among the programs."""
+
+    def path_without(self, *names):
+        """Every program on PATH but the named ones, as links in one folder."""
+        directory = self.base / "all-but"
+        directory.mkdir()
+        for folder in reversed(os.environ["PATH"].split(os.pathsep)):
+            for program in (Path(folder).iterdir() if Path(folder).is_dir() else ()):
+                if program.name not in names and not (directory / program.name).is_symlink():
+                    os.symlink(program, directory / program.name)
+        return f"{self.bin}{os.pathsep}{directory}"
+
+    def missing(self, result):
+        return [line for line in result.stdout.splitlines() if "the command " in line]
+
+    def test_a_host_without_the_patch_program_lacks_nothing(self):
+        result = self.setup("preflight", PATH=self.path_without("patch"))
+
+        self.assertEqual(self.missing(result), [])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_host_without_curl_or_tar_is_told_so(self):
+        result = self.setup("preflight", PATH=self.path_without("curl", "tar"))
+
+        self.assertEqual(self.missing(result), ["missing: the command curl; the command tar",
+                                                "@@DONE fail missing: the command curl; the command tar"])
+        self.assertNotEqual(result.returncode, 0)
+
+
 class AdoptedInstallCompatDirTests(SetupStagesTestCase):
     """--migrate-from a whole installation moves the derived compat folder and keeps a set one."""
 
