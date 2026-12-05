@@ -13,6 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APPID = "220"
 LIBRARY = "libgamemodeauto.so.0"
+CLIENT_LIBRARY = "libgamemode.so.0"
+# What the client is started with: the second name is the library the first one opens.
+PRELOAD = f"{LIBRARY}:{CLIENT_LIBRARY}"
 # A library every process can load, standing in for a preload the caller already had.
 EARLIER = "libm.so.6"
 # The entry point stand-in names itself with the verb it was given: this one starts the client.
@@ -110,6 +113,11 @@ class LaunchCase(unittest.TestCase):
         # Not a library, so the loader gives up on the name and no process registers anywhere.
         (self.base / "lib").mkdir()
         (self.base / "lib" / LIBRARY).write_text("not a library\n")
+        (self.base / "lib" / CLIENT_LIBRARY).write_text("not a library\n")
+        # A system with both of GameMode's libraries, as its package installs them.
+        (self.base / "root" / "usr" / "lib").mkdir(parents=True)
+        for name in (LIBRARY, CLIENT_LIBRARY):
+            (self.base / "root" / "usr" / "lib" / name).write_text("")
         (self.base / "run").mkdir()
         self.steam = self.base / "steam"
         tool = self.steam / "compatibilitytools.d" / "a-build"
@@ -225,9 +233,9 @@ class PreloadTests(LaunchCase):
     def test_the_client_gets_the_library_and_the_helpers_do_not(self):
         self.launch()
 
-        self.assertEqual(self.preloads(CLIENT), {LIBRARY})
+        self.assertEqual(self.preloads(CLIENT), {PRELOAD})
         self.assertEqual(self.seen_by("waitforexitandrun")["LD_PRELOAD"],
-                         LIBRARY)
+                         PRELOAD)
         for helper in ("sleep", "pgrep", "grep", "entry runinprefix",
                        "proton runinprefix"):
             with self.subTest(helper=helper):
@@ -237,7 +245,7 @@ class PreloadTests(LaunchCase):
     def test_it_follows_a_preload_the_caller_already_had(self):
         self.launch(LD_PRELOAD=EARLIER)
 
-        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{PRELOAD}"})
         for helper in ("sleep", "pgrep", "grep", "proton runinprefix"):
             with self.subTest(helper=helper):
                 self.assertEqual(self.preloads(helper), {EARLIER})
@@ -247,13 +255,13 @@ class PreloadTests(LaunchCase):
 
         self.launch()
 
-        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{PRELOAD}"})
         self.assertEqual(self.preloads("sleep"), {""})
 
     def test_it_follows_a_preload_from_the_global_environment(self):
         self.launch(WINSTEAM_GLOBAL_ENV=f"LD_PRELOAD={EARLIER}")
 
-        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{PRELOAD}"})
         self.assertEqual(self.preloads("sleep"), {""})
 
     def test_without_gamemode_nothing_is_preloaded(self):
@@ -289,6 +297,7 @@ class GameModeSearchTests(LaunchCase):
     def setUp(self):
         super().setUp()
         (self.bin / "gamemoderun").unlink()
+        shutil.rmtree(self.base / "root")
         plain = self.base / "plain"
         plain.mkdir()
         for name in HOST_TOOLS:
@@ -337,6 +346,71 @@ class GameModeSearchTests(LaunchCase):
         self.assertIn(LIBRARY, "".join(self.preloads(CLIENT)))
 
 
+class ClientLibraryTests(LaunchCase):
+    """The library that talks to the daemon is preloaded beside the one that registers the game."""
+
+    FOLDERS = ("usr/lib", "usr/lib64", "usr/lib/x86_64-linux-gnu")
+
+    def system_with(self, folder, *names):
+        """A system whose only GameMode libraries are these, in this folder."""
+        shutil.rmtree(self.base / "root", ignore_errors=True)
+        self.record.unlink(missing_ok=True)
+        (self.base / "root" / folder).mkdir(parents=True)
+        for name in names:
+            (self.base / "root" / folder / name).write_text("")
+
+    def test_both_go_to_the_client_in_the_order_the_loader_needs(self):
+        output = self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {"libgamemodeauto.so.0:libgamemode.so.0"})
+        self.assertIn("  gamemode: game will register itself "
+                      "(libgamemodeauto and libgamemode preloaded)\n", output)
+
+    def test_the_log_names_what_was_preloaded(self):
+        self.launch()
+
+        log = (self.base / "state" / "logs" / "winsteam-game.log").read_text()
+        self.assertIn(f"gamemode via LD_PRELOAD={PRELOAD}\n", log)
+
+    def test_the_helpers_of_the_launch_get_neither(self):
+        self.launch()
+
+        for helper in ("sleep", "pgrep", "grep", "entry runinprefix", "proton runinprefix"):
+            with self.subTest(helper=helper):
+                self.assertEqual(self.preloads(helper), {""})
+
+    def test_the_client_library_is_found_in_every_folder(self):
+        for folder in self.FOLDERS:
+            with self.subTest(folder=folder):
+                self.system_with(folder, CLIENT_LIBRARY)
+
+                self.launch()
+
+                self.assertEqual(self.preloads(CLIENT), {PRELOAD})
+
+    def test_a_system_without_the_client_library_gets_the_first_alone_and_is_told(self):
+        self.system_with("usr/lib", LIBRARY)
+
+        output = self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {LIBRARY})
+        self.assertIn(
+            "  gamemode: libgamemode.so.0 was not found, so only libgamemodeauto is preloaded; "
+            "inside the Steam Linux Runtime the game may not register\n", output)
+        self.assertNotIn("game will register itself", output)
+        log = (self.base / "state" / "logs" / "winsteam-game.log").read_text()
+        self.assertIn(f"gamemode via LD_PRELOAD={LIBRARY}\n", log)
+
+    def test_under_flatpak_both_go_in_whatever_the_host_has(self):
+        self.system_with("usr/lib")
+
+        output = self.launch(WINSTEAM_FLATPAK="1")
+
+        self.assertEqual(self.preloads(CLIENT), {PRELOAD})
+        self.assertNotIn("was not found", output)
+        self.assertEqual(self.preloads("flatpak"), {""})
+
+
 class FlatpakPreloadTests(LaunchCase):
     """Under Flatpak the library is set inside the sandbox, on the entry point alone."""
 
@@ -347,7 +421,7 @@ class FlatpakPreloadTests(LaunchCase):
     def test_neither_flatpak_nor_the_sandbox_shell_gets_the_library(self):
         self.launch(WINSTEAM_FLATPAK="1")
 
-        self.assertEqual(self.preloads(CLIENT), {LIBRARY})
+        self.assertEqual(self.preloads(CLIENT), {PRELOAD})
         self.assertEqual(self.preloads("flatpak"), {""})
         self.assertEqual(self.preloads("proton runinprefix"), {""})
         self.assertEqual(set(self.options()), {"flatpak run"})
@@ -355,8 +429,8 @@ class FlatpakPreloadTests(LaunchCase):
     def test_the_callers_preload_still_crosses_with_env(self):
         self.launch(WINSTEAM_FLATPAK="1", LD_PRELOAD=EARLIER)
 
-        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{LIBRARY}"})
-        self.assertNotIn(LIBRARY, " ".join(self.preloads("flatpak")))
+        self.assertEqual(self.preloads(CLIENT), {f"{EARLIER}:{PRELOAD}"})
+        self.assertNotIn("gamemode", " ".join(self.preloads("flatpak")))
         self.assertEqual(set(self.options()),
                          {f"flatpak run --env=LD_PRELOAD={EARLIER}"})
 
@@ -391,7 +465,7 @@ class GameEnvironmentTests(LaunchCase):
         self.assertIn("client exited", log)
         client = self.seen_by("waitforexitandrun")
         self.assertEqual(client["WINSTEAM_SESSION_APPID"], APPID)
-        self.assertEqual(client["LD_PRELOAD"], LIBRARY)
+        self.assertEqual(client["LD_PRELOAD"], PRELOAD)
 
     def test_the_wrapper_is_told_whose_session_it_is(self):
         self.launch()

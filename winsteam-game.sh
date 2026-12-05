@@ -261,8 +261,14 @@ if [ "$GAME_GAMEMODE" = "1" ]; then
     if command -v gamemoderun >/dev/null 2>&1 || gamemode_library libgamemodeauto.so.0; then
         # Not a variable of the game: the wrapper preloads it into the client alone.
         GAME_PRELOAD=libgamemodeauto.so.0
-        echo "  gamemode: game will register itself (libgamemodeauto preloaded)"
-        log "gamemode via LD_PRELOAD=libgamemodeauto.so.0"
+        # Inside the runtime the first library cannot open the second, so it goes in already loaded.
+        if [ "${WINSTEAM_FLATPAK:-0}" = 1 ] || gamemode_library libgamemode.so.0; then
+            GAME_PRELOAD=libgamemodeauto.so.0:libgamemode.so.0
+            echo "  gamemode: game will register itself (libgamemodeauto and libgamemode preloaded)"
+        else
+            echo "  gamemode: libgamemode.so.0 was not found, so only libgamemodeauto is preloaded; inside the Steam Linux Runtime the game may not register"
+        fi
+        log "gamemode via LD_PRELOAD=$GAME_PRELOAD"
     else
         echo "  gamemode: requested but GameMode is not installed, skipping"
         log "gamemode requested but libgamemodeauto/gamemoderun not found"
