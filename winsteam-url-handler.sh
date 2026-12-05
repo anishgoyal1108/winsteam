@@ -29,6 +29,8 @@ deliver() {
         export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
         export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND=1
         export SteamGameId="$AID" SteamAppId="$AID"
+        # A second Proton start that logs would replace the log file the client is writing.
+        export PROTON_LOG=0
         "$RT/_v2-entry-point" --verb=runinprefix -- \
           "$TOOL/proton" runinprefix \
           "C:\\Program Files (x86)\\Steam\\steam.exe" "$URL"

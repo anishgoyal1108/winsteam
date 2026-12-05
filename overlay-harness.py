@@ -471,7 +471,7 @@ def wait_for_game(appid: str, clog_size: int, timeout: int) -> tuple[int, str]:
 _INPREFIX_SCRIPT = r'''
   S="$1"; PREFIX="$2"; TOOL="$3"; WL="$4"; AID="$5"; RT="$6"; EXE="$7"; shift 7
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
-  export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND="$WL"
+  export PROTON_NATIVE_STEAM=1 PROTON_ENABLE_WAYLAND="$WL" PROTON_LOG=0
   export SteamGameId="$AID" SteamAppId="$AID"
   "$RT/_v2-entry-point" --verb=run -- \
     "$TOOL/proton" runinprefix "$EXE" "$@"
