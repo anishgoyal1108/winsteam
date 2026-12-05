@@ -103,6 +103,7 @@ case "$1 $2" in
     "-c import "*) [ -e "$box/system-imports" ] ;;
     "-m venv")
         mkdir -p "$3/bin"
+        echo "home = /usr/bin" > "$3/pyvenv.cfg"
         [ ! -e "$box/venv-fails" ] || {{ echo "ensurepip is not available" >&2; exit 1; }}
         cp "$box/venv-python" "$3/bin/python3"
         chmod 755 "$3/bin/python3" ;;

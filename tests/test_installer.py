@@ -205,7 +205,8 @@ class PythonTests(InstallerCase):
         self.assertEqual(self.box.calls("venv"), [
             f"-m pip install --disable-pip-version-check --no-input {PINS}", IMPORTS])
         self.assertEqual(self.box.files(), dict(
-            self.box.expected(), **{"/pre fix/lib/winsteam/venv/bin/python3": 0o755}))
+            self.box.expected(), **{"/pre fix/lib/winsteam/venv/bin/python3": 0o755,
+            "/pre fix/lib/winsteam/venv/pyvenv.cfg": 0o644}))
         self.assertIn("The system's python3 lacks one of: PyQt6.QtWidgets, PyQt6.QtSvg, pefile.\n"
                       f"Making a Python environment in {self.box.lib}/venv ...\n", result.stdout)
         self.assertIn(f"  Python:   a Python environment of its own in {self.box.lib}/venv\n",
@@ -329,6 +330,7 @@ class UpgradeTests(InstallerCase):
 
         self.assertEqual(self.box.files(), dict(self.box.expected(), **{
             "/pre fix/lib/winsteam/venv/bin/python3": 0o755,
+            "/pre fix/lib/winsteam/venv/pyvenv.cfg": 0o644,
             "/pre fix/lib/winsteam/venv/lib/__pycache__/site.pyc": 0o644,
             "/pre fix/lib/winsteam/winsteam-games.conf": 0o644}))
         self.assertEqual(len(self.box.calls("venv")), 3)
