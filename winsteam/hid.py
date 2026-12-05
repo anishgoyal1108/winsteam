@@ -9,6 +9,7 @@ from typing import TypedDict
 from winsteam.env import load_config
 
 SYS_HID = Path("/sys/bus/hid/devices")
+DEV = Path("/dev")
 
 
 def hid_root():
@@ -17,8 +18,17 @@ def hid_root():
     return Path(override) if override else SYS_HID
 
 
+def dev_root():
+    """Where the device nodes are; WINSTEAM_DEV overrides it."""
+    override = os.environ.get("WINSTEAM_DEV")
+    return Path(override) if override else DEV
+
+
 # The kernel driver for Valve's controllers; a device it is bound to speaks Steam Input's protocol.
 STEAM_INPUT_DRIVER = "hid-steam"
+
+# HID_ID looks like "0003:000028DE:00001304" (bus:vendor:product).
+_HID_ID = re.compile(r"^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)$")
 
 # Wine ignores a PROTON_ENABLE_HIDRAW list longer than its buffer of this many characters.
 RAW_LIST_LIMIT = 1023
@@ -175,8 +185,7 @@ def scan() -> tuple[list[HidDevice], list[Path]]:
         if ue is None:
             unreadable.append(d)
             continue
-        # HID_ID looks like "0003:000028DE:00001304" (bus:vendor:product)
-        m = re.match(r"^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)$", ue.get("HID_ID", ""))
+        m = _HID_ID.match(ue.get("HID_ID", ""))
         if not m:
             continue
         vid, pid = int(m.group(2), 16), int(m.group(3), 16)
@@ -229,6 +238,37 @@ def raw_hid(explicit: str = "", auto: bool = True) -> RawHidAnswer:
     return answer
 
 
+def unopenable_nodes(answer: RawHidAnswer) -> list[str]:
+    """The raw HID nodes of plugged devices a session passes on that this user cannot open."""
+    passed = {tag.upper() for tag in answer["chosen"] + answer["bound"] + answer["known"]}
+    root = hid_root()
+    if not root.is_dir():
+        return []
+    found = []
+    for d in sorted(root.iterdir()):
+        m = _HID_ID.match((parse_uevent(d) or {}).get("HID_ID", ""))
+        if not m:
+            continue
+        tag = vidpid_tag(int(m.group(2), 16), int(m.group(3), 16))
+        # Every device goes raw with "1"; only a controller's node is expected to open.
+        if tag.upper() not in passed and not (
+                answer["every"] and driver_of(d) == STEAM_INPUT_DRIVER):
+            continue
+        for entry in sorted((d / "hidraw").glob("hidraw*")):
+            node = dev_root() / entry.name
+            if node.exists() and not os.access(node, os.R_OK | os.W_OK):
+                found.append(str(node))
+    return found
+
+
+def node_warning(nodes: list[str]) -> str:
+    """One clause for the session's raw HID line; "" when every node opens."""
+    if not nodes:
+        return ""
+    return (f"WARNING: this user cannot open {', '.join(nodes)}, so that controller "
+            "does not reach Windows Steam as raw HID")
+
+
 def raw_hid_value(answer: RawHidAnswer) -> str:
     """The PROTON_ENABLE_HIDRAW value for an answer of raw_hid()."""
     return ",".join(answer["chosen"] + answer["bound"] + answer["known"])
@@ -268,11 +308,17 @@ def _setting(name, default=""):
     return load_config().get(name, default)
 
 
+def session_answer() -> RawHidAnswer:
+    """raw_hid() for the settings a session starts with."""
+    return raw_hid(_setting("WINSTEAM_HIDRAW"),
+                   _setting("WINSTEAM_HIDRAW_AUTO", "1") != "0")
+
+
 def raw_list_main() -> int:
-    answer = raw_hid(_setting("WINSTEAM_HIDRAW"),
-                     _setting("WINSTEAM_HIDRAW_AUTO", "1") != "0")
+    answer = session_answer()
     print(raw_hid_value(answer))
-    print(raw_hid_reason(answer))
+    print("; ".join(part for part in (
+        raw_hid_reason(answer), node_warning(unopenable_nodes(answer))) if part))
     return 0
 
 

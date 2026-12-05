@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple
 
+from winsteam import hid
 from winsteam.env import Env
 
 TIMEOUT = 60
@@ -394,9 +395,16 @@ def override_commands(failed, *, app: str | None = None,
     return out
 
 
+RAW_HID = "Controllers (raw HID)"
+# What to do about a controller node this user cannot open; no sandbox is involved.
+RAW_HID_ADVICE = (
+    "this user cannot open {nodes}, so that controller does not reach Windows Steam as raw "
+    "HID. The udev rules for game controllers are missing: they come with Steam's own "
+    "package, or with one named steam-devices. Install them and plug the controller in again.")
+
 # Capabilities the Steam Flatpak ships with; a missing one has been revoked.
 CAPABILITY_PROBES = [
-    ("Controllers (raw HID)", "ls /dev/hidraw* >/dev/null 2>&1",
+    (RAW_HID, "ls /dev/hidraw* >/dev/null 2>&1",
      "flatpak override --user --device=all {app}"),
     ("Device enumeration (udev)", "[ -d /run/udev ]",
      "flatpak override --user --filesystem=/run/udev:ro {app}"),
@@ -411,9 +419,11 @@ class ProbeUnavailable(RuntimeError):
 
 def missing_capabilities(*, app: str | None = None,
                          env: Env) -> list[tuple[str, str]]:
-    """Capabilities the sandbox lacks, [] natively; ProbeUnavailable when it cannot be asked."""
+    """Capabilities Steam lacks, with what to do; ProbeUnavailable when the sandbox cannot be asked."""
     if not is_flatpak_backend(env):
-        return []
+        # Natively the one thing in the way is a controller node this user may not open.
+        nodes = hid.unopenable_nodes(hid.session_answer())
+        return [(RAW_HID, RAW_HID_ADVICE.format(nodes=", ".join(nodes)))] if nodes else []
     app = app or _flatpak_app(env)
     script = "\n".join(f'if {t}; then echo Y; else echo N; fi'
                        for _l, t, _f in CAPABILITY_PROBES)
@@ -480,6 +490,9 @@ def main(argv: list[str]) -> int:
     from winsteam.env import env
     if not is_flatpak_backend(env):
         print("Steam is not a Flatpak here; no overrides are needed.")
+        # Said, not counted against the install: a controller is not part of it.
+        for label, advice in missing_capabilities(env=env):
+            print(f"\n{label}: {advice}")
         return 0
     verdict = sandbox_verdict(env)
     print(report(verdict.reqs))

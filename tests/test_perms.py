@@ -950,7 +950,9 @@ class OverrideCommandTests(unittest.TestCase):
 class CapabilityTests(unittest.TestCase):
     def test_a_native_install_has_no_sandbox_capabilities_to_report(self):
         run = Mock(side_effect=AssertionError("the sandbox was consulted"))
-        with patch.object(perms.subprocess, "run", run):
+        # No device tree, so this machine's controllers are not read.
+        with patch.object(perms.subprocess, "run", run), \
+                patch.dict(os.environ, {"WINSTEAM_SYS_HID": "/nonexistent/hid"}):
             self.assertEqual(perms.missing_capabilities(env=make_env()), [])
 
         run.assert_not_called()
