@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +12,7 @@ STAGE = ROOT / "packaging" / "stage.sh"
 # What a route's scripts call; a PATH of these alone has no icon converter.
 STAGING_TOOLS = (
     "sh", "bash", "cat", "cp", "rm", "mkdir", "chmod", "dirname", "sed",
-    "install", "find", "sort", "rmdir", "id", "env", "grep", "ls", "tr",
+    "install", "find", "sort", "rmdir", "id", "env", "grep", "ls", "tr", "mktemp",
 )
 
 RSVG_STAND_IN = (
@@ -91,3 +92,110 @@ def staging_path(directory, rsvg=True):
         converter.write_text(RSVG_STAND_IN)
         converter.chmod(0o755)
     return str(directory)
+
+
+SYSTEM_PYTHON = """#!/bin/sh
+# The system's python3: answers from the files beside it and makes a stand-in environment.
+box={box}
+printf '%s\\n' "$*" >> "$box/python-calls"
+case "$1 $2" in
+    "-c import sys"*) cat "$box/version" ;;
+    "-c import "*) [ -e "$box/system-imports" ] ;;
+    "-m venv")
+        mkdir -p "$3/bin"
+        [ ! -e "$box/venv-fails" ] || {{ echo "ensurepip is not available" >&2; exit 1; }}
+        cp "$box/venv-python" "$3/bin/python3"
+        chmod 755 "$3/bin/python3" ;;
+    *) exit 64 ;;
+esac
+"""
+
+VENV_PYTHON = """#!/bin/sh
+# The python3 of a private environment: pip is a record, imports work once it ran.
+box={box}
+printf '%s\\n' "$*" >> "$box/venv-calls"
+case "$1 $2" in
+    "-c import "*) [ -e "$box/venv-imports" ] ;;
+    "-m pip")
+        [ ! -e "$box/pip-fails" ] || {{ echo "no network" >&2; exit 1; }}
+        [ -e "$box/pip-installs-nothing" ] || : > "$box/venv-imports" ;;
+    *) exit 64 ;;
+esac
+"""
+
+MENU_REFRESH = """#!/bin/sh
+# Records the folder it was asked to index and writes no cache.
+printf '%s\\n' "$*" >> {box}/menu-calls
+"""
+
+
+def quoted(path):
+    return "'" + str(path).replace("'", "'\\''") + "'"
+
+
+class InstallerBox:
+    """A home, a data folder and a prefix in one folder, with stand-in tools on a PATH of its own."""
+
+    def __init__(self, base, script=ROOT / "install.sh"):
+        self.base = Path(base)
+        self.script = Path(script)
+        self.box = self.base / "box"
+        self.home = self.base / "home"
+        self.data = self.base / "data home"
+        self.prefix = self.base / "pre fix"
+        self.lib = self.prefix / "lib/winsteam"
+        self.bin = self.prefix / "bin"
+        self.scratch = self.base / "scratch"
+        for folder in (self.box, self.home, self.scratch):
+            folder.mkdir(parents=True)
+        self.path = staging_path(self.base / "tools")
+        self.tool("python3", SYSTEM_PYTHON)
+        self.tool("update-desktop-database", MENU_REFRESH)
+        (self.box / "venv-python").write_text(VENV_PYTHON.format(box=quoted(self.box)))
+        self.set(version="3.12", system_imports=True)
+
+    def tool(self, name, text):
+        tool = self.base / "tools" / name
+        tool.unlink(missing_ok=True)
+        tool.write_text(text.format(box=quoted(self.box)))
+        tool.chmod(0o755)
+
+    def set(self, version=None, **flags):
+        """Say what the stand-ins answer: a version, and a flag file per keyword."""
+        if version is not None:
+            (self.box / "version").write_text(version + "\n")
+        for name, on in flags.items():
+            flag = self.box / name.replace("_", "-")
+            flag.touch() if on else flag.unlink(missing_ok=True)
+
+    def calls(self, name):
+        record = self.box / f"{name}-calls"
+        return record.read_text().splitlines() if record.is_file() else []
+
+    def run(self, *arguments, prefix=True, cwd=None, umask=0o022, **environment):
+        """Run the installer in the box; one that is not there answers like a missing command."""
+        if not self.script.is_file():
+            return subprocess.CompletedProcess([], 127, "", "no install.sh")
+        argv = ["sh", str(self.script), *arguments]
+        if prefix:
+            argv += ["--prefix", str(self.prefix)]
+        env = {"PATH": self.path, "HOME": str(self.home), "XDG_DATA_HOME": str(self.data),
+               "TMPDIR": str(self.scratch)}
+        env.update(environment)
+        env = {name: value for name, value in env.items() if value is not None}
+        return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60,
+                              umask=umask)
+
+    def expected(self, **folders):
+        """What the manifest puts in the box, as paths from its top."""
+        lib = folders.get("lib", self.lib)
+        binaries = folders.get("bin", self.bin)
+        data = folders.get("data", self.data)
+        return {"/" + str(Path(path).relative_to(self.base)): mode
+                for path, mode in installed(lib, binaries, data).items()}
+
+    def files(self):
+        """Every file in the home, the data folder, the prefix and the scratch folder, with its mode."""
+        found = tree(self.base)
+        return {path: mode for path, mode in found.items()
+                if not path.startswith(("/box/", "/tools/"))}

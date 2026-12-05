@@ -566,8 +566,16 @@ def package_route(base):
     return result, base / "pkg", ("/usr/lib/winsteam", "/usr/bin", "/usr/share"), licences
 
 
+def installer_route(base):
+    """install.sh for one user, with the home, the data folder and the prefix in the folder."""
+    box = manifest.InstallerBox(base / "box")
+    return box.run(), box.base, (box.lib, box.bin, box.data), {
+        path: mode for path, mode in manifest.tree(box.base).items()
+        if path.startswith(("/box/", "/tools/"))}
+
+
 # Each install route builds its tree in a folder and names where things went and what it adds.
-ROUTES = {"stage": staged_route, "package": package_route}
+ROUTES = {"stage": staged_route, "package": package_route, "installer": installer_route}
 
 
 class EveryRouteTests(unittest.TestCase):
@@ -575,7 +583,8 @@ class EveryRouteTests(unittest.TestCase):
         for name, build in ROUTES.items():
             with self.subTest(route=name), tempfile.TemporaryDirectory() as directory:
                 result, root, folders, added = build(Path(directory))
-                expected = dict(manifest.installed(*folders), **added)
+                expected = dict({str(path).removeprefix(str(root)): mode for path, mode
+                                 in manifest.installed(*folders).items()}, **added)
 
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertGreaterEqual(len(expected), 140)

@@ -1,0 +1,203 @@
+#!/bin/sh
+# Install WinSteam for the user who runs this, without root; run it from an unpacked release.
+
+set -eu
+umask 022
+
+# What a private Python environment gets when the system Python lacks a module.
+PINS="PyQt6==6.12.1 PyQt6-Qt6==6.12.1 PyQt6-sip==13.13.1 pefile==2024.8.26"
+NEEDS="PyQt6.QtWidgets, PyQt6.QtSvg, pefile"
+
+usage() {
+    cat <<'EOF'
+usage: sh install.sh [--prefix DIR] [--uninstall]
+
+Installs WinSteam for you alone; root is not needed and is refused.
+
+  --prefix DIR   install under DIR in place of ~/.local:
+                 DIR/lib/winsteam holds the program, DIR/bin the commands
+  --uninstall    remove what this script installed under the same prefix
+
+Menu entries and the icon always go to your own data folder
+($XDG_DATA_HOME, or ~/.local/share). The system's python3 is used when it has
+PyQt6 with QtSvg and pefile; otherwise they are downloaded into
+DIR/lib/winsteam/venv. Your settings, the Wine prefix and your Steam library
+are never touched, by --uninstall neither.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+
+PREFIX=""
+UNINSTALL=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prefix) [ $# -ge 2 ] || { usage >&2; exit 2; }; PREFIX=$2; shift 2 ;;
+        --prefix=*) PREFIX=${1#--prefix=}; shift ;;
+        --uninstall) UNINSTALL=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+
+[ "$(id -u)" != 0 ] \
+    || die "run this as the user who will play, not as root: it installs into that user's home"
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+STAGE="$SRC/packaging/stage.sh"
+if [ ! -f "$STAGE" ] || [ ! -f "$SRC/packaging/manifest" ]; then
+    die "packaging/stage.sh and packaging/manifest are not beside this script; run it from an unpacked release"
+fi
+
+PREFIX=${PREFIX:-$HOME/.local}
+case "$PREFIX" in
+    /*) ;;
+    *) PREFIX="$(pwd -P)/$PREFIX" ;;
+esac
+PREFIX=${PREFIX%/}
+LIBDIR="$PREFIX/lib/winsteam"
+BINDIR="$PREFIX/bin"
+VENV="$LIBDIR/venv"
+# A relative XDG_DATA_HOME is invalid and ignored, as the desktop does.
+case "${XDG_DATA_HOME:-}" in
+    /*) DATADIR=${XDG_DATA_HOME%/} ;;
+    *) DATADIR="$HOME/.local/share" ;;
+esac
+APPS="$DATADIR/applications"
+
+SCRATCH=""
+trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
+
+exec_line() { sed -n 's/^Exec=//p' "$1" 2>/dev/null | sed -n 1p; }
+
+# Remove what a manifest lists, but a command or menu entry only when it is this install's.
+remove_listed() {
+    SCRATCH=$(mktemp -d)
+    grep -E '^(command|desktop) ' "$1" > "$SCRATCH/manifest" || :
+    sh "$STAGE" --manifest "$SCRATCH/manifest" "$SCRATCH/tree" "$LIBDIR" "$BINDIR" "$DATADIR" \
+        2>/dev/null || :
+    sh "$STAGE" --list --manifest "$1" "" "$LIBDIR" "$BINDIR" "$DATADIR" > "$SCRATCH/list"
+    while IFS= read -r _path; do
+        [ -e "$_path" ] || [ -L "$_path" ] || continue
+        case "$_path" in
+            "$BINDIR"/*)
+                # A wrapper of this install names this folder on its second line.
+                if [ "$(sed -n 2p "$_path" 2>/dev/null)" != "$(sed -n 2p "$SCRATCH/tree$_path")" ]; then
+                    say "left: $_path (not a command of this install)"
+                    continue
+                fi ;;
+            "$APPS"/*)
+                # The setup step rewrites the entries to run the scripts in the folder itself.
+                if [ "$(exec_line "$_path")" != "$(exec_line "$SCRATCH/tree$_path")" ] \
+                   && ! grep -qF "$LIBDIR/" "$_path" 2>/dev/null; then
+                    say "left: $_path (an entry of another install)"
+                    continue
+                fi ;;
+        esac
+        rm -f "$_path"
+    done < "$SCRATCH/list"
+    rm -rf "$SCRATCH"
+    SCRATCH=""
+    # What Python compiled beside the modules goes with them; a private environment is not searched.
+    for _entry in "$LIBDIR"/*; do
+        [ -d "$_entry" ] && [ "$_entry" != "$VENV" ] || continue
+        find "$_entry" -depth -type d -name __pycache__ -exec rm -rf {} \;
+    done
+}
+
+# Folders this script made are removed once empty; anything else in them keeps them.
+remove_empty() {
+    [ -d "$1" ] || return 0
+    find "$1" -depth -type d -exec rmdir {} \; 2>/dev/null || :
+}
+
+refresh_menu() {
+    if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$APPS" ]; then
+        update-desktop-database "$APPS" 2>/dev/null || :
+    fi
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+    _manifest="$LIBDIR/packaging/manifest"
+    [ -r "$_manifest" ] || _manifest="$SRC/packaging/manifest"
+    remove_listed "$_manifest"
+    rm -rf "$VENV"
+    remove_empty "$LIBDIR"
+    for _size in "$DATADIR"/icons/hicolor/*/apps; do
+        rmdir "$_size" "${_size%/apps}" 2>/dev/null || :
+    done
+    if [ "$PREFIX" != "$HOME/.local" ]; then
+        rmdir "$BINDIR" "$PREFIX/lib" "$PREFIX" 2>/dev/null || :
+    fi
+    refresh_menu
+    if [ -d "$LIBDIR" ]; then
+        say "WinSteam is removed, but $LIBDIR holds files this script did not install:"
+        find "$LIBDIR" ! -type d | sed -n '1,10s/^/  /p'
+    else
+        say "WinSteam is removed from $PREFIX."
+    fi
+    say "Your settings, the Wine prefix, game shortcuts and your Steam library were not touched."
+    exit 0
+fi
+
+command -v python3 >/dev/null 2>&1 || die "python3 was not found; WinSteam needs Python 3.10 or newer"
+_version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || _version=""
+case "$_version" in
+    [0-9]*.[0-9]*) ;;
+    *) die "python3 does not run; WinSteam needs Python 3.10 or newer" ;;
+esac
+if [ "${_version%%.*}" -lt 3 ] || { [ "${_version%%.*}" -eq 3 ] && [ "${_version#*.}" -lt 10 ]; }; then
+    die "WinSteam needs Python 3.10 or newer; python3 here is Python $_version"
+fi
+
+imports_all() { "$1" -c "import $NEEDS" >/dev/null 2>&1; }
+
+if [ -x "$VENV/bin/python3" ] && imports_all "$VENV/bin/python3"; then
+    PYTHON_NOTE="the Python environment kept in $VENV"
+elif imports_all python3; then
+    if [ -e "$VENV" ]; then
+        say "Removing a Python environment that no longer works: $VENV"
+        rm -rf "$VENV"
+    fi
+    PYTHON_NOTE="the system's python3 ($_version)"
+else
+    say "The system's python3 lacks one of: $NEEDS."
+    say "Making a Python environment in $VENV ..."
+    rm -rf "$VENV"
+    if ! python3 -m venv "$VENV"; then
+        rm -rf "$VENV"
+        remove_empty "$LIBDIR"
+        die "python3 -m venv failed. Install your distribution's venv package (python3-venv on Debian and Ubuntu) or the modules themselves (python3-pyqt6 with its QtSvg part, and python3-pefile), then run this again."
+    fi
+    # shellcheck disable=SC2086
+    if ! "$VENV/bin/python3" -m pip install --disable-pip-version-check --no-input $PINS \
+       || ! imports_all "$VENV/bin/python3"; then
+        rm -rf "$VENV"
+        remove_empty "$LIBDIR"
+        die "could not install $PINS into $VENV; downloading them needs a network connection to the Python package index."
+    fi
+    PYTHON_NOTE="a Python environment of its own in $VENV"
+fi
+
+# A module the new version dropped must not stay behind from the old one.
+if [ -r "$LIBDIR/packaging/manifest" ]; then
+    remove_listed "$LIBDIR/packaging/manifest"
+fi
+sh "$STAGE" "" "$LIBDIR" "$BINDIR" "$DATADIR"
+refresh_menu
+
+say "WinSteam $(cat "$LIBDIR/VERSION" 2>/dev/null) is installed in $LIBDIR"
+say "  commands: $BINDIR"
+say "  Python:   $PYTHON_NOTE"
+say "Open WinSteam from the application menu, or run: $BINDIR/winsteam"
+case ":${PATH:-}:" in
+    *":$BINDIR:"*) ;;
+    *) say "$BINDIR is not on your PATH; the menu entry works without it." ;;
+esac
+if [ "$PREFIX" = "$HOME/.local" ]; then
+    say "To remove it: sh $SRC/install.sh --uninstall"
+else
+    say "To remove it: sh $SRC/install.sh --uninstall --prefix $PREFIX"
+fi
