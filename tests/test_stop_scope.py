@@ -339,6 +339,17 @@ class UnreadableTests(StopTestCase):
         self.assertIsNone(hidden.poll())
         self.assertEqual((self.state / "session-appid").read_text(), "105600")
 
+    def test_the_settings_on_record_stay_with_the_name(self):
+        self.client("steam.exe", self.prefix, self.base / "hidden.rec",
+                    "undumpable")
+        (self.state / "session-fingerprint").write_text("ENV:1 GPU:2\n")
+
+        result = self.stop()
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual((self.state / "session-fingerprint").read_text(),
+                         "ENV:1 GPU:2\n")
+
     def test_status_names_it(self):
         hidden = self.client("wineserver", None, self.base / "hidden.rec",
                              "undumpable")
@@ -370,12 +381,25 @@ class SessionNameTests(StopTestCase):
         self.assertIn("Windows Steam is stopped.", result.stdout)
         self.assertFalse((self.state / "session-appid").exists())
 
+    def test_a_stop_takes_the_settings_on_record_away_with_it(self):
+        (self.state / "session-appid").write_text("105600")
+        (self.state / "session-fingerprint").write_text("ENV:1 GPU:2\n")
+
+        result = self.stop()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.state / "session-fingerprint").exists())
+        self.assertFalse((self.state / "session-appid").exists())
+
     def test_status_leaves_it(self):
         (self.state / "session-appid").write_text("105600")
+        (self.state / "session-fingerprint").write_text("ENV:1 GPU:2\n")
 
         self.stop("--status")
 
         self.assertEqual((self.state / "session-appid").read_text(), "105600")
+        self.assertEqual((self.state / "session-fingerprint").read_text(),
+                         "ENV:1 GPU:2\n")
 
 
 class NoColdStartTests(unittest.TestCase):

@@ -1,22 +1,40 @@
 """The Steam library and per-game configuration, without Qt."""
 
+import hashlib
+import json
 import os
 import re
 import shutil
 import sys
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, get_args
 
 import winsteam.appinfo as appinfo_module
+import winsteam.renderer.config as renderer_config
 import winsteam.renderer.detect as renderer_detect
 from winsteam.appinfo import AppMeta
-from winsteam.env import env
+from winsteam.env import env, load_config
+from winsteam.renderer.options import Renderer
 from winsteam.steamfiles import (AppsWalker, installed_depots, manifest_appid,
                                  read_manifest)
 from winsteam.atomicfile import atomic_write
 
 KEYS = ("NAME", "RENDERER", "UIMODE", "ENV", "HDR", "GAMEMODE", "ARGS", "GPU",
         "PRELAUNCH", "POSTLAUNCH")
+
+# What a client is started with, by the name the editor gives it; the other keys are read by each launch.
+SESSION_INPUTS = {
+    "ENV": "environment",
+    "RENDERER": "renderer",
+    "UIMODE": "client UI",
+    "HDR": "HDR output",
+    "GAMEMODE": "GameMode",
+    "ARGS": "arguments",
+    "GPU": "GPU profile",
+    "GLOBAL": "global environment",
+    "PROFILE": "renderer settings",
+}
+LAUNCH_KEYS = ("NAME", "PRELAUNCH", "POSTLAUNCH")
 
 # appid -> (display name, install directory); the directory is "" for a game not installed.
 GameMap = dict[str, tuple[str, str]]
@@ -341,6 +359,10 @@ def start_refusal(appid: str) -> str:
 
 
 REFUSED = 5     # the exit code winsteam-game.sh refuses a start with
+CHANGED = 3     # the exit code for a session started with other settings, here and in winsteam-game.sh
+COMMANDS = ("refusal", "name", "fingerprint", "changed")
+# What 'changed' prints for a session whose settings were never written down.
+NO_RECORD = "unknown (Steam was started without a record of its settings)"
 
 
 def game_name(appid: str) -> str:
@@ -354,10 +376,10 @@ def game_name(appid: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """CLI: 'refusal APPID' prints the refusal and exits 5; 'name APPID' prints the game's name."""
-    if len(argv) != 3 or argv[1] not in ("refusal", "name") or not argv[2].isdigit():
-        print("usage: winsteam_games.py refusal APPID | name APPID",
-              file=sys.stderr)
+    """CLI: refusal, name, fingerprint or changed, each for one APPID."""
+    if len(argv) != 3 or argv[1] not in COMMANDS or not argv[2].isdigit():
+        print("usage: winsteam_games.py " + " | ".join(
+            f"{command} APPID" for command in COMMANDS), file=sys.stderr)
         return 2
     if argv[1] == "name":
         name = game_name(argv[2])
@@ -365,6 +387,15 @@ def main(argv: list[str]) -> int:
             return 1
         print(name)
         return 0
+    if argv[1] == "fingerprint":
+        print(session_fingerprint(argv[2]))
+        return 0
+    if argv[1] == "changed":
+        changes = session_changes(argv[2])
+        if changes == []:
+            return 0
+        print(", ".join(changes) if changes else NO_RECORD)
+        return CHANGED
     text = start_refusal(argv[2])
     if not text:
         return 0
@@ -467,6 +498,55 @@ def session_appid() -> str:
         return (env.state / "session-appid").read_text().strip()
     except OSError:
         return ""
+
+
+def _session_values(appid: str) -> dict[str, str]:
+    """What a client started for this game would carry, read as winsteam-game.sh reads it."""
+    section = GamesConf(env.games_conf).get(appid) or {}
+    renderer = section.get("RENDERER") or "auto"
+    # Left to detection, any saved profile can be the one that applies.
+    engines = get_args(Renderer) if renderer == "auto" else (renderer,)
+    profiles = {engine: values for engine in engines
+                if (values := renderer_config.read_renderer_config(appid, engine))}
+    shared = (os.environ.get("WINSTEAM_GLOBAL_ENV")
+              or load_config().get("WINSTEAM_GLOBAL_ENV", ""))
+    return {
+        "ENV": " ".join(section.get("ENV", "").split()),
+        "RENDERER": renderer,
+        "UIMODE": "bigpicture" if section.get("UIMODE") == "bigpicture" else "desktop",
+        "HDR": section.get("HDR", ""),
+        "GAMEMODE": "1" if section.get("GAMEMODE") == "1" else "0",
+        "ARGS": section.get("ARGS", ""),
+        "GPU": section.get("GPU") or "auto",
+        "GLOBAL": " ".join(shared.split()),
+        "PROFILE": json.dumps(profiles, sort_keys=True),
+    }
+
+
+def session_fingerprint(appid: str) -> str:
+    """One line of INPUT:digest words for the settings a client started for this game would carry."""
+    return " ".join(
+        f"{name}:{hashlib.sha256(value.encode('utf-8', 'surrogateescape')).hexdigest()[:12]}"
+        for name, value in _session_values(appid).items())
+
+
+def session_fingerprint_file() -> Path:
+    return env.state / "session-fingerprint"
+
+
+def session_changes(appid: str) -> list[str] | None:
+    """The inputs that differ between this game's settings and the running session's; None with no record."""
+    try:
+        recorded = dict(word.split(":", 1)
+                        for word in session_fingerprint_file().read_text().split())
+    except (OSError, ValueError):
+        return None
+    if not recorded:
+        return None
+    current = dict(word.split(":", 1)
+                   for word in session_fingerprint(appid).split())
+    return [label for name, label in SESSION_INPUTS.items()
+            if recorded.get(name) != current.get(name)]
 
 
 _RENDERER_CACHE: dict[str, str] = {}

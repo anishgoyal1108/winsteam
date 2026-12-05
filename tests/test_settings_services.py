@@ -1404,6 +1404,11 @@ class DataPathTests(ServiceTestCase):
         self.assertIn(self.env.home / "winsteam-games.conf", paths)
         self.assertIn(self.env.state / "session-owner", paths)
 
+    def test_what_the_running_session_was_started_with_is_covered(self):
+        paths = winsteam_data_paths()
+        self.assertIn(self.env.state / "session-appid", paths)
+        self.assertIn(self.env.state / "session-fingerprint", paths)
+
 
 class FirstTimeSetupStateTests(ServiceTestCase):
     def setUp(self):

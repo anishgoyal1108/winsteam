@@ -150,7 +150,8 @@ fi
 winsteam_own_appcache
 
 # Record whose environment the session carries, unless a client of this prefix is already up.
-client_running || winsteam_note_session "${WINSTEAM_SESSION_APPID:-}"
+client_running || winsteam_note_session "${WINSTEAM_SESSION_APPID:-}" \
+    "${WINSTEAM_SESSION_FINGERPRINT:-}"
 
 echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"

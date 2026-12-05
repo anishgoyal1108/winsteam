@@ -154,6 +154,7 @@ def winsteam_data_paths(include_prefix: bool = False) -> list[Path]:
         env.games_conf,
         env.home / "winsteam-games.conf",   # legacy location
         env.state / "session-appid",
+        env.state / "session-fingerprint",
         env.state / "session-owner",
         # Per-game renderer settings, and the copies a running game reads from the prefix root.
         config_path().parent / "renderers",

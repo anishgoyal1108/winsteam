@@ -218,13 +218,19 @@ client_running() {
     return 1
 }
 
-# Record which game the session was started for, or clear the record for the client alone.
+# Record which game the session was started for and with which settings, or clear both for the client alone.
 winsteam_note_session() {
     mkdir -p "$WINSTEAM_STATE" 2>/dev/null
     if [ -n "${1:-}" ]; then
         printf '%s' "$1" > "$WINSTEAM_STATE/session-appid"
     else
         rm -f "$WINSTEAM_STATE/session-appid"
+    fi
+    # A start that names no settings leaves none on file, so the next launch asks.
+    if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then
+        printf '%s\n' "$2" > "$WINSTEAM_STATE/session-fingerprint"
+    else
+        rm -f "$WINSTEAM_STATE/session-fingerprint"
     fi
 }
 

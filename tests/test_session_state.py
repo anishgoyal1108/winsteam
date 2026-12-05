@@ -18,6 +18,7 @@ class WrapperRecordsTheSessionTests(LaunchTests):
     def setUp(self):
         super().setUp()
         self.state = self.base / "state" / "session-appid"
+        self.settings = self.base / "state" / "session-fingerprint"
 
     def start(self, **extra):
         result = subprocess.run(
@@ -57,10 +58,36 @@ class WrapperRecordsTheSessionTests(LaunchTests):
 
         self.assertEqual(self.state.read_text(), "391540")
 
+    def test_a_start_for_a_game_records_the_settings_it_was_handed(self):
+        self.start(WINSTEAM_SESSION_APPID="391540",
+                   WINSTEAM_SESSION_FINGERPRINT="ENV:1 GPU:2")
+
+        self.assertEqual(self.settings.read_text(), "ENV:1 GPU:2\n")
+        self.assertEqual(self.state.read_text(), "391540")
+
+    def test_a_start_handed_no_settings_takes_older_ones_away(self):
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text("ENV:1 GPU:2\n")
+
+        self.start(WINSTEAM_SESSION_APPID="391540")
+
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.state.read_text(), "391540")
+
+    def test_the_client_on_its_own_takes_the_settings_away_too(self):
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text("ENV:1 GPU:2\n")
+
+        self.start(WINSTEAM_SESSION_FINGERPRINT="ENV:3 GPU:4")
+
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(self.state.exists())
+
     def test_a_second_start_beside_a_running_client_changes_nothing(self):
         # Such a start only hands over to the client that is there.
         self.state.parent.mkdir(parents=True, exist_ok=True)
         self.state.write_text("220")
+        self.settings.write_text("ENV:1 GPU:2\n")
         client = subprocess.Popen(
             [sys.executable, "-c",
              "open('/proc/self/comm', 'w').write('steam.exe'); "
@@ -73,9 +100,11 @@ class WrapperRecordsTheSessionTests(LaunchTests):
                and time.time() < deadline):
             time.sleep(0.05)
 
-        self.start()
+        self.start(WINSTEAM_SESSION_APPID="391540",
+                   WINSTEAM_SESSION_FINGERPRINT="ENV:3 GPU:4")
 
         self.assertEqual(self.state.read_text(), "220")
+        self.assertEqual(self.settings.read_text(), "ENV:1 GPU:2\n")
 
     def test_a_refused_start_does_not_touch_it(self):
         self.state.parent.mkdir(parents=True, exist_ok=True)
@@ -218,11 +247,12 @@ class GameScriptTests(unittest.TestCase):
 
     def test_the_wrapper_is_started_with_the_games_name(self):
         self.assertIn(
-            '\n        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID"\n',
-            self.SOURCE)
+            '\n        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID" '
+            '"$FINGERPRINT"\n', self.SOURCE)
         self.assertIn(
-            'WINSTEAM_SESSION_APPID="$3"\n        exec "$1"\n    ) >>"$LOG" 2>&1 &\n',
-            self.SOURCE)
+            'WINSTEAM_SESSION_APPID="$3" \\\n'
+            '               WINSTEAM_SESSION_FINGERPRINT="$4"\n'
+            '        exec "$1"\n    ) >>"$LOG" 2>&1 &\n', self.SOURCE)
         # And nowhere without it.
         starts = re.findall(r'^.*"\$DIR/run-winsteam-safe\.sh".*$',
                             self.SOURCE, re.M)
@@ -237,11 +267,13 @@ class GameScriptTests(unittest.TestCase):
             state = Path(tmp) / "session-appid"
             if previous is not None:
                 state.write_text(previous)
+            # The settings helper stands in as one that finds nothing changed.
+            (Path(tmp) / "winsteam_games.py").write_text("")
             script = (
                 'client_running() { return 0; }\n'
                 'log() { echo "LOG $*"; }\n'
                 f'STATE="{state}"\nAPPID=391540\nGAME_NAME=Undertale\n'
-                'DIR=/nowhere\n'
+                f'DIR="{tmp}"\nLOG=/dev/null\n'
                 f'{match.group(0)}\n'
                 'echo "WENT ON"\n')
             return subprocess.run(["sh", "-c", script], capture_output=True,

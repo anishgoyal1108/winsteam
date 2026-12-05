@@ -149,8 +149,27 @@ running=0
 client_running && running=1
 prev=$(cat "$STATE" 2>/dev/null || echo "")
 
+# A session keeps the settings it started with: its own game asks what changed, a new start records them.
+changed=""
+FINGERPRINT=""
+if [ "$running" = "1" ] && [ "${FORCE_RESTART:-0}" != "1" ]; then
+    if [ "$prev" = "$APPID" ]; then
+        changed=$(python3 "$DIR/winsteam_games.py" changed "$APPID" 2>>"$LOG")
+        _rc=$?
+        if [ "$_rc" != 0 ] && [ "$_rc" != 3 ]; then
+            echo "WARNING: $GAME_NAME's settings could not be compared with the running session's (exit $_rc; see $LOG). The session is used as it is." >&2
+            log "settings check could not run (exit $_rc); the session is used as it is"
+            changed=""
+        fi
+        unset _rc
+    fi
+elif ! FINGERPRINT=$(python3 "$DIR/winsteam_games.py" fingerprint "$APPID" 2>>"$LOG"); then
+    FINGERPRINT=""
+    log "the session's settings could not be recorded; the next launch of this game will ask"
+fi
+
 if [ "$running" = "1" ] && {
-    [ "${FORCE_RESTART:-0}" = "1" ] || [ "$prev" != "$APPID" ]
+    [ "${FORCE_RESTART:-0}" = "1" ] || [ "$prev" != "$APPID" ] || [ -n "$changed" ]
 }; then
     if [ "${FORCE_RESTART:-0}" = "1" ]; then
         echo "Steam is running with different session settings, restarting."
@@ -167,6 +186,17 @@ if [ "$running" = "1" ] && {
                 "$DIR/winsteam-stop.sh" --force >/dev/null 2>&1
         fi
         running=0
+    elif [ -n "$changed" ]; then
+        cat >&2 <<EOF
+Steam is already running with the settings $GAME_NAME had when it started.
+Changed since: $changed
+A game inherits the client's environment, so $GAME_NAME would run WITHOUT what
+changed. Options:
+  FORCE_RESTART=1 $0 $APPID    restart Steam with the settings as they are now
+  $DIR/winsteam-url-handler.sh steam://rungameid/$APPID   launch anyway, as-is
+EOF
+        log "refused: the session was started before these settings changed: $changed"
+        exit 3
     else
         # Be explicit rather than launching with silently wrong settings.
         if [ -n "$prev" ]; then
@@ -396,13 +426,11 @@ if [ -n "$(hdr_accepted "${HDR_SAID:-}")" ] && [ -z "${DXVK_HDR+set}${DXVK_NO_HD
     esac
 fi
 
-# A client that is already up keeps the UI mode it started in, and the message says so.
+# A session that is reused was started with these settings, so its client is in this UI mode already.
 if [ -n "$WINSTEAM_CLIENT_ARGS" ]; then
     if [ "$running" = "1" ]; then
-        echo "  uimode: bigpicture requested, but the client is already running" >&2
-        echo "          and keeps the UI mode it started in. To switch:" >&2
-        echo "          FORCE_RESTART=1 $0 $APPID" >&2
-        log "uimode: bigpicture not applied, client already running"
+        echo "  uimode: bigpicture (the running client was started with it)"
+        log "uimode: bigpicture, as the running client was started"
     else
         echo "  uimode: bigpicture (client starts with $WINSTEAM_CLIENT_ARGS)"
         log "uimode: bigpicture via $WINSTEAM_CLIENT_ARGS"
@@ -437,15 +465,16 @@ fi
 
 if [ "$running" = "0" ]; then
     echo "  starting Windows Steam with this game's environment..."
-    printf '%s' "$APPID" > "$STATE"
+    winsteam_note_session "$APPID" "$FINGERPRINT"
     # The game's variables are exported in the wrapper's process alone, so no helper here inherits one.
     (
         # Read first: a variable of the game may be named like one of this script's own.
-        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID"
+        set -- "$DIR/run-winsteam-safe.sh" "$GAME_PRELOAD" "$APPID" "$FINGERPRINT"
         # shellcheck disable=SC2086
         [ -z "$GAME_ENV" ] || export $GAME_ENV
         # The wrapper records whose session this is; a start without the name is the client on its own.
-        export WINSTEAM_GAME_PRELOAD="$2" WINSTEAM_SESSION_APPID="$3"
+        export WINSTEAM_GAME_PRELOAD="$2" WINSTEAM_SESSION_APPID="$3" \
+               WINSTEAM_SESSION_FINGERPRINT="$4"
         exec "$1"
     ) >>"$LOG" 2>&1 &
     safe_pid=$!

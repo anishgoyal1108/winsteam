@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""winsteam_games.py refusal APPID | name APPID; the implementation lives in winsteam.games."""
+"""winsteam_games.py COMMAND APPID; the commands and their implementation live in winsteam.games."""
 import sys
 
 from winsteam.games import main

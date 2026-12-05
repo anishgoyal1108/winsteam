@@ -1824,13 +1824,16 @@ class LaunchCommandTests(LauncherWidgetTest):
         )
 
     def run_launch(self, window, winsteam=False, linux=False, session="",
-                   answer=QMessageBox.StandardButton.No):
+                   answer=QMessageBox.StandardButton.No, changes=()):
+        """Play with the question answered No by default; CHANGES is what the session's game changed since."""
         del FakeRunner.instances[:]
         with (
             patch.object(launcher, "Runner", FakeRunner),
             patch.object(launcher, "linux_steam_running", return_value=linux),
             patch.object(launcher, "steam_client_running", return_value=winsteam),
             patch.object(launcher, "session_appid", return_value=session),
+            patch.object(launcher, "session_changes", create=True,
+                         return_value=None if changes is None else list(changes)),
             patch.object(launcher, "GAME_SH", self.dir / "winsteam-game.sh"),
             patch.object(launcher.QMessageBox, "warning") as warning,
             patch.object(launcher.QMessageBox, "question",
@@ -1948,6 +1951,75 @@ class LaunchCommandTests(LauncherWidgetTest):
                         answer=QMessageBox.StandardButton.Yes)
 
         self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
+
+    def test_its_own_session_with_its_settings_unchanged_is_used_unasked(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=True,
+                                             session="220")
+
+        question.assert_not_called()
+        self.assertEqual(window.proc.started,
+                         ("sh", [str(self.dir / "winsteam-game.sh"), "220"]))
+        self.assertIsNone(window.proc.env_extra)
+
+    def test_its_own_session_started_before_an_edit_offers_a_restart(self):
+        window = self.make_window()
+        window.games["220"] = ("Half-Life 2", "")
+
+        _warning, question = self.run_launch(
+            window, winsteam=True, session="220",
+            changes=("environment", "GameMode"))
+
+        question.assert_called_once()
+        self.assertEqual(question.call_args.args[1],
+                         "Restart the Steam session?")
+        text = question.call_args.args[2]
+        self.assertIn("<b>Half-Life 2</b>'s settings changed since Steam "
+                      "started. Restart Steam with them?", text)
+        self.assertIn("Changed: environment, GameMode.", text)
+        self.assertIsNone(window.proc)
+
+    def test_accepting_that_restart_passes_the_force_flag_through(self):
+        window = self.make_window()
+
+        self.run_launch(window, winsteam=True, session="220",
+                        changes=("arguments",),
+                        answer=QMessageBox.StandardButton.Yes)
+
+        self.assertEqual(window.proc.started,
+                         ("sh", [str(self.dir / "winsteam-game.sh"), "220"]))
+        self.assertEqual(window.proc.env_extra, {"FORCE_RESTART": "1"})
+
+    def test_its_own_session_without_a_record_offers_a_restart(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(window, winsteam=True,
+                                             session="220", changes=None)
+
+        question.assert_called_once()
+        text = question.call_args.args[2]
+        self.assertIn("without a record of the settings", text)
+        self.assertNotIn("Changed:", text)
+        self.assertIsNone(window.proc)
+
+    def test_another_games_session_is_not_asked_what_changed(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(
+            window, winsteam=True, session="440", changes=("arguments",))
+
+        question.assert_called_once()
+        self.assertNotIn("Changed:", question.call_args.args[2])
+
+    def test_no_client_running_means_the_settings_are_not_compared(self):
+        window = self.make_window()
+
+        _warning, question = self.run_launch(
+            window, winsteam=False, session="220", changes=("arguments",))
+
+        question.assert_not_called()
+        self.assertIsNone(window.proc.env_extra)
 
     def test_a_client_running_on_its_own_offers_a_restart_too(self):
         # "Launch Windows Steam", then Play: the session holds no game's settings.

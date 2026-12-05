@@ -49,6 +49,7 @@ from winsteam.games import (
     game_install_root,
     install_verdict,
     session_appid,
+    session_changes,
     sort_starts_descending,
     sorted_game_items,
     steam_game_metadata,
@@ -204,6 +205,20 @@ def renderer_overrides_detection(detected: str, selected: str) -> bool:
     if not detected or not selected or selected == detected:
         return False
     return not {detected, selected} <= {"d7vk", "dxwrapper"}
+
+
+def changed_settings_question(name: str, changes: list[str] | None) -> str:
+    """The restart question for a session its own game's settings may have outgrown, or ""."""
+    if changes is None:
+        return ("Windows Steam is running without a record of the settings "
+                f"it was started with, so whether <b>{name}</b>'s settings "
+                "changed since cannot be told.<br><br>A game inherits the "
+                "client's environment, which is fixed once the client "
+                "starts.<br><br>Restart Steam with them?")
+    if not changes:
+        return ""
+    return (f"<b>{name}</b>'s settings changed since Steam started. Restart "
+            f"Steam with them?<br><br>Changed: {', '.join(changes)}.")
 
 
 # The setup gate's text, by state.
@@ -1796,13 +1811,19 @@ class Launcher(QMainWindow):
                     # Started on its own, with no game's settings; the launch script would refuse.
                     whose = ("Windows Steam is already running on its own, "
                              "without any game's settings.")
+                ask = (f"{whose}<br><br>A game inherits the client's "
+                       "environment, which is fixed once the client starts, so "
+                       "launching now would run this game <b>without</b> its "
+                       "settings.<br><br>Restart Steam with this game's "
+                       "environment?")
+            else:
+                # Its own session, started before an edit, carries the settings as they were.
+                ask = changed_settings_question(
+                    self.games.get(appid, (appid, ""))[0] or appid,
+                    session_changes(appid))
+            if ask:
                 if QMessageBox.question(
-                        self, "Restart the Steam session?",
-                        f"{whose}<br><br>A game inherits the client's "
-                        "environment, which is fixed once the client starts, so "
-                        "launching now would run this game <b>without</b> its "
-                        "settings.<br><br>Restart Steam with this game's "
-                        "environment?",
+                        self, "Restart the Steam session?", ask,
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                 ) != QMessageBox.StandardButton.Yes:
                     return

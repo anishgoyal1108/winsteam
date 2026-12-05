@@ -259,7 +259,7 @@ if [ -n "$_u" ]; then
     exit 1
 fi
 # No session is up, so no game owns its environment.
-rm -f "$WINSTEAM_STATE/session-appid"
+winsteam_note_session
 # 6. The owning launch restores HDR and the GPU profile: end its sleep, wait for its token to go.
 OWNER_FILE="$WINSTEAM_STATE/session-owner"
 # Seconds to wait. The tests shorten it; nothing else sets it.
