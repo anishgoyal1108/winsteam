@@ -394,6 +394,14 @@ class FlatpakGateFollowsTheAdoptedSteamTests(WizardCase):
         # Without WINSTEAM_FLATPAK the backend follows the Steam folder, as winsteam-env.sh does.
         self.enterContext(patch.dict(os.environ))
         del os.environ["WINSTEAM_FLATPAK"]
+        # Flatpak has the Steam app, and its command is on PATH.
+        store = self.root / "flatpak"
+        (store / "app" / "com.valvesoftware.Steam" / "current").mkdir(parents=True)
+        os.environ["FLATPAK_USER_DIR"] = str(store)
+        (self.root / "flatpak-tools").mkdir()
+        (self.root / "flatpak-tools" / "flatpak").write_text("#!/bin/sh\n")
+        (self.root / "flatpak-tools" / "flatpak").chmod(0o755)
+        os.environ["PATH"] = f"{self.root / 'flatpak-tools'}{os.pathsep}{os.environ['PATH']}"
         self.sandboxed = (self.home / ".var" / "app" / "com.valvesoftware.Steam"
                           / ".local" / "share" / "Steam")
         self.native = self.root / "native" / "Steam"

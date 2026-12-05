@@ -280,13 +280,21 @@ class SteamRootSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             sandboxed = home / ".var/app/org.example.Steam/data/Steam"
+            # Flatpak has the Steam app, and its command is there.
+            (home / "flatpak/app/com.valvesoftware.Steam/current").mkdir(parents=True)
+            (home / "bin").mkdir()
+            (home / "bin/flatpak").write_text("#!/bin/sh\n")
+            (home / "bin/flatpak").chmod(0o755)
+            machine = {"PATH": str(home / "bin"),
+                       "FLATPAK_USER_DIR": str(home / "flatpak"),
+                       "FLATPAK_SYSTEM_DIR": str(home / "none")}
 
             self.assertTrue(
-                build_env(home, WINSTEAM_STEAM_ROOT=str(sandboxed)).flatpak
+                build_env(home, WINSTEAM_STEAM_ROOT=str(sandboxed), **machine).flatpak
             )
             self.assertFalse(
                 build_env(
-                    home, WINSTEAM_STEAM_ROOT=str(home / "Steam")
+                    home, WINSTEAM_STEAM_ROOT=str(home / "Steam"), **machine
                 ).flatpak
             )
 

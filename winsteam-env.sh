@@ -104,9 +104,18 @@ winsteam_record_tool() {
 : "${WINSTEAM_CACHE:=${XDG_CACHE_HOME:-$HOME/.cache}/winsteam}"
 export WINSTEAM_STATE WINSTEAM_LOG_DIR WINSTEAM_CACHE
 
+: "${WINSTEAM_FLATPAK_APP:=com.valvesoftware.Steam}"
+# Whether Flatpak has the Steam app, read from its own folders; never without the flatpak command.
+winsteam_flatpak_installed() {
+    command -v flatpak >/dev/null 2>&1 || return 1
+    [ -e "${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}/app/$WINSTEAM_FLATPAK_APP/current" ] \
+        || [ -e "${FLATPAK_SYSTEM_DIR:-/var/lib/flatpak}/app/$WINSTEAM_FLATPAK_APP/current" ]
+}
+
 # The Steam root is chosen by installed-game count, as _pick_steam_root() in winsteam/env.py does.
 if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
     _ws_best=""; _ws_best_n=-1
+    _ws_fp=0; winsteam_flatpak_installed && _ws_fp=1
     for _c in \
         ".var/app/com.valvesoftware.Steam/.local/share/Steam" \
         ".var/app/com.valvesoftware.Steam/data/Steam" \
@@ -116,6 +125,8 @@ if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
         ".steam/debian-installation" \
         "snap/steam/common/.local/share/Steam"
     do
+        # What an uninstalled Flatpak app left behind is not an installation.
+        case "$_ws_fp:$_c" in 0:.var/app/*) continue ;; esac
         [ -d "$HOME/$_c/steamapps" ] || continue
         _ws_n=$(ls -1 "$HOME/$_c/steamapps"/*.acf 2>/dev/null | wc -l)
         if [ "$_ws_n" -gt "$_ws_best_n" ]; then
@@ -132,19 +143,18 @@ if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
             *) WINSTEAM_STEAM_ROOT=$_ws_real ;;
         esac
     fi
-    unset _ws_best _ws_best_n _ws_n _ws_real
+    unset _ws_best _ws_best_n _ws_n _ws_real _ws_fp
 fi
 export WINSTEAM_STEAM_ROOT
 
 # Is Steam a Flatpak? Everything that must run *inside* the sandbox keys on this.
 if [ -z "${WINSTEAM_FLATPAK:-}" ]; then
-    # Any path under /.var/app/ means the sandbox, the same rule winsteam/env.py applies.
+    # A root under /.var/app/ means the sandbox while the app is installed, as in winsteam/env.py.
+    WINSTEAM_FLATPAK=0
     case "$WINSTEAM_STEAM_ROOT" in
-        */.var/app/*) WINSTEAM_FLATPAK=1 ;;
-        *) WINSTEAM_FLATPAK=0 ;;
+        */.var/app/*) winsteam_flatpak_installed && WINSTEAM_FLATPAK=1 ;;
     esac
 fi
-: "${WINSTEAM_FLATPAK_APP:=com.valvesoftware.Steam}"
 export WINSTEAM_FLATPAK WINSTEAM_FLATPAK_APP
 
 : "${WINSTEAM_COMPAT_DIR:=${WINSTEAM_STEAM_ROOT:+$WINSTEAM_STEAM_ROOT/compatibilitytools.d}}"

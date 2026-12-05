@@ -2,6 +2,7 @@
 import copy
 import os
 import re
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -143,10 +144,24 @@ def in_flatpak_data(path: str | Path) -> bool:
     return "/.var/app/" in f"/{path}"
 
 
-def _pick_steam_root(home: Path) -> str | None:
+def flatpak_app_installed(app: str, home: Path) -> bool:
+    """Whether Flatpak has the app, read from its own folders; never without the flatpak command."""
+    if not shutil.which("flatpak"):
+        return False
+    data = os.environ.get("XDG_DATA_HOME") or str(home / ".local/share")
+    stores = (os.environ.get("FLATPAK_USER_DIR") or os.path.join(data, "flatpak"),
+              os.environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak")
+    return any(os.path.exists(os.path.join(store, "app", app, "current"))
+               for store in stores)
+
+
+def _pick_steam_root(home: Path, sandboxed: bool) -> str | None:
     """Pick the Steam installation with the most installed games, as winsteam-env.sh does."""
     best, best_n = None, -1
     for rel in STEAM_ROOT_CANDIDATES:
+        # What an uninstalled Flatpak app left behind is not an installation.
+        if in_flatpak_data(rel) and not sandboxed:
+            continue
         c = home / rel
         if not (c / "steamapps").is_dir():
             continue
@@ -254,14 +269,16 @@ class Env:
         self.cache = Path(get("WINSTEAM_CACHE") or str(
             Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "winsteam"))
 
-        root = get("WINSTEAM_STEAM_ROOT") or _pick_steam_root(home)
+        self.flatpak_app = get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
+        sandboxed = flatpak_app_installed(self.flatpak_app, home)
+        root = get("WINSTEAM_STEAM_ROOT") or _pick_steam_root(home, sandboxed)
         self.steam_root = Path(root) if root else None
 
-        self.flatpak_app = get("WINSTEAM_FLATPAK_APP", "com.valvesoftware.Steam")
         fp = get("WINSTEAM_FLATPAK")
         if fp is None:
-            # Any path inside a Flatpak per-app data directory is a sandboxed install.
-            fp = "1" if self.steam_root and in_flatpak_data(self.steam_root) else "0"
+            # A root in a Flatpak app's data folder is a sandboxed install while the app is installed.
+            fp = "1" if (self.steam_root and sandboxed
+                         and in_flatpak_data(self.steam_root)) else "0"
         self.flatpak = fp == "1"
 
         # None without a setting or a Steam root: an empty Path would mean the working directory.

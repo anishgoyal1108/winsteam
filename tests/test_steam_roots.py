@@ -1,5 +1,6 @@
 """Where a Steam installation is looked for by a launch, by the shell scripts and by the wizard."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,8 @@ NATIVE = ".local/share/Steam"
 OLDER = ".steam/steam"
 DEBIAN = ".steam/debian-installation"
 SNAP = "snap/steam/common/.local/share/Steam"
+# What winsteam-env.sh runs, for a PATH that holds these and no flatpak.
+SHELL_TOOLS = ("sh", "ls", "wc", "dirname", "sed", "awk", "head", "grep", "tr", "cat")
 SHOW = '. "$1/winsteam-env.sh"; printf "%s\\n%s\\n" "$WINSTEAM_STEAM_ROOT" "$WINSTEAM_FLATPAK"'
 
 
@@ -52,6 +55,21 @@ class RootCase(unittest.TestCase):
         for number in range(games):
             (apps / f"appmanifest_{number}.acf").write_text("")
         return apps.parent
+
+    def flatpak_command(self):
+        (self.tools / "flatpak").write_text("#!/bin/sh\nexit 0\n")
+        (self.tools / "flatpak").chmod(0o755)
+
+    def path_without_flatpak(self):
+        folder = self.base / "plain"
+        folder.mkdir()
+        for name in SHELL_TOOLS:
+            (folder / name).symlink_to(shutil.which(name))
+        return str(folder)
+
+    def flatpak_has(self, installation, app=APP):
+        """The folder Flatpak keeps for an installed app, in one of its installations."""
+        (installation / "app" / app / "current").mkdir(parents=True)
 
     def link(self, relative, target):
         (self.home / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -193,9 +211,8 @@ class FlatpakRootTests(RootCase):
 
     def setUp(self):
         super().setUp()
-        (self.flatpak_user / "app" / APP / "current").mkdir(parents=True)
-        (self.tools / "flatpak").write_text("#!/bin/sh\nexit 0\n")
-        (self.tools / "flatpak").chmod(0o755)
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
 
     def test_the_flatpak_folder_is_a_flatpak_root(self):
         self.steam(FLATPAK, games=1)
@@ -213,3 +230,117 @@ class FlatpakRootTests(RootCase):
         self.link(FLATPAK, elsewhere)
 
         self.assertEqual(self.both(), (str(self.home / FLATPAK), "1"))
+
+
+class LeftoverFlatpakTests(RootCase):
+    """What an uninstalled Steam Flatpak left in the home folder does not switch Flatpak mode on."""
+
+    def test_a_leftover_folder_with_more_games_loses_to_the_installed_steam(self):
+        self.flatpak_command()
+        self.steam(FLATPAK, games=5)
+        native = self.steam(NATIVE, games=1)
+
+        self.assertEqual(self.both(), (str(native), "0"))
+
+    def test_a_leftover_folder_alone_is_no_installation(self):
+        self.flatpak_command()
+        self.steam(FLATPAK, games=5)
+        self.steam(FLATPAK_DATA, games=5)
+
+        self.assertEqual(self.both(), ("", "0"))
+
+    def test_the_app_in_the_users_installation_makes_it_the_flatpak_root(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
+        sandboxed = self.steam(FLATPAK, games=5)
+        self.steam(NATIVE, games=1)
+
+        self.assertEqual(self.both(), (str(sandboxed), "1"))
+
+    def test_the_app_in_the_system_installation_does_too(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_system)
+        sandboxed = self.steam(FLATPAK, games=5)
+        self.steam(NATIVE, games=1)
+
+        self.assertEqual(self.both(), (str(sandboxed), "1"))
+
+    def test_the_users_installation_is_found_below_the_data_folder(self):
+        self.flatpak_command()
+        self.flatpak_has(self.base / "data" / "flatpak")
+        sandboxed = self.steam(FLATPAK, games=1)
+        self.flatpak_user.mkdir()
+
+        self.assertEqual(self.both(FLATPAK_USER_DIR="", XDG_DATA_HOME=str(self.base / "data")),
+                         (str(sandboxed), "1"))
+
+    def test_without_a_data_folder_named_it_is_found_in_the_home_folder(self):
+        self.flatpak_command()
+        self.flatpak_has(self.home / ".local" / "share" / "flatpak")
+        sandboxed = self.steam(FLATPAK, games=1)
+
+        self.assertEqual(self.both(FLATPAK_USER_DIR=""), (str(sandboxed), "1"))
+
+    def test_another_app_installed_is_not_the_steam_app(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user, "org.example.Other")
+        self.steam(FLATPAK, games=5)
+        native = self.steam(NATIVE)
+
+        self.assertEqual(self.both(), (str(native), "0"))
+
+    def test_the_app_named_in_the_settings_is_the_one_asked_about(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user, "org.example.Steam")
+        sandboxed = self.steam(FLATPAK, games=1)
+
+        self.assertEqual(self.both(WINSTEAM_FLATPAK_APP="org.example.Steam"),
+                         (str(sandboxed), "1"))
+
+    def test_without_the_flatpak_command_nothing_of_flatpak_counts(self):
+        self.flatpak_has(self.flatpak_user)
+        self.flatpak_has(self.flatpak_system)
+        self.steam(FLATPAK, games=5)
+        native = self.steam(NATIVE, games=1)
+
+        self.assertEqual(self.both(PATH=self.path_without_flatpak()), (str(native), "0"))
+
+    def test_a_named_leftover_folder_is_a_root_outside_the_sandbox(self):
+        self.flatpak_command()
+        leftover = self.steam(FLATPAK, games=5)
+
+        self.assertEqual(self.both(WINSTEAM_STEAM_ROOT=str(leftover)), (str(leftover), "0"))
+
+    def test_a_named_folder_of_the_installed_app_is_in_the_sandbox(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_system)
+        sandboxed = self.steam(FLATPAK)
+
+        self.assertEqual(self.both(WINSTEAM_STEAM_ROOT=str(sandboxed)), (str(sandboxed), "1"))
+
+    def test_flatpak_mode_named_in_the_settings_is_believed(self):
+        native = self.steam(NATIVE)
+
+        self.assertEqual(self.both(WINSTEAM_FLATPAK="1", PATH=self.path_without_flatpak()),
+                         (str(native), "1"))
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
+        sandboxed = self.steam(FLATPAK, games=3)
+        self.assertEqual(self.both(WINSTEAM_FLATPAK="0"), (str(sandboxed), "0"))
+
+    def test_an_app_folder_without_a_current_version_is_not_an_installed_app(self):
+        self.flatpak_command()
+        (self.flatpak_user / "app" / APP).mkdir(parents=True)
+        (self.flatpak_system / "app" / APP).mkdir(parents=True)
+        self.steam(FLATPAK, games=5)
+        native = self.steam(NATIVE)
+
+        self.assertEqual(self.both(), (str(native), "0"))
+
+    def test_the_installed_app_does_not_put_a_native_root_in_the_sandbox(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
+        self.steam(FLATPAK, games=1)
+        native = self.steam(NATIVE, games=3)
+
+        self.assertEqual(self.both(), (str(native), "0"))

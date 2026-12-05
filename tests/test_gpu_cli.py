@@ -485,7 +485,14 @@ class CurrentProfileTests(GpuCliTestCase):
         root = (self.base / "home" / ".var/app/com.valvesoftware.Steam"
                 / ".local/share/Steam")
         (root / "steamapps").mkdir(parents=True)
-        self.env = {"WINSTEAM_HOME": str(self.base)}
+        # Flatpak has the Steam app, and its command is there.
+        (self.base / "flatpak" / "app" / FLATPAK_APP / "current").mkdir(parents=True)
+        (self.base / "bin").mkdir()
+        (self.base / "bin" / "flatpak").write_text("#!/bin/sh\n")
+        (self.base / "bin" / "flatpak").chmod(0o755)
+        self.env = {"WINSTEAM_HOME": str(self.base), "PATH": str(self.base / "bin"),
+                    "FLATPAK_USER_DIR": str(self.base / "flatpak"),
+                    "FLATPAK_SYSTEM_DIR": str(self.base / "none")}
         self.flatpak_result = completed(override_output("DRI_PRIME=8086:3333"))
         self.assertEqual(self.profile(), "intel")
         self.assertEqual(

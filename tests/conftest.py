@@ -43,6 +43,9 @@ with open(os.path.join(SUITE_BIN, "kscreen-doctor"), "w") as _tool:
     _tool.write('#!/bin/sh\necho \'{"outputs": []}\'\n')
 os.chmod(_tool.name, 0o755)
 os.environ["PATH"] = SUITE_BIN + os.pathsep + os.environ.get("PATH", "")
+# Which Flatpak apps the machine has is not read: both installations are folders that do not exist.
+os.environ["FLATPAK_USER_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-user")
+os.environ["FLATPAK_SYSTEM_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-system")
 
 
 @pytest.fixture(autouse=True)

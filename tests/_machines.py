@@ -178,6 +178,11 @@ class Machine:
         self.steam = (self.home / ".var" / "app" / FLATPAK_APP / ".local"
                       / "share" / "Steam")
         (self.steam / "steamapps").mkdir(parents=True)
+        # The folder Flatpak keeps for an installed app, and a command of that name.
+        (self.home / ".local" / "share" / "flatpak" / "app" / FLATPAK_APP
+         / "current").mkdir(parents=True)
+        if not (self.bin / "flatpak").exists():
+            self._tool("flatpak", "exit 0\n")
         self.flatpak_overrides(overrides or {})
         return self.steam
 
