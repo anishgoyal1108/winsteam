@@ -1,4 +1,4 @@
-"""The RPM spec and the DEB and image builds as the tests run them, with stand-ins for the tools that pack."""
+"""The RPM spec and the builds of the release files as tests run them, with stand-ins for the packers."""
 
 import hashlib
 import io
@@ -254,3 +254,27 @@ def image_route(base):
     lib = "/" + str(box.lib.relative_to(box.base))
     added.update({lib + path: mode for path, mode in IMAGE_PYTHON.items()})
     return installed, box.base, (box.lib, box.bin, box.data), added
+
+
+def tree_at_version(base, version):
+    """The tree here through links, but with a version of the test's own; the build finds itself in it."""
+    tree = Path(base)
+    (tree / "packaging").mkdir(parents=True)
+    for folder, real in ((tree, ROOT), (tree / "packaging", ROOT / "packaging")):
+        for entry in real.iterdir():
+            if entry.name not in ("packaging", "VERSION", ".git"):
+                os.symlink(entry, folder / entry.name)
+    (tree / "VERSION").write_text(version + "\n")
+    return tree
+
+
+def archive_members(archive):
+    """Every entry of a gzipped tar as {name: (kind, mode, owner ids, content)}, folders with a slash."""
+    found = {}
+    with tarfile.open(archive, mode="r:gz") as tar:
+        for member in tar.getmembers():
+            kind = "folder" if member.isdir() else "file" if member.isfile() else "other"
+            content = tar.extractfile(member).read() if member.isfile() else None
+            found[member.name + ("/" if member.isdir() else "")] = (
+                kind, member.mode & 0o777, (member.uid, member.gid), content)
+    return found

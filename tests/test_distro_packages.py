@@ -1,4 +1,4 @@
-"""The RPM spec, the DEB control file, the image's entry script and the script that builds all three."""
+"""The RPM spec, the DEB control file, the image's entry script and the script that builds release files."""
 import http.server
 import os
 import re
@@ -370,7 +370,7 @@ class RpmBuildTests(BuildFixture):
 
 
 class BuildRefusalTests(BuildFixture):
-    USAGE = "usage: build.sh rpm|deb|appimage OUTDIR\n"
+    USAGE = "usage: build.sh rpm|deb|appimage|archive OUTDIR\n"
 
     def refused(self, code, message, *arguments, box=None):
         box = box or self.box
@@ -387,7 +387,7 @@ class BuildRefusalTests(BuildFixture):
         self.refused(2, self.USAGE, "rpm", str(self.out), "more")
 
     def test_a_word_that_is_no_format_is_usage(self):
-        for word in ("pacman", "AppImage", "", "RPM"):
+        for word in ("pacman", "AppImage", "", "RPM", "tar.gz", "archives"):
             with self.subTest(word):
                 self.refused(2, self.USAGE, word, str(self.out))
 
@@ -411,18 +411,144 @@ class BuildRefusalTests(BuildFixture):
                 self.refused(1, f"build.sh: {tool} is not installed\n", "appimage",
                              str(self.base / tool / "out"), box=self.boxed(tool, without=(tool,)))
 
+    def test_the_archive_needs_the_tools_that_pack_and_compress(self):
+        for tool in ("tar", "gzip"):
+            with self.subTest(tool):
+                self.refused(1, f"build.sh: {tool} is not installed\n", "archive",
+                             str(self.base / tool / "out"), box=self.boxed(tool, without=(tool,)))
+
     def test_a_tree_without_a_version_is_refused(self):
         (self.source / "VERSION").write_text("")
 
         self.refused(1, f"build.sh: no version in {self.source}/VERSION\n", "deb", str(self.out))
 
 
-class ImageFixture(BuildFixture):
-    """The small tree with an installer in it, pins of its own and the downloads they name in a folder."""
+class ReleaseFixture(BuildFixture):
+    """The small tree with an installer in it and a manifest that lists itself, as a release needs."""
 
     MANIFEST = BuildFixture.MANIFEST + "data packaging/manifest\n"
     FILES = dict(BuildFixture.FILES, **{"install.sh": "echo the installer\n",
                                         "winsteam-mark.svg": "<svg>the mark</svg>\n"})
+
+    def carried(self, top):
+        """What the small tree's release unpacks to, as paths under a folder."""
+        listed = manifest.installed(top, "/none", "/none", path=self.source / "packaging/manifest")
+        return dict({path: mode for path, mode in listed.items() if path.startswith(top + "/")},
+                    **{f"{top}/install.sh": 0o755, f"{top}/packaging/stage.sh": 0o755})
+
+
+class ArchiveBuildTests(ReleaseFixture):
+    NAME = "winsteam-7.8.9.tar.gz"
+    TOP = "winsteam-7.8.9"
+
+    def members(self, **extra):
+        self.built("archive", **extra)
+        return packages.archive_members(self.out / self.NAME)
+
+    def test_one_folder_named_for_the_version_holds_the_installer_the_stager_and_what_the_manifest_lists(self):
+        members = self.members()
+        files = {"/" + name: mode for name, (kind, mode, _owner, _content) in members.items() if kind == "file"}
+
+        self.assertEqual(files, self.carried("/" + self.TOP))
+        self.assertEqual(len(files), 6)
+        self.assertEqual({name.split("/")[0] for name in members}, {self.TOP})
+        self.assertEqual({kind for kind, _mode, _owner, _content in members.values()}, {"file", "folder"})
+
+    def test_every_file_in_it_is_the_trees(self):
+        members = self.members()
+
+        for name in ("install.sh", "packaging/stage.sh", "packaging/manifest", "tool.sh", "VERSION",
+                     "lib/blob.so"):
+            with self.subTest(name):
+                self.assertEqual(members[f"{self.TOP}/{name}"][3], (self.source / name).read_bytes())
+
+    def test_the_two_scripts_can_be_run_whatever_their_mode_in_the_tree(self):
+        for name in ("install.sh", "packaging/stage.sh"):
+            (self.source / name).chmod(0o644)
+        members = self.members()
+
+        self.assertEqual({name: members[f"{self.TOP}/{name}"][1] for name in ("install.sh", "packaging/stage.sh")},
+                         {"install.sh": 0o755, "packaging/stage.sh": 0o755})
+
+    def test_no_command_menu_entry_icon_or_kind_file_is_in_it(self):
+        names = set(self.members())
+
+        self.assertEqual({name for name in names if "bin/" in name or "share/" in name
+                          or name.endswith((".desktop", ".png", ".svg", manifest.KIND_FILE))}, set())
+
+    def test_every_entry_is_owned_by_root_whoever_built_it(self):
+        members = self.members()
+
+        self.assertEqual({owner for _kind, _mode, owner, _content in members.values()}, {(0, 0)})
+
+    def test_the_path_is_the_only_line_on_stdout_and_nothing_is_said_beside_it(self):
+        result = self.built("archive")
+
+        self.assertEqual((result.stdout, result.stderr), (f"{self.out / self.NAME}\n", ""))
+        self.assertEqual((self.out / self.NAME).stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.out / self.NAME).read_bytes()[:2], b"\x1f\x8b")
+
+    def test_what_the_stager_says_does_not_reach_stdout(self):
+        with (self.source / "packaging/stage.sh").open("a") as script:
+            script.write('echo "stage.sh: a remark"\n')
+
+        result = self.built("archive")
+
+        self.assertEqual((result.stdout, result.stderr),
+                         (f"{self.out / self.NAME}\n", "stage.sh: a remark\n"))
+
+    def test_no_icon_converter_is_needed_and_none_is_missed(self):
+        self.box = self.boxed("bare", rsvg=False)
+        result = self.box.run("archive", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, f"{self.out / self.NAME}\n", ""))
+
+    def test_a_private_umask_does_not_reach_the_archive_or_what_is_in_it(self):
+        members = self.members(umask=0o077)
+
+        self.assertEqual({"/" + name: mode for name, (kind, mode, _owner, _content) in members.items()
+                          if kind == "file"}, self.carried("/" + self.TOP))
+        self.assertEqual({mode for kind, mode, _owner, _content in members.values() if kind == "folder"},
+                         {0o755})
+        self.assertEqual((self.out / self.NAME).stat().st_mode & 0o777, 0o644)
+
+    def test_the_scratch_folder_is_gone_and_the_tree_is_as_it_was(self):
+        before = manifest.tree(self.source)
+        self.built("archive")
+
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+        self.assertEqual(manifest.tree(self.source), before)
+        self.assertEqual([path.name for path in self.out.iterdir()], [self.NAME])
+
+    def test_a_tool_that_fails_half_way_leaves_no_archive_and_names_none(self):
+        self.box = self.boxed("failing", without=("tar",))
+        tool = self.box.base / "tools/tar"
+        tool.write_text('#!/bin/sh\n[ "$1" != -czf ] || echo half > "$2"\necho "tar: packing"\n'
+                        'echo "tar: no space left" >&2\nexit 2\n')
+        tool.chmod(0o755)
+
+        result = self.box.run("archive", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, "", "tar: packing\ntar: no space left\n"))
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+    def test_a_manifest_line_the_stager_cannot_read_is_not_carried_past_it(self):
+        with (self.source / "packaging/manifest").open("a") as lines:
+            lines.write("data not/there.txt\n")
+
+        result = self.box.run("archive", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr, "stage.sh: the manifest names a file that is not there: not/there.txt\n")
+        self.assertEqual(list(self.out.iterdir()), [])
+
+
+class ImageFixture(ReleaseFixture):
+    """The small tree of a release with pins of its own and the downloads they name in a folder."""
+
     NAME = "WinSteam-7.8.9-x86_64.AppImage"
 
     def setUp(self):
@@ -456,10 +582,7 @@ class ImageFixture(BuildFixture):
 
 class ImageBuildTests(ImageFixture):
     def release(self):
-        """What the small tree's release unpacks to, as paths in the image."""
-        listed = manifest.installed("/release", "/none", "/none", path=self.source / "packaging/manifest")
-        return dict({path: mode for path, mode in listed.items() if path.startswith("/release/")},
-                    **{"/release/install.sh": 0o755, "/release/packaging/stage.sh": 0o755})
+        return self.carried("/release")
 
     def test_the_folder_that_is_packed_holds_the_entry_the_release_and_the_python(self):
         self.built("appimage")
@@ -904,6 +1027,30 @@ class BuiltDebTests(unittest.TestCase):
         self.assertEqual({row[1] for row in rows}, {"root/root"})
         self.assertEqual(version, "Version: {}-1\nArchitecture: amd64\n".format(
             (ROOT / "VERSION").read_text().strip()))
+
+
+class BuiltArchiveTests(unittest.TestCase):
+    """The real tree packed with the tools of this system, read back."""
+
+    def test_the_archive_holds_the_manifests_modules_and_data_and_the_two_scripts_as_the_tree_has_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = packages.BuildBox(directory, rsvg=False).run("archive", str(Path(directory) / "out"))
+            self.assertEqual((built.returncode, built.stderr), (0, ""))
+            members = packages.archive_members(built.stdout.strip())
+        version = (ROOT / "VERSION").read_text().strip()
+        top = f"/winsteam-{version}"
+        wanted = {path: mode for path, mode in manifest.installed(top, "/none", "/none").items()
+                  if path.startswith(top + "/")}
+        wanted.update({f"{top}/install.sh": 0o755, f"{top}/packaging/stage.sh": 0o755})
+
+        self.assertEqual(Path(built.stdout.strip()).name, f"winsteam-{version}.tar.gz")
+        self.assertEqual({"/" + name: mode for name, (kind, mode, _owner, _content) in members.items()
+                          if kind == "file"}, wanted)
+        self.assertEqual([name for name, (kind, _mode, _owner, content) in members.items()
+                          if kind == "file" and content != (ROOT / name.split("/", 1)[1]).read_bytes()], [])
+        for asked in ("winsteam_launcher.py", "install.sh", "packaging/stage.sh", "packaging/manifest"):
+            with self.subTest(asked):
+                self.assertIn(f"{top[1:]}/{asked}", members)
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("mksquashfs", "unsquashfs", "rsvg-convert")),

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Build the RPM, the DEB or the AppImage from this tree into a folder and print the file's path.
+# Build the RPM, the DEB, the AppImage or the release archive from this tree into a folder and print its path.
 
 set -eu
 umask 022
 
 usage() {
-    echo "usage: build.sh rpm|deb|appimage OUTDIR" >&2
+    echo "usage: build.sh rpm|deb|appimage|archive OUTDIR" >&2
     exit 2
 }
 
@@ -17,14 +17,15 @@ case "$KIND" in
     rpm) TOOLS=rpmbuild ;;
     deb) TOOLS=dpkg-deb ;;
     appimage) TOOLS="mksquashfs curl sha256sum tar" ;;
+    archive) TOOLS="tar gzip" ;;
     *) usage ;;
 esac
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 VERSION=$(sed -n 1p "$SRC/VERSION")
 [ -n "$VERSION" ] || die "no version in $SRC/VERSION"
 
-# Staging leaves the PNG sizes out without the converter and still ends well.
-command -v rsvg-convert >/dev/null 2>&1 \
+# Staging leaves the PNG sizes out without the converter and still ends well; an archive holds none.
+[ "$KIND" = archive ] || command -v rsvg-convert >/dev/null 2>&1 \
     || die "rsvg-convert is not installed, so the package would lack the icon's PNG sizes"
 for _tool in $TOOLS; do
     command -v "$_tool" >/dev/null 2>&1 || die "$_tool is not installed"
@@ -34,6 +35,17 @@ mkdir -p "$2"
 OUT=$(CDPATH= cd -- "$2" && pwd -P)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+
+# What a release unpacks to: the installer, the script that stages and every file the manifest lists.
+release_tree() {
+    # The commands, the menu entries and the icon sizes are made where a release is installed.
+    grep -E '^(module|data) ' "$SRC/packaging/manifest" > "$WORK/carried"
+    sh "$SRC/packaging/stage.sh" --manifest "$WORK/carried" "$WORK/staged" /release /release/bin >&2
+    mv "$WORK/staged/release" "$1"
+    cp "$SRC/install.sh" "$1/install.sh"
+    cp "$SRC/packaging/stage.sh" "$1/packaging/stage.sh"
+    chmod 755 "$1/install.sh" "$1/packaging/stage.sh"
+}
 
 case "$KIND" in
     rpm)
@@ -83,13 +95,9 @@ case "$KIND" in
             --no-deps --no-compile "$WORK"/wheel/* >&2
         # An install compares this file with its own to know whether the Python it has is this one.
         cp "$PINS" "$ROOT/python/pins"
-        # What a release unpacks to: the installer, the script that stages and every file it lists.
-        sh "$SRC/packaging/stage.sh" "$WORK/staged" /release /bin >&2
-        mv "$WORK/staged/release" "$ROOT/release"
-        cp "$SRC/install.sh" "$ROOT/release/install.sh"
-        cp "$SRC/packaging/stage.sh" "$ROOT/release/packaging/stage.sh"
+        release_tree "$ROOT/release"
         cp "$SRC/packaging/appimage/AppRun" "$ROOT/AppRun"
-        chmod 755 "$ROOT/AppRun" "$ROOT/release/install.sh" "$ROOT/release/packaging/stage.sh"
+        chmod 755 "$ROOT/AppRun"
         cp "$SRC/winsteam-mark.svg" "$ROOT/winsteam.svg"
         rsvg-convert -w 256 -h 256 -o "$ROOT/winsteam.png" "$SRC/winsteam-mark.svg"
         ln -s winsteam.png "$ROOT/.DirIcon"
@@ -108,5 +116,11 @@ EOF
         # An image is the runtime that mounts or unpacks it with the packed folder behind it.
         cat "$WORK"/runtime/* "$WORK/image.squashfs" > "$BUILT"
         chmod 755 "$BUILT" ;;
+    archive)
+        release_tree "$WORK/winsteam-$VERSION"
+        # Packed beside the tree first: the folder asked for gets a whole archive or none.
+        tar -czf "$WORK/packed" --owner=0 --group=0 -C "$WORK" "winsteam-$VERSION" >&2
+        BUILT="$OUT/winsteam-$VERSION.tar.gz"
+        mv "$WORK/packed" "$BUILT" ;;
 esac
 printf '%s\n' "$BUILT"

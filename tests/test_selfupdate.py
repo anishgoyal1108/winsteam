@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 from tests import _manifest as manifest
+from tests import _packages as packages
 from tests._manifest import modules as installed_modules
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -508,6 +509,22 @@ class InstallTests(InstalledCase):
         self.assertEqual((self.box.lib / manifest.KIND_FILE).read_text(), "installer\n")
         self.assertEqual(self.box.files(), self.box.expected())
         self.assertFalse((self.cache / "selfupdate").exists())
+        self.assertEqual(self.update("check").returncode, 0)
+
+    def test_the_archive_the_build_script_makes_is_one_the_updater_installs(self):
+        tree = packages.tree_at_version(self.outside / "tree", "1.2.0")
+        build = packages.BuildBox(self.outside / "build", script=tree / "packaging/build.sh", rsvg=False)
+        built = build.run("archive", str(build.out))
+        self.assertEqual((built.returncode, built.stderr), (0, ""))
+        self.install()
+        self.release("v1.2.0", (build.out / "winsteam-1.2.0.tar.gz").read_bytes())
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("updated to v1.2.0\n", result.stdout)
+        self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+        self.assertEqual(self.box.files(), self.box.expected())
         self.assertEqual(self.update("check").returncode, 0)
 
     def test_the_copy_as_it_was_is_kept_without_its_python_environment(self):
