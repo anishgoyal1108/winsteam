@@ -38,6 +38,52 @@ class SuiteDesktopTests(unittest.TestCase):
                          str(Path(conftest.SUITE_ROOTS) / "bin/kscreen-doctor"))
 
 
+class SuiteWidgetTests(unittest.TestCase):
+    """What becomes of the widgets a test makes; the two tests run in the order of their names."""
+
+    made = None
+
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
+        cls.application = QApplication.instance() or QApplication([])
+        cls.shared = QWidget()
+        cls.edit = QLineEdit(cls.shared)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.shared.deleteLater()
+
+    def test_a_test_makes_widgets_of_every_kind(self):
+        from PyQt6.QtWidgets import QCompleter, QDialog, QLabel, QWidget
+        window = QWidget()
+        completer = QCompleter(["one", "two"], self.edit)
+        type(self).made = {
+            "window": window, "child": QLabel("inside", window), "loose": QLabel("alone"),
+            "dialog": QDialog(self.shared), "popup": completer.popup()}
+
+        self.assertIsNone(self.made["popup"].parent())
+        self.assertTrue(self.made["dialog"].isWindow())
+
+    def test_the_widgets_of_the_test_before_are_deleted_and_no_others(self):
+        from PyQt6 import sip
+        if self.made is None:
+            self.skipTest("looks at what the test before it made")
+        deleted = {name for name, widget in self.made.items() if sip.isdeleted(widget)}
+
+        self.assertEqual(deleted, {"window", "child", "loose"})
+        self.assertFalse(sip.isdeleted(self.shared))
+        self.assertFalse(sip.isdeleted(self.edit))
+
+    def test_the_widgets_still_alive_are_few(self):
+        from PyQt6.QtWidgets import QApplication, QWidget
+        mine = [QWidget() for _ in range(3)]
+        alive = [widget for widget in conftest._own_widgets() if widget not in mine]
+
+        self.assertLess(len(alive), 400, "widgets of earlier tests are still alive")
+        self.assertEqual(len(QApplication.topLevelWidgets()) >= 3, True)
+
+
 class SuiteRootsTests(unittest.TestCase):
     def test_a_fresh_environment_resolves_inside_the_suite_roots(self):
         base = Path(conftest.SUITE_ROOTS)

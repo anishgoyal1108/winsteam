@@ -3,6 +3,7 @@
 import atexit
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -62,10 +63,33 @@ if not hasattr(unittest.TestCase, "enterContext"):
     unittest.TestCase.enterContext = _enter_context
 
 
+def _own_widgets():
+    """The parentless widgets alive that a test made; one Qt made for itself has an owner that deletes it."""
+    widgets = sys.modules.get("PyQt6.QtWidgets")
+    if widgets is None or widgets.QApplication.instance() is None:
+        return []
+    from PyQt6 import sip
+    return [widget for widget in widgets.QApplication.topLevelWidgets()
+            if widget.parent() is None and sip.ispycreated(widget)]
+
+
+def _delete_widgets_since(before):
+    """Delete the widgets made since the list was taken: a change of the stylesheet walks every one alive."""
+    known = {id(widget) for widget in before}
+    made = [widget for widget in _own_widgets() if id(widget) not in known]
+    for widget in made:
+        widget.deleteLater()
+    if made:
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_process_state():
     saved_environ = dict(os.environ)
+    widgets = _own_widgets()
     yield
+    _delete_widgets_since(widgets)
     os.environ.clear()
     os.environ.update(saved_environ)
     # Empty again, so one test's build is not the next one's configured build.
