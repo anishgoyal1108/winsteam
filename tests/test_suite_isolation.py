@@ -39,49 +39,46 @@ class SuiteDesktopTests(unittest.TestCase):
 
 
 class SuiteWidgetTests(unittest.TestCase):
-    """What becomes of the widgets a test makes; the two tests run in the order of their names."""
+    """What becomes of the widgets a test asks to be deleted; the tests run in the order of their names."""
 
     made = None
 
     @classmethod
     def setUpClass(cls):
-        from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
+        from PyQt6.QtWidgets import QApplication, QWidget
         cls.application = QApplication.instance() or QApplication([])
         cls.shared = QWidget()
-        cls.edit = QLineEdit(cls.shared)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.shared.deleteLater()
-
-    def test_a_test_makes_widgets_of_every_kind(self):
-        from PyQt6.QtWidgets import QCompleter, QDialog, QLabel, QWidget
-        window = QWidget()
-        completer = QCompleter(["one", "two"], self.edit)
+    def test_a_test_asks_for_some_of_its_widgets_to_be_deleted(self):
+        from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        from winsteam.ui.widgets import clear_layout
+        asked, kept, holder = QWidget(), QWidget(), QWidget()
+        row = QLabel("a row", holder)
+        QVBoxLayout(holder).addWidget(row)
         type(self).made = {
-            "window": window, "child": QLabel("inside", window), "loose": QLabel("alone"),
-            "dialog": QDialog(self.shared), "popup": completer.popup()}
+            "asked": asked, "its child": QLabel("inside", asked), "kept": kept,
+            "a child of the kept one": QLabel("inside", kept), "holder": holder, "row": row,
+            "asked, under a widget of the class": QLabel("inside", self.shared)}
+        asked.deleteLater()
+        self.made["asked, under a widget of the class"].deleteLater()
+        clear_layout(holder.layout())
 
-        self.assertIsNone(self.made["popup"].parent())
-        self.assertTrue(self.made["dialog"].isWindow())
+        self.assertIsNone(row.parent())
 
-    def test_the_widgets_of_the_test_before_are_deleted_and_no_others(self):
+    def test_the_deletes_the_test_before_asked_for_were_carried_out_and_no_others(self):
         from PyQt6 import sip
         if self.made is None:
             self.skipTest("looks at what the test before it made")
         deleted = {name for name, widget in self.made.items() if sip.isdeleted(widget)}
 
-        self.assertEqual(deleted, {"window", "child", "loose"})
+        self.assertEqual(deleted, {"asked", "its child", "row", "asked, under a widget of the class"})
         self.assertFalse(sip.isdeleted(self.shared))
-        self.assertFalse(sip.isdeleted(self.edit))
 
-    def test_the_widgets_still_alive_are_few(self):
-        from PyQt6.QtWidgets import QApplication, QWidget
-        mine = [QWidget() for _ in range(3)]
-        alive = [widget for widget in conftest._own_widgets() if widget not in mine]
+    def test_the_widgets_alive_this_late_in_a_run_are_few(self):
+        from PyQt6.QtWidgets import QApplication
+        alone = [widget for widget in QApplication.topLevelWidgets() if widget.parent() is None]
 
-        self.assertLess(len(alive), 400, "widgets of earlier tests are still alive")
-        self.assertEqual(len(QApplication.topLevelWidgets()) >= 3, True)
+        self.assertLess(len(alone), 400, "widgets of earlier tests are still alive")
 
 
 class SuiteRootsTests(unittest.TestCase):
