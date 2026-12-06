@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -1394,43 +1395,89 @@ def session_pids() -> list[int]:
     return [int(n) for n in names if n.isdigit() and session_pid(int(n))]
 
 
-def kwin_active_window() -> dict | None:
-    """Caption, pid and frame geometry of the focused window; {} without focus, None on failure."""
-    nonce = f"WSACT{os.getpid()}x{time.monotonic_ns() % 10**10}"
-    js = ("var w = workspace.activeWindow;"
-          "var g = w ? w.frameGeometry : null;"
-          f"print('{nonce} ' + JSON.stringify(w ? {{"
-          "caption: String(w.caption || ''), pid: w.pid,"
-          " x: g.x, y: g.y, w: g.width, h: g.height} : {}));")
-    path = OUT_DIR / f"{STAGE}-kwin-active.js"
+# KWin is asked through its scripting interface, and a script answers with a call the bus shows.
+KWIN_CALL = ("dbus-send", "--session", "--print-reply=literal",
+             "--dest=org.kde.KWin", "/Scripting")
+# Not KWin's own name: Qt answers a call to the caller's own service without the bus seeing it.
+KWIN_REPORT = ("org.kde.plasmashell", "/WinSteamHarness", "org.winsteam.Harness")
+
+
+def _kwin_run(path: Path, plugin: str) -> bool:
+    """Load a script into KWin under a name of its own and start it."""
+    rc, out = run_quiet([*KWIN_CALL, "org.kde.kwin.Scripting.loadScript",
+                         f"string:{path}", f"string:{plugin}"], timeout=15)
+    answered = out.split()
+    if rc != 0 or not answered or not answered[-1].isdigit():
+        return False
+    rc, _out = run_quiet([*KWIN_CALL, "org.kde.kwin.Scripting.start"], timeout=15)
+    return rc == 0
+
+
+def _kwin_heard(heard, nonce: str) -> str | None:
+    """What a whole line of the bus listener's output carries after the nonce, or None."""
+    text = os.pread(heard.fileno(), 1 << 20, 0).decode(errors="replace")
+    for line in text.split("\n")[:-1]:
+        if nonce + " " in line:
+            return line.split(nonce + " ", 1)[1].removesuffix('"')
+    return None
+
+
+def kwin_script(name: str, body: str) -> str | None:
+    """Run a KWin script whose body calls report(text) once: that text, or None when none came."""
+    nonce = f"WS{name.upper()}{os.getpid()}x{time.monotonic_ns()}"
+    service, path, interface = KWIN_REPORT
+    js = (f"function report(text) {{ callDBus('{service}', '{path}', '{interface}',"
+          f" 'report', '{nonce} ' + text); }}\n" + body)
+    script = OUT_DIR / f"{STAGE}-kwin-{name}.js"
     try:
-        path.write_text(js)
+        script.write_text(js)
     except OSError:
         return None
-    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
-                         "org.kde.kwin.Scripting.loadScript", str(path)],
-                        timeout=15)
-    sid = sid.strip()
-    if rc != 0 or not sid.lstrip("-").isdigit():
-        return None
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.run"], timeout=15)
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.stop"], timeout=15)
-    for _ in range(4):
-        time.sleep(0.2)
-        rc, out = run_quiet(["journalctl", "-n", "200", "--no-pager",
-                             "-o", "cat"], timeout=15)
-        if rc != 0:
+    with tempfile.TemporaryFile() as heard:
+        try:
+            listener = subprocess.Popen(
+                ["dbus-monitor", "--session",
+                 f"type='method_call',interface='{interface}'"],
+                stdin=subprocess.DEVNULL, stdout=heard, stderr=subprocess.DEVNULL)
+        except OSError:
             return None
-        for line in reversed(out.splitlines()):
-            if nonce in line:
+        try:
+            time.sleep(0.25)
+            # A listener that attached late missed the call: the script is run again.
+            for _ in range(3):
                 try:
-                    win = json.loads(line.split(nonce, 1)[1])
-                except ValueError:
-                    return None
-                return win if isinstance(win, dict) else None
-    return None
+                    if not _kwin_run(script, nonce):
+                        return None
+                    for _ in range(20):
+                        time.sleep(0.05)
+                        answer = _kwin_heard(heard, nonce)
+                        if answer is not None:
+                            return answer
+                finally:
+                    run_quiet([*KWIN_CALL, "org.kde.kwin.Scripting.unloadScript",
+                               f"string:{nonce}"], timeout=15)
+            return None
+        finally:
+            listener.kill()
+            listener.wait()
+
+
+def kwin_active_window() -> dict | None:
+    """Caption, pid and frame geometry of the focused window; {} without focus, None on failure."""
+    answer = kwin_script(
+        "active",
+        "var w = workspace.activeWindow;"
+        "var g = w ? w.frameGeometry : null;"
+        "report(JSON.stringify(w ? {"
+        "caption: String(w.caption || ''), pid: w.pid,"
+        " x: g.x, y: g.y, w: g.width, h: g.height} : {}));")
+    if answer is None:
+        return None
+    try:
+        win = json.loads(answer)
+    except ValueError:
+        return None
+    return win if isinstance(win, dict) else None
 
 
 def input_focus() -> tuple[bool, str, dict]:
@@ -1496,72 +1543,35 @@ def kwin_activate(matches: list[str], pin: tuple[int, int] | None = None) -> boo
           "      else workspace.activeWindow = w;"
           "    }"
           "  }"
-          "}")
-    path = OUT_DIR / f"{STAGE}-kwin-activate.js"
-    try:
-        path.write_text(js)
-    except OSError:
-        return False
-    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
-                         "org.kde.kwin.Scripting.loadScript", str(path)],
-                        timeout=15)
-    sid = sid.strip()
-    if rc != 0 or not sid.lstrip("-").isdigit():
-        return False
-    ok, _out = run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-                          "org.kde.kwin.Script.run"], timeout=15)
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.stop"], timeout=15)
-    return ok == 0
+          "}"
+          "report('ran');")
+    return kwin_script("activate", js) is not None
 
 
 def kwin_geometry(matches: list[str]) -> tuple[int, int, int, int] | None:
-    """Frame geometry of a caption-matched window, echoed through the journal with a nonce."""
-    nonce = f"WSGEOM{os.getpid()}{int(time.time()) % 100000}"
+    """Frame geometry of a caption-matched window, the last one listed when several match."""
     needles = json.dumps([m.lower() for m in matches])
     js = ("var L = workspace.windowList ? workspace.windowList()"
           " : workspace.clientList();"
           f"var needles = {needles};"
+          "var found = '';"
           "for (var i = 0; i < L.length; ++i) {"
           "  var w = L[i];"
           "  var t = (w.caption || '').toLowerCase();"
           "  for (var j = 0; j < needles.length; ++j) {"
           "    if (t.indexOf(needles[j]) !== -1) {"
           "      var g = w.frameGeometry;"
-          f"      print('{nonce} ' + g.x + ' ' + g.y + ' '"
-          " + g.width + ' ' + g.height);"
+          "      found = g.x + ' ' + g.y + ' ' + g.width + ' ' + g.height;"
           "    }"
           "  }"
-          "}")
-    path = OUT_DIR / f"{STAGE}-kwin-geometry.js"
+          "}"
+          "report(found);")
     try:
-        path.write_text(js)
-    except OSError:
+        x, y, w, hgt = (kwin_script("geometry", js) or "").split()
+        return (int(float(x)), int(float(y)),
+                int(float(w)), int(float(hgt)))
+    except ValueError:
         return None
-    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
-                         "org.kde.kwin.Scripting.loadScript", str(path)],
-                        timeout=15)
-    sid = sid.strip()
-    if rc != 0 or not sid.lstrip("-").isdigit():
-        return None
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.run"], timeout=15)
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.stop"], timeout=15)
-    time.sleep(0.5)
-    rc, out = run_quiet(["journalctl", "-n", "80", "--no-pager"],
-                        timeout=15)
-    if rc != 0:
-        return None
-    for line in reversed(out.splitlines()):
-        if nonce in line:
-            try:
-                x, y, w, hgt = line.split(nonce, 1)[1].split()[:4]
-                return (int(float(x)), int(float(y)),
-                        int(float(w)), int(float(hgt)))
-            except (ValueError, IndexError):
-                return None
-    return None
 
 
 # ydotool speaks kernel input codes; the names cover what game menus need.
@@ -1570,38 +1580,13 @@ YDO_KEYS = {"enter": 28, "esc": 1, "space": 57, "tab": 15,
 
 
 def kwin_cursor_pos() -> tuple[int, int] | None:
-    """Pointer position as the compositor reports it, through a KWin script and the journal."""
-    nonce = f"WSCUR{os.getpid()}{int(time.time() * 1000) % 1000000}"
-    js = (f"print('{nonce} ' + workspace.cursorPos.x"
-          " + ' ' + workspace.cursorPos.y);")
-    path = OUT_DIR / f"{STAGE}-kwin-cursor.js"
+    """Pointer position as the compositor reports it."""
     try:
-        path.write_text(js)
-    except OSError:
+        x, y = (kwin_script("cursor", "report(workspace.cursorPos.x + ' '"
+                            " + workspace.cursorPos.y);") or "").split()
+        return int(float(x)), int(float(y))
+    except ValueError:
         return None
-    rc, sid = run_quiet(["qdbus6", "org.kde.KWin", "/Scripting",
-                         "org.kde.kwin.Scripting.loadScript", str(path)],
-                        timeout=15)
-    sid = sid.strip()
-    if rc != 0 or not sid.lstrip("-").isdigit():
-        return None
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.run"], timeout=15)
-    run_quiet(["qdbus6", "org.kde.KWin", f"/Scripting/Script{sid}",
-               "org.kde.kwin.Script.stop"], timeout=15)
-    time.sleep(0.3)
-    rc, out = run_quiet(["journalctl", "-n", "40", "--no-pager"],
-                        timeout=15)
-    if rc != 0:
-        return None
-    for line in reversed(out.splitlines()):
-        if nonce in line:
-            try:
-                x, y = line.split(nonce, 1)[1].split()[:2]
-                return int(float(x)), int(float(y))
-            except (ValueError, IndexError):
-                return None
-    return None
 
 
 def ydotool_move_to(x: int, y: int) -> bool:
