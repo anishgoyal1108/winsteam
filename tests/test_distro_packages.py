@@ -155,8 +155,18 @@ class DebControlTests(unittest.TestCase):
         depends = packages.names(packages.control_fields().get("Depends", ""))
 
         self.assertEqual(depends, [
-            "python3 (>= 3.10)", "python3-pyqt6", "python3-pyqt6.qtsvg", "python3-pefile",
+            "python3 (>= 3.10)", "python3-pyqt6", "python3-pyqt6.qtsvg",
+            "qt6-svg-plugins | libqt6svg6 (<< 6.7.2-5~)", "python3-pefile",
             "mawk | gawk", "procps", "curl", "xz-utils", "bzip2", "hicolor-icon-theme"])
+
+    def test_qts_svg_plugins_are_a_dependency_a_system_that_keeps_them_in_the_library_meets_too(self):
+        fields = packages.control_fields()
+        named = [name for field in ("Depends", "Recommends", "Suggests")
+                 for name in packages.names(fields.get(field, "")) if "svg-plugins" in name]
+        ways = [way.strip() for way in "".join(named).split("|")]
+
+        self.assertEqual(named, [name for name in packages.names(fields["Depends"]) if "svg" in name][1:])
+        self.assertEqual(ways, ["qt6-svg-plugins", "libqt6svg6 (<< 6.7.2-5~)"])
 
     def test_what_some_users_want_is_recommended_or_suggested(self):
         fields = packages.control_fields()
