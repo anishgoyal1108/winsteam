@@ -22,6 +22,13 @@ EOF
 }
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+# Where the image cannot be mounted the runtime unpacks it and leaves the folder; it goes when this ends.
+unpacked() {
+    case "${APPIMAGE:+$HERE}" in
+        */appimage_extracted_*) rm -rf "$HERE" ;;
+    esac
+}
+trap unpacked EXIT
 ACTION=open
 PREFIX=""
 while [ $# -gt 0 ]; do
@@ -42,10 +49,13 @@ esac
 PREFIX=${PREFIX%/}
 
 if [ "$ACTION" = uninstall ]; then
-    exec sh "$HERE/release/install.sh" --uninstall --prefix "$PREFIX"
+    sh "$HERE/release/install.sh" --uninstall --prefix "$PREFIX"
+    exit 0
 fi
 sh "$HERE/release/install.sh" --prefix "$PREFIX" --python "$HERE/python"
 [ "$ACTION" = open ] || exit 0
 # The launcher and what it starts outlive the image, so nothing that names the image goes with them.
+unpacked
+trap - EXIT
 unset APPDIR APPIMAGE ARGV0 OWD
 exec "$PREFIX/bin/winsteam-launcher"

@@ -752,6 +752,45 @@ class EntryScriptTests(unittest.TestCase):
 
         self.assertEqual(self.recorded(), self.install_call(self.home / ".local"))
 
+    def unpacked_image(self):
+        """The image in a folder named as the runtime names the one it unpacks into."""
+        self.image = self.image.rename(self.base / "appimage_extracted_0123abcd")
+        return self.image
+
+    def test_a_folder_the_runtime_unpacked_is_gone_when_the_run_ends_however_it_ends(self):
+        for arguments, environment, code in (((), {}, 7), (("--install",), {}, 0), (("--uninstall",), {}, 0),
+                                             (("--install",), {"INSTALLER_ENDS": "5"}, 5),
+                                             (("--help",), {}, 0), (("--wibble",), {}, 2)):
+            with self.subTest(arguments=arguments, **environment):
+                self.setUp()
+                image = self.unpacked_image()
+
+                result = self.run_entry(*arguments, **environment)
+
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertFalse(image.exists())
+
+    def test_the_launcher_is_opened_after_the_unpacked_folder_is_gone(self):
+        image = self.unpacked_image()
+        (image / "release/install.sh").write_text(ENTRY_INSTALLER.replace(
+            '{ echo "launcher', '[ ! -e "$UNPACKED" ] || echo "the folder is still there" >> "$RECORD"\n'
+                                '{ echo "launcher'))
+
+        self.run_entry(UNPACKED=str(image))
+
+        self.assertEqual(self.recorded()[-2:], [f"{image}/python", "launcher 0 unset unset unset unset kept"])
+
+    def test_a_folder_that_is_not_the_runtimes_or_was_not_run_by_it_stays(self):
+        self.run_entry("--install")
+        self.assertTrue((self.image / "AppRun").is_file())
+        image = self.unpacked_image()
+
+        for runtime in (None, ""):
+            with self.subTest(runtime):
+                self.run_entry("--install", APPIMAGE=runtime)
+
+                self.assertTrue((image / "AppRun").is_file())
+
     def test_help_is_printed_and_a_wrong_call_is_usage(self):
         helped = self.run_entry("--help")
         self.assertEqual((helped.returncode, helped.stderr), (0, ""))
