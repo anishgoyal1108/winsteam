@@ -157,8 +157,11 @@ echo "client_args='${CLIENT_ARGS:-<none>}'"
 echo "cef: $WINSTEAM_CEF_RESOLVED"
 echo "raw hid: ${HIDRAW_LIST:-<none>} ($HIDRAW_WHY)"
 echo "primary monitor: ${WAYLANDDRV_PRIMARY_MONITOR-<none>} ($PRIMARY_WHY)"
+# A mark an earlier stop left is not about this start.
+rm -f "$WINSTEAM_STOP_MARK"
 winsteam_run_shell '
   S="$1"; PREFIX="$2"; TOOL="$3"; CEF="$4"; APPID="$5"; WL="$6"; HIDRAW="$7"; GENV="$8"; RT="$9"
+  MARK="${10}"
   export STEAM_COMPAT_CLIENT_INSTALL_PATH="$S" STEAM_COMPAT_DATA_PATH="$PREFIX"
   export PROTON_NATIVE_STEAM=1        # bypasses stub + disables lsteamclient + skips the clobber
   export PROTON_ENABLE_WAYLAND="$WL"  # 1 = native Wayland, 0 = XWayland
@@ -200,9 +203,12 @@ winsteam_run_shell '
       "C:\\Program Files (x86)\\Steam\\steam.exe" $CEF
     rc=$?; echo "ITER=$n RC=$rc"
     [ $rc -ne 42 ] && break
+    # A stop cannot signal this shell, so it leaves a mark: the client it is ending is not started again.
+    [ -e "$MARK" ] && break
   done
 ' "$S" "$PREFIX" "$TOOL" "$CLIENT_ARGS" "$WINSTEAM_APPID" \
-     "$WINSTEAM_WAYLAND" "$HIDRAW_LIST" "$WINSTEAM_GLOBAL_ENV" "$RT" >"$LOG" 2>&1
+     "$WINSTEAM_WAYLAND" "$HIDRAW_LIST" "$WINSTEAM_GLOBAL_ENV" "$RT" \
+     "$WINSTEAM_STOP_MARK" >"$LOG" 2>&1
 
 [ "$(cat "$WINSTEAM_WRAPPER_PID_FILE" 2>/dev/null)" = "$$" ] &&
     rm -f "$WINSTEAM_WRAPPER_PID_FILE"

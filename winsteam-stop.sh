@@ -179,6 +179,9 @@ fi
 
 log "=== stop requested (mode=${MODE:-clean}) ==="
 
+# The wrapper's restart loop runs in a child no signal below reaches; it reads this before a restart.
+touch "$WINSTEAM_STOP_MARK" 2>/dev/null
+
 # 1. The wrapper first: while it lives, a client that exits with 42 is started again.
 for p in $(wrapper_pids); do signal TERM "$p" wrapper; done
 wait_gone wrapper_pids 5 || {

@@ -268,6 +268,8 @@ export WINSTEAM_PREFIX WINSTEAM_STEAM_DIR
 # The pid of the run-winsteam-safe.sh that serves this prefix, kept beside the prefix.
 WINSTEAM_WRAPPER_PID_FILE="${WINSTEAM_PREFIX_ROOT%/}.wrapper-pid"
 export WINSTEAM_WRAPPER_PID_FILE
+# Left by winsteam-stop.sh inside the prefix folder, the one place a sandboxed wrapper loop sees too.
+WINSTEAM_STOP_MARK="$WINSTEAM_PREFIX_ROOT/winsteam-stopping"
 
 # Only a steam.exe whose environment names this prefix counts, not a Steam in another prefix.
 client_running() {

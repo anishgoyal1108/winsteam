@@ -10,6 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.test_runtime import make_runtime
+
 ROOT = Path(__file__).resolve().parents[1]
 APPID = "7777771"
 
@@ -549,6 +551,157 @@ class SessionNameTests(StopTestCase):
         self.assertEqual((self.state / "session-appid").read_text(), "105600")
         self.assertEqual((self.state / "session-fingerprint").read_text(),
                          "ENV:1 GPU:2\n")
+
+
+# A client that leaves with the code for "start me again" once the stop has asked it to exit.
+RESTARTING = r"""
+import ctypes, os, sys, time
+record, asked = sys.argv[1], sys.argv[2]
+ctypes.CDLL(None).prctl(15, b"steam.exe", 0, 0, 0)          # PR_SET_NAME
+with open(record, "a") as f:
+    f.write("up\n")
+while not os.path.exists(asked):
+    time.sleep(0.05)
+sys.exit(42)
+"""
+
+BUILD = """#!/bin/sh
+# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub
+{body}
+"""
+
+# Runs on the host what the sandbox's shell would run.
+SANDBOX = """#!/bin/sh
+[ "$1" = run ] || exit 0
+shift
+while :; do
+    case "$1" in
+        --env=*) export "${{1#--env=}}"; shift ;;
+        --command=sh) shift ;;
+        *) break ;;
+    esac
+done
+echo "$1" >> "{calls}"
+shift
+exec sh "$@"
+"""
+
+
+class RestartLoopTests(StopTestCase):
+    """The real wrapper under a real stop: a client that asks to be started again is not."""
+
+    def setUp(self):
+        super().setUp()
+        steam = self.base / "steam"
+        runtime = steam / "winsteam-runtime" / "SteamLinuxRuntime_4"
+        make_runtime(runtime)
+        (runtime / "_v2-entry-point").write_text(
+            '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"\n')
+        self.build = steam / "compatibilitytools.d" / "a-build" / "proton"
+        self.build.parent.mkdir(parents=True)
+        (self.prefix / "drive_c").mkdir()
+        (self.base / "modules").mkdir()
+        (self.base / "modules" / "10-fits.sh").write_text("exit 0\n")
+        (self.base / "restarting.py").write_text(RESTARTING)
+        self.record = self.base / "client.rec"
+        self.asked = self.base / "asked"
+        self.mark = self.root / "winsteam-stopping"
+        self.safe_log = self.base / "logs" / "winsteam-safe.log"
+
+    def proton(self, body):
+        self.build.write_text(BUILD.format(body=body))
+        self.build.chmod(0o755)
+
+    def restarting_client(self):
+        self.proton(f'exec "{sys.executable}" -I "{self.base / "restarting.py"}" '
+                    f'"{self.record}" "{self.asked}"')
+
+    def wrapper_environment(self, **extra):
+        settings = dict(
+            WINSTEAM_HOME=str(ROOT), WINSTEAM_TOOL="a-build", SAFE_FORCE="1",
+            WINSTEAM_PATCH_DIR=str(self.base / "modules"), WINSTEAM_CEF_MODE="software",
+            WINSTEAM_HIDRAW_AUTO="0", WINSTEAM_FLATPAK="0", WINSTEAM_COMPAT_INDEX_URL="off",
+            WAYLANDDRV_PRIMARY_MONITOR="X-1", XDG_DATA_HOME=str(self.base / "user" / "share"))
+        return self.environment(**{**settings, **extra})
+
+    def start(self, **extra):
+        """The wrapper in a session of its own, once its client is up."""
+        process = subprocess.Popen(
+            ["sh", str(ROOT / "run-winsteam-safe.sh")], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, env=self.wrapper_environment(**extra),
+            start_new_session=True)
+        self.processes.append(process)
+        self.wait_for(self.record)
+        return process
+
+    def iterations(self):
+        return [line for line in self.safe_log.read_text().splitlines()
+                if line.startswith("ITER=")]
+
+    def gone(self, process):
+        """Whether nothing of the wrapper's process group is left within five seconds."""
+        deadline = time.monotonic() + 5
+        while self.group_alive(process.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return not self.group_alive(process.pid)
+
+    def assertStartedOnce(self, wrapper, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.record.read_text(), "up\n")
+        self.assertTrue(self.gone(wrapper))
+        self.assertEqual(self.iterations(), ["ITER=1 RC=42"])
+        self.assertNotIn("leftover", self.log())
+
+    def test_a_client_that_exits_to_be_restarted_during_a_stop_is_not_started_again(self):
+        self.restarting_client()
+        wrapper = self.start()
+        self.assertEqual(self.stop("--status").returncode, 0)
+        self.assertFalse(self.mark.exists())
+
+        result = self.stop(HANDLER_EXITS=str(self.asked))
+
+        self.assertStartedOnce(wrapper, result)
+        self.assertTrue(self.mark.is_file())
+        self.assertIn("steam://exit 1", self.calls.read_text())
+
+    def test_the_same_when_the_loop_runs_in_the_sandbox(self):
+        self.restarting_client()
+        tools = self.base / "bin"
+        tools.mkdir()
+        (tools / "flatpak").write_text(SANDBOX.format(calls=self.base / "sandbox-calls"))
+        (tools / "flatpak").chmod(0o755)
+        wrapper = self.start(WINSTEAM_FLATPAK="1",
+                             PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+        self.assertIn("com.valvesoftware.Steam", (self.base / "sandbox-calls").read_text())
+
+        result = self.stop(HANDLER_EXITS=str(self.asked))
+
+        self.assertStartedOnce(wrapper, result)
+
+    def test_a_mark_an_earlier_stop_left_does_not_keep_the_next_start_from_restarting(self):
+        count = self.base / "count"
+        self.proton(f'echo start >> "{count}"\n'
+                    f'[ "$(grep -c start "{count}")" -ge 2 ] || exit 42\nexit 0')
+        self.mark.write_text("")
+
+        result = subprocess.run(
+            ["sh", str(ROOT / "run-winsteam-safe.sh")], capture_output=True, text=True,
+            timeout=60, env=self.wrapper_environment())
+
+        self.assertIn("exited", result.stdout, result.stderr)
+        self.assertEqual(self.iterations(), ["ITER=1 RC=42", "ITER=2 RC=0"])
+        self.assertFalse(self.mark.exists())
+
+    def test_a_stop_with_no_prefix_folder_makes_none_and_a_later_one_leaves_its_mark(self):
+        shutil.rmtree(self.root)
+
+        result = self.stop()
+
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        self.assertFalse(self.root.exists())
+        self.root.mkdir()
+        self.assertEqual(self.stop().returncode, 0)
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["winsteam-stopping"])
 
 
 class NoColdStartTests(unittest.TestCase):
