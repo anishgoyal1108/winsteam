@@ -1,4 +1,4 @@
-"""The RPM spec, the DEB control file and the script that builds both packages."""
+"""The RPM spec, the DEB control file, the image's entry script and the script that builds all three."""
 import os
 import re
 import shutil
@@ -219,7 +219,7 @@ class BuildFixture(unittest.TestCase):
         self.base = Path(os.path.realpath(directory.name))
         self.source = self.base / "source tree"
         (self.source / "packaging").mkdir(parents=True)
-        for name in ("build.sh", "stage.sh", "winsteam.spec", "deb"):
+        for name in ("build.sh", "stage.sh", "winsteam.spec", "deb", "appimage"):
             real = ROOT / "packaging" / name
             if real.is_dir():
                 shutil.copytree(real, self.source / "packaging" / name)
@@ -367,15 +367,15 @@ class RpmBuildTests(BuildFixture):
 
 
 class BuildRefusalTests(BuildFixture):
-    USAGE = "usage: build.sh rpm|deb OUTDIR\n"
+    USAGE = "usage: build.sh rpm|deb|appimage OUTDIR\n"
 
     def refused(self, code, message, *arguments, box=None):
         box = box or self.box
         result = box.run(*arguments)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (code, "", message))
         self.assertFalse(box.out.exists())
-        self.assertIsNone(box.arguments("rpmbuild"))
-        self.assertIsNone(box.arguments("dpkg-deb"))
+        for tool in packages.STAND_INS:
+            self.assertIsNone(box.arguments(tool))
         self.assertEqual(list(box.scratch.iterdir()), [])
 
     def test_a_format_and_a_folder_are_asked_for(self):
@@ -384,27 +384,402 @@ class BuildRefusalTests(BuildFixture):
         self.refused(2, self.USAGE, "rpm", str(self.out), "more")
 
     def test_a_word_that_is_no_format_is_usage(self):
-        for word in ("pacman", "appimage", "", "RPM"):
+        for word in ("pacman", "AppImage", "", "RPM"):
             with self.subTest(word):
                 self.refused(2, self.USAGE, word, str(self.out))
 
     def test_without_the_converter_nothing_is_built_and_it_says_why(self):
-        for kind in ("rpm", "deb"):
+        for kind in ("rpm", "deb", "appimage"):
             with self.subTest(kind):
                 self.refused(1, "build.sh: rsvg-convert is not installed, so the package would lack "
                              "the icon's PNG sizes\n", kind, str(self.base / kind / "out"),
                              box=self.boxed(kind, rsvg=False))
 
     def test_without_the_tool_that_packs_it_says_which_one_is_missing(self):
-        for kind, tool, other in (("rpm", "rpmbuild", "dpkg-deb"), ("deb", "dpkg-deb", "rpmbuild")):
+        for kind, tool in (("rpm", "rpmbuild"), ("deb", "dpkg-deb"), ("appimage", "mksquashfs")):
             with self.subTest(kind):
+                others = tuple(name for name in packages.STAND_INS if name != tool)
                 self.refused(1, f"build.sh: {tool} is not installed\n", kind,
-                             str(self.base / kind / "out"), box=self.boxed(kind, tools=(other,)))
+                             str(self.base / kind / "out"), box=self.boxed(kind, tools=others))
+
+    def test_the_image_also_needs_the_tools_that_fetch_check_and_unpack(self):
+        for tool in ("curl", "sha256sum", "tar"):
+            with self.subTest(tool):
+                self.refused(1, f"build.sh: {tool} is not installed\n", "appimage",
+                             str(self.base / tool / "out"), box=self.boxed(tool, without=(tool,)))
 
     def test_a_tree_without_a_version_is_refused(self):
         (self.source / "VERSION").write_text("")
 
         self.refused(1, f"build.sh: no version in {self.source}/VERSION\n", "deb", str(self.out))
+
+
+class ImageFixture(BuildFixture):
+    """The small tree with an installer in it, pins of its own and the downloads they name in a folder."""
+
+    MANIFEST = BuildFixture.MANIFEST + "data packaging/manifest\n"
+    FILES = dict(BuildFixture.FILES, **{"install.sh": "echo the installer\n",
+                                        "winsteam-mark.svg": "<svg>the mark</svg>\n"})
+    NAME = "WinSteam-7.8.9-x86_64.AppImage"
+
+    def setUp(self):
+        super().setUp()
+        self.pins = self.source / "packaging/appimage/pins"
+        self.pins.parent.mkdir(exist_ok=True)
+        self.image = self.box.box / "image"
+        self.offer(packages.downloads())
+
+    def offer(self, files, more=""):
+        self.pins.write_text(packages.serve(self.base / "served", files) + more)
+
+    def changed(self, kind, **replaced):
+        """The downloads with the first one of a kind left out, or served under another name or content."""
+        files = packages.downloads()
+        index = [row[0] for row in files].index(kind)
+        if replaced:
+            files[index] = (kind, replaced.get("name", files[index][1]), replaced.get("data", files[index][2]))
+        else:
+            del files[index]
+        return files
+
+    def refused(self, message, code=1):
+        result = self.box.run("appimage", str(self.out))
+        self.assertEqual((result.returncode, result.stdout), (code, ""), result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertIsNone(self.box.arguments("mksquashfs"))
+        self.assertFalse(self.out.exists() and list(self.out.iterdir()))
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+
+class ImageBuildTests(ImageFixture):
+    def release(self):
+        """What the small tree's release unpacks to, as paths in the image."""
+        listed = manifest.installed("/release", "/none", "/none", path=self.source / "packaging/manifest")
+        return dict({path: mode for path, mode in listed.items() if path.startswith("/release/")},
+                    **{"/release/install.sh": 0o755, "/release/packaging/stage.sh": 0o755})
+
+    def test_the_folder_that_is_packed_holds_the_entry_the_release_and_the_python(self):
+        self.built("appimage")
+
+        self.assertEqual(manifest.tree(self.image),
+                         dict(self.release(), **packages.IMAGE_TOP, **packages.IMAGE_PYTHON))
+        self.assertEqual(len(self.release()), 6)
+
+    def test_the_release_in_it_is_the_installer_the_script_that_stages_and_what_the_manifest_lists(self):
+        self.built("appimage")
+        release = self.image / "release"
+
+        for name in ("install.sh", "packaging/stage.sh", "packaging/manifest", "tool.sh", "lib/blob.so"):
+            with self.subTest(name):
+                self.assertEqual((release / name).read_bytes(), (self.source / name).read_bytes())
+        self.assertFalse((release / manifest.KIND_FILE).exists())
+
+    def test_the_wheels_are_installed_by_the_pinned_python_itself_from_the_files_alone(self):
+        self.built("appimage")
+        calls = (self.image / "python/calls").read_text().splitlines()
+        scratch = Path(self.box.arguments("mksquashfs")[0]).parent
+
+        self.assertEqual(calls, [
+            "-m pip install --disable-pip-version-check --no-input --no-index --no-deps --no-compile "
+            f"{scratch}/wheel/one-1.0-py3-none-any.whl {scratch}/wheel/two-2.0-cp314-x86_64.whl"])
+        self.assertEqual((self.image / "python/lib/kept.py").read_text(), "# a module\n")
+
+    def test_the_pins_go_with_the_python_they_built(self):
+        self.built("appimage")
+
+        self.assertEqual((self.image / "python/pins").read_text(), self.pins.read_text())
+
+    def test_the_entry_script_is_the_trees_and_can_be_run_whatever_its_mode_there(self):
+        self.assertTrue((self.source / "packaging/appimage/AppRun").is_file())
+        (self.source / "packaging/appimage/AppRun").chmod(0o644)
+        self.built("appimage")
+
+        self.assertEqual((self.image / "AppRun").read_bytes(),
+                         (ROOT / "packaging/appimage/AppRun").read_bytes())
+        self.assertEqual((self.image / "AppRun").stat().st_mode & 0o777, 0o755)
+
+    def test_the_desktop_file_and_the_icon_a_file_manager_shows_for_the_image(self):
+        self.built("appimage")
+        entry = dict(line.split("=", 1) for line
+                     in (self.image / "winsteam.desktop").read_text().splitlines()[1:])
+
+        self.assertEqual((self.image / "winsteam.desktop").read_text().splitlines()[0], "[Desktop Entry]")
+        self.assertEqual(entry, {"Type": "Application", "Name": "WinSteam", "Exec": "AppRun",
+                                 "Icon": "winsteam", "Terminal": "false", "Categories": "Game;",
+                                 "Comment": "Per-game settings and launcher for the Windows Steam client"})
+        self.assertEqual((self.image / "winsteam.svg").read_text(), "<svg>the mark</svg>\n")
+        self.assertEqual(os.readlink(self.image / ".DirIcon"), "winsteam.png")
+        self.assertRegex((self.image / "winsteam.png").read_text(),
+                         rf"\A-w 256 -h 256 -o \S+/image/winsteam\.png {self.source}/winsteam-mark\.svg\n\Z")
+
+    def test_the_tool_packs_that_folder_owned_by_root_in_a_compression_the_runtime_reads(self):
+        result = self.built("appimage")
+        arguments = self.box.arguments("mksquashfs")
+
+        self.assertEqual(arguments[2:], ["-noappend", "-root-owned", "-no-xattrs", "-comp", "zstd"])
+        self.assertEqual(Path(arguments[0]).name, "image")
+        self.assertEqual(Path(arguments[0]).parent.parent, self.box.scratch)
+        self.assertEqual(Path(arguments[1]).parent, Path(arguments[0]).parent)
+        self.assertEqual(result.stderr, "mksquashfs: packing\n")
+
+    def test_the_image_is_the_runtime_with_the_packed_folder_behind_it_and_can_be_run(self):
+        result = self.built("appimage")
+        image = self.out / self.NAME
+
+        self.assertEqual(result.stdout, f"{image}\n")
+        self.assertEqual(image.read_bytes(), packages.RUNTIME + b"packed\n")
+        self.assertEqual(image.stat().st_mode & 0o777, 0o755)
+
+    def test_a_private_umask_does_not_reach_the_image(self):
+        self.built("appimage", umask=0o077)
+
+        self.assertEqual(manifest.tree(self.image),
+                         dict(self.release(), **packages.IMAGE_TOP, **packages.IMAGE_PYTHON))
+        self.assertEqual({path.stat().st_mode & 0o777 for path in self.image.rglob("*") if path.is_dir()},
+                         {0o755})
+        self.assertEqual((self.out / self.NAME).stat().st_mode & 0o777, 0o755)
+
+    def test_the_scratch_folder_is_gone_and_the_tree_is_as_it_was(self):
+        before = manifest.tree(self.source)
+        self.built("appimage")
+
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+        self.assertEqual(manifest.tree(self.source), before)
+        self.assertEqual([path.name for path in self.out.iterdir()], [self.NAME])
+
+    def test_a_download_that_does_not_have_its_pinned_checksum_ends_the_build(self):
+        for kind, name, _data in packages.downloads()[:2] + packages.downloads()[3:]:
+            with self.subTest(name):
+                self.offer(packages.downloads())
+                (self.base / "served" / name).write_bytes(b"something else\n")
+
+                self.refused(f"build.sh: {name} does not have the checksum the pins give for it\n")
+
+    def test_a_download_that_fails_ends_the_build(self):
+        (self.base / "served/runtime-x86_64").unlink()
+
+        self.refused("build.sh: could not download runtime-x86_64\n")
+
+    def test_a_line_of_the_pins_it_cannot_read_ends_the_build(self):
+        self.offer(packages.downloads(), more="source 00 x.tar.gz file:///nowhere\n")
+
+        self.refused("build.sh: the pins have a line this script cannot read: source\n")
+
+    def test_pins_without_a_python_or_without_a_runtime_end_the_build(self):
+        for kind, said in (("python", "build.sh: the pins name no Python\n"),
+                           ("runtime", "build.sh: the pins name no runtime\n")):
+            with self.subTest(kind):
+                self.offer(self.changed(kind))
+
+                self.refused(said)
+
+    def test_a_python_that_does_not_unpack_where_the_install_looks_ends_the_build(self):
+        self.offer(self.changed("python", data=packages.python_archive(top="cpython")))
+
+        self.refused("build.sh: the pinned Python did not unpack to python/bin/python3\n")
+
+    def test_wheels_that_do_not_install_end_the_build(self):
+        failing = manifest.OWN_PYTHON.replace('"-m pip") ', '"-m pip") exit 1; ')
+        self.offer(self.changed("python", data=packages.python_archive(interpreter=failing)))
+
+        self.refused("", code=1)
+
+    def test_the_last_line_of_the_pins_counts_without_its_newline(self):
+        self.pins.write_text(self.pins.read_text().rstrip("\n"))
+
+        self.assertEqual(self.built("appimage").stdout, f"{self.out / self.NAME}\n")
+
+    def test_a_tool_that_fails_ends_the_build_with_no_file_named(self):
+        self.box.flag("mksquashfs-fails")
+
+        result = self.box.run("appimage", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (3, ""))
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+
+class ImagePinTests(unittest.TestCase):
+    """packaging/appimage/pins as text: what a build of the image downloads."""
+
+    def rows(self):
+        return [line.split() for line in packages.text(packages.IMAGE_PINS).splitlines()
+                if line and not line.startswith("#")]
+
+    def test_every_line_is_a_kind_a_checksum_a_name_and_an_address_that_ends_in_the_name(self):
+        self.assertGreaterEqual(len(self.rows()), 6)
+        for row in self.rows():
+            with self.subTest(row[2:3]):
+                self.assertEqual(len(row), 4)
+                kind, checksum, name, address = row
+                self.assertIn(kind, ("python", "wheel", "runtime"))
+                self.assertRegex(checksum, r"\A[0-9a-f]{64}\Z")
+                self.assertRegex(name, r"\A[A-Za-z0-9._+-]+\Z")
+                self.assertTrue(address.startswith("https://"))
+                self.assertEqual(address.rsplit("/", 1)[1].replace("%2B", "+"), name)
+
+    def test_one_python_one_runtime_and_no_address_that_moves(self):
+        kinds = [row[0] for row in self.rows()]
+
+        self.assertEqual((kinds.count("python"), kinds.count("runtime")), (1, 1))
+        for _kind, _checksum, _name, address in self.rows():
+            self.assertNotRegex(address, r"/(continuous|latest|nightly)/")
+
+    def test_the_wheels_are_the_versions_the_installer_downloads_for_this_python(self):
+        installer = (ROOT / "install.sh").read_text()
+        pinned = re.search(r'^PINS="([^"]+)"$', installer, re.M).group(1).split()
+        python = next(row[2] for row in self.rows() if row[0] == "python")
+        tag = "cp3" + re.match(r"cpython-3\.(\d+)\.", python).group(1)
+        wheels = [row[2] for row in self.rows() if row[0] == "wheel"]
+
+        self.assertEqual(sorted(re.sub(r"[-_.]+", "-", name.split("-")[0]).lower() + "==" + name.split("-")[1]
+                                for name in wheels),
+                         sorted(pin.lower() for pin in pinned))
+        for name in wheels:
+            with self.subTest(name):
+                self.assertRegex(name, rf"-({tag}-{tag}|cp3\d+-abi3|py3-none)-")
+                self.assertRegex(name, r"-(any|\S*manylinux\S*x86_64)\.whl\Z")
+
+    def test_the_python_is_a_standalone_build_for_any_x86_64_linux_and_new_enough(self):
+        python = next(row[2] for row in self.rows() if row[0] == "python")
+        minor = int(re.match(r"cpython-3\.(\d+)\.", python).group(1))
+
+        self.assertGreaterEqual(minor, 10)
+        self.assertTrue(python.endswith("-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"), python)
+
+
+ENTRY = ROOT / "packaging" / "appimage" / "AppRun"
+
+# Notes what it was started with and puts a launcher where the real one would be.
+ENTRY_INSTALLER = """#!/bin/sh
+printf '%s\\n' "$@" >> "$RECORD"
+[ -z "${INSTALLER_ENDS:-}" ] || exit "$INSTALLER_ENDS"
+[ "$1" != --uninstall ] || exit 0
+mkdir -p "$2/bin"
+cat > "$2/bin/winsteam-launcher" <<'EOF'
+#!/bin/sh
+{ echo "launcher $# ${APPDIR-unset} ${APPIMAGE-unset} ${ARGV0-unset} ${OWD-unset} $KEPT"; } >> "$RECORD"
+exit 7
+EOF
+chmod 755 "$2/bin/winsteam-launcher"
+"""
+
+
+class EntryScriptTests(unittest.TestCase):
+    """The script an image runs, in a folder shaped like the image with an installer that records."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(os.path.realpath(directory.name))
+        self.image = self.base / "an image"
+        self.home = self.base / "home"
+        (self.image / "release").mkdir(parents=True)
+        (self.image / "python").mkdir()
+        self.home.mkdir()
+        if ENTRY.is_file():
+            shutil.copy(ENTRY, self.image / "AppRun")
+        (self.image / "release/install.sh").write_text(ENTRY_INSTALLER)
+        self.record = self.base / "record"
+
+    def run_entry(self, *arguments, script=None, cwd=None, **environment):
+        script = script or self.image / "AppRun"
+        if not Path(script).exists():
+            return subprocess.CompletedProcess([], 127, "", "no AppRun")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "RECORD": str(self.record),
+               "APPDIR": str(self.image), "APPIMAGE": "/somewhere/WinSteam.AppImage",
+               "ARGV0": "./WinSteam.AppImage", "OWD": "/somewhere", "KEPT": "kept"}
+        env.update(environment)
+        return subprocess.run(["sh", str(script), *arguments], capture_output=True, text=True, cwd=cwd,
+                              env={name: value for name, value in env.items() if value is not None},
+                              timeout=60)
+
+    def recorded(self):
+        return self.record.read_text().splitlines() if self.record.is_file() else []
+
+    def install_call(self, prefix):
+        return ["--prefix", str(prefix), "--python", f"{self.image}/python"]
+
+    def test_run_plainly_it_installs_with_the_images_python_and_opens_the_launcher(self):
+        result = self.run_entry()
+
+        self.assertEqual(self.recorded(), self.install_call(self.home / ".local")
+                         + ["launcher 0 unset unset unset unset kept"])
+        self.assertEqual((result.returncode, result.stderr), (7, ""))
+
+    def test_asked_to_install_it_does_that_and_opens_nothing(self):
+        result = self.run_entry("--install")
+
+        self.assertEqual(self.recorded(), self.install_call(self.home / ".local"))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_asked_to_uninstall_it_runs_the_releases_own_removal_for_that_prefix(self):
+        result = self.run_entry("--uninstall")
+
+        self.assertEqual(self.recorded(), ["--uninstall", "--prefix", str(self.home / ".local")])
+        self.assertEqual(result.returncode, 0)
+
+    def test_a_prefix_is_handed_on_whole_and_a_relative_one_is_under_the_current_folder(self):
+        (self.base / "cwd").mkdir()
+        for arguments, prefix in ((("--prefix", "/some where/"), "/some where"),
+                                  (("--prefix=/other",), "/other"),
+                                  (("--prefix", "rel"), self.base / "cwd/rel"),
+                                  (("--install", "--prefix", "/a", "--prefix", "/b"), "/b")):
+            with self.subTest(arguments):
+                self.record.unlink(missing_ok=True)
+
+                self.run_entry("--install", *arguments, cwd=self.base / "cwd")
+
+                self.assertEqual(self.recorded(), self.install_call(prefix))
+
+    def test_the_launcher_opened_is_the_one_under_the_prefix(self):
+        result = self.run_entry("--prefix", str(self.base / "pre fix"))
+
+        self.assertEqual(self.recorded()[-1:], ["launcher 0 unset unset unset unset kept"])
+        self.assertTrue((self.base / "pre fix/bin/winsteam-launcher").is_file())
+        self.assertEqual(result.returncode, 7)
+
+    def test_an_installer_that_fails_ends_it_there_with_the_installers_code(self):
+        result = self.run_entry(INSTALLER_ENDS="5")
+
+        self.assertEqual(result.returncode, 5)
+        self.assertEqual(self.recorded(), self.install_call(self.home / ".local"))
+
+    def test_it_finds_its_folder_when_started_through_a_link_or_from_elsewhere(self):
+        os.symlink(self.image, self.base / "link")
+
+        self.run_entry("--install", script=self.base / "link/AppRun", cwd=self.home)
+
+        self.assertEqual(self.recorded(), self.install_call(self.home / ".local"))
+
+    def test_help_is_printed_and_a_wrong_call_is_usage(self):
+        helped = self.run_entry("--help")
+        self.assertEqual((helped.returncode, helped.stderr), (0, ""))
+        self.assertTrue(helped.stdout.startswith(
+            "usage: WinSteam.AppImage [--install | --uninstall] [--prefix DIR]\n"), helped.stdout)
+        for words in ("--install ", "--uninstall ", "--prefix DIR ", "Nothing is\ndownloaded"):
+            self.assertIn(words, helped.stdout)
+        for arguments in (("--wibble",), ("--prefix",), ("--install", "more"), ("--install", "--prefix")):
+            with self.subTest(arguments):
+                wrong = self.run_entry(*arguments)
+
+                self.assertEqual((wrong.returncode, wrong.stdout, wrong.stderr), (2, "", helped.stdout))
+        self.assertEqual(self.recorded(), [])
+
+    def test_without_a_home_the_installer_is_the_one_to_say_so(self):
+        result = self.run_entry("--install", HOME=None, INSTALLER_ENDS="0")
+
+        self.assertEqual(self.recorded(), self.install_call("/.local"))
+        self.assertEqual(result.returncode, 0)
+
+    def test_it_is_posix_shell_that_stops_on_the_first_failure(self):
+        text = packages.text(ENTRY)
+
+        self.assertTrue(text.startswith("#!/bin/sh\n"))
+        self.assertIn("\nset -eu\n", text)
+        self.assertEqual(ENTRY.stat().st_mode & 0o777, 0o755)
+        for word in ("[[", "function ", "local ", "$'", "<<<"):
+            self.assertNotIn(word, text)
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("rpmbuild", "rpm", "rsvg-convert")),
@@ -456,3 +831,37 @@ class BuiltDebTests(unittest.TestCase):
         self.assertEqual({row[1] for row in rows}, {"root/root"})
         self.assertEqual(version, "Version: {}-1\nArchitecture: amd64\n".format(
             (ROOT / "VERSION").read_text().strip()))
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("mksquashfs", "unsquashfs", "rsvg-convert")),
+                     "no mksquashfs, unsquashfs and rsvg-convert here")
+class BuiltImageTests(unittest.TestCase):
+    """The real tool that packs, on the real tree with downloads served from a folder."""
+
+    def test_the_image_unpacked_again_holds_the_release_the_python_and_the_entry_owned_by_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(os.path.realpath(directory))
+            tree = packages.tree_with_pins(base / "tree", packages.serve(base / "served", packages.downloads()))
+            built = subprocess.run(["sh", str(tree / "packaging/build.sh"), "appimage", str(base / "out")],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            image = Path(built.stdout.strip())
+            start = image.read_bytes()[:len(packages.RUNTIME)]
+            offset = ["-o", str(len(packages.RUNTIME))]
+            subprocess.run(["unsquashfs", "-no-xattrs", *offset, "-d", str(base / "read"), str(image)],
+                           capture_output=True, text=True, check=True)
+            listed = subprocess.run(["unsquashfs", "-lls", *offset, str(image)],
+                                    capture_output=True, text=True, check=True).stdout
+            found = manifest.tree(base / "read")
+            modes = {os.stat(base / "read" / name).st_mode & 0o777 for name in ("AppRun", "python/bin/python3")}
+        release = {path: mode for path, mode in manifest.installed("/release", "/none", "/none").items()
+                   if path.startswith("/release/")}
+        release.update({"/release/install.sh": 0o755, "/release/packaging/stage.sh": 0o755})
+
+        self.assertEqual(image.name, "WinSteam-{}-x86_64.AppImage".format(
+            (ROOT / "VERSION").read_text().strip()))
+        self.assertEqual(start, packages.RUNTIME)
+        self.assertEqual(found, dict(release, **packages.IMAGE_TOP, **packages.IMAGE_PYTHON))
+        self.assertEqual(modes, {0o755})
+        self.assertEqual({line.split()[1] for line in listed.splitlines() if line[:1] in "-dl"},
+                         {"root/root"})

@@ -675,15 +675,6 @@ class StageRefusalTests(StageFixture):
                      str(self.dest), "/lib/x", "/usr/bin")
 
 
-def staged_route(kind):
-    """stage.sh by itself with a kind, as a build that has no file of its own yet will call it."""
-    def build(base):
-        result = stage("--kind", kind, str(base / "root"), "/usr/lib/winsteam", "/usr/bin",
-                       path=manifest.staging_path(base / "bin"))
-        return result, base / "root", ("/usr/lib/winsteam", "/usr/bin", "/usr/share"), {}
-    return build
-
-
 def package_route(base):
     """The PKGBUILD's package() as makepkg calls it, run by bash on a temporary pkgdir."""
     result = subprocess.run(
@@ -705,7 +696,7 @@ def installer_route(base):
 
 # Each install route builds its tree in a folder and names where things went and what it adds.
 ROUTES = {"pacman": package_route, "installer": installer_route,
-          "rpm": packages.rpm_route, "deb": packages.deb_route, "appimage": staged_route("appimage")}
+          "rpm": packages.rpm_route, "deb": packages.deb_route, "appimage": packages.image_route}
 
 
 class EveryRouteTests(unittest.TestCase):
@@ -725,7 +716,8 @@ class EveryRouteTests(unittest.TestCase):
         for name, build in ROUTES.items():
             with self.subTest(route=name), tempfile.TemporaryDirectory() as directory:
                 _result, root, folders, _added = build(Path(directory))
-                lib = Path(str(root) + str(folders[0])) if name != "installer" else Path(folders[0])
+                at_root = name in ("installer", "appimage")
+                lib = Path(folders[0]) if at_root else Path(str(root) + str(folders[0]))
 
                 self.assertEqual(staged_text(lib / manifest.KIND_FILE), name + "\n")
 

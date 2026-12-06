@@ -1,0 +1,51 @@
+#!/bin/sh
+# What the image runs: install or update WinSteam for this user from the image, then open the launcher.
+
+set -eu
+
+usage() {
+    cat <<'EOF'
+usage: WinSteam.AppImage [--install | --uninstall] [--prefix DIR]
+
+Running the image installs WinSteam for you alone, or updates the copy that is
+there, with the Python the image carries, and opens the launcher. Nothing is
+downloaded and root is not needed.
+
+  --install      install or update only; do not open the launcher
+  --uninstall    remove what the image installed under the same prefix
+  --prefix DIR   use DIR in place of ~/.local:
+                 DIR/lib/winsteam holds the program, DIR/bin the commands
+
+After the first run WinSteam is in your application menu, and the image is not
+needed again until you update or remove WinSteam.
+EOF
+}
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+ACTION=open
+PREFIX=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install) ACTION=install; shift ;;
+        --uninstall) ACTION=uninstall; shift ;;
+        --prefix) [ $# -ge 2 ] || { usage >&2; exit 2; }; PREFIX=$2; shift 2 ;;
+        --prefix=*) PREFIX=${1#--prefix=}; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+PREFIX=${PREFIX:-${HOME:-}/.local}
+case "$PREFIX" in
+    /*) ;;
+    *) PREFIX="$(pwd -P)/$PREFIX" ;;
+esac
+PREFIX=${PREFIX%/}
+
+if [ "$ACTION" = uninstall ]; then
+    exec sh "$HERE/release/install.sh" --uninstall --prefix "$PREFIX"
+fi
+sh "$HERE/release/install.sh" --prefix "$PREFIX" --python "$HERE/python"
+[ "$ACTION" = open ] || exit 0
+# The launcher and what it starts outlive the image, so nothing that names the image goes with them.
+unset APPDIR APPIMAGE ARGV0 OWD
+exec "$PREFIX/bin/winsteam-launcher"

@@ -1,9 +1,12 @@
-"""The RPM spec and the DEB build as the tests run them, with stand-ins for the tools that pack."""
+"""The RPM spec, the DEB build and the image build as the tests run them, with stand-ins for the tools that pack."""
 
+import hashlib
+import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 from tests import _manifest as manifest
@@ -96,7 +99,7 @@ DEB_ADDED = {"/usr/share/doc/winsteam/copyright": 0o644,
              "/usr/share/lintian/overrides/winsteam": 0o644,
              "/DEBIAN/control": 0o644}
 # What the build script calls beyond the staging tools.
-BUILD_TOOLS = ("du", "cut", "basename", "mv")
+BUILD_TOOLS = ("du", "cut", "basename", "mv", "curl", "sha256sum", "tar", "gzip", "ln")
 
 DPKG_DEB = """#!/bin/sh
 # Records what it was asked, keeps a copy of the root and writes the file.
@@ -122,11 +125,23 @@ mkdir -p "$top/RPMS/x86_64"
 echo packed > "$top/RPMS/x86_64/winsteam-test-1.x86_64.rpm"
 """
 
+MKSQUASHFS = """#!/bin/sh
+# Records what it was asked, keeps a copy of the folder and writes the file.
+box={box}
+printf '%s\\n' "$@" > "$box/mksquashfs-arguments"
+echo "mksquashfs: packing"
+[ ! -e "$box/mksquashfs-fails" ] || exit 3
+cp -R "$1" "$box/image"
+echo packed > "$2"
+"""
+
+STAND_INS = {"rpmbuild": RPMBUILD, "dpkg-deb": DPKG_DEB, "mksquashfs": MKSQUASHFS}
+
 
 class BuildBox:
     """A PATH with stand-ins for the tools that pack, a scratch folder and a folder for what they record."""
 
-    def __init__(self, base, script=BUILD, rsvg=True, tools=("rpmbuild", "dpkg-deb")):
+    def __init__(self, base, script=BUILD, rsvg=True, tools=tuple(STAND_INS), without=()):
         self.base = Path(base)
         self.script = Path(script)
         self.box = self.base / "box"
@@ -136,8 +151,9 @@ class BuildBox:
             folder.mkdir(parents=True)
         self.path = manifest.staging_path(self.base / "tools", rsvg=rsvg)
         for name in BUILD_TOOLS:
-            os.symlink(shutil.which(name), self.base / "tools" / name)
-        for name, stand_in in (("rpmbuild", RPMBUILD), ("dpkg-deb", DPKG_DEB)):
+            if name not in without:
+                os.symlink(shutil.which(name), self.base / "tools" / name)
+        for name, stand_in in STAND_INS.items():
             if name in tools:
                 tool = self.base / "tools" / name
                 tool.write_text(stand_in.format(box=manifest.quoted(self.box)))
@@ -168,3 +184,73 @@ def deb_route(base):
 def listed_mode(permissions):
     """The mode bits of a listing's permission word, such as -rwxr-xr-x."""
     return sum(1 << (8 - place) for place, letter in enumerate(permissions[1:10]) if letter != "-")
+
+
+IMAGE_PINS = ROOT / "packaging" / "appimage" / "pins"
+RUNTIME = b"the runtime of a test\n"
+# What the image holds beside the release and the Python, and what the stand-in Python leaves in its folder.
+IMAGE_TOP = {"/AppRun": 0o755, "/winsteam.desktop": 0o644, "/winsteam.svg": 0o644,
+             "/winsteam.png": 0o644, "/.DirIcon": 0o777}
+IMAGE_PYTHON = {"/python/bin/python3": 0o755, "/python/calls": 0o644, "/python/imports": 0o644,
+                "/python/pins": 0o644, "/python/lib/kept.py": 0o644}
+
+
+def python_archive(top="python", interpreter=manifest.OWN_PYTHON):
+    """A gzipped tar shaped like the standalone Python's, with a stand-in interpreter."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=1) as tar:
+        for name, text, mode in ((f"{top}/bin/python3", interpreter, 0o755),
+                                 (f"{top}/lib/kept.py", "# a module\n", 0o644)):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(text.encode()), mode
+            tar.addfile(info, io.BytesIO(text.encode()))
+    return buffer.getvalue()
+
+
+def downloads():
+    """What a build of the image fetches, as (kind, name, bytes); the names sort as they are listed."""
+    return [("python", "cpython-0.0+test-x86_64.tar.gz", python_archive()),
+            ("wheel", "one-1.0-py3-none-any.whl", b"the first wheel\n"),
+            ("wheel", "two-2.0-cp314-x86_64.whl", b"the second wheel\n"),
+            ("runtime", "runtime-x86_64", RUNTIME)]
+
+
+def serve(folder, files):
+    """Write the downloads into a folder and give the pins that name them there by file:// address."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ["# Kinds as the tree's own pins have them.", ""]
+    for kind, name, data in files:
+        (folder / name).write_bytes(data)
+        lines.append(f"{kind} {hashlib.sha256(data).hexdigest()} {name} file://{folder}/{name}")
+    return "\n".join(lines) + "\n"
+
+
+def tree_with_pins(base, pins):
+    """The tree here through links, but with pins of the test's own; the build finds itself in it."""
+    tree = Path(base)
+    (tree / "packaging/appimage").mkdir(parents=True)
+    for folder, real in ((tree, ROOT), (tree / "packaging", ROOT / "packaging"),
+                         (tree / "packaging/appimage", ROOT / "packaging/appimage")):
+        for entry in (real.iterdir() if real.is_dir() else ()):
+            if entry.name not in ("packaging", "appimage", "pins", ".git"):
+                os.symlink(entry, folder / entry.name)
+    (tree / "packaging/appimage/pins").write_text(pins)
+    return tree
+
+
+def image_route(base):
+    """The folder the build hands to the tool that packs it, and what its entry script installs from it."""
+    base = Path(base)
+    tree = tree_with_pins(base / "tree", serve(base / "served", downloads()))
+    build = BuildBox(base / "build", script=tree / "packaging/build.sh")
+    built = build.run("appimage", str(build.out))
+    if built.returncode != 0:
+        return built, base, ("/none", "/none", "/none"), {}
+    box = manifest.InstallerBox(base / "box", script=build.box / "image/AppRun")
+    installed = box.run("--install")
+    added = {path: mode for path, mode in manifest.tree(box.base).items()
+             if path.startswith(("/box/", "/tools/"))}
+    lib = "/" + str(box.lib.relative_to(box.base))
+    added.update({lib + path: mode for path, mode in IMAGE_PYTHON.items()})
+    return installed, box.base, (box.lib, box.bin, box.data), added
