@@ -61,7 +61,7 @@ def rpm_route(base, path=None):
     (base / "build").mkdir(parents=True, exist_ok=True)
     script = expanded(spec_section("install"), spec_macros(base))
     result = subprocess.run(
-        ["sh", "-ec", script], capture_output=True, text=True, timeout=60,
+        ["sh", "-ec", script], capture_output=True, text=True, timeout=60, cwd=base / "build",
         env=dict(os.environ, PATH=path or manifest.staging_path(base / "bin")))
     return result, base / "root", FOLDERS, RPM_LICENCES
 
