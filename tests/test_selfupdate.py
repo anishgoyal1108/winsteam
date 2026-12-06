@@ -169,11 +169,13 @@ class CheckTests(FeedTestCase):
         self.assertEqual(result.stderr, "")
         return result.stdout
 
-    def test_an_installer_copy_is_told_a_newer_release_can_be_put_in_here(self):
-        self.kind("installer\n")
-        self.publish("v1.2.0")
+    def test_an_installer_or_appimage_copy_is_told_a_newer_release_can_be_put_in_here(self):
+        for word in ("installer\n", "appimage\n"):
+            with self.subTest(kind=word):
+                self.kind(word)
+                self.publish("v1.2.0")
 
-        self.assertEqual(self.checked(10), "Installed: 1.0.0\nAvailable: v1.2.0\n")
+                self.assertEqual(self.checked(10), "Installed: 1.0.0\nAvailable: v1.2.0\n")
 
     def test_check_is_quiet_about_the_release_already_installed(self):
         for word in ("installer\n", "pacman\n", "appimage\n", None):
@@ -250,21 +252,11 @@ class CheckTests(FeedTestCase):
 
         self.assertTrue(self.checked(11).endswith("  sudo apt install ./winsteam_1.2.0-1_amd64.deb\n"))
 
-    def test_an_appimage_copy_is_told_to_run_the_newer_appimage(self):
-        self.kind("appimage\n")
-        self.publish("v1.2.0")
-
-        self.assertEqual(self.checked(11), (
-            "Installed: 1.0.0\nAvailable: v1.2.0\n\n"
-            "This copy was installed by the AppImage, so the newer AppImage updates it.\n"
-            f"Download WinSteam-1.2.0-x86_64.AppImage from:\n  {self.page()}\n"
-            "and run it: it replaces this copy and keeps your settings.\n"))
-
-    def test_an_appimage_copy_and_a_feed_without_the_file(self):
+    def test_an_appimage_copy_is_offered_the_install_whatever_the_feed_lists(self):
         self.kind("appimage\n")
         self.publish("v1.2.0", names=[])
 
-        self.assertIn(f"\nDownload the .AppImage file from:\n  {self.page()}\n", self.checked(11))
+        self.assertEqual(self.checked(10), "Installed: 1.0.0\nAvailable: v1.2.0\n")
 
     def test_a_copy_with_no_word_is_told_to_run_the_installer_of_the_release(self):
         self.publish("v1.2.0")
@@ -331,12 +323,12 @@ class CheckTests(FeedTestCase):
         self.assertEqual(result.stdout.strip(),
                          f"https://github.com/{REPO}/releases")
 
-    def test_the_usage_names_the_three_other_ways(self):
+    def test_the_usage_names_the_two_other_ways(self):
         result = self.selfupdate("wibble")
 
         self.assertEqual(result.returncode, 2)
-        self.assertIn("11 when a newer release comes another way (a package, the AppImage, git)",
-                      result.stdout)
+        self.assertIn("11 when a newer release comes another way (a package or git),\n", result.stdout)
+        self.assertNotIn("AppImage", result.stdout)
         self.assertNotIn("pacman", result.stdout)
 
 
@@ -352,7 +344,6 @@ class RefusedInstallTests(FeedTestCase):
         for word, said in (("pacman\n", "  sudo pacman -U ./winsteam-1.2.0-1-x86_64.pkg.tar.zst\n"),
                            ("rpm\n", "  sudo dnf install ./winsteam-1.2.0-1.x86_64.rpm\n"),
                            ("deb\n", "  sudo apt install ./winsteam_1.2.0-1_amd64.deb\n"),
-                           ("appimage\n", "Download WinSteam-1.2.0-x86_64.AppImage from:\n"),
                            (None, "unpack it and run its install.sh.\n"),
                            ("snap\n", "unpack it and run its install.sh.\n")):
             for force in (None, "1"):
@@ -558,6 +549,17 @@ class InstallTests(InstalledCase):
         self.assertEqual(self.box.calls("python").count(f"-m venv {self.box.lib}/venv"), made)
         self.assertEqual((self.box.lib / "winsteam-games.conf").read_text(), "[10]\nNAME=mine\n")
         self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+
+    def test_a_python_an_image_left_in_an_installer_copy_stays_and_is_not_copied(self):
+        self.install()
+        (self.box.lib / "python/bin").mkdir(parents=True)
+        (self.box.lib / "python/bin/python3").write_text("kept\n")
+        self.release("v1.2.0", small_release(BREAKING_INSTALLER))
+
+        self.assertEqual(self.update().returncode, 1)
+
+        self.assertEqual((self.box.lib / "python/bin/python3").read_text(), "kept\n")
+        self.assertFalse((self.backup() / "lib/python").exists())
 
     def test_a_module_the_older_copy_listed_and_the_release_lacks_is_gone(self):
         self.install()
@@ -836,6 +838,236 @@ class RollbackTests(InstalledCase):
         after = self.snapshot()
         self.assertEqual({name: value for name, value in after.items() if name in self.before},
                          self.before)
+
+# Asked to unpack itself, lays its folders out in the current folder, as an image does.
+IMAGE = """#!/bin/sh
+printf '%s\\n' "$PWD" "$@" > {record}
+[ "$*" = --appimage-extract ] || exit 64
+[ ! -e {contents}/does-not-unpack ] || exit 1
+echo "squashfs-root/release"
+cp -R {contents} squashfs-root
+"""
+
+# Says what it was started with and changes nothing.
+RECORDING_INSTALLER = """#!/bin/sh
+printf '%s\\n' "$@" > "$RECORD"
+exit "${INSTALLER_ENDS:-0}"
+"""
+
+
+class ImageCase(InstalledCase):
+    """A copy an image made, at version 1.0.0, and a stand-in for the image of a release."""
+
+    NAME = "WinSteam-1.2.0-x86_64.AppImage"
+
+    def setUp(self):
+        super().setUp()
+        self.install()
+        (self.box.lib / manifest.KIND_FILE).write_text("appimage\n")
+        self.python = self.box.lib / "python"
+        (self.python / "bin").mkdir(parents=True)
+        (self.python / "bin/python3").write_text("#!/bin/sh\n# the Python the copy came with\n")
+        (self.python / "bin/python3").chmod(0o755)
+        self.contents = self.outside / "contents"
+        self.asked = self.outside / "image-arguments"
+        self.unpacked = self.cache / "selfupdate/squashfs-root"
+
+    def image(self, installer=RECORDING_INSTALLER, leave_out=(), python_mode=0o755):
+        """The bytes of a file that unpacks to release/ with that installer and python/."""
+        files = {"release/winsteam_launcher.py": "# a release\n", "release/install.sh": installer,
+                 "release/packaging/stage.sh": (ROOT / "packaging/stage.sh").read_text(),
+                 "release/packaging/manifest": (ROOT / "packaging/manifest").read_text(),
+                 "python/bin/python3": "#!/bin/sh\n# the Python of the image\n"}
+        for name, text in files.items():
+            if name not in leave_out:
+                (self.contents / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.contents / name).write_text(text)
+        if "python/bin/python3" not in leave_out:
+            (self.contents / "python/bin/python3").chmod(python_mode)
+        return IMAGE.format(record=manifest.quoted(self.asked),
+                            contents=manifest.quoted(self.contents)).encode()
+
+    def whole_image(self, version, pins):
+        """The bytes of a file that unpacks to the whole release of that version and a Python with those pins."""
+        names = [words[1] for words in manifest.entries() if words[0] in ("module", "data")]
+        for name in [*names, "install.sh", "packaging/stage.sh"]:
+            (self.contents / "release" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.contents / "release" / name)
+        (self.contents / "release/VERSION").write_text(f"{version}\n")
+        manifest.own_python(self.contents / "python", pins=pins)
+        return IMAGE.format(record=manifest.quoted(self.asked),
+                            contents=manifest.quoted(self.contents)).encode()
+
+    def offer(self, image=None, name=NAME, **keywords):
+        files = {name: self.image() if image is None else image}
+        return self.publish("v1.2.0", files=files, **keywords)
+
+    def assert_refused(self, before, said):
+        result = self.update()
+        self.assert_unchanged(before, result, said)
+        self.assertEqual(self.kept(), [])
+        self.assertFalse(self.record.exists())
+
+
+class ImageInstallTests(ImageCase):
+    """`install` on a copy an image made: the release's image is unpacked and its installer run."""
+
+    def test_the_image_is_downloaded_checked_unpacked_and_its_installer_run_with_its_python(self):
+        folder = self.offer()
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, (
+            f"downloading file://{folder}/{self.NAME}\n"
+            f"updated to v1.2.0\nprevious version kept at {self.backup()}\n"))
+        self.assertEqual(self.recorded(),
+                         f"--prefix\n{self.box.prefix}\n--python\n{self.unpacked}/python\n")
+        self.assertEqual(self.asked.read_text(), f"{self.cache}/selfupdate\n--appimage-extract\n")
+        self.assertFalse((self.cache / "selfupdate").exists())
+
+    def test_a_whole_release_in_an_image_replaces_the_copy_and_brings_its_python(self):
+        given = manifest.own_python(self.outside / "first image/python", pins="the first builds\n")
+        made = self.box.run("--python", str(given))
+        self.assertEqual(made.returncode, 0, made.stderr)
+        (self.box.lib / "VERSION").write_text("1.0.0\n")
+        (self.python / "left-from-before").write_text("old\n")
+        self.offer(self.whole_image("1.2.0", pins="the second builds\n"))
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("updated to v1.2.0\n", result.stdout)
+        self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+        self.assertEqual((self.box.lib / manifest.KIND_FILE).read_text(), "appimage\n")
+        self.assertEqual((self.python / "pins").read_text(), "the second builds\n")
+        own = "/" + str(self.python.relative_to(self.box.base))
+        self.assertEqual(self.box.files(), dict(
+            self.box.expected(), **{own + "/bin/python3": 0o755},
+            **dict.fromkeys((own + name for name in ("/calls", "/imports", "/pins")), 0o644)))
+        self.assertFalse((self.backup() / "lib/python").exists())
+        self.assertFalse((self.cache / "selfupdate").exists())
+        self.assertEqual(self.update("check").returncode, 0)
+
+    def test_the_archive_of_the_release_is_not_what_an_image_copy_gets(self):
+        archive = small_release("#!/bin/sh\necho archive > \"$RECORD\"\n")
+        self.offer()
+        self.publish("v1.2.0", files={"winsteam-1.2.0.tar.gz": archive, self.NAME: self.image()})
+
+        self.assertEqual(self.update().returncode, 0)
+
+        self.assertTrue(self.recorded().startswith("--prefix\n"), self.recorded())
+
+    def test_the_image_is_the_file_with_that_ending_whatever_it_is_called(self):
+        folder = self.offer(name="winsteam_9-any.AppImage",
+                            names=["notes.txt", "winsteam_9-any.AppImage", self.NAME])
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"downloading file://{folder}/winsteam_9-any.AppImage\n", result.stdout)
+
+    def test_the_copy_is_kept_without_the_python_it_came_with(self):
+        (self.box.lib / "winsteam-games.conf").write_text("[10]\nNAME=mine\n")
+        self.offer()
+
+        self.assertEqual(self.update().returncode, 0)
+
+        backup = self.backup()
+        self.assertEqual((backup / "lib/VERSION").read_text(), "1.0.0\n")
+        self.assertEqual((backup / "lib/winsteam-games.conf").read_text(), "[10]\nNAME=mine\n")
+        self.assertEqual((backup / "lib" / manifest.KIND_FILE).read_text(), "appimage\n")
+        self.assertFalse((backup / "lib/python").exists())
+        self.assertIn("the Python the copy came with", (self.python / "bin/python3").read_text())
+
+    def test_a_release_that_lists_no_image_is_refused(self):
+        before = self.snapshot()
+        self.offer(names=["winsteam-1.2.0.tar.gz", "SHA256SUMS", "WinSteam-1.2.0-x86_64.AppImage.zsync"])
+
+        self.assert_refused(before, "ERROR: the release v1.2.0 lists no .AppImage file; "
+                                    "nothing was changed\n")
+        self.assertFalse(self.asked.exists())
+
+    def test_an_image_that_is_not_there_or_does_not_have_its_checksum_is_never_run(self):
+        before = self.snapshot()
+        self.publish("v1.2.0")
+        self.assert_refused(before, "ERROR: download failed; nothing was changed\n")
+        self.offer(sums=f"{'0' * 64}  {self.NAME}\n")
+        self.assert_refused(before, f"ERROR: {self.NAME} does not have the checksum SHA256SUMS "
+                                    "gives for it; nothing was changed\n")
+        self.offer(sums="")
+        self.assert_refused(before, f"ERROR: the release's SHA256SUMS does not list {self.NAME}; "
+                                    "nothing was changed\n")
+        self.assertFalse(self.asked.exists())
+
+    def test_an_image_that_does_not_unpack_changes_nothing(self):
+        before = self.snapshot()
+        self.offer()
+        (self.contents / "does-not-unpack").touch()
+
+        self.assert_refused(before, "ERROR: could not unpack the release; nothing was changed\n")
+        self.assertEqual(self.asked.read_text(), f"{self.cache}/selfupdate\n--appimage-extract\n")
+
+    def test_an_image_without_a_python_that_runs_or_without_a_release_is_not_winsteam(self):
+        before = self.snapshot()
+        for keywords in ({"leave_out": ("python/bin/python3",)}, {"python_mode": 0o644},
+                         {"leave_out": ("release/install.sh",)},
+                         {"leave_out": ("release/winsteam_launcher.py",)},
+                         {"leave_out": ("release/packaging/manifest",)}):
+            with self.subTest(keywords):
+                shutil.rmtree(self.contents, ignore_errors=True)
+                self.offer(self.image(**keywords))
+
+                self.assert_refused(before, "ERROR: release does not look like WinSteam; "
+                                            "nothing was changed\n")
+
+    def test_a_failed_installer_gets_the_files_put_back_around_the_python(self):
+        before = self.snapshot()
+        self.offer(self.image(BREAKING_INSTALLER))
+
+        result = self.update()
+
+        self.assert_unchanged(before, result, (
+            "ERROR: the installer of v1.2.0 failed; the files as they were are back in place "
+            f"(a copy stays in {self.backup()})\n"))
+        self.assertEqual(self.recorded(),
+                         f"--prefix\n{self.box.prefix}\n--python\n{self.unpacked}/python\n")
+
+    def test_a_python_the_failed_installer_had_put_in_stays(self):
+        before = self.snapshot()
+        swapping = ('#!/bin/sh\nlib="$2/lib/winsteam"\nrm -rf "$lib/python"\n'
+                    'cp -R "$4" "$lib/python"\nrm -f "$lib/VERSION"\nexit 1\n')
+        self.offer(self.image(swapping))
+
+        self.assertEqual(self.update().returncode, 1)
+
+        after = self.snapshot()
+        name = "/" + str((self.python / "bin/python3").relative_to(self.box.base))
+        self.assertIn("the Python of the image", (self.python / "bin/python3").read_text())
+        self.assertEqual({key: value for key, value in after.items() if key != name},
+                         {key: value for key, value in before.items() if key != name})
+
+    def test_an_installer_stopped_between_moving_the_old_python_and_the_new_gets_the_old_back(self):
+        before = self.snapshot()
+        stopped = ('#!/bin/sh\nlib="$2/lib/winsteam"\ncp -R "$4" "$lib/python.new"\n'
+                   'mv "$lib/python" "$lib/python.old"\nexit 1\n')
+        self.offer(self.image(stopped))
+
+        result = self.update()
+
+        self.assert_unchanged(before, result, "the files as they were are back in place")
+        self.assertFalse((self.box.lib / "python.new").exists())
+        self.assertFalse((self.box.lib / "python.old").exists())
+
+    def test_a_new_python_already_in_place_is_not_replaced_by_the_old_one_beside_it(self):
+        swapped = ('#!/bin/sh\nlib="$2/lib/winsteam"\nmv "$lib/python" "$lib/python.old"\n'
+                   'cp -R "$4" "$lib/python"\nexit 1\n')
+        self.offer(self.image(swapped))
+
+        self.assertEqual(self.update().returncode, 1)
+
+        self.assertIn("the Python of the image", (self.python / "bin/python3").read_text())
+        self.assertFalse((self.box.lib / "python.old").exists())
 
 
 class InstallKindTests(FeedTestCase):

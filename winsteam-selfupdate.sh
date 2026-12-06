@@ -72,17 +72,10 @@ elsewhere() {
         return 0
     fi
     case "$WINSTEAM_INSTALL_KIND" in
-        installer) return 1 ;;
+        installer|appimage) return 1 ;;
         pacman) _with=pacman; _end=.pkg.tar.zst; _run="sudo pacman -U" ;;
         rpm) _with=dnf; _end=.rpm; _run="sudo dnf install" ;;
         deb) _with=apt; _end=.deb; _run="sudo apt install" ;;
-        appimage)
-            _file=$(release_file .AppImage)
-            echo "This copy was installed by the AppImage, so the newer AppImage updates it."
-            echo "Download ${_file:-the .AppImage file} from:"
-            echo "  $RELEASES_URL/tag/$1"
-            echo "and run it: it replaces this copy and keeps your settings."
-            return 0 ;;
         *)
             echo "This copy has no record of how it was installed, so it is not replaced from here."
             echo "Download winsteam-${1#v}.tar.gz from:"
@@ -126,8 +119,13 @@ cmd_check() {
 # The replacement went wrong: take what it left away, put the copy kept before it back and stop.
 put_back() {
     exit_on_signals
+    # An installer stopped between the two renames of its Python left the old one beside its place.
+    [ -e "$WINSTEAM_HOME/python" ] || mv "$WINSTEAM_HOME/python.old" "$WINSTEAM_HOME/python" 2>/dev/null
     for _e in "${WINSTEAM_HOME:?}"/* "${WINSTEAM_HOME:?}"/.[!.]*; do
-        [ "$_e" = "$WINSTEAM_HOME/venv" ] || rm -rf "$_e"
+        case "$_e" in
+            "$WINSTEAM_HOME/venv"|"$WINSTEAM_HOME/python") ;;
+            *) rm -rf "$_e" ;;
+        esac
     done
     if cp -a "$_bk/lib"/. "$WINSTEAM_HOME"/ && (cd / && tar -xf "$_bk/outside.tar"); then
         die "$1; the files as they were are back in place (a copy stays in $_bk)"
@@ -161,7 +159,7 @@ cmd_install() {
     fi
     have sha256sum || die "sha256sum is required to verify the download"
 
-    # The installer keeps a copy in PREFIX/lib/winsteam and is run again with that PREFIX.
+    # Both routes keep a copy in PREFIX/lib/winsteam and are run again with that PREFIX.
     case "$WINSTEAM_HOME" in
         /*/lib/winsteam) _prefix=${WINSTEAM_HOME%/lib/winsteam} ;;
         *) die "$WINSTEAM_HOME is not a folder the installer made (PREFIX/lib/winsteam); nothing was changed" ;;
@@ -169,7 +167,13 @@ cmd_install() {
 
     TMP="$WINSTEAM_CACHE/selfupdate"
     rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
-    _file="winsteam-${_new#v}.tar.gz"
+    # An AppImage copy gets the release's image, which brings its own Python; any other the archive.
+    if [ "$WINSTEAM_INSTALL_KIND" = appimage ]; then
+        _file=$(release_file .AppImage)
+        [ -n "$_file" ] || die "the release $_new lists no .AppImage file; nothing was changed"
+    else
+        _file="winsteam-${_new#v}.tar.gz"
+    fi
     _from="$RELEASES_URL/download/$_new"
     echo "downloading $_from/$_file"
     curl -fL -m 300 -o "$TMP/$_file" "$_from/$_file" || die "download failed; nothing was changed"
@@ -181,15 +185,25 @@ cmd_install() {
     _got=$(sha256sum < "$TMP/$_file" | cut -d' ' -f1)
     [ "$_want" = "$_got" ] \
         || die "$_file does not have the checksum SHA256SUMS gives for it; nothing was changed"
-    mkdir "$TMP/x" || die "cannot create $TMP/x"
-    tar -xzf "$TMP/$_file" -C "$TMP/x" \
-        || die "could not unpack the release; nothing was changed"
-
-    # The release unpacks into a single directory named for it.
-    _src=$TMP/x
-    for _d in "$TMP"/x/*/; do
-        [ -f "$_d/winsteam_launcher.py" ] && { _src=${_d%/}; break; }
-    done
+    set -- --prefix "$_prefix"
+    if [ "$WINSTEAM_INSTALL_KIND" = appimage ]; then
+        # The image unpacks itself into a folder beside it, so an update mounts nothing.
+        chmod 755 "$TMP/$_file" && (cd "$TMP" && "./$_file" --appimage-extract >/dev/null 2>&1) \
+            || die "could not unpack the release; nothing was changed"
+        _src=$TMP/squashfs-root/release
+        [ -x "$TMP/squashfs-root/python/bin/python3" ] \
+            || die "release does not look like WinSteam; nothing was changed"
+        set -- "$@" --python "$TMP/squashfs-root/python"
+    else
+        mkdir "$TMP/x" || die "cannot create $TMP/x"
+        tar -xzf "$TMP/$_file" -C "$TMP/x" \
+            || die "could not unpack the release; nothing was changed"
+        # The release unpacks into a single directory named for it.
+        _src=$TMP/x
+        for _d in "$TMP"/x/*/; do
+            [ -f "$_d/winsteam_launcher.py" ] && { _src=${_d%/}; break; }
+        done
+    fi
     for _need in winsteam_launcher.py install.sh packaging/stage.sh packaging/manifest; do
         [ -f "$_src/$_need" ] || die "release does not look like WinSteam; nothing was changed"
     done
@@ -197,10 +211,10 @@ cmd_install() {
     # The previous tree is kept for rollback; nothing is replaced unless that copy is complete.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk/lib" || die "cannot create $_bk"
-    # The Python environment stays where it is: the installer keeps one that works.
+    # A Python of the copy's own stays where it is: the installer keeps one that works or swaps in a whole one.
     for _e in "$WINSTEAM_HOME"/* "$WINSTEAM_HOME"/.[!.]*; do
         [ -e "$_e" ] || [ -L "$_e" ] || continue
-        [ "$_e" = "$WINSTEAM_HOME/venv" ] && continue
+        case "$_e" in "$WINSTEAM_HOME/venv"|"$WINSTEAM_HOME/python") continue ;; esac
         cp -a "$_e" "$_bk/lib/" || not_kept
     done
     # The commands, menu entries and icons the installed copy's own list names are kept too.
@@ -221,7 +235,7 @@ cmd_install() {
     trap 'put_back "the update was interrupted"' HUP INT TERM
 
     # The release's own installer replaces the files; this script goes on from its old copy.
-    if ! sh "$_src/install.sh" --prefix "$_prefix" > "$TMP/install.log" 2>&1; then
+    if ! sh "$_src/install.sh" "$@" > "$TMP/install.log" 2>&1; then
         cat "$TMP/install.log" >&2
         put_back "the installer of $_new failed"
     fi
@@ -237,7 +251,7 @@ usage: winsteam-selfupdate.sh check       look for a newer WinSteam release
        winsteam-selfupdate.sh version     print the installed version
        winsteam-selfupdate.sh releases    print the address of the releases page
 check exits 0 when up to date, 10 when install can put a newer release in here,
-11 when a newer release comes another way (a package, the AppImage, git),
+11 when a newer release comes another way (a package or git),
 12 when the feed was not read.
 EOF
 }
