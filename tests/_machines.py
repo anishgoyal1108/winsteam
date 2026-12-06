@@ -2,8 +2,10 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +38,26 @@ CPU_FLAGS_V3 = "fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 bmi1 bmi2 fma movbe"
 CPU_FLAGS_V1 = "fpu sse sse2 ssse3 sse4_1 sse4_2 avx"
 
 
+def put_on_path(program, link):
+    """Link a program into a folder; one of a Python environment is run by its own path instead."""
+    program, link = Path(program), Path(link)
+    if (program.parent.parent / "pyvenv.cfg").is_file():
+        # Started through a link in another folder, such an interpreter is the one it was made from.
+        link.write_text(f'#!/bin/sh\nexec {shlex.quote(str(program))} "$@"\n')
+        link.chmod(0o755)
+    else:
+        link.symlink_to(program)
+
+
+def python_environment(base):
+    """A Python environment made by hand in base: its python3 is a link to this interpreter's own."""
+    real = Path(getattr(sys, "_base_executable", None) or sys.executable).resolve()
+    (Path(base) / "bin").mkdir(parents=True)
+    (Path(base) / "bin" / "python3").symlink_to(real)
+    (Path(base) / "pyvenv.cfg").write_text(f"home = {real.parent}\n")
+    return Path(base)
+
+
 class Machine:
     """One simulated machine. Describe it, then ask it things."""
 
@@ -58,7 +80,7 @@ class Machine:
         for name in HOST_TOOLS:
             found = shutil.which(name)
             if found:
-                (self.bin / name).symlink_to(found)
+                put_on_path(found, self.bin / name)
         self.cpu(CPU_FLAGS_V3)
 
     # Hardware

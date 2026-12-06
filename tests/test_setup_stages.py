@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from tests._machines import put_on_path, python_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1125,12 +1128,24 @@ class PreflightToolTests(SetupStagesTestCase):
         directory.mkdir()
         for folder in os.environ["PATH"].split(os.pathsep):
             for program in (Path(folder).iterdir() if Path(folder).is_dir() else ()):
-                if program.name not in names and not (directory / program.name).is_symlink():
-                    os.symlink(program, directory / program.name)
+                if program.name not in names and not os.path.lexists(directory / program.name):
+                    put_on_path(program, directory / program.name)
         return f"{self.bin}{os.pathsep}{directory}"
 
     def missing(self, result):
         return [line for line in result.stdout.splitlines() if "the command " in line]
+
+    def test_a_python3_of_a_python_environment_is_still_that_one_in_the_folder(self):
+        environment = python_environment(self.base / "environment")
+        path = f"{environment / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        with patch.dict(os.environ, {"PATH": path}):
+            folder = self.path_without("patch").split(os.pathsep)[1]
+        said = subprocess.run([f"{folder}/python3", "-c", "import sys; print(sys.prefix)"],
+                              capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(said.stdout.strip(), str(environment))
+        self.assertTrue(Path(folder, "sh").is_symlink())
+        self.assertFalse(Path(folder, "patch").exists())
 
     def test_a_host_without_the_patch_program_lacks_nothing(self):
         result = self.setup("preflight", PATH=self.path_without("patch"))

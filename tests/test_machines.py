@@ -1,9 +1,13 @@
 """WinSteam on machines it has never run on: each fixture directory is read by the real tools."""
 
+import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from tests._machines import (CPU_FLAGS_V1, FLATPAK_APP, Machine)
+from tests._machines import (CPU_FLAGS_V1, FLATPAK_APP, Machine, put_on_path,
+                             python_environment)
 
 SOFTWARE = "-cef-disable-gpu"
 NVIDIA_OFFLOAD = {
@@ -16,6 +20,55 @@ NVIDIA_OFFLOAD = {
 def mesa_prime(slot):
     """The DRI_PRIME tag Mesa takes for a PCI slot."""
     return "pci-" + slot.replace(":", "_").replace(".", "_")
+
+
+class ToolFolderTests(unittest.TestCase):
+    """The folder of host commands a machine runs with, when python3 is a Python environment's."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.environment = python_environment(self.base / "environment")
+        path = f"{self.environment / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        self.enterContext(patch.dict(os.environ, {"PATH": path}))
+
+    def prefix(self, machine):
+        try:
+            said = machine.run("python3", "-c", "import sys; print(sys.prefix)")
+        except OSError as error:
+            return str(error)
+        return said.stdout.strip() or said.stderr
+
+    def test_the_environment_made_by_hand_is_one(self):
+        said = os.popen(f"'{self.environment}/bin/python3' -c 'import sys; print(sys.prefix)'").read()
+
+        self.assertEqual(said.strip(), str(self.environment))
+
+    def test_a_machines_python3_is_still_the_environments(self):
+        machine = Machine(self.base / "machine")
+
+        self.assertEqual(self.prefix(machine), str(self.environment))
+        self.assertFalse((machine.bin / "python3").is_symlink())
+
+    def test_a_program_outside_an_environment_is_a_link_as_before(self):
+        machine = Machine(self.base / "machine")
+
+        self.assertTrue((machine.bin / "sh").is_symlink())
+        self.assertEqual(machine.run("sh", "-c", "echo said").stdout, "said\n")
+
+    def test_an_argument_with_a_space_or_a_quote_arrives_whole(self):
+        put_on_path(self.environment / "bin" / "python3", self.base / "python3")
+        said = os.popen(f"'{self.base}/python3' -c 'import sys; print(sys.argv[1:])' \"a b\" \"it's\"").read()
+
+        self.assertEqual(said.strip(), str(["a b", "it's"]))
+
+    def test_an_environment_in_a_folder_with_a_space_and_a_quote_is_run(self):
+        odd = python_environment(self.base / "an odd' place")
+        put_on_path(odd / "bin" / "python3", self.base / "python3")
+        said = os.popen(f"'{self.base}/python3' -c 'import sys; print(sys.prefix)'").read()
+
+        self.assertEqual(said.strip(), str(odd))
 
 
 class MachineTestCase(unittest.TestCase):
