@@ -37,14 +37,23 @@ run flags:
   --no-restart              launch into the running session
 Results go to $WINSTEAM_HARNESS_OUT, or ~/.cache/winsteam/overlay-harness."""
 
-REPO = Path(__file__).resolve().parent
+SELF = Path(__file__).resolve()
+REPO = SELF.parent
+# Commands start in the home folder: the harness's own may be one the runtime's container cannot enter.
+START_DIR = Path.home()
+
+
+def tool(name: str) -> str:
+    """A file of the tree by its whole path, for a command that starts in another folder."""
+    return str(REPO / name)
 
 
 def _out_dir() -> Path:
     """The folder for results and evidence: the one named, else one in the user's cache."""
     named = os.environ.get("WINSTEAM_HARNESS_OUT")
     if named:
-        return Path(named)
+        # Made whole here: the commands do not start in the folder the harness was started in.
+        return Path(os.path.abspath(named))
     cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(cache) / "winsteam" / "overlay-harness"
 
@@ -130,7 +139,7 @@ def run_quiet(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
     """Run a command, return (rc, combined output)."""
     try:
         # errors="replace": prefix programs print in the ANSI code page, which is not always UTF-8.
-        p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
+        p = subprocess.run(cmd, cwd=START_DIR, capture_output=True, text=True,
                            errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
@@ -178,12 +187,12 @@ def check(appid: str, renderer: str) -> int:
            have or "missing")
 
     if renderer == "d7vk":
-        rc, out = run_quiet(["sh", "patches/40-d7vk-steam-overlay.sh",
+        rc, out = run_quiet(["sh", tool("patches/40-d7vk-steam-overlay.sh"),
                              "check", str(env.tool_dir)])
         report(rc == 0, "patch 40 (d7vk overlay loader order) is applied",
                "" if rc == 0 else out.strip().splitlines()[-1])
 
-    rc, out = run_quiet([sys.executable, "winsteam_renderer.py",
+    rc, out = run_quiet([sys.executable, tool("winsteam_renderer.py"),
                          "status", appid, renderer])
     report(rc == 0, f"winsteam_renderer.py status {appid} {renderer}",
            "" if rc == 0 else out.strip().splitlines()[-1])
@@ -373,8 +382,8 @@ def launch_session(appid: str, launch_log: Path,
     """Start winsteam-game.sh with a forced restart, or dispatch rungameid into the live session."""
     if not restart:
         out = launch_log.open("w")
-        proc = subprocess.Popen(["sh", "./winsteam-url-handler.sh",
-                                 f"steam://rungameid/{appid}"], cwd=REPO,
+        proc = subprocess.Popen(["sh", tool("winsteam-url-handler.sh"),
+                                 f"steam://rungameid/{appid}"], cwd=START_DIR,
                                 stdout=out, stderr=out,
                                 start_new_session=True)
         out.close()
@@ -382,7 +391,7 @@ def launch_session(appid: str, launch_log: Path,
         return proc
     run_env = dict(os.environ, FORCE_RESTART="1")
     out = launch_log.open("w")
-    proc = subprocess.Popen(["sh", "./winsteam-game.sh", appid], cwd=REPO,
+    proc = subprocess.Popen(["sh", tool("winsteam-game.sh"), appid], cwd=START_DIR,
                             env=run_env, stdout=out, stderr=out,
                             start_new_session=True)
     out.close()
@@ -482,15 +491,16 @@ _INPREFIX_SCRIPT = r'''
 def run_in_prefix(exe: Path | str, *args: str,
                   timeout: int = 60) -> tuple[int, str]:
     """Run a Windows program as a sibling of whatever the prefix is running."""
+    # The environment file is this shell's $0: it finds the tree by that name.
     shell = ["sh", "-c",
-             '. ./winsteam-env.sh >/dev/null 2>&1; '
+             '. "$0" >/dev/null 2>&1; '
              'script="$1"; shift; winsteam_run_shell "$script" "$@"',
-             "_", _INPREFIX_SCRIPT,
+             tool("winsteam-env.sh"), _INPREFIX_SCRIPT,
              str(env.steam_root), str(env.prefix_root), str(env.tool_dir),
              "1" if env.cfg.get("WINSTEAM_WAYLAND", "1") == "1" else "0",
              env.appid, str(env.active_runtime_dir()), str(exe), *args]
     try:
-        p = subprocess.run(shell, cwd=REPO, capture_output=True, text=True,
+        p = subprocess.run(shell, cwd=START_DIR, capture_output=True, text=True,
                            errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return 1, str(e)
@@ -525,7 +535,7 @@ def capture_overlay_logs(appid: str, tag: str,
         dst = OUT_DIR / f"{STAGE}-{tag}-{name}"
         try:
             dst.write_bytes(src.read_bytes())
-            out[name] = str(dst.relative_to(REPO))
+            out[name] = str(dst)
         except OSError:
             pass
     text = read_text(OUT_DIR / f"{STAGE}-{tag}-gameoverlay_renderer.txt")
@@ -604,7 +614,7 @@ def collect_d7vk_logs(appid: str, tag: str, rec: dict) -> None:
             dst.write_bytes(src.read_bytes())
         except OSError:
             continue
-        copied.append(str(dst.relative_to(REPO)))
+        copied.append(str(dst))
         text = read_text(dst)
         if "Creating shadow surface" in text:
             shadow = True
@@ -1832,13 +1842,13 @@ def wait_for_frame(appid: str, matches: list[str], timeout: int,
 
 
 def stop_session() -> None:
-    run_quiet(["sh", "./winsteam-url-handler.sh", "steam://exit"])
+    run_quiet(["sh", tool("winsteam-url-handler.sh"), "steam://exit"])
     for _ in range(30):
-        rc, _out = run_quiet(["sh", "./winsteam-stop.sh", "--status"])
+        rc, _out = run_quiet(["sh", tool("winsteam-stop.sh"), "--status"])
         if rc != 0:
             return
         time.sleep(2)
-    run_quiet(["sh", "./winsteam-stop.sh"])
+    run_quiet(["sh", tool("winsteam-stop.sh")])
 
 
 def install_one(appid: str, verb: str = "install") -> int:
@@ -1852,7 +1862,7 @@ def install_one(appid: str, verb: str = "install") -> int:
     runtime = env.active_runtime_dir() / "_v2-entry-point"
     had_runtime = runtime.is_file()
 
-    rc, _out = run_quiet(["sh", "./winsteam-url-handler.sh",
+    rc, _out = run_quiet(["sh", tool("winsteam-url-handler.sh"),
                           f"steam://{verb}/{appid}"], timeout=600)
     log(f"  dispatched steam://{verb}/{appid} (rc={rc})")
     if rc != 0:
@@ -1928,7 +1938,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
         log("preconditions failed, continuing under --force")
     if no_restart:
         # The url handler would cold-start a client with this shell's environment, so refuse.
-        rc, _out = run_quiet(["sh", "./winsteam-stop.sh", "--status"])
+        rc, _out = run_quiet(["sh", tool("winsteam-stop.sh"), "--status"])
         if rc != 0:
             log("no-restart: no running session to launch into")
             return 2
@@ -2011,7 +2021,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
     prepare_title(info, game_root, rec)
     if no_restart and renderer in ("d7vk", "vulkan"):
         # Re-run the renderer prepare for its file half; the env half is fixed for the session.
-        rc_p, out_p = run_quiet(["./winsteam_renderer.py", "prepare",
+        rc_p, out_p = run_quiet([tool("winsteam_renderer.py"), "prepare",
                                  appid, renderer])
         rec["evidence"]["prepare_in_session"] = (
             out_p.strip().splitlines()[-6:])
@@ -2028,7 +2038,7 @@ def run_one(appid: str, renderer: str, keep_session: bool,
 
     launch_log = OUT_DIR / f"{STAGE}-{tag}-launch.log"
     proc = launch_session(appid, launch_log, restart=not no_restart)
-    rec["evidence"]["launch_log"] = str(launch_log.relative_to(REPO))
+    rec["evidence"]["launch_log"] = str(launch_log)
     sampler = ModuleOrderSampler(installdir).start() if installdir else None
     try:
         pid, _gdir = wait_for_game(appid, clog_size,
@@ -2142,8 +2152,8 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             time.sleep(1)
         base = shown_lines() or set()
         injector = subprocess.Popen(
-            [sys.executable, __file__, "inprefix", str(exe), match, "8000"],
-            cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            [sys.executable, str(SELF), "inprefix", str(exe), match, "8000"],
+            cwd=START_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace")
         # Screenshot once the log shows the overlay: the injector's container can start slowly.
         deadline = time.time() + 240
@@ -2152,8 +2162,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
             if cur and cur - base:
                 drew = True
                 if screenshot(shot):
-                    rec["evidence"]["screenshot"] = str(
-                        shot.relative_to(REPO))
+                    rec["evidence"]["screenshot"] = str(shot)
                 break
             if injector.poll() is not None:
                 break
@@ -2183,8 +2192,7 @@ def trigger_and_capture(appid: str, tag: str, info: dict,
                 if cur and cur - base:
                     drew = True
                     if screenshot(shot):
-                        rec["evidence"]["screenshot"] = str(
-                            shot.relative_to(REPO))
+                        rec["evidence"]["screenshot"] = str(shot)
                     break
                 if not input_focus()[0]:
                     lines.append("hotkey: focus left the game mid-hold")
