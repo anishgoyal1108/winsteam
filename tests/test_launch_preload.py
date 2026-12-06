@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -91,6 +92,8 @@ class LaunchCase(unittest.TestCase):
 
     PROTON_LOGGING = ""
     PROTON_LEAVING = ""
+    # How long the wrapper may take to end after its client: the launch does not wait for it.
+    PATIENCE = 20
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -182,6 +185,17 @@ class LaunchCase(unittest.TestCase):
         environment.update(extra)
         return environment
 
+    def left_in(self, session):
+        """What still runs in a session once it has had the time to empty by itself."""
+        deadline = time.monotonic() + self.PATIENCE
+        while True:
+            left = subprocess.run(
+                ["ps", "-o", "pid=,args=", "-s", str(session)],
+                capture_output=True, text=True).stdout
+            if not left or time.monotonic() >= deadline:
+                return left
+            time.sleep(0.05)
+
     def run_tree(self, command, **extra):
         """Run a command in a session of its own, end whatever it left, and say what was left."""
         process = subprocess.Popen(
@@ -190,9 +204,7 @@ class LaunchCase(unittest.TestCase):
         try:
             output, _ = process.communicate(timeout=90)
         finally:
-            left = subprocess.run(
-                ["ps", "-o", "pid=,args=", "-s", str(process.pid)],
-                capture_output=True, text=True).stdout
+            left = self.left_in(process.pid)
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -225,6 +237,41 @@ class LaunchCase(unittest.TestCase):
         """The recorded helpers from the client's start on, by name."""
         names = [name for name, _preload, _value in self.recorded()]
         return set(names[names.index(CLIENT):])
+
+
+class LeftoverTests(LaunchCase):
+    """What the check for leftover processes of a launch waits for, and what it still refuses."""
+
+    # Writes its pid down, then starts a process that outlives it and holds no pipe of the test.
+    LINGER = ("import os, subprocess, sys\n"
+              "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
+              "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(%s)'],\n"
+              "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+
+    def linger(self, seconds):
+        return self.run_tree([sys.executable, "-c", self.LINGER % seconds, str(self.base / "pid")])
+
+    def test_a_process_that_ends_a_moment_after_the_command_is_not_a_leftover(self):
+        code, _output = self.linger(0.6)
+
+        self.assertEqual(code, 0)
+
+    def test_a_process_that_stays_is_said_and_ended(self):
+        self.PATIENCE = 0.3
+        with self.assertRaises(AssertionError) as refused:
+            self.linger(60)
+
+        self.assertIn("the run left processes behind", str(refused.exception))
+        self.assertIn("time.sleep(60)", str(refused.exception))
+        session = (self.base / "pid").read_text()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            still = subprocess.run(["ps", "-o", "args=", "-s", session],
+                                   capture_output=True, text=True).stdout
+            if "time.sleep(60)" not in still:
+                break
+            time.sleep(0.05)
+        self.assertNotIn("time.sleep(60)", still)
 
 
 class PreloadTests(LaunchCase):
