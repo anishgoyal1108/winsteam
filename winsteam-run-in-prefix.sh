@@ -10,6 +10,11 @@ S="$WINSTEAM_STEAM_ROOT"
 EXE="${1:-}"
 [ -n "$EXE" ] || { echo "usage: $0 <exe> [args...]" >&2; exit 2; }
 shift
+# A file named from the caller's folder is named whole: the runtime starts from the home folder.
+case "$EXE" in
+    /*) ;;
+    *) [ -e "$EXE" ] && EXE="$(pwd -P)/${EXE#./}" ;;
+esac
 
 # The prefix has to exist, running or not; setup opts in to creating it, so a typo still fails.
 if [ ! -d "$PREFIX/pfx" ] && [ "${WINSTEAM_ALLOW_CREATE:-0}" != 1 ]; then

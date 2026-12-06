@@ -361,7 +361,8 @@ winsteam_run_shell() {
         winsteam_flatpak_run -c "$_ws_script" _ "$@"
     else
         winsteam_runtime_bwrap
-        sh -c "$_ws_script" _ "$@"
+        # From the home folder: the container cannot enter the caller's when that is under /usr.
+        ( cd -- "$HOME" 2>/dev/null; exec sh -c "$_ws_script" _ "$@" )
     fi
 }
 
@@ -378,6 +379,7 @@ winsteam_exec_shell() {
         fi
     else
         winsteam_runtime_bwrap
+        cd -- "$HOME" 2>/dev/null
         exec sh -c "$_ws_script" _ "$@"
     fi
 }
