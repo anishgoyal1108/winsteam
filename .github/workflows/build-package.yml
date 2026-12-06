@@ -1,20 +1,23 @@
 name: Build package
 
-# Manual only: start it from the Actions tab when a release is prepared.
+# Builds every file of a release: when a release branch is pushed, or by hand from the Actions tab.
 on:
+  push:
+    branches:
+      - 'rc-*'
   workflow_dispatch:
     inputs:
       pkgrel:
-        description: "Package release number (pkgrel)"
+        description: "Package release number of the pacman package (pkgrel)"
         required: false
         default: "1"
 
 jobs:
-  # No package is built from a tree whose tests fail.
+  # No file is built from a tree whose tests fail.
   test:
     uses: ./.github/workflows/tests.yml
 
-  build:
+  pacman:
     needs: test
     runs-on: ubuntu-latest
     container:
@@ -24,7 +27,7 @@ jobs:
     steps:
       - name: Install build tools
         run: |
-          pacman -Syu --noconfirm --needed git librsvg desktop-file-utils
+          pacman -Syu --noconfirm --needed git librsvg desktop-file-utils namcap
 
       - uses: actions/checkout@v5
 
@@ -43,25 +46,19 @@ jobs:
       - name: Build
         run: sudo -u builder makepkg -f --nodeps --noconfirm
 
+      # A package that lacks a file the manifest lists, or holds one more, is not uploaded.
       - name: Check the package
         run: |
-          pkg=$(ls -1 winsteam-*.pkg.tar.zst | head -1)
+          pkg=$(ls -1 winsteam-*.pkg.tar.zst)
           echo "Built $pkg"
-          # A package without these files installs nothing useful, so the build fails.
-          bsdtar -tf "$pkg" > listing.txt
-          for want in \
-              usr/bin/winsteam \
-              usr/lib/winsteam/winsteam_launcher.py \
-              usr/lib/winsteam/winsteam-env.sh \
-              usr/lib/winsteam/VERSION \
-              usr/share/applications/winsteam-launcher.desktop \
-              usr/share/icons/hicolor/scalable/apps/winsteam.svg \
-              usr/share/icons/hicolor/256x256/apps/winsteam.png ; do
-            grep -qx "$want" listing.txt || { echo "missing: $want"; exit 1; }
-          done
-          count=$(grep -c '^usr/lib/winsteam/' listing.txt)
-          [ "$count" -ge 60 ] || { echo "only $count files installed"; exit 1; }
-          echo "$count files under /usr/lib/winsteam"
+          { sh packaging/stage.sh --kind pacman --list "" /usr/lib/winsteam /usr/bin
+            echo /usr/share/licenses/winsteam/LICENSE
+            echo /usr/share/licenses/winsteam/LICENSE.d7vk; } | sort > expected.txt
+          bsdtar -tf "$pkg" | grep -v -e '/$' -e '^\.' | sed 's|^|/|' | sort > listing.txt
+          diff expected.txt listing.txt
+          echo "$(wc -l < listing.txt) files, as the manifest lists them"
+          namcap "$pkg" | tee namcap.txt
+          if grep ' E: ' namcap.txt; then exit 1; fi
 
       - name: Validate desktop entries
         run: |
@@ -71,8 +68,164 @@ jobs:
       - name: Upload package
         uses: actions/upload-artifact@v5
         with:
-          name: winsteam-package
-          path: |
-            winsteam-*.pkg.tar.zst
-            PKGBUILD
+          name: part-pacman
+          path: winsteam-*.pkg.tar.zst
+          if-no-files-found: error
+
+  rpm:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+
+    steps:
+      - name: Install build tools
+        run: |
+          dnf -y install git-core rpm-build librsvg2-tools rpmlint cpio diffutils desktop-file-utils
+
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: sh packaging/build.sh rpm dist
+
+      - name: Check the package
+        run: |
+          pkg=$(ls -1 dist/winsteam-*.rpm)
+          echo "Built $pkg"
+          { sh packaging/stage.sh --kind rpm --list "" /usr/lib/winsteam /usr/bin
+            echo /usr/share/licenses/winsteam/LICENSE
+            echo /usr/share/licenses/winsteam/LICENSE.d7vk; } | sort > expected.txt
+          rpm -qp --qf '[%{FILEMODES:perms} %{FILENAMES}\n]' "$pkg" | sed -n 's/^-[^ ]* //p' | sort > listing.txt
+          diff expected.txt listing.txt
+          echo "$(wc -l < listing.txt) files, as the manifest lists them"
+          rpmlint -r packaging/winsteam.rpmlintrc "$pkg"
+
+      - name: Validate desktop entries
+        run: |
+          mkdir -p extract && rpm2cpio dist/winsteam-*.rpm | (cd extract && cpio -idm --quiet)
+          desktop-file-validate extract/usr/share/applications/*.desktop
+
+      - name: Upload package
+        uses: actions/upload-artifact@v5
+        with:
+          name: part-rpm
+          path: dist/winsteam-*.rpm
+          if-no-files-found: error
+
+  deb:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: debian:13
+
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git ca-certificates librsvg2-bin lintian desktop-file-utils
+
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: sh packaging/build.sh deb dist
+
+      - name: Check the package
+        run: |
+          pkg=$(ls -1 dist/winsteam_*.deb)
+          echo "Built $pkg"
+          { sh packaging/stage.sh --kind deb --list "" /usr/lib/winsteam /usr/bin
+            echo /usr/share/doc/winsteam/copyright
+            echo /usr/share/lintian/overrides/winsteam; } | sort > expected.txt
+          dpkg-deb -c "$pkg" | grep -v '^d' | sed 's|^.* \./|/|' | sort > listing.txt
+          diff expected.txt listing.txt
+          echo "$(wc -l < listing.txt) files, as the manifest lists them"
+          lintian "$pkg"
+
+      - name: Validate desktop entries
+        run: |
+          dpkg-deb -x dist/winsteam_*.deb extract
+          desktop-file-validate extract/usr/share/applications/*.desktop
+
+      - name: Upload package
+        uses: actions/upload-artifact@v5
+        with:
+          name: part-deb
+          path: dist/winsteam_*.deb
+          if-no-files-found: error
+
+  appimage:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+
+    steps:
+      - name: Install build tools
+        run: |
+          dnf -y install git-core squashfs-tools librsvg2-tools diffutils desktop-file-utils
+
+      - uses: actions/checkout@v5
+
+      # Downloads the Python, the modules and the runtime the pins name, and checks each.
+      - name: Build
+        run: sh packaging/build.sh appimage dist
+
+      # The image unpacks itself: no mount is needed to read it back.
+      - name: Check the image
+        run: |
+          image=$(ls -1 dist/WinSteam-*.AppImage)
+          echo "Built $image"
+          "$image" --appimage-extract > /dev/null
+          { sh packaging/stage.sh --list "" /release /none | grep '^/release/'
+            echo /release/install.sh
+            echo /release/packaging/stage.sh; } | sort > expected.txt
+          (cd squashfs-root && find release -type f) | sed 's|^|/|' | sort > listing.txt
+          diff expected.txt listing.txt
+          echo "$(wc -l < listing.txt) files in its release, as the manifest lists them"
+          squashfs-root/python/bin/python3 -c 'import sys, pefile, PyQt6; print("its Python is", sys.version)'
+          desktop-file-validate squashfs-root/winsteam.desktop
+
+      - name: Upload image
+        uses: actions/upload-artifact@v5
+        with:
+          name: part-appimage
+          path: dist/WinSteam-*.AppImage
+          if-no-files-found: error
+
+  # The archive an installed copy updates from, and one list of checksums over every file.
+  release:
+    needs:
+      - pacman
+      - rpm
+      - deb
+      - appimage
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the archive
+        run: sh packaging/build.sh archive dist
+
+      - name: Fetch the packages and the image
+        uses: actions/download-artifact@v5
+        with:
+          pattern: part-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write and check the checksums
+        run: |
+          sh packaging/build.sh sums dist
+          cd dist
+          sha256sum -c SHA256SUMS
+          ls -l
+          [ "$(ls | wc -l)" -eq 6 ]
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v5
+        with:
+          name: winsteam-release
+          path: dist/*
           if-no-files-found: error
