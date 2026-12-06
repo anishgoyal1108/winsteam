@@ -288,10 +288,38 @@ class StagedTreeTests(unittest.TestCase):
                      "StartupWMClass=WinSteam", "Categories=Game;", "Terminal=false"):
             with self.subTest(line):
                 self.assertIn(line + "\n", launcher)
-        for line in ("[Desktop Entry]", "NoDisplay=true", "Icon=winsteam",
-                     "MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;"):
+        for line in ("[Desktop Entry]", "NoDisplay=true", "Icon=winsteam", "Categories=Network;"):
             with self.subTest(line):
                 self.assertIn(line + "\n", handler)
+
+    def test_a_package_offers_its_link_handler_for_no_link(self):
+        for kind in ([], ["--kind", "pacman"], ["--kind", "rpm"], ["--kind", "deb"]):
+            with self.subTest(kind=kind):
+                dest = self.base / "-".join(["offer", *kind])
+                staged = stage(*kind, str(dest), "/usr/lib/winsteam", "/usr/bin", path=self.path)
+                self.assertEqual((staged.returncode, staged.stderr), (0, ""))
+                handler = staged_text(dest / "usr/share/applications/winsteam-url-handler.desktop")
+
+                self.assertNotIn("MimeType", handler)
+                self.assertNotIn("x-scheme-handler", handler)
+                self.assertTrue(handler.endswith("Categories=Network;\n"), handler)
+
+    def test_an_install_that_keeps_the_users_handler_itself_offers_it_for_both_links(self):
+        for kind in ("installer", "appimage"):
+            with self.subTest(kind=kind):
+                dest = self.base / f"offer-{kind}"
+                staged = stage("--kind", kind, str(dest), "/usr/lib/winsteam", "/usr/bin",
+                               path=self.path)
+                self.assertEqual((staged.returncode, staged.stderr), (0, ""))
+                apps = dest / "usr/share/applications"
+                handler = staged_text(apps / "winsteam-url-handler.desktop").splitlines()
+
+                self.assertEqual(
+                    [line for line in handler if "x-scheme-handler" in line],
+                    ["MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;"])
+                self.assertEqual([line for line in handler if line.startswith("[")],
+                                 ["[Desktop Entry]"])
+                self.assertNotIn("MimeType", staged_text(apps / "winsteam-launcher.desktop"))
 
     @unittest.skipUnless(shutil.which("desktop-file-validate"), "no desktop-file-validate")
     def test_the_entries_pass_the_validator(self):

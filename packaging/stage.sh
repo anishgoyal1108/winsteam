@@ -141,9 +141,14 @@ Icon=winsteam
 Terminal=false
 NoDisplay=true
 StartupNotify=false
-MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
 Categories=Network;
 EOF
+            # A package's entry offers itself for no link: setup's entry does, once the user had the say.
+            case "$KIND" in
+                installer|appimage)
+                    printf '%s\n' 'MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;' \
+                        >> "$DESTDIR$APPS/$1.desktop" ;;
+            esac
             ;;
         *) die "the manifest names a menu entry this script cannot write: $1" ;;
     esac
