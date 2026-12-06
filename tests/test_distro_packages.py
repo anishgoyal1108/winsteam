@@ -1,5 +1,8 @@
 """The RPM spec, the DEB control file and the script that builds both packages."""
+import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -194,3 +197,262 @@ class DebControlTests(unittest.TestCase):
             "unstripped-binary-or-object", "no-changelog"])
         self.assertEqual([line for line in overrides.splitlines()
                           if not line.startswith(("# ", "winsteam: "))], [])
+
+
+class BuildFixture(unittest.TestCase):
+    """A small source tree with copies of the packaging files, and stand-ins for the tools that pack."""
+
+    MANIFEST = ("module tool.sh\n"
+                "data VERSION\n"
+                "data lib/blob.so 755\n"
+                "command tool tool.sh\n"
+                "desktop winsteam-launcher\n"
+                "icon scalable mark.svg\n"
+                "icon 16 mark.svg\n")
+    FILES = {"tool.sh": "echo tool\n", "VERSION": "7.8.9\n", "lib/blob.so": "blob\n",
+             "mark.svg": "<svg/>\n", "LICENSE": "the first text\n",
+             "patches/data/d7vk-steam-overlay/LICENSE": "the second text\n"}
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(os.path.realpath(directory.name))
+        self.source = self.base / "source tree"
+        (self.source / "packaging").mkdir(parents=True)
+        for name in ("build.sh", "stage.sh", "winsteam.spec", "deb"):
+            real = ROOT / "packaging" / name
+            if real.is_dir():
+                shutil.copytree(real, self.source / "packaging" / name)
+            elif real.is_file():
+                shutil.copy(real, self.source / "packaging" / name)
+        (self.source / "packaging/manifest").write_text(self.MANIFEST)
+        for name, text in self.FILES.items():
+            (self.source / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.source / name).write_text(text)
+        self.box = self.boxed()
+        self.out = self.box.out
+
+    def boxed(self, name="one", **settings):
+        return packages.BuildBox(self.base / name, script=self.source / "packaging/build.sh", **settings)
+
+    def built(self, kind, **extra):
+        result = self.box.run(kind, str(self.out), **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def expected(self):
+        return dict(manifest.installed(*packages.FOLDERS, path=self.source / "packaging/manifest",
+                                       kind=True), **packages.DEB_ADDED)
+
+
+class DebBuildTests(BuildFixture):
+    def test_the_root_is_the_staged_tree_with_the_three_files_of_the_format(self):
+        self.built("deb")
+
+        self.assertEqual(manifest.tree(self.box.box / "root"), self.expected())
+        self.assertEqual((self.box.box / "root/usr/lib/winsteam" / manifest.KIND_FILE).read_text(),
+                         "deb\n")
+
+    def test_the_tool_packs_that_root_with_root_as_owner_in_a_compression_every_system_reads(self):
+        result = self.built("deb")
+        package = f"{self.out}/winsteam_7.8.9-1_amd64.deb"
+        arguments = self.box.arguments("dpkg-deb")
+
+        self.assertEqual(arguments[:3], ["-Zxz", "--root-owner-group", "--build"])
+        self.assertEqual(arguments[4:], [package])
+        self.assertEqual(Path(arguments[3]).parent.parent, self.box.scratch)
+        self.assertEqual(result.stdout, package + "\n")
+        self.assertEqual(result.stderr, "dpkg-deb: building package\n")
+        self.assertEqual(Path(package).read_text(), "packed\n")
+
+    def test_the_control_file_is_the_trees_with_the_version_and_the_size(self):
+        self.built("deb")
+        control = (self.box.box / "root/DEBIAN/control").read_text()
+        ours = (self.source / "packaging/deb/control").read_text()
+
+        self.assertTrue(control.startswith(ours))
+        self.assertRegex(control[len(ours):], r"\AVersion: 7\.8\.9-1\nInstalled-Size: [1-9][0-9]*\n\Z")
+        self.assertEqual(packages.control_fields(control)["Package"], "winsteam")
+
+    def test_the_copyright_file_is_the_head_and_the_two_licence_texts(self):
+        self.built("deb")
+
+        self.assertEqual((self.box.box / "root/usr/share/doc/winsteam/copyright").read_text(),
+                         (self.source / "packaging/deb/copyright").read_text()
+                         + "the first text\nthe second text\n")
+
+    def test_the_overrides_go_where_the_checker_looks_for_this_package(self):
+        self.built("deb")
+
+        self.assertEqual((self.box.box / "root/usr/share/lintian/overrides/winsteam").read_text(),
+                         (self.source / "packaging/deb/lintian-overrides").read_text())
+
+    def test_a_private_umask_does_not_reach_the_package(self):
+        self.built("deb", umask=0o077)
+        root = self.box.box / "root"
+
+        self.assertEqual(manifest.tree(root), self.expected())
+        self.assertEqual({path.stat().st_mode & 0o777 for path in root.rglob("*") if path.is_dir()},
+                         {0o755})
+
+    def test_the_scratch_folder_is_gone_and_the_tree_is_as_it_was(self):
+        before = manifest.tree(self.source)
+        self.built("deb")
+
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+        self.assertEqual(manifest.tree(self.source), before)
+        self.assertEqual([path.name for path in self.out.iterdir()], ["winsteam_7.8.9-1_amd64.deb"])
+
+    def test_a_folder_named_from_where_the_build_stands_is_made_and_printed_whole(self):
+        result = self.box.run("deb", "dist/deep", cwd=self.base)
+
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, f"{self.base}/dist/deep/winsteam_7.8.9-1_amd64.deb\n"))
+        self.assertTrue((self.base / "dist/deep/winsteam_7.8.9-1_amd64.deb").is_file())
+
+    def test_a_tool_that_fails_ends_the_build_with_no_file_named(self):
+        self.box.flag("dpkg-deb-fails")
+
+        result = self.box.run("deb", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (3, ""))
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+    def test_a_staging_that_fails_ends_the_build_before_anything_is_packed(self):
+        (self.source / "tool.sh").unlink()
+
+        result = self.box.run("deb", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("stage.sh: the manifest names a file that is not there: tool.sh\n", result.stderr)
+        self.assertIsNone(self.box.arguments("dpkg-deb"))
+
+
+class RpmBuildTests(BuildFixture):
+    def test_the_tool_is_given_the_spec_the_tree_the_version_and_a_scratch_top(self):
+        result = self.built("rpm")
+        arguments = self.box.arguments("rpmbuild")
+        top = arguments[2].removeprefix("_topdir ")
+
+        self.assertEqual(arguments, [
+            "-bb", "--define", f"_topdir {top}", "--define", f"winsteam_src {self.source}",
+            "--define", "winsteam_version 7.8.9", f"{self.source}/packaging/winsteam.spec"])
+        self.assertEqual(Path(top).parent, self.box.scratch)
+        self.assertEqual(result.stderr, "rpmbuild: building\n")
+
+    def test_the_package_is_moved_to_the_folder_and_its_path_is_all_that_is_printed(self):
+        result = self.built("rpm")
+
+        self.assertEqual(result.stdout, f"{self.out}/winsteam-test-1.x86_64.rpm\n")
+        self.assertEqual((self.out / "winsteam-test-1.x86_64.rpm").read_text(), "packed\n")
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+        self.assertIsNone(self.box.arguments("dpkg-deb"))
+
+    def test_a_tool_that_writes_no_package_is_said(self):
+        self.box.flag("rpmbuild-writes-nothing")
+
+        result = self.box.run("rpm", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr, "rpmbuild: building\nbuild.sh: rpmbuild wrote no package\n")
+
+    def test_a_tool_that_fails_ends_the_build_with_no_file_named(self):
+        self.box.flag("rpmbuild-fails")
+
+        result = self.box.run("rpm", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (3, ""))
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+
+class BuildRefusalTests(BuildFixture):
+    USAGE = "usage: build.sh rpm|deb OUTDIR\n"
+
+    def refused(self, code, message, *arguments, box=None):
+        box = box or self.box
+        result = box.run(*arguments)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (code, "", message))
+        self.assertFalse(box.out.exists())
+        self.assertIsNone(box.arguments("rpmbuild"))
+        self.assertIsNone(box.arguments("dpkg-deb"))
+        self.assertEqual(list(box.scratch.iterdir()), [])
+
+    def test_a_format_and_a_folder_are_asked_for(self):
+        self.refused(2, self.USAGE)
+        self.refused(2, self.USAGE, "deb")
+        self.refused(2, self.USAGE, "rpm", str(self.out), "more")
+
+    def test_a_word_that_is_no_format_is_usage(self):
+        for word in ("pacman", "appimage", "", "RPM"):
+            with self.subTest(word):
+                self.refused(2, self.USAGE, word, str(self.out))
+
+    def test_without_the_converter_nothing_is_built_and_it_says_why(self):
+        for kind in ("rpm", "deb"):
+            with self.subTest(kind):
+                self.refused(1, "build.sh: rsvg-convert is not installed, so the package would lack "
+                             "the icon's PNG sizes\n", kind, str(self.base / kind / "out"),
+                             box=self.boxed(kind, rsvg=False))
+
+    def test_without_the_tool_that_packs_it_says_which_one_is_missing(self):
+        for kind, tool, other in (("rpm", "rpmbuild", "dpkg-deb"), ("deb", "dpkg-deb", "rpmbuild")):
+            with self.subTest(kind):
+                self.refused(1, f"build.sh: {tool} is not installed\n", kind,
+                             str(self.base / kind / "out"), box=self.boxed(kind, tools=(other,)))
+
+    def test_a_tree_without_a_version_is_refused(self):
+        (self.source / "VERSION").write_text("")
+
+        self.refused(1, f"build.sh: no version in {self.source}/VERSION\n", "deb", str(self.out))
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("rpmbuild", "rpm", "rsvg-convert")),
+                     "no rpmbuild, rpm and rsvg-convert here")
+class BuiltRpmTests(unittest.TestCase):
+    """The real tools on the real tree, where a system has them."""
+
+    def test_the_package_read_back_holds_the_manifests_file_set_and_the_licence_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = subprocess.run(["sh", str(packages.BUILD), "rpm", directory],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            package = built.stdout.strip()
+            listed = subprocess.run(
+                ["rpm", "-qp", "--qf", "[%{FILEMODES:octal} %{FILEUSERNAME}/%{FILEGROUPNAME} %{FILENAMES}\\n]",
+                 package], capture_output=True, text=True, check=True).stdout
+            version = subprocess.run(["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}", package],
+                                     capture_output=True, text=True, check=True).stdout
+        rows = [line.split(" ", 2) for line in listed.splitlines()]
+
+        self.assertEqual({name: int(mode, 8) & 0o777 for mode, _owner, name in rows
+                          if not mode.startswith("40")},
+                         dict(manifest.installed(*packages.FOLDERS, kind=True), **packages.RPM_LICENCES))
+        self.assertEqual({owner for _mode, owner, _name in rows}, {"root/root"})
+        self.assertEqual(version, (ROOT / "VERSION").read_text().strip() + "-1.x86_64")
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("dpkg-deb", "rsvg-convert")),
+                     "no dpkg-deb and rsvg-convert here")
+class BuiltDebTests(unittest.TestCase):
+    """The real tools on the real tree, where a system has them."""
+
+    def test_the_package_read_back_holds_the_manifests_file_set_and_the_formats_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = subprocess.run(["sh", str(packages.BUILD), "deb", directory],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            package = built.stdout.strip()
+            listed = subprocess.run(["dpkg-deb", "-c", package],
+                                    capture_output=True, text=True, check=True).stdout
+            version = subprocess.run(["dpkg-deb", "-f", package, "Version", "Architecture"],
+                                     capture_output=True, text=True, check=True).stdout
+        rows = [line.split(None, 5) for line in listed.splitlines()]
+        added = {path: mode for path, mode in packages.DEB_ADDED.items() if path.startswith("/usr/")}
+
+        self.assertEqual({row[5][1:]: packages.listed_mode(row[0]) for row in rows
+                          if not row[0].startswith("d")},
+                         dict(manifest.installed(*packages.FOLDERS, kind=True), **added))
+        self.assertEqual({row[1] for row in rows}, {"root/root"})
+        self.assertEqual(version, "Version: {}-1\nArchitecture: amd64\n".format(
+            (ROOT / "VERSION").read_text().strip()))

@@ -705,7 +705,7 @@ def installer_route(base):
 
 # Each install route builds its tree in a folder and names where things went and what it adds.
 ROUTES = {"pacman": package_route, "installer": installer_route,
-          "rpm": packages.rpm_route, "deb": staged_route("deb"), "appimage": staged_route("appimage")}
+          "rpm": packages.rpm_route, "deb": packages.deb_route, "appimage": staged_route("appimage")}
 
 
 class EveryRouteTests(unittest.TestCase):

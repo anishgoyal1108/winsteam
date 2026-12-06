@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -87,3 +88,83 @@ def control_fields(control_text=None):
 def names(field_text):
     """The packages one dependency field names, an alternative kept as written."""
     return [name.strip() for name in field_text.split(",")]
+
+
+BUILD = ROOT / "packaging" / "build.sh"
+# What the DEB build puts in its root beyond the manifest's files.
+DEB_ADDED = {"/usr/share/doc/winsteam/copyright": 0o644,
+             "/usr/share/lintian/overrides/winsteam": 0o644,
+             "/DEBIAN/control": 0o644}
+# What the build script calls beyond the staging tools.
+BUILD_TOOLS = ("du", "cut", "basename", "mv")
+
+DPKG_DEB = """#!/bin/sh
+# Records what it was asked, keeps a copy of the root and writes the file.
+box={box}
+printf '%s\\n' "$@" > "$box/dpkg-deb-arguments"
+echo "dpkg-deb: building package"
+[ ! -e "$box/dpkg-deb-fails" ] || exit 3
+cp -R "$4" "$box/root"
+echo packed > "$5"
+"""
+
+RPMBUILD = """#!/bin/sh
+# Records what it was asked and writes a package where rpmbuild would, unless told otherwise.
+box={box}
+printf '%s\\n' "$@" > "$box/rpmbuild-arguments"
+echo "rpmbuild: building"
+[ ! -e "$box/rpmbuild-fails" ] || exit 3
+[ ! -e "$box/rpmbuild-writes-nothing" ] || exit 0
+for word; do
+    case "$word" in "_topdir "*) top=${{word#_topdir }} ;; esac
+done
+mkdir -p "$top/RPMS/x86_64"
+echo packed > "$top/RPMS/x86_64/winsteam-test-1.x86_64.rpm"
+"""
+
+
+class BuildBox:
+    """A PATH with stand-ins for the tools that pack, a scratch folder and a folder for what they record."""
+
+    def __init__(self, base, script=BUILD, rsvg=True, tools=("rpmbuild", "dpkg-deb")):
+        self.base = Path(base)
+        self.script = Path(script)
+        self.box = self.base / "box"
+        self.scratch = self.base / "scratch"
+        self.out = self.base / "out"
+        for folder in (self.box, self.scratch):
+            folder.mkdir(parents=True)
+        self.path = manifest.staging_path(self.base / "tools", rsvg=rsvg)
+        for name in BUILD_TOOLS:
+            os.symlink(shutil.which(name), self.base / "tools" / name)
+        for name, stand_in in (("rpmbuild", RPMBUILD), ("dpkg-deb", DPKG_DEB)):
+            if name in tools:
+                tool = self.base / "tools" / name
+                tool.write_text(stand_in.format(box=manifest.quoted(self.box)))
+                tool.chmod(0o755)
+
+    def flag(self, name):
+        (self.box / name).touch()
+
+    def arguments(self, tool):
+        record = self.box / f"{tool}-arguments"
+        return record.read_text().splitlines() if record.is_file() else None
+
+    def run(self, *arguments, cwd=None, umask=0o022):
+        """Run the build script in the box; one that is not there answers like a missing command."""
+        if not self.script.is_file():
+            return subprocess.CompletedProcess([], 127, "", "no build.sh")
+        return subprocess.run(
+            ["sh", str(self.script), *arguments], capture_output=True, text=True, cwd=cwd,
+            env={"PATH": self.path, "TMPDIR": str(self.scratch)}, timeout=60, umask=umask)
+
+
+def deb_route(base):
+    """The build script on the real tree, up to the root it hands to the tool that packs it."""
+    box = BuildBox(base)
+    return box.run("deb", str(box.out)), box.box / "root", FOLDERS, DEB_ADDED
+
+
+def listed_mode(permissions):
+    """The mode bits of a listing's permission word, such as -rwxr-xr-x."""
+    return sum(1 << (8 - place) for place, letter in enumerate(permissions[1:10]) if letter != "-")
