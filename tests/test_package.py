@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from tests import _manifest as manifest
+from tests import _packages as packages
 
 ROOT = Path(__file__).resolve().parent.parent
 PKGBUILD = (ROOT / "PKGBUILD").read_text()
@@ -675,7 +676,7 @@ class StageRefusalTests(StageFixture):
 
 
 def staged_route(kind):
-    """stage.sh by itself with a kind, as the RPM, DEB and AppImage builds will call it."""
+    """stage.sh by itself with a kind, as a build that has no file of its own yet will call it."""
     def build(base):
         result = stage("--kind", kind, str(base / "root"), "/usr/lib/winsteam", "/usr/bin",
                        path=manifest.staging_path(base / "bin"))
@@ -704,7 +705,7 @@ def installer_route(base):
 
 # Each install route builds its tree in a folder and names where things went and what it adds.
 ROUTES = {"pacman": package_route, "installer": installer_route,
-          "rpm": staged_route("rpm"), "deb": staged_route("deb"), "appimage": staged_route("appimage")}
+          "rpm": packages.rpm_route, "deb": staged_route("deb"), "appimage": staged_route("appimage")}
 
 
 class EveryRouteTests(unittest.TestCase):

@@ -1,0 +1,4 @@
+# Every route installs the same files, and each is started through a wrapper that names its interpreter.
+addFilter("env-script-interpreter")
+# The release notes are on the project's releases page.
+addFilter("no-changelogname-tag")
