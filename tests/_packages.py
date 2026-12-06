@@ -1,4 +1,4 @@
-"""The RPM spec, the DEB build and the image build as the tests run them, with stand-ins for the tools that pack."""
+"""The RPM spec and the DEB and image builds as the tests run them, with stand-ins for the tools that pack."""
 
 import hashlib
 import io

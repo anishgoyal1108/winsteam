@@ -888,7 +888,7 @@ class ImageCase(InstalledCase):
                             contents=manifest.quoted(self.contents)).encode()
 
     def whole_image(self, version, pins):
-        """The bytes of a file that unpacks to the whole release of that version and a Python with those pins."""
+        """The bytes of a file that unpacks to a whole release of a version and a Python with those pins."""
         names = [words[1] for words in manifest.entries() if words[0] in ("module", "data")]
         for name in [*names, "install.sh", "packaging/stage.sh"]:
             (self.contents / "release" / name).parent.mkdir(parents=True, exist_ok=True)
