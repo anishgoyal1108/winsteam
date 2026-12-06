@@ -1,0 +1,13 @@
+WinSteam, from https://github.com/anishgoyal1108/winsteam
+
+The scripts, the launcher and the patch modules are under the MIT licence,
+the first text below.
+
+win32u.so and winewayland.so in patches/data/wine-cross-gpu-cef are built
+from Wine with the patches the source tree keeps under patches/source, and
+are under the GNU Lesser General Public License, version 2.1 or any later
+version. On Debian systems its text is /usr/share/common-licenses/LGPL-2.1.
+
+ddraw.dll in patches/data/d7vk-steam-overlay is built from D7VK and is under
+the zlib/libpng licence, the second text below.
+

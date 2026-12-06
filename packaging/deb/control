@@ -1,0 +1,14 @@
+Package: winsteam
+Section: otherosfs
+Priority: optional
+Architecture: amd64
+Maintainer: WinSteam contributors <anishgoyal1108@users.noreply.github.com>
+Homepage: https://github.com/anishgoyal1108/winsteam
+Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtsvg, python3-pefile, mawk | gawk, procps, curl, xz-utils, bzip2, hicolor-icon-theme
+Recommends: xdg-utils, desktop-file-utils, libnotify-bin
+Suggests: flatpak, gamemode, mangohud, libkscreen-bin | libkf5screen-bin, steam-devices
+Description: Windows Steam client under patched Proton on Wayland
+ WinSteam runs the Windows Steam client on Linux as a Wayland client, with
+ the Steam overlay and Steam Input working. Its launcher keeps the renderer,
+ GPU, HDR monitor and tools of each game, and a setup wizard downloads and
+ patches the Proton build, creates the prefix and installs Windows Steam.

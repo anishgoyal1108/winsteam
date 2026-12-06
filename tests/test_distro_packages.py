@@ -122,3 +122,75 @@ class RpmLintFilterTests(unittest.TestCase):
                          ["env-script-interpreter", "no-changelogname-tag"])
         self.assertEqual([line for line in filters.splitlines()
                           if not line.startswith(("#", "addFilter("))], [])
+
+
+class DebControlTests(unittest.TestCase):
+    """packaging/deb: the control file the build completes, and what goes beside it."""
+
+    def test_the_package_is_named_and_placed(self):
+        fields = packages.control_fields()
+
+        self.assertEqual(fields.get("Package"), "winsteam")
+        self.assertEqual(fields.get("Architecture"), "amd64")
+        self.assertEqual(fields.get("Section"), "otherosfs")
+        self.assertEqual(fields.get("Priority"), "optional")
+        self.assertEqual(fields.get("Homepage"), field("url").strip('"'))
+        self.assertRegex(fields.get("Maintainer", ""), r"^[A-Za-z ]+ <[^<>@ ]+@[^<>@ ]+>$")
+
+    def test_the_build_adds_the_version_and_the_size(self):
+        fields = packages.control_fields()
+
+        self.assertNotIn("Version", fields)
+        self.assertNotIn("Installed-Size", fields)
+        self.assertTrue(packages.text(packages.DEB / "control").endswith("\n"))
+
+    def test_every_dependency_is_in_the_distributions_names_and_none_is_an_essential_package(self):
+        depends = packages.names(packages.control_fields().get("Depends", ""))
+
+        self.assertEqual(depends, [
+            "python3 (>= 3.10)", "python3-pyqt6", "python3-pyqt6.qtsvg", "python3-pefile",
+            "mawk | gawk", "procps", "curl", "xz-utils", "bzip2", "hicolor-icon-theme"])
+
+    def test_what_some_users_want_is_recommended_or_suggested(self):
+        fields = packages.control_fields()
+
+        self.assertEqual(packages.names(fields.get("Recommends", "")),
+                         ["xdg-utils", "desktop-file-utils", "libnotify-bin"])
+        self.assertEqual(packages.names(fields.get("Suggests", "")), [
+            "flatpak", "gamemode", "mangohud", "libkscreen-bin | libkf5screen-bin", "steam-devices"])
+
+    def test_the_description_is_a_short_line_and_a_paragraph_under_it(self):
+        control = packages.text(packages.DEB / "control")
+        first = packages.control_fields(control).get("Description", "")
+        rest = control.partition("\nDescription: ")[2].splitlines()[1:]
+
+        self.assertTrue(0 < len(first) <= 60, first)
+        self.assertFalse(first.lower().startswith(("winsteam", "a ", "an ", "the ")))
+        self.assertGreaterEqual(len(rest), 3)
+        self.assertEqual([line for line in rest
+                          if not line.startswith(" ") or len(line) > 80 or not line.strip()], [])
+
+    def test_the_two_packages_say_the_same_about_themselves(self):
+        rest = packages.text(packages.DEB / "control").partition("\nDescription: ")[2].splitlines()[1:]
+
+        self.assertEqual([line[1:] for line in rest],
+                         packages.spec_section("description").strip().splitlines())
+
+    def test_the_head_of_the_copyright_file_says_which_part_is_under_which_licence(self):
+        head = packages.text(packages.DEB / "copyright")
+
+        for words in ("MIT licence", "GNU Lesser General Public License, version 2.1 or any later",
+                      "/usr/share/common-licenses/LGPL-2.1", "zlib/libpng licence",
+                      "win32u.so and winewayland.so", "ddraw.dll", field("url").strip('"')):
+            with self.subTest(words):
+                self.assertIn(words, head)
+        self.assertTrue(head.endswith("below.\n\n"))
+
+    def test_the_overrides_are_the_four_checks_the_package_fails_by_design(self):
+        overrides = packages.text(packages.DEB / "lintian-overrides")
+
+        self.assertEqual(re.findall(r"(?m)^winsteam: (\S+)$", overrides), [
+            "missing-dependency-on-libc", "shared-library-is-executable",
+            "unstripped-binary-or-object", "no-changelog"])
+        self.assertEqual([line for line in overrides.splitlines()
+                          if not line.startswith(("# ", "winsteam: "))], [])

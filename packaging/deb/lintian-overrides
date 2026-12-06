@@ -1,0 +1,6 @@
+# The prebuilt libraries are loaded inside the Steam Linux Runtime and are checked by their checksums.
+winsteam: missing-dependency-on-libc
+winsteam: shared-library-is-executable
+winsteam: unstripped-binary-or-object
+# The release notes are on the project's releases page.
+winsteam: no-changelog

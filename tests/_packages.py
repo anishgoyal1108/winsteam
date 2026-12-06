@@ -73,3 +73,17 @@ def rpm_file_list(base):
     return ({line for line in lines if line.startswith("/")},
             {line.split(" ", 1)[1] for line in lines if line.startswith("%dir ")},
             {line.split(" ", 1)[1] for line in lines if line.startswith("%license ")})
+
+
+DEB = ROOT / "packaging" / "deb"
+
+
+def control_fields(control_text=None):
+    """The fields of a DEB control file; the description keeps its first line alone."""
+    control_text = text(DEB / "control") if control_text is None else control_text
+    return dict(re.findall(r"^([A-Za-z-]+): (.*)$", control_text, re.M))
+
+
+def names(field_text):
+    """The packages one dependency field names, an alternative kept as written."""
+    return [name.strip() for name in field_text.split(",")]
