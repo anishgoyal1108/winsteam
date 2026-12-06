@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -658,6 +659,248 @@ class MenuCacheTests(InstallerCase):
         self.assertEqual(result.stderr, "")
         self.assertFalse(self.apps.exists())
         self.assertEqual(self.box.calls("menu"), [])
+
+
+HANDLERS = """#!/bin/sh
+# A written default answers, else the install's entry, else the system's; no folder for it, no default.
+box={box}
+printf '%s\\n' "$*" >> "$box/mime-calls"
+scheme=${{3#x-scheme-handler/}}
+case "$1" in
+    query)
+        written=$(sed -n "s/^$scheme=//p" "$box/defaults" 2>/dev/null)
+        if [ -n "$written" ]; then
+            printf '%s\\n' "$written"
+        elif grep -q "x-scheme-handler/$scheme;" \\
+                "$XDG_DATA_HOME/applications/winsteam-url-handler.desktop" 2>/dev/null; then
+            echo winsteam-url-handler.desktop
+        else
+            cat "$box/system-$scheme" 2>/dev/null
+        fi ;;
+    default)
+        [ ! -e "$box/default-fails" ] || {{ echo "cannot write" >&2; exit 1; }}
+        [ ! -e "$box/default-is-lost" ] || exit 0
+        [ -d "${{XDG_CONFIG_HOME:-$HOME/.config}}" ] || exit 0
+        rest=$(grep -v "^$scheme=" "$box/defaults" 2>/dev/null)
+        {{ [ -z "$rest" ] || printf '%s\\n' "$rest"; echo "$scheme=$2"; }} > "$box/defaults" ;;
+esac
+exit 0
+"""
+OURS = "winsteam-url-handler.desktop"
+
+
+class HandlerTests(InstallerCase):
+    """An install changes no handler of steam and steamlink links: the one from before is written down."""
+
+    def setUp(self):
+        super().setUp()
+        self.box.tool("xdg-mime", HANDLERS)
+        self.defaults = self.box.box / "defaults"
+
+    def system(self, **entries):
+        for scheme, entry in entries.items():
+            (self.box.box / f"system-{scheme}").write_text(entry + "\n")
+
+    def answers(self):
+        """The entry that opens each of the two schemes now."""
+        return tuple(
+            subprocess.run(["xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],
+                           capture_output=True, text=True,
+                           env={"PATH": self.box.path, "XDG_DATA_HOME": str(self.box.data)}
+                           ).stdout.strip()
+            for scheme in ("steam", "steamlink"))
+
+    def written(self):
+        """The arguments of every call that wrote a default."""
+        return [call for call in self.box.calls("mime") if call.startswith("default ")]
+
+    def test_the_links_stay_with_the_entries_that_opened_them(self):
+        self.system(steam="steam.desktop", steamlink="link.desktop")
+
+        result = self.installed()
+
+        self.assertEqual(self.answers(), ("steam.desktop", "link.desktop"))
+        self.assertEqual(self.written(), ["default steam.desktop x-scheme-handler/steam",
+                                          "default link.desktop x-scheme-handler/steamlink"])
+        self.assertIn("steam:// links stay with steam.desktop (written down as your default;",
+                      result.stdout.splitlines()[0])
+        self.assertIn("steamlink:// links stay with link.desktop (written down",
+                      result.stdout.splitlines()[1])
+
+    def test_the_handlers_are_asked_before_anything_is_installed(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        self.installed()
+        self.defaults.unlink(missing_ok=True)
+
+        result = self.installed()
+
+        self.assertEqual(self.answers(), (OURS, OURS))
+        self.assertEqual(len(self.written()), 2)
+        self.assertNotIn("links", result.stdout)
+
+    def test_with_no_handler_before_the_install_takes_the_links_and_says_so(self):
+        result = self.installed()
+
+        self.assertEqual(self.answers(), (OURS, OURS))
+        self.assertEqual(self.written(), [])
+        self.assertFalse(self.defaults.exists())
+        self.assertFalse((self.box.home / ".config").exists())
+        self.assertEqual(result.stdout.splitlines()[:2], [
+            "steam:// links had no handler, so WinSteam opens them now.",
+            "steamlink:// links had no handler, so WinSteam opens them now."])
+
+    def test_one_scheme_with_a_handler_and_one_without(self):
+        self.system(steamlink="link.desktop")
+
+        result = self.installed()
+
+        self.assertEqual(self.answers(), (OURS, "link.desktop"))
+        self.assertEqual(self.written(), ["default link.desktop x-scheme-handler/steamlink"])
+        self.assertIn("steam:// links had no handler", result.stdout)
+        self.assertIn("steamlink:// links stay with link.desktop", result.stdout)
+
+    def test_a_default_written_for_another_entry_is_left_and_nothing_is_said_of_it(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        self.defaults.write_text("steamlink=other.desktop\n")
+
+        result = self.installed()
+
+        self.assertEqual(self.answers(), ("steam.desktop", "other.desktop"))
+        self.assertEqual(self.written(), ["default steam.desktop x-scheme-handler/steam"])
+        self.assertNotIn("steamlink:// links", result.stdout)
+
+    def test_a_second_install_writes_nothing_more(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        self.installed()
+
+        result = self.installed()
+
+        self.assertEqual(len(self.written()), 2)
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+        self.assertNotIn("links", result.stdout)
+
+    def test_a_choice_for_winsteam_made_since_survives_the_next_install(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        self.installed()
+        self.defaults.write_text(f"steam={OURS}\nsteamlink={OURS}\n")
+
+        result = self.installed()
+
+        self.assertEqual(self.defaults.read_text(), f"steam={OURS}\nsteamlink={OURS}\n")
+        self.assertEqual(len(self.written()), 2)
+        self.assertNotIn("links", result.stdout)
+
+    def test_a_default_that_cannot_be_written_is_said_and_the_install_goes_on(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        folder = self.box.home / ".config"
+        for flag in ("default-fails", "default-is-lost", "a-file-where-the-folder-goes"):
+            with self.subTest(flag):
+                self.box.set(**{flag: True})
+                shutil.rmtree(folder, ignore_errors=True)
+                if flag.startswith("a-file"):
+                    folder.write_text("")
+
+                result = self.installed()
+
+                self.assertEqual(result.stdout.splitlines()[:2], [
+                    "WARNING: steam:// links: steam.desktop could not be written down as the "
+                    "default, so WinSteam opens them now.",
+                    "WARNING: steamlink:// links: steam.desktop could not be written down as the "
+                    "default, so WinSteam opens them now."])
+                self.assertIn("is installed in", result.stdout)
+                self.installed("--uninstall")
+                self.box.set(**{flag: False})
+
+    def test_an_uninstall_leaves_the_written_default_where_it_is(self):
+        self.system(steam="steam.desktop", steamlink="steam.desktop")
+        self.installed()
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.text(self.defaults), "steam=steam.desktop\nsteamlink=steam.desktop\n")
+        self.assertEqual(len(self.box.calls("mime")), 8)
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+
+
+SYSTEM_STEAM = """[Desktop Entry]
+Type=Application
+Name=Steam
+Exec={program} %U
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+"""
+
+
+@unittest.skipUnless(shutil.which("xdg-mime") and shutil.which("update-desktop-database"),
+                     "needs xdg-mime and update-desktop-database")
+class DesktopHandlerTests(InstallerCase):
+    """The same with the desktop's own tools: a system entry for Steam, and a user with no defaults."""
+
+    def setUp(self):
+        super().setUp()
+        (self.box.base / "tools" / "update-desktop-database").unlink()
+        self.system = self.box.base / "system"
+        (self.system / "applications").mkdir(parents=True)
+        (self.system / "applications/steam.desktop").write_text(
+            SYSTEM_STEAM.format(program=shutil.which("true")))
+        self.environment = {
+            "PATH": self.box.path + os.pathsep + os.environ["PATH"],
+            "XDG_CONFIG_HOME": str(self.box.base / "settings"),
+            "XDG_CONFIG_DIRS": str(self.box.base / "etc"),
+            "XDG_DATA_DIRS": str(self.system)}
+        self.tool("update-desktop-database", str(self.system / "applications"))
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+
+    def tool(self, *argv):
+        env = {"HOME": str(self.box.home), "XDG_DATA_HOME": str(self.box.data), **self.environment}
+        result = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def answers(self):
+        return tuple(self.tool("xdg-mime", "query", "default", f"x-scheme-handler/{scheme}")
+                     for scheme in ("steam", "steamlink"))
+
+    def install(self, *arguments):
+        return self.installed(*arguments, **self.environment)
+
+    def test_the_install_leaves_both_schemes_with_steam(self):
+        result = self.install()
+
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+        self.assertIn("steam:// links stay with steam.desktop", result.stdout)
+        self.assertIn("x-scheme-handler/steam=winsteam-url-handler.desktop;",
+                      self.text(self.box.data / "applications/mimeinfo.cache"))
+
+    def test_taking_the_links_afterwards_holds_through_the_next_install(self):
+        self.install()
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+        for scheme in ("steam", "steamlink"):
+            self.tool("xdg-mime", "default", OURS, f"x-scheme-handler/{scheme}")
+
+        result = self.install()
+
+        self.assertEqual(self.answers(), (OURS, OURS))
+        self.assertNotIn("links", result.stdout)
+
+    def test_after_an_uninstall_steam_still_opens_them(self):
+        self.install()
+        written = self.text(self.box.base / "settings/mimeapps.list")
+        self.assertIn("x-scheme-handler/steam=steam.desktop", written)
+
+        self.install("--uninstall")
+
+        self.assertEqual(self.answers(), ("steam.desktop", "steam.desktop"))
+        self.assertEqual(self.text(self.box.base / "settings/mimeapps.list"), written)
+
+    def test_with_no_other_entry_the_install_opens_them(self):
+        (self.system / "applications/steam.desktop").unlink()
+        self.tool("update-desktop-database", str(self.system / "applications"))
+
+        result = self.install()
+
+        self.assertEqual(self.answers(), (OURS, OURS))
+        self.assertIn("steam:// links had no handler", result.stdout)
+        self.assertFalse((self.box.base / "settings").exists())
 
 
 if __name__ == "__main__":

@@ -119,6 +119,29 @@ refresh_menu() {
     fi
 }
 
+# The desktop entry that opens SCHEME:// links now; nothing where xdg-mime is missing or names none.
+handler_now() {
+    xdg-mime query default "x-scheme-handler/$1" 2>/dev/null || :
+}
+
+# An install changes no handler: the entry that opened the links before is written down as the default.
+keep_handler() {
+    [ "$(handler_now "$1")" = winsteam-url-handler.desktop ] || return 0
+    case "$2" in
+        winsteam-url-handler.desktop) ;;
+        "") say "$1:// links had no handler, so WinSteam opens them now." ;;
+        *)
+            # xdg-mime writes no default while the folder for it is missing, and reports no error.
+            mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" 2>/dev/null || :
+            if xdg-mime default "$2" "x-scheme-handler/$1" 2>/dev/null \
+               && [ "$(handler_now "$1")" = "$2" ]; then
+                say "$1:// links stay with $2 (written down as your default; WinSteam's setup asks whether it should open them)."
+            else
+                say "WARNING: $1:// links: $2 could not be written down as the default, so WinSteam opens them now."
+            fi ;;
+    esac
+}
+
 # With no entry left the caches of the menu say nothing and go; with one left they are made again.
 forget_menu() {
     if [ -n "$(find "$APPS" -name '*.desktop' 2>/dev/null | sed -n 1p)" ]; then
@@ -191,12 +214,18 @@ else
     PYTHON_NOTE="a Python environment of its own in $VENV"
 fi
 
+# Asked while nothing of this install is in the menu yet, or its own entry would be the answer.
+BEFORE_STEAM=$(handler_now steam)
+BEFORE_STEAMLINK=$(handler_now steamlink)
+
 # A module the new version dropped must not stay behind from the old one.
 if [ -r "$LIBDIR/packaging/manifest" ]; then
     remove_listed "$LIBDIR/packaging/manifest"
 fi
 sh "$STAGE" --kind installer "" "$LIBDIR" "$BINDIR" "$DATADIR"
 refresh_menu
+keep_handler steam "$BEFORE_STEAM"
+keep_handler steamlink "$BEFORE_STEAMLINK"
 
 say "WinSteam $(cat "$LIBDIR/VERSION" 2>/dev/null) is installed in $LIBDIR"
 say "  commands: $BINDIR"
