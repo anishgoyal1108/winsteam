@@ -133,9 +133,16 @@ class Machine:
                 table.write(f"alias hid:b0003g*v0000{vendor.upper()}"
                             f"p0000{product.upper()} {module}\n")
 
-    def nvidia_driver(self, version="610.57.04"):
-        """The NVIDIA driver is installed: Vulkan manifest and module version file exist."""
-        (self.icd / "nvidia_icd.json").write_text("{}\n")
+    def nvidia_driver(self, version="610.57.04", per_architecture=False):
+        """The NVIDIA driver is installed: its manifest, or one per architecture, and its version."""
+        if per_architecture:
+            for vendor, library in (("nvidia", "libGLX_nvidia.so.0"),
+                                    ("radeon", "libvulkan_radeon.so")):
+                for arch, folder in (("i686", "lib"), ("x86_64", "lib64")):
+                    (self.icd / f"{vendor}_icd.{arch}.json").write_text(
+                        '{"ICD": {"library_path": "/usr/%s/%s"}}\n' % (folder, library))
+        else:
+            (self.icd / "nvidia_icd.json").write_text("{}\n")
         (self.base / "nvidia-version").write_text(
             f"NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  "
             f"{version}  Release Build\n")
@@ -338,9 +345,19 @@ class Machine:
         lines = result.stdout.splitlines()
         return lines[0], [tuple(line.split("\t")) for line in lines[1:]]
 
-    def gpu_env(self, selector):
-        """The environment a game set to this GPU is given."""
-        result = self.python("winsteam_gpu.py", "env", selector)
+    def gpu_env(self, selector, machine=None):
+        """The environment a game set to this GPU is given, here or on a named architecture."""
+        if machine is None:
+            result = self.python("winsteam_gpu.py", "env", selector)
+        else:
+            result = self.run(
+                "python3", "-B", "-c",
+                "import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from unittest.mock import patch\n"
+                "from winsteam import gpu\n"
+                "with patch.object(gpu, '_machine', return_value=sys.argv[2]):\n"
+                "    raise SystemExit(gpu.main(['winsteam-gpu', 'env', sys.argv[3]]))\n",
+                str(ROOT), machine, selector)
         return dict(pair.split("=", 1) for pair in result.stdout.split())
 
     def gpu_rc(self, *args):

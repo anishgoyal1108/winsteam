@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -218,6 +219,8 @@ def device_label(device: Gpu | None) -> str:
 _ICD_NAME_ARCH = re.compile(r"(?<![a-z0-9])(x86_64|amd64|i[3-6]86|aarch64|arm64)(?![a-z0-9])")
 _ARCH_SPELLINGS = {"amd64": "x86_64", "arm64": "aarch64",
                    "i386": "i686", "i486": "i686", "i586": "i686"}
+# The 32-bit architecture whose programs a machine runs beside its own.
+_COMPANION_ARCH = {"x86_64": "i686"}
 
 
 def _machine() -> str:
@@ -225,31 +228,58 @@ def _machine() -> str:
     return os.uname().machine
 
 
+def _icd_arch(path: Path) -> tuple[str, str | None]:
+    """The architecture a manifest's name carries ("" for none) and the word size it states."""
+    named = _ICD_NAME_ARCH.search(path.name.lower())
+    arch = _ARCH_SPELLINGS.get(named.group(1), named.group(1)) if named else ""
+    try:
+        return arch, str(json.loads(path.read_text(errors="replace"))["ICD"]["library_arch"])
+    except (OSError, ValueError, LookupError, TypeError):
+        return arch, None
+
+
 def _icd_rank(path: Path) -> int | None:
     """0 for a manifest named for this machine, 1 for one that names none, None for another's."""
-    rank = 1
-    named = _ICD_NAME_ARCH.search(path.name.lower())
-    if named:
-        if _ARCH_SPELLINGS.get(named.group(1), named.group(1)) != _machine():
-            return None
-        rank = 0
-    try:
-        bits = json.loads(path.read_text(errors="replace"))["ICD"]["library_arch"]
-    except (OSError, ValueError, LookupError, TypeError):
-        return rank
-    return rank if str(bits) == ("64" if sys.maxsize > 2 ** 32 else "32") else None
+    arch, bits = _icd_arch(path)
+    if arch not in ("", _machine()):
+        return None
+    if bits not in (None, "64" if sys.maxsize > 2 ** 32 else "32"):
+        return None
+    return 0 if arch else 1
+
+
+def _companion_rank(path: Path) -> int | None:
+    """0 for the manifest this machine's 32-bit programs load beside its own, None for any other."""
+    second = _COMPANION_ARCH.get(_machine())
+    arch, bits = _icd_arch(path)
+    if second and ((arch == second and bits in (None, "32")) or (not arch and bits == "32")):
+        return 0
+    return None
+
+
+def _icd_choice(folder: Path, rank: Callable[[Path], int | None]) -> Path | None:
+    """The best-ranked NVIDIA manifest of a folder, the first by name among equals, or None."""
+    ranked = sorted((r, str(f), f) for f in folder.glob("*nvidia*.json")
+                    if (r := rank(f)) is not None)
+    return ranked[0][2] if ranked else None
 
 
 def _nvidia_icd() -> str | None:
-    """Path to the NVIDIA Vulkan ICD for this machine's architecture, or None."""
-    for base in vulkan_icd_dirs():
-        d = Path(base)
-        if not d.is_dir():
+    """The NVIDIA Vulkan manifests to pin, ":"-joined: this machine's own, then its 32-bit one."""
+    folders = [d for base in vulkan_icd_dirs() if (d := Path(base)).is_dir()]
+    for folder in folders:
+        own = _icd_choice(folder, _icd_rank)
+        if own is None:
             continue
-        ranked = sorted((rank, str(f)) for f in d.glob("*nvidia*.json")
-                        if (rank := _icd_rank(f)) is not None)
-        if ranked:
-            return ranked[0][1]
+        pinned = [own]
+        # A plain manifest that states no word size serves both; any other needs its 32-bit one.
+        if _icd_arch(own) != ("", None):
+            for beside in [folder] + [d for d in folders if d != folder]:
+                second = _icd_choice(beside, _companion_rank)
+                if second is not None and second != own:
+                    pinned.append(second)
+                    break
+        return ":".join(str(f) for f in pinned)
     return None
 
 
@@ -266,7 +296,7 @@ def env_for(selector: str | int | None) -> dict[str, str]:
         }
         icd = _nvidia_icd()
         if icd:
-            # Without the pinned ICD the Vulkan loader can enumerate another card first.
+            # Without the pinned manifests the Vulkan loader can enumerate another card first.
             env["VK_ICD_FILENAMES"] = icd
         return env
     # The "pci-" form is unambiguous when two cards share a vendor.

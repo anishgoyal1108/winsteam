@@ -214,6 +214,31 @@ class OneNvidiaGpu(MachineTestCase):
             self.machine.gpu_rc("pinned-elsewhere", self.slot), 1)
 
 
+class NvidiaWithAManifestPerArchitecture(MachineTestCase):
+    """One NVIDIA card whose driver ships a Vulkan manifest per architecture, native Steam."""
+
+    def describe(self, machine):
+        self.slot = machine.gpu("card0", "10de", "1111", "0000:01:00.0",
+                                "nvidia", boot=True)
+        machine.connector("card0", "DP-1")
+        machine.nvidia_driver(per_architecture=True)
+        machine.kde(["DP-1"])
+        machine.steam_native()
+        machine.build()
+
+    def test_a_game_gets_the_manifests_of_both_architectures(self):
+        both = ":".join(str(self.machine.icd / name)
+                        for name in ("nvidia_icd.x86_64.json", "nvidia_icd.i686.json"))
+
+        for selector in ("nvidia", self.slot, "0"):
+            with self.subTest(selector=selector):
+                self.assertEqual(self.machine.gpu_env(selector, machine="x86_64"),
+                                 dict(NVIDIA_OFFLOAD, VK_ICD_FILENAMES=both))
+
+    def test_a_machine_of_another_architecture_is_pinned_to_neither(self):
+        self.assertEqual(self.machine.gpu_env("nvidia", machine="aarch64"), NVIDIA_OFFLOAD)
+
+
 class OneAmdGpu(MachineTestCase):
     """One AMD card and an HDR monitor on Hyprland, the interface left at its default."""
 

@@ -1,8 +1,11 @@
+import contextlib
+import io
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,6 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import winsteam.gpu as gpu
 
 
+ICD_D = "usr/share/vulkan/icd.d"
+SAYS = '{"ICD": {"library_path": "libGLX_nvidia.so.0", "library_arch": %s}}'
 AMD = "0x1002"
 AMD_ALT = "0x1022"
 NVIDIA = "0x10de"
@@ -575,25 +580,128 @@ class NvidiaIcdTests(unittest.TestCase):
                                 "nvidia_icd.json")
         self.assertEqual(gpu._nvidia_icd(), str(self.drm.sysroot / expected.lstrip("/")))
 
-    def test_the_result_is_a_path_to_a_file_that_exists(self):
+    def test_every_path_of_the_result_is_a_file_that_exists(self):
         self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
         self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
-        found = gpu._nvidia_icd()
+        with patch.object(gpu, "_machine", return_value="x86_64"):
+            found = gpu._nvidia_icd()
         self.assertIsNotNone(found)
-        self.assertTrue(Path(found).is_file())
-        self.assertIn("nvidia", Path(found).name)
+        self.assertEqual(len(found.split(":")), 2)
+        for part in found.split(":"):
+            self.assertTrue(Path(part).is_file())
+            self.assertIn("nvidia", Path(part).name)
 
     def found(self, machine="x86_64"):
-        """The manifest chosen on a machine of this architecture, as a path below the fixture."""
+        """What is pinned on a machine of this architecture, as paths below the fixture."""
         with patch.object(gpu, "_machine", return_value=machine, create=True):
             found = gpu._nvidia_icd()
-        return found and "/" + str(Path(found).relative_to(self.drm.sysroot))
+        root = str(self.drm.sysroot)
+        return found and ":".join(part[len(root):] if part.startswith(root + "/") else part
+                                  for part in found.split(":"))
 
-    def test_the_manifest_of_this_machines_architecture_wins_over_a_32_bit_one(self):
-        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
-        expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
+    def test_the_manifest_of_this_machines_architecture_goes_before_the_32_bit_one(self):
+        second = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
+        first = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.x86_64.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_a_driver_with_a_manifest_per_architecture_gets_both_pinned(self):
+        # A program loads only the driver of its own word size.
+        for vendor in ("asahi", "intel", "lvp", "nouveau", "radeon"):
+            for arch in ("i686", "x86_64"):
+                self.drm.icd(ICD_D, f"{vendor}_icd.{arch}.json")
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json",
+                              '{"ICD": {"library_path": "/usr/lib/libGLX_nvidia.so.0"}}')
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json",
+                             '{"ICD": {"library_path": "/usr/lib64/libGLX_nvidia.so.0"}}')
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_a_manifest_that_says_it_is_32_bit_is_pinned_beside_the_64_bit_one(self):
+        for word in ('"32"', "32"):
+            with self.subTest(word=word):
+                self.drm = DrmFixture(self)
+                first = self.drm.icd(ICD_D, "nvidia_icd.json", SAYS % '"64"')
+                second = self.drm.icd(ICD_D, "nvidia_icd32.json", SAYS % word)
+
+                self.assertEqual(self.found(), first + ":" + second
+                                 if sys.maxsize > 2 ** 32 else second)
+
+    def test_a_plain_manifest_serves_both_word_sizes_and_stays_alone(self):
+        self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        self.drm.icd(ICD_D, "nvidia_icd32.json", SAYS % '"32"')
+        expected = self.drm.icd(ICD_D, "nvidia_icd.json")
 
         self.assertEqual(self.found(), expected)
+
+    def test_a_32_bit_name_that_says_it_is_32_bit_is_pinned(self):
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json", SAYS % '"64"')
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json", SAYS % '"32"')
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_a_kept_copy_of_a_manifest_is_not_a_manifest(self):
+        self.drm.icd(ICD_D, "nvidia_icd.amd64.json.rpmsave")
+        self.drm.icd(ICD_D, "nvidia_icd.i386.json.rpmsave")
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_a_32_bit_name_that_says_it_is_64_bit_is_not_pinned(self):
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json")
+        self.drm.icd(ICD_D, "nvidia_icd.i686.json", SAYS % '"64"')
+
+        self.assertEqual(self.found(), first)
+
+    def test_another_machines_manifest_is_never_pinned(self):
+        self.drm.icd(ICD_D, "nvidia_icd.aarch64.json")
+        self.drm.icd(ICD_D, "nvidia_icd.arm64.json", SAYS % '"32"')
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_only_a_64_bit_x86_machine_has_a_32_bit_manifest_beside_its_own(self):
+        self.drm.icd(ICD_D, "nvidia_icd.aarch64.json")
+        self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        self.drm.icd(ICD_D, "nvidia_icd32.json", SAYS % '"32"')
+
+        self.assertEqual(self.found("aarch64"), "/" + ICD_D + "/nvidia_icd.aarch64.json")
+        self.assertEqual(self.found("i686"), "/" + ICD_D + "/nvidia_icd.i686.json")
+
+    def test_each_word_size_gets_one_manifest(self):
+        for name in ("x86_64", "amd64", "i686", "i586", "i386"):
+            self.drm.icd(ICD_D, f"nvidia_icd.{name}.json")
+
+        self.assertEqual(self.found(), "/" + ICD_D + "/nvidia_icd.amd64.json"
+                         ":/" + ICD_D + "/nvidia_icd.i386.json")
+
+    def test_a_manifest_that_is_both_this_pythons_and_the_32_bit_one_is_pinned_once(self):
+        expected = self.drm.icd(ICD_D, "nvidia_icd.json", SAYS % '"32"')
+
+        with patch.object(gpu, "sys", SimpleNamespace(maxsize=2 ** 31 - 1)):
+            self.assertEqual(self.found(), expected)
+
+    def test_the_32_bit_manifest_is_found_in_another_folder(self):
+        first = self.drm.icd("etc/vulkan/icd.d", "nvidia_icd.x86_64.json")
+        second = self.drm.icd("usr/local/share/vulkan/icd.d", "nvidia_icd.i686.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_the_32_bit_manifest_beside_the_first_goes_before_another_folders(self):
+        self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        first = self.drm.icd("etc/vulkan/icd.d", "nvidia_icd.x86_64.json")
+        second = self.drm.icd("etc/vulkan/icd.d", "nvidia_icd.i686.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
+
+    def test_with_none_beside_the_first_the_folders_are_asked_in_their_order(self):
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        first = self.drm.icd("etc/vulkan/icd.d", "nvidia_icd.x86_64.json")
+        self.drm.icd("usr/local/share/vulkan/icd.d", "nvidia_icd.i686.json")
+
+        self.assertEqual(self.found(), first + ":" + second)
 
     def test_a_manifest_of_another_architecture_alone_is_not_chosen(self):
         for name in ("nvidia_icd.i686.json", "nvidia_icd.i386.json",
@@ -613,10 +721,10 @@ class NvidiaIcdTests(unittest.TestCase):
         self.assertEqual(self.found(), expected)
 
     def test_another_spelling_of_this_machines_architecture_counts(self):
-        self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
+        second = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
         expected = self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.amd64.json")
 
-        self.assertEqual(self.found(), expected)
+        self.assertEqual(self.found(), expected + ":" + second)
         self.assertEqual(self.found("i686"), "/usr/share/vulkan/icd.d/nvidia_icd.i686.json")
         self.assertIsNone(self.found("aarch64"))
 
@@ -639,7 +747,8 @@ class NvidiaIcdTests(unittest.TestCase):
         self.assertEqual(self.found("aarch64"),
                          "/usr/share/vulkan/icd.d/nvidia_icd.aarch64.json")
         self.assertEqual(self.found("i686"), "/usr/share/vulkan/icd.d/nvidia_icd.i386.json")
-        self.assertEqual(self.found("x86_64"), "/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json")
+        self.assertEqual(self.found("x86_64"), "/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json"
+                         ":/usr/share/vulkan/icd.d/nvidia_icd.i386.json")
 
     def test_a_folder_with_only_another_architecture_is_passed_over(self):
         self.drm.icd("usr/share/vulkan/icd.d", "nvidia_icd.i686.json")
@@ -732,6 +841,45 @@ class EnvForTests(unittest.TestCase):
         env = gpu.env_for("card1")
         self.assertEqual(env["VK_ICD_FILENAMES"],
                          str(str(self.drm.sysroot / expected.lstrip("/"))))
+
+    def per_architecture(self):
+        """A driver with a manifest per architecture is installed: what a game is pinned to."""
+        self.drm.icd(ICD_D, "radeon_icd.i686.json")
+        self.drm.icd(ICD_D, "radeon_icd.x86_64.json")
+        second = self.drm.icd(ICD_D, "nvidia_icd.i686.json")
+        first = self.drm.icd(ICD_D, "nvidia_icd.x86_64.json")
+        patcher = patch.object(gpu, "_machine", return_value="x86_64")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return ":".join(str(self.drm.sysroot / name.lstrip("/")) for name in (first, second))
+
+    def test_an_nvidia_card_pins_the_manifests_of_both_architectures(self):
+        expected = self.per_architecture()
+
+        self.assertEqual(gpu.env_for("card1").get("VK_ICD_FILENAMES"), expected)
+        self.assertEqual(gpu.env_for("nvidia").get("VK_ICD_FILENAMES"), expected)
+        self.assertEqual(gpu.env_for("card0"), {"DRI_PRIME": "pci-0000_01_00_0"})
+
+    def test_both_manifests_are_printed_as_one_word(self):
+        expected = self.per_architecture()
+        printed = io.StringIO()
+
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(gpu.main(["winsteam-gpu", "env", "card1"]), 0)
+
+        self.assertEqual(printed.getvalue().split(),
+                         ["__NV_PRIME_RENDER_OFFLOAD=1", "__GLX_VENDOR_LIBRARY_NAME=nvidia",
+                          "__VK_LAYER_NV_optimus=NVIDIA_only", "VK_ICD_FILENAMES=" + expected])
+
+    def test_a_pin_of_both_manifests_agrees_with_the_nvidia_card_alone(self):
+        expected = self.per_architecture()
+        elsewhere = "/x/nvidia_icd.x86_64.json:/x/nvidia_icd.i686.json"
+
+        for value in (expected, elsewhere):
+            with self.subTest(value=value):
+                self.assertTrue(gpu.pin_agrees("card1", "VK_ICD_FILENAMES", value))
+                self.assertFalse(gpu.pin_agrees("card0", "VK_ICD_FILENAMES", value))
+                self.assertFalse(gpu.pin_agrees("card2", "VK_ICD_FILENAMES", value))
 
     def test_the_environment_is_always_plain_strings(self):
         for selector in ("card0", "card1", "card2", "0", "1", "2",
