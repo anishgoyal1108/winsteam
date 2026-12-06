@@ -243,12 +243,49 @@ class PythonTests(InstallerCase):
         self.assertEqual(self.box.files(), {})
         self.assertFalse(self.box.lib.exists())
 
-    def test_an_environment_that_still_lacks_a_module_is_not_kept(self):
+    def test_a_download_that_failed_is_not_followed_by_an_import(self):
+        self.box.set(system_imports=False, pip_fails=True)
+
+        result = self.refused("install.sh: could not install")
+
+        self.assertEqual(len(self.box.calls("venv")), 1)
+        self.assertTrue(self.box.calls("venv")[0].startswith("-m pip install "))
+        self.assertNotIn("does not import", result.stderr)
+
+    def test_an_environment_that_does_not_import_after_the_download_says_why_and_is_not_kept(self):
         self.box.set(system_imports=False, pip_installs_nothing=True)
 
-        self.refused(f"install.sh: could not install {PINS}")
+        result = self.refused(
+            "install.sh: the modules were downloaded, but the Python environment does not import "
+            "PyQt6.QtWidgets, PyQt6.QtSvg, pefile (ImportError: libxkbcommon.so.0: cannot open shared "
+            "object file: No such file or directory). Where that names a library of the system (Qt "
+            "needs libxkbcommon, libGL and others), install it with your distribution's package tool "
+            "and run this again; nothing was changed.\n")
 
+        self.assertNotIn("network", result.stderr)
+        self.assertNotIn("could not install", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(self.box.calls("venv")[-1], IMPORTS)
+        self.assertEqual(self.box.files(), {})
+        self.assertFalse(self.box.lib.exists())
+
+    def test_an_environment_that_does_not_import_leaves_an_older_install_as_it_was(self):
+        self.installed()
+        before = self.box.files()
+        self.box.set(system_imports=False, pip_installs_nothing=True)
+
+        self.refused("the Python environment does not import")
+
+        self.assertEqual(self.box.files(), before)
+
+    def test_an_import_that_fails_without_a_word_is_still_not_called_a_download(self):
+        self.box.set(system_imports=False, pip_installs_nothing=True)
+        (self.box.box / "import-error").write_text("")
+
+        result = self.refused("the Python environment does not import "
+                              "PyQt6.QtWidgets, PyQt6.QtSvg, pefile (). Where")
+
+        self.assertNotIn("network", result.stderr)
         self.assertEqual(self.box.files(), {})
 
     def test_a_failed_environment_leaves_an_older_install_as_it_was(self):

@@ -117,12 +117,18 @@ case "$1 $2" in
 esac
 """
 
+# What an interpreter says when Qt's own library is there and one it needs from the system is not.
+IMPORT_ERROR = ("Traceback (most recent call last):\n"
+                '  File "<string>", line 1, in <module>\n'
+                "ImportError: libxkbcommon.so.0: cannot open shared object file: No such file or directory\n")
+
 VENV_PYTHON = """#!/bin/sh
 # The python3 of a private environment: pip is a record, imports work once it ran.
 box={box}
 printf '%s\\n' "$*" >> "$box/venv-calls"
 case "$1 $2" in
-    "-c import "*) [ -e "$box/venv-imports" ] ;;
+    "-c import "*)
+        [ -e "$box/venv-imports" ] || {{ cat "$box/import-error" >&2; exit 1; }} ;;
     "-m pip")
         [ ! -e "$box/pip-fails" ] || {{ echo "no network" >&2; exit 1; }}
         [ -e "$box/pip-installs-nothing" ] || : > "$box/venv-imports" ;;
@@ -186,6 +192,7 @@ class InstallerBox:
         self.tool("python3", SYSTEM_PYTHON)
         self.tool("update-desktop-database", MENU_REFRESH)
         (self.box / "venv-python").write_text(VENV_PYTHON.format(box=quoted(self.box)))
+        (self.box / "import-error").write_text(IMPORT_ERROR)
         self.set(version="3.12", system_imports=True)
 
     def tool(self, name, text):

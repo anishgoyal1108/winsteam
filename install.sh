@@ -251,11 +251,16 @@ else
             die "python3 -m venv failed. Install your distribution's venv package (python3-venv on Debian and Ubuntu) or the modules themselves (python3-pyqt6 with its QtSvg part, and python3-pefile), then run this again."
         fi
         # shellcheck disable=SC2086
-        if ! "$VENV/bin/python3" -m pip install --disable-pip-version-check --no-input $PINS \
-           || ! imports_all "$VENV/bin/python3"; then
+        if ! "$VENV/bin/python3" -m pip install --disable-pip-version-check --no-input $PINS; then
             rm -rf "$VENV"
             remove_empty "$LIBDIR"
             die "could not install $PINS into $VENV; downloading them needs a network connection to the Python package index."
+        fi
+        # The download worked, so an import that fails now has another cause, which its last line names.
+        if ! _said=$("$VENV/bin/python3" -c "import $NEEDS" 2>&1); then
+            rm -rf "$VENV"
+            remove_empty "$LIBDIR"
+            die "the modules were downloaded, but the Python environment does not import $NEEDS ($(printf '%s\n' "$_said" | sed -n '$p')). Where that names a library of the system (Qt needs libxkbcommon, libGL and others), install it with your distribution's package tool and run this again; nothing was changed."
         fi
         drop "a Python that no longer works" "$OWN"
         PYTHON_NOTE="a Python environment of its own in $VENV"
