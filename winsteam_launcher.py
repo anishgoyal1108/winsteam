@@ -1158,7 +1158,9 @@ class Launcher(QMainWindow):
 
     def _update_checked(self, _ok, _code, _ran_for, text):
         m = re.search(r"newer release available:\s*(\S+)", text)
-        self._update_tag = m.group(1) if m else ""
+        # With no build installed the newest one is setup's to install, not an update.
+        fresh = re.search(r"^\s*installed:\s*<none>\s*$", text, re.M)
+        self._update_tag = m.group(1) if m and not fresh else ""
         self.show_wineland_update_notice()
 
     # Renderer

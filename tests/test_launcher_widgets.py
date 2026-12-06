@@ -3216,6 +3216,27 @@ class UpdateNoticeTests(LauncherWidgetTest):
 
         self.assertEqual(window._update_tag, "")
 
+    def checked(self, installed):
+        """The tag kept and the notices shown once the updater's check has named what is installed."""
+        window = SimpleNamespace(toast=FakeToast())
+        window.show_wineland_update_notice = MethodType(
+            launcher.Launcher.show_wineland_update_notice, window)
+        launcher.Launcher._update_checked(
+            window, True, 0, 1.0,
+            f"  installed: {installed}\n  newest whitelisted: build-2\n"
+            "  variant:   x86_64_v3\n  -> newer release available: build-2\n")
+        return window._update_tag, [text for text, _msecs, _kind in window.toast.messages]
+
+    def test_the_first_build_of_a_fresh_install_is_not_an_update(self):
+        self.assertEqual(self.checked("<none>"), ("", []))
+
+    def test_a_newer_build_than_the_installed_one_is(self):
+        tag, shown = self.checked("build-1")
+
+        self.assertEqual(tag, "build-2")
+        self.assertEqual(len(shown), 1)
+        self.assertIn("Wineland update available: build-2.", shown[0])
+
     def test_only_a_known_tag_is_worth_a_notification(self):
         window = SimpleNamespace(_update_tag="", toast=FakeToast())
         launcher.Launcher.show_wineland_update_notice(window)

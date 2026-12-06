@@ -508,6 +508,13 @@ class OlderIsNotAnUpdateTests(UpdateFlowTestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("-> newer release available: tag-new", result.stdout)
 
+    def test_with_no_build_installed_the_check_says_so_and_names_the_newest(self):
+        result = self.updater("check")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines()[0], "  installed: <none>")
+        self.assertIn("-> newer release available: tag-new", result.stdout)
+
     def test_no_tag_moves_an_older_install_to_the_newest(self):
         self.install("tag-old")
 
