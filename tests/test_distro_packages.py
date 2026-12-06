@@ -157,7 +157,14 @@ class DebControlTests(unittest.TestCase):
         self.assertEqual(depends, [
             "python3 (>= 3.10)", "python3-pyqt6", "python3-pyqt6.qtsvg",
             "qt6-svg-plugins | libqt6svg6 (<< 6.7.2-5~)", "python3-pefile",
-            "mawk | gawk", "procps", "curl", "xz-utils", "bzip2", "hicolor-icon-theme"])
+            "mawk | gawk", "procps", "curl", "xz-utils", "bzip2", "bubblewrap", "hicolor-icon-theme"])
+
+    def test_the_bubblewrap_the_runtime_is_started_with_under_apparmor_is_a_dependency(self):
+        fields = packages.control_fields()
+        named = {field: [name for name in packages.names(fields.get(field, "")) if "bubblewrap" in name]
+                 for field in ("Depends", "Recommends", "Suggests")}
+
+        self.assertEqual(named, {"Depends": ["bubblewrap"], "Recommends": [], "Suggests": []})
 
     def test_qts_svg_plugins_are_a_dependency_a_system_that_keeps_them_in_the_library_meets_too(self):
         fields = packages.control_fields()

@@ -4,7 +4,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WinSteam contributors <anishgoyal1108@users.noreply.github.com>
 Homepage: https://github.com/anishgoyal1108/winsteam
-Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtsvg, qt6-svg-plugins | libqt6svg6 (<< 6.7.2-5~), python3-pefile, mawk | gawk, procps, curl, xz-utils, bzip2, hicolor-icon-theme
+Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtsvg, qt6-svg-plugins | libqt6svg6 (<< 6.7.2-5~), python3-pefile, mawk | gawk, procps, curl, xz-utils, bzip2, bubblewrap, hicolor-icon-theme
 Recommends: xdg-utils, desktop-file-utils, libnotify-bin
 Suggests: flatpak, gamemode, mangohud, libkscreen-bin | libkf5screen-bin, steam-devices
 Description: Windows Steam client under patched Proton on Wayland
