@@ -703,6 +703,7 @@ Name=WinSteam URL Handler
 GenericName=Steam Link Handler
 Comment=Routes steam:// links to the Windows Steam client
 Exec=$(winsteam_desktop_word "$WINSTEAM_HOME/winsteam-url-handler.sh") %u
+$(winsteam_tryexec_line "$WINSTEAM_HOME/winsteam-url-handler.sh")
 Icon=winsteam
 Terminal=false
 NoDisplay=true
@@ -717,6 +718,7 @@ Name=WinSteam
 GenericName=Windows Steam Launcher
 Comment=Per-game settings and launcher for the Windows Steam client
 Exec=$(winsteam_desktop_word "$WINSTEAM_PYTHON") $(winsteam_desktop_word "$WINSTEAM_HOME/winsteam_launcher.py")
+$(winsteam_tryexec_line "$WINSTEAM_HOME/winsteam_launcher.py")
 Icon=winsteam
 Terminal=false
 StartupNotify=true

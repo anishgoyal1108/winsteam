@@ -64,6 +64,20 @@ def exec_words(path):
     return [word.replace("%%", "%") for word in words]
 
 
+def try_exec(path):
+    """What the TryExec lines of an entry's main group name, read as desktop entry strings."""
+    lines = Path(path).read_text().split("\n")
+    group = []
+    for line in lines[lines.index("[Desktop Entry]") + 1:]:
+        if line.startswith("["):
+            break
+        group.append(line)
+    escapes = {"s": " ", "n": "\n", "t": "\t", "r": "\r"}
+    return [re.sub(r"\\(.)", lambda found: escapes.get(found.group(1), found.group(1)),
+                   line[len("TryExec="):])
+            for line in group if line.startswith("TryExec=")]
+
+
 class SetupStagesTestCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -785,6 +799,105 @@ class InstallFolderNameTests(SetupStagesTestCase):
                     ["desktop-file-validate", str(self.apps / f"winsteam-{name}.desktop")],
                     capture_output=True, text=True)
                 self.assertEqual((checked.returncode, checked.stdout), (0, ""))
+
+
+class RemovedInstallTests(SetupStagesTestCase):
+    """Each entry names the program of the install it needs, so a desktop hides it once that is gone."""
+
+    PROGRAMS = {"url-handler": "winsteam-url-handler.sh", "launcher": "winsteam_launcher.py",
+                "70": "winsteam-game.sh"}
+
+    def install_in(self, name, launcher_mode=0o755):
+        """Move the install to a folder of this name, with the programs the entries start."""
+        moved = self.base / name
+        shutil.move(str(self.home), str(moved))
+        self.home = moved
+        for program in ("winsteam-url-handler.sh", "winsteam-game.sh"):
+            self.script(self.home / program, "exit 0")
+        (self.home / "winsteam_launcher.py").write_text("")
+        (self.home / "winsteam_launcher.py").chmod(launcher_mode)
+        (self.steam / "steamapps" / "appmanifest_70.acf").write_text(
+            '"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Half-Life"\n}\n')
+
+    def entries(self):
+        """The handler entry, the launcher entry and one game shortcut, as setup writes them."""
+        made = self.setup(*InstallFolderNameTests.DESKTOP_ONLY, "--shortcuts")
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        return {name: self.apps / f"winsteam-{name}.desktop" for name in self.PROGRAMS}
+
+    def test_each_entry_names_the_program_it_runs_as_what_must_be_there(self):
+        self.install_in("install")
+
+        for name, written in self.entries().items():
+            with self.subTest(entry=name):
+                self.assertEqual(try_exec(written), [str(self.home / self.PROGRAMS[name])])
+                self.assertTrue(os.access(try_exec(written)[0], os.X_OK))
+
+    def test_a_folder_name_is_written_as_a_string_and_not_as_a_command_word(self):
+        self.install_in("my install\\1 100% $x")
+        doubled = str(self.home).replace("\\", "\\\\")
+
+        for name, written in self.entries().items():
+            with self.subTest(entry=name):
+                self.assertEqual(try_exec(written), [str(self.home / self.PROGRAMS[name])])
+                self.assertIn(f"\nTryExec={doubled}/{self.PROGRAMS[name]}\n", written.read_text())
+
+    def test_a_launcher_that_cannot_be_run_by_itself_stays_in_the_menu(self):
+        self.install_in("install", launcher_mode=0o644)
+
+        entries = self.entries()
+
+        self.assertEqual(try_exec(entries["launcher"]), [])
+        self.assertEqual(exec_words(entries["launcher"]),
+                         ["python3", str(self.home / "winsteam_launcher.py")])
+        self.assertEqual(try_exec(entries["url-handler"]),
+                         [str(self.home / "winsteam-url-handler.sh")])
+
+
+class TryExecLineTests(unittest.TestCase):
+    """The line by which a desktop tells whether the program of an entry is still installed."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+
+    def program(self, folder, mode=0o755):
+        (self.base / folder).mkdir(parents=True, exist_ok=True)
+        path = self.base / folder / "program"
+        path.write_text("#!/bin/sh\n")
+        path.chmod(mode)
+        return path
+
+    def line(self, path):
+        shared = (ROOT / "winsteam-env.sh").read_text()
+        function = re.search(r"^winsteam_tryexec_line\(\) \{\n.*?^\}\n", shared, re.M | re.S)
+        self.assertIsNotNone(function, "winsteam-env.sh has no winsteam_tryexec_line")
+        result = subprocess.run(
+            ["sh", "-c", function.group(0) + 'winsteam_tryexec_line "$1"', "_", str(path)],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return result.stdout
+
+    def test_a_program_that_can_be_run_is_named(self):
+        path = self.program("plain")
+
+        self.assertEqual(self.line(path), f"TryExec={path}\n")
+
+    def test_spaces_quotes_and_percent_signs_stay_and_a_backslash_is_doubled(self):
+        path = self.program('a b "c" 100% $d `e`\\f')
+
+        self.assertEqual(self.line(path),
+                         f"TryExec={self.base}/a b \"c\" 100% $d `e`\\\\f/program\n")
+
+    def test_a_file_that_cannot_be_run_gets_no_line(self):
+        self.assertEqual(self.line(self.program("plain", mode=0o644)), "")
+
+    def test_a_file_that_is_not_there_gets_no_line(self):
+        self.assertEqual(self.line(self.base / "nothing" / "program"), "")
+
+    def test_a_path_with_a_line_break_gets_no_line(self):
+        self.assertEqual(self.line(self.program("two\nlines")), "")
 
 
 class PreflightWordsTests(SetupStagesTestCase):

@@ -462,6 +462,17 @@ winsteam_desktop_word() {
     esac
 }
 
+# The TryExec line of an entry that runs FILE: a desktop then hides the entry once FILE is gone.
+winsteam_tryexec_line() {
+    # No line for a file that cannot be run now, or the entry would be hidden while it works.
+    [ -x "$1" ] || return 0
+    case "$1" in
+        *"
+"*) return 0 ;;
+    esac
+    printf 'TryExec=%s\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g')"
+}
+
 winsteam_env_dump() {
     for _v in WINSTEAM_HOME WINSTEAM_CONFIG WINSTEAM_STATE WINSTEAM_LOG_DIR \
               WINSTEAM_CACHE WINSTEAM_STEAM_ROOT WINSTEAM_FLATPAK \

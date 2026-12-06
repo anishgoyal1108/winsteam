@@ -73,6 +73,7 @@ Name=$safe
 GenericName=Steam game (Windows Steam)
 Comment=Launch via Windows Steam on native Wayland, with per-game environment from games.conf
 Exec=$(winsteam_desktop_word "$DIR/winsteam-game.sh") $aid
+$(winsteam_tryexec_line "$DIR/winsteam-game.sh")
 Icon=steam_icon_$aid
 Terminal=false
 StartupNotify=true
