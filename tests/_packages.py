@@ -172,7 +172,7 @@ class BuildBox:
             return subprocess.CompletedProcess([], 127, "", "no build.sh")
         return subprocess.run(
             ["sh", str(self.script), *arguments], capture_output=True, text=True, cwd=cwd,
-            env={"PATH": self.path, "TMPDIR": str(self.scratch)}, timeout=60, umask=umask)
+            env=dict(os.environ, PATH=self.path, TMPDIR=str(self.scratch)), timeout=60, umask=umask)
 
 
 def deb_route(base):

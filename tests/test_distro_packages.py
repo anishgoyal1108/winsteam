@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from tests import _manifest as manifest
@@ -548,6 +549,18 @@ class ImageBuildTests(ImageFixture):
         self.assertEqual(list(self.box.scratch.iterdir()), [])
         self.assertEqual(manifest.tree(self.source), before)
         self.assertEqual([path.name for path in self.out.iterdir()], [self.NAME])
+
+    def test_the_program_that_downloads_gets_the_environment_the_build_was_started_in(self):
+        tool = self.box.base / "tools/curl"
+        real = os.path.realpath(tool)
+        tool.unlink()
+        tool.write_text(f'#!/bin/sh\n: "${{SET_FOR_THE_DOWNLOADS:?}}"\nexec {real} "$@"\n')
+        tool.chmod(0o755)
+
+        with unittest.mock.patch.dict(os.environ, {"SET_FOR_THE_DOWNLOADS": "1"}):
+            self.built("appimage")
+
+        self.assertTrue((self.out / self.NAME).is_file())
 
     def test_a_download_that_does_not_have_its_pinned_checksum_ends_the_build(self):
         for kind, name, _data in packages.downloads()[:2] + packages.downloads()[3:]:
