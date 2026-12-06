@@ -653,6 +653,98 @@ class InstallTests(InstalledCase):
         self.assertEqual(len(self.kept()), 1)
 
 
+class LinkedPrefixTests(InstalledCase):
+    """A copy installed through a link in its path, updated by the path of its updater."""
+
+    # Writes down what it was started with and installs nothing.
+    QUIET_INSTALLER = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$RECORD\"\n"
+
+    def setUp(self):
+        super().setUp()
+        (self.base / "real").mkdir()
+        os.symlink(self.base / "real", self.base / "link")
+        self.box = manifest.InstallerBox(self.base / "link" / "t")
+        self.real = self.base / "real" / "t" / "pre fix"
+        self.install()
+
+    def given(self, **extra):
+        """The prefix the release's installer is started with."""
+        self.release("v1.2.0", small_release(self.QUIET_INSTALLER))
+        self.record.unlink(missing_ok=True)
+        result = self.update(**extra)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("No such file", result.stderr)
+        return self.recorded().splitlines()[1]
+
+    def name_in_command(self, folder, line=2, after=""):
+        """Write the folder into the main command the way the installer does, on the given line."""
+        lines = (self.box.bin / "winsteam").read_text().splitlines()
+        lines[1] = "export WINSTEAM_HOME"
+        lines[line - 1] = "WINSTEAM_HOME='" + str(folder).replace("'", "'\\''") + "'" + after
+        (self.box.bin / "winsteam").write_text("\n".join(lines) + "\n")
+
+    def test_the_commands_and_entries_keep_the_spelling_and_an_uninstall_then_removes_them(self):
+        self.release("v1.2.0", full_release("1.2.0"))
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+        commands = sorted(self.box.bin.iterdir())
+        self.assertEqual(len(commands), 13)
+        self.assertEqual({command.read_text().splitlines()[1] for command in commands},
+                         {f"WINSTEAM_HOME='{self.box.lib}'"})
+        entries = sorted((self.box.data / "applications").glob("winsteam*.desktop"))
+        self.assertEqual(len(entries), 2)
+        for written in (*commands, *entries):
+            with self.subTest(written=written.name):
+                self.assertNotIn(str(self.base / "real"), written.read_text())
+        self.assertIn(f'Exec="{self.box.bin}/winsteam-launcher"', entries[0].read_text())
+        removed = self.box.run("--uninstall")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertNotIn("left:", removed.stdout)
+        self.assertEqual([path for path in (*commands, *entries) if path.exists()], [])
+
+    def test_the_releases_installer_is_given_the_prefix_as_the_install_spelled_it(self):
+        self.assertEqual(self.given(), str(self.box.prefix))
+
+    def test_started_as_a_command_of_the_install_starts_it_the_spelling_is_the_same(self):
+        self.assertEqual(self.given(WINSTEAM_HOME=str(self.box.lib)), str(self.box.prefix))
+
+    def test_a_copy_installed_under_the_folders_own_name_keeps_that_one(self):
+        self.name_in_command(self.real / "lib/winsteam")
+
+        self.assertEqual(self.given(), str(self.real))
+
+    def test_a_link_with_a_quote_in_its_name_is_read_back_whole(self):
+        os.symlink(self.base / "real", self.base / "li'nk")
+        through = self.base / "li'nk" / "t" / "pre fix"
+        self.name_in_command(through / "lib/winsteam")
+
+        self.assertEqual(self.given(), str(through))
+
+    def test_a_command_that_names_no_folder_or_another_one_changes_nothing(self):
+        other = self.base / "other" / "lib/winsteam"
+        other.mkdir(parents=True)
+        relative = os.path.relpath(self.real / "lib/winsteam")
+        for name, said in (("another install", other), ("a folder that is not there", "/nowhere/lib/winsteam"),
+                           ("a relative path to this one", relative),
+                           ("this one, not as the installer writes it", f"{self.box.lib}/"),
+                           ("no folder", "")):
+            with self.subTest(name):
+                self.name_in_command(said)
+                self.assertEqual(self.given(), str(self.real))
+        with self.subTest("this one, with a part after the quoted one"):
+            self.name_in_command(self.box.prefix, after="/lib/winsteam")
+            self.assertEqual(self.given(), str(self.real))
+        with self.subTest("the folder on another line"):
+            self.name_in_command(self.box.lib, line=3)
+            self.assertEqual(self.given(), str(self.real))
+        with self.subTest("no such command"):
+            (self.box.bin / "winsteam").unlink()
+            self.assertEqual(self.given(), str(self.real))
+
+
 class DownloadTests(InstalledCase):
     """A download that is missing, damaged or not WinSteam changes nothing."""
 

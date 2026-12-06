@@ -164,6 +164,15 @@ cmd_install() {
         /*/lib/winsteam) _prefix=${WINSTEAM_HOME%/lib/winsteam} ;;
         *) die "$WINSTEAM_HOME is not a folder the installer made (PREFIX/lib/winsteam); nothing was changed" ;;
     esac
+    # The commands name this folder as the install spelled it, through a link or not: that spelling is kept.
+    _named=$(sed -n "2s/^WINSTEAM_HOME='\(.*\)'\$/\1/p" "$_prefix/bin/winsteam" 2>/dev/null \
+        | sed "s/'\\\\''/'/g")
+    case "$_named" in
+        /*/lib/winsteam)
+            if [ "$(CDPATH= cd -- "$_named" 2>/dev/null && pwd -P)" = "$(CDPATH= cd -- "$WINSTEAM_HOME" && pwd -P)" ]; then
+                _prefix=${_named%/lib/winsteam}
+            fi ;;
+    esac
 
     TMP="$WINSTEAM_CACHE/selfupdate"
     rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
