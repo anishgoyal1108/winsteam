@@ -179,6 +179,15 @@ printf '%s\\n' "$* | bus ${{DBUS_SESSION_BUS_ADDRESS-none}} | icon $icon | entry
 [ ! -e "$box/bus-refuses" ] || {{ echo "no reply"; echo "Failed to open connection to the bus" >&2; exit 1; }}
 """
 
+DESKTOP_QUESTION = ("--print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus"
+                    " org.freedesktop.DBus.GetNameOwner string:org.gnome.SessionManager")
+
+ASKING_XDG_MIME = f"""#!/bin/sh
+# An xdg-mime that asks the session bus which desktop runs before it answers, as the real one may.
+dbus-send {DESKTOP_QUESTION} > /dev/null 2>&1
+exit 0
+"""
+
 
 def icon_signal(bus=SESSION_BUS):
     """The stand-in's record of the signal KDE's icon loaders hear, sent once the install is in place."""
