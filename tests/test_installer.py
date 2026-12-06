@@ -152,10 +152,10 @@ class InstallTests(InstallerCase):
         short = self.box.run("--prefix", prefix=False)
 
         self.assertEqual((helped.returncode, helped.stderr), (0, ""))
-        self.assertIn("usage: sh install.sh [--prefix DIR] [--uninstall]\n", helped.stdout)
+        self.assertIn("usage: sh install.sh [--prefix DIR] [--python DIR] [--uninstall]\n", helped.stdout)
         for result in (wrong, short):
             self.assertEqual((result.returncode, result.stdout), (2, ""))
-            self.assertIn("usage: sh install.sh [--prefix DIR] [--uninstall]\n", result.stderr)
+            self.assertIn("usage: sh install.sh [--prefix DIR] [--python DIR] [--uninstall]\n", result.stderr)
         self.assertEqual(self.box.files(), {})
 
     def test_it_is_posix_shell_with_nothing_of_one_shell(self):
@@ -901,6 +901,315 @@ class DesktopHandlerTests(InstallerCase):
         self.assertEqual(self.answers(), (OURS, OURS))
         self.assertIn("steam:// links had no handler", result.stdout)
         self.assertFalse((self.box.base / "settings").exists())
+
+
+REFUSING_PYTHON = """#!/bin/sh
+# The system's python3 where none may be asked: says it was, and fails.
+echo asked >> {box}/python-calls
+exit 9
+"""
+
+
+class GivenPythonTests(InstallerCase):
+    """--python DIR: the install runs with a copy of the Python it is given, as an AppImage installs."""
+
+    def setUp(self):
+        super().setUp()
+        self.given = manifest.own_python(self.box.base.parent / "an image/python")
+        self.own = self.box.lib / "python"
+        self.box.tool("python3", REFUSING_PYTHON)
+
+    def given_install(self, *arguments, **environment):
+        return self.installed("--python", str(self.given), *arguments, **environment)
+
+    def with_python(self, *more, kind=True):
+        """The manifest's set and the given Python's files in the install, as paths in the box."""
+        own = "/" + str(self.own.relative_to(self.box.base))
+        files = dict.fromkeys((own + name for name in ("/calls", "/imports", "/pins", *more)), 0o644)
+        return dict(self.box.expected(), **files, **{own + "/bin/python3": 0o755})
+
+    def mark(self):
+        (self.own / "left-from-before").write_text("old\n")
+        return self.own / "left-from-before"
+
+    def system_python(self, **flags):
+        self.box.tool("python3", manifest.SYSTEM_PYTHON)
+        self.box.set(**flags)
+
+    def test_the_python_is_copied_into_the_install_and_the_word_says_appimage(self):
+        result = self.given_install()
+        version = (ROOT / "VERSION").read_text().strip()
+
+        self.assertEqual(self.box.files(), self.with_python())
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "appimage\n")
+        self.assertEqual(self.text(self.own / "pins"), "the builds of one image\n")
+        self.assertEqual(result.stdout.splitlines(), [
+            f"Copying the Python of this release to {self.own} ...",
+            f"WinSteam {version} is installed in {self.box.lib}",
+            f"  commands: {self.box.bin}",
+            f"  Python:   its own Python in {self.own}",
+            f"Open WinSteam from the application menu, or run: {self.box.bin}/winsteam",
+            f"{self.box.bin} is not on your PATH; the menu entry works without it.",
+            f"To remove it: run the AppImage with --uninstall --prefix {self.box.prefix}"])
+
+    def test_with_the_usual_prefix_the_way_to_remove_it_is_the_images_option_alone(self):
+        result = self.given_install(prefix=False)
+
+        self.assertEqual(result.stdout.splitlines()[-1], "To remove it: run the AppImage with --uninstall")
+        self.assertTrue((self.box.home / ".local/lib/winsteam/python/bin/python3").is_file())
+
+    def test_the_systems_python_is_not_asked_and_need_not_be_there(self):
+        self.given_install()
+        self.assertEqual(self.box.calls("python"), [])
+        (self.box.base / "tools/python3").unlink()
+
+        self.given_install()
+
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_the_given_python_is_asked_and_then_its_copy_before_it_is_put_in_place(self):
+        self.given_install()
+
+        self.assertEqual(self.text(self.given / "calls").splitlines(), [IMPORTS])
+        self.assertEqual(self.text(self.own / "calls").splitlines(), [IMPORTS, IMPORTS])
+
+    def test_the_option_takes_its_folder_after_an_equals_sign_or_from_the_current_folder(self):
+        self.installed(f"--python={self.given}")
+        self.assertEqual(self.box.files(), self.with_python())
+        self.installed("--uninstall")
+
+        self.installed("--python", "python", cwd=self.given.parent)
+
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_the_option_without_a_folder_is_usage(self):
+        result = self.box.run("--python", prefix=False)
+
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn("usage: sh install.sh [--prefix DIR] [--python DIR] [--uninstall]\n", result.stderr)
+        self.assertIn("  --python DIR   copy the Python in DIR into the install", result.stderr)
+        self.assertEqual(self.box.files(), {})
+
+    def test_a_folder_without_a_python_that_runs_is_refused_and_nothing_is_made(self):
+        (self.given / "bin/python3").chmod(0o644)
+        for folder in (self.given, self.box.base / "nowhere"):
+            with self.subTest(folder.name):
+                self.refused(f"install.sh: there is no Python at {folder}/bin/python3; "
+                             "nothing was changed\n", "--python", str(folder))
+                self.assertEqual(self.box.files(), {})
+
+    def test_a_python_that_does_not_import_the_modules_is_refused_with_what_it_said(self):
+        (self.given / "imports").unlink()
+
+        self.refused(f"install.sh: the Python in {self.given} does not import PyQt6.QtWidgets, "
+                     "PyQt6.QtSvg, pefile (ImportError: no module here); nothing was changed\n",
+                     "--python", str(self.given))
+
+        self.assertEqual(self.box.files(), {})
+        self.assertFalse(self.box.prefix.exists())
+
+    def failing_copy(self, body):
+        real = shutil.which("cp", path=self.box.path)
+        self.box.tool("cp", "#!/bin/sh\n# Copies as asked, but not a Python into its new place.\n"
+                      'case "$*" in *python.new) ' + body + ' ;; esac\n' + f'exec {os.path.realpath(real)} "$@"\n')
+
+    def test_a_copy_that_fails_leaves_no_half_python_and_no_folder(self):
+        self.failing_copy('mkdir -p "$3/bin"; exit 1')
+
+        self.refused(f"install.sh: could not copy the Python of this release to {self.own}; "
+                     "nothing was changed\n", "--python", str(self.given))
+
+        self.assertEqual(self.box.files(), {})
+        self.assertFalse(self.box.lib.exists())
+
+    def test_a_copy_that_does_not_import_is_not_put_in_place_of_the_one_that_is_there(self):
+        self.given_install()
+        mark = self.mark()
+        before = self.box.files()
+        (self.given / "pins").write_text("other builds\n")
+        self.failing_copy(f'{shutil.which("cp")} -R "$2" "$3"; rm "$3/imports"; exit 0')
+
+        self.refused("install.sh: could not copy the Python of this release", "--python", str(self.given))
+
+        self.assertEqual(mark.read_text(), "old\n")
+        self.assertEqual(self.text(self.own / "pins"), "the builds of one image\n")
+        self.assertEqual(self.box.files(), before)
+
+    def test_a_second_run_with_the_same_pins_keeps_the_python_and_copies_nothing(self):
+        self.given_install()
+        mark = self.mark()
+
+        result = self.given_install()
+
+        self.assertEqual(mark.read_text(), "old\n")
+        self.assertIn(f"  Python:   the Python kept in {self.own}\n", result.stdout)
+        self.assertNotIn("Copying", result.stdout)
+        self.assertEqual(self.text(self.given / "calls").splitlines(), [IMPORTS])
+        self.assertEqual(self.text(self.own / "calls").splitlines(), [IMPORTS] * 3)
+
+    def test_other_pins_put_the_given_python_in_place_of_the_old_one_whole(self):
+        self.given_install()
+        mark = self.mark()
+        (self.given / "pins").write_text("other builds\n")
+
+        result = self.given_install()
+
+        self.assertFalse(mark.exists())
+        self.assertEqual(self.text(self.own / "pins"), "other builds\n")
+        self.assertIn(f"Copying the Python of this release to {self.own} ...\n", result.stdout)
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_a_python_with_the_same_pins_that_stopped_importing_is_replaced(self):
+        self.given_install()
+        mark = self.mark()
+        (self.own / "imports").unlink()
+
+        self.given_install()
+
+        self.assertFalse(mark.exists())
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_without_pins_on_either_side_the_python_is_copied_again(self):
+        for missing in ("given", "own"):
+            with self.subTest(missing):
+                (self.given / "pins").write_text("the builds of one image\n")
+                self.given_install()
+                mark = self.mark()
+                (getattr(self, missing) / "pins").unlink()
+
+                self.given_install()
+
+                self.assertFalse(mark.exists())
+
+    def test_what_a_stopped_run_left_beside_the_python_is_cleared_by_the_next(self):
+        self.given_install()
+        for name in ("python.new", "python.old"):
+            (self.box.lib / name / "bin").mkdir(parents=True)
+            (self.box.lib / name / "stale").write_text("stale\n")
+        (self.given / "pins").write_text("other builds\n")
+
+        self.given_install()
+
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_an_environment_an_installer_copy_left_goes_once_the_python_is_there(self):
+        self.system_python(system_imports=False)
+        self.installed()
+        self.assertTrue((self.box.lib / "venv/bin/python3").is_file())
+
+        result = self.given_install()
+
+        self.assertIn(f"Removing the Python environment an earlier install made: {self.box.lib}/venv\n",
+                      result.stdout)
+        self.assertEqual(self.box.files(), self.with_python())
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "appimage\n")
+
+    def test_a_refused_python_leaves_the_environment_of_an_installer_copy(self):
+        self.system_python(system_imports=False)
+        self.installed()
+        before = self.box.files()
+        (self.given / "imports").unlink()
+
+        self.refused("does not import", "--python", str(self.given))
+
+        self.assertEqual(self.box.files(), before)
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "installer\n")
+
+    def test_the_installer_alone_keeps_a_python_that_works_and_takes_the_copy_over(self):
+        self.given_install()
+        self.system_python(system_imports=True)
+
+        result = self.installed()
+
+        self.assertIn(f"  Python:   the Python kept in {self.own}\n", result.stdout)
+        self.assertEqual(self.box.calls("python"), [VERSION])
+        self.assertEqual(self.text(self.box.lib / manifest.KIND_FILE), "installer\n")
+        self.assertEqual(self.box.files(), self.with_python())
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         f"To remove it: sh {ROOT}/install.sh --uninstall --prefix {self.box.prefix}")
+
+    def test_the_installer_alone_removes_a_python_that_stopped_working(self):
+        self.given_install()
+        (self.own / "imports").unlink()
+        self.system_python(system_imports=True)
+
+        result = self.installed()
+
+        self.assertEqual(result.stdout.splitlines()[0], f"Removing a Python that no longer works: {self.own}")
+        self.assertIn("  Python:   the system's python3 (3.12)\n", result.stdout)
+        self.assertEqual(self.box.files(), self.box.expected())
+
+    def test_a_python_that_stopped_working_goes_once_an_environment_is_made_in_its_place(self):
+        self.given_install()
+        (self.own / "imports").unlink()
+        self.system_python(system_imports=False, venv_fails=True)
+
+        self.refused("install.sh: python3 -m venv failed.")
+        self.assertTrue((self.own / "bin/python3").is_file())
+        self.box.set(venv_fails=False)
+        result = self.installed()
+
+        self.assertIn(f"Removing a Python that no longer works: {self.own}\n", result.stdout)
+        self.assertFalse(self.own.exists())
+        self.assertTrue((self.box.lib / "venv/bin/python3").is_file())
+
+    def test_an_environment_that_works_goes_before_a_python_as_the_scripts_take_them(self):
+        self.system_python(system_imports=False)
+        self.installed()
+        manifest.own_python(self.own)
+
+        result = self.installed()
+
+        self.assertIn(f"  Python:   the Python environment kept in {self.box.lib}/venv\n", result.stdout)
+        self.assertTrue((self.own / "bin/python3").is_file())
+        self.assertNotIn("Removing", result.stdout)
+
+    def test_an_environment_that_stopped_working_goes_when_a_python_is_kept(self):
+        self.system_python(system_imports=False)
+        self.installed()
+        manifest.own_python(self.own)
+        self.box.set(venv_imports=False)
+
+        result = self.installed()
+
+        self.assertEqual(result.stdout.splitlines()[0],
+                         f"Removing a Python environment that no longer works: {self.box.lib}/venv")
+        self.assertIn(f"  Python:   the Python kept in {self.own}\n", result.stdout)
+        self.assertFalse((self.box.lib / "venv").exists())
+
+    def test_what_python_compiled_inside_its_own_folder_is_left_alone_by_an_update(self):
+        self.given_install()
+        compiled = self.own / "lib/__pycache__/os.cpython-314.pyc"
+        compiled.parent.mkdir(parents=True)
+        compiled.write_bytes(b"compiled")
+        beside = self.box.lib / "winsteam/__pycache__/env.cpython-314.pyc"
+        beside.parent.mkdir()
+        beside.write_bytes(b"compiled")
+
+        self.given_install()
+
+        self.assertEqual(compiled.read_bytes(), b"compiled")
+        self.assertFalse(beside.exists())
+
+    def test_uninstall_takes_the_python_and_what_a_stopped_run_left_beside_it(self):
+        self.given_install()
+        for name in ("python.new", "python.old"):
+            (self.box.lib / name).mkdir()
+            (self.box.lib / name / "stale").write_text("stale\n")
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.box.files(), {})
+        self.assertFalse(self.box.prefix.exists())
+
+    def test_the_handler_from_before_is_kept_by_this_way_in_too(self):
+        self.box.tool("xdg-mime", HANDLERS)
+        (self.box.box / "system-steam").write_text("steam.desktop\n")
+
+        result = self.given_install()
+
+        self.assertIn("default steam.desktop x-scheme-handler/steam", self.box.calls("mime"))
+        self.assertIn("steam:// links stay with steam.desktop", result.stdout)
 
 
 if __name__ == "__main__":

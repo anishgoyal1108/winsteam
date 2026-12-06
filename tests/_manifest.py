@@ -18,6 +18,9 @@ STAGING_TOOLS = (
     "install", "find", "sort", "rmdir", "id", "env", "grep", "ls", "tr", "mktemp",
 )
 
+# What the installer calls beyond them.
+INSTALLER_TOOLS = ("mv",)
+
 RSVG_STAND_IN = (
     "#!/bin/sh\n"
     "# Writes what it was asked for where the picture would go.\n"
@@ -127,6 +130,31 @@ case "$1 $2" in
 esac
 """
 
+OWN_PYTHON = """#!/bin/sh
+# A Python an install is given: notes what it is asked and imports the modules once pip ran in its folder.
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+printf '%s\\n' "$*" >> "$here/calls"
+case "$1 $2" in
+    "-c import "*) [ -e "$here/imports" ] || { echo "ImportError: no module here" >&2; exit 1; } ;;
+    "-m pip") [ ! -e "$here/pip-fails" ] || exit 1; : > "$here/imports" ;;
+    *) exit 64 ;;
+esac
+"""
+
+
+def own_python(folder, imports=True, pins="the builds of one image\n"):
+    """A folder shaped like the Python an image carries, with a stand-in interpreter in it."""
+    folder = Path(folder)
+    (folder / "bin").mkdir(parents=True)
+    (folder / "bin/python3").write_text(OWN_PYTHON)
+    (folder / "bin/python3").chmod(0o755)
+    if pins is not None:
+        (folder / "pins").write_text(pins)
+    if imports:
+        (folder / "imports").touch()
+    return folder
+
+
 MENU_REFRESH = """#!/bin/sh
 # Records the folder it was asked to index and writes no cache.
 printf '%s\\n' "$*" >> {box}/menu-calls
@@ -153,6 +181,8 @@ class InstallerBox:
         for folder in (self.box, self.home, self.scratch):
             folder.mkdir(parents=True)
         self.path = staging_path(self.base / "tools")
+        for name in INSTALLER_TOOLS:
+            os.symlink(shutil.which(name), self.base / "tools" / name)
         self.tool("python3", SYSTEM_PYTHON)
         self.tool("update-desktop-database", MENU_REFRESH)
         (self.box / "venv-python").write_text(VENV_PYTHON.format(box=quoted(self.box)))

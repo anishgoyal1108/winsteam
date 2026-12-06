@@ -10,19 +10,22 @@ NEEDS="PyQt6.QtWidgets, PyQt6.QtSvg, pefile"
 
 usage() {
     cat <<'EOF'
-usage: sh install.sh [--prefix DIR] [--uninstall]
+usage: sh install.sh [--prefix DIR] [--python DIR] [--uninstall]
 
 Installs WinSteam for you alone; root is not needed and is refused.
 
   --prefix DIR   install under DIR in place of ~/.local:
                  DIR/lib/winsteam holds the program, DIR/bin the commands
+  --python DIR   copy the Python in DIR into the install and run WinSteam with
+                 it; the AppImage installs this way, and a newer AppImage
+                 updates such a copy
   --uninstall    remove what this script installed under the same prefix
 
 Menu entries and the icon always go to your own data folder
-($XDG_DATA_HOME, or ~/.local/share). The system's python3 is used when it has
-PyQt6 with QtSvg and pefile; otherwise they are downloaded into
-DIR/lib/winsteam/venv. Your settings, the Wine prefix and your Steam library
-are never touched, by --uninstall neither.
+($XDG_DATA_HOME, or ~/.local/share). Without --python the system's python3 is
+used when it has PyQt6 with QtSvg and pefile; otherwise they are downloaded
+into DIR/lib/winsteam/venv. Your settings, the Wine prefix and your Steam
+library are never touched, by --uninstall neither.
 EOF
 }
 
@@ -30,11 +33,14 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 PREFIX=""
+GIVEN=""
 UNINSTALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --prefix) [ $# -ge 2 ] || { usage >&2; exit 2; }; PREFIX=$2; shift 2 ;;
         --prefix=*) PREFIX=${1#--prefix=}; shift ;;
+        --python) [ $# -ge 2 ] || { usage >&2; exit 2; }; GIVEN=$2; shift 2 ;;
+        --python=*) GIVEN=${1#--python=}; shift ;;
         --uninstall) UNINSTALL=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
@@ -60,6 +66,7 @@ PREFIX=${PREFIX%/}
 LIBDIR="$PREFIX/lib/winsteam"
 BINDIR="$PREFIX/bin"
 VENV="$LIBDIR/venv"
+OWN="$LIBDIR/python"
 # A relative XDG_DATA_HOME is invalid and ignored, as the desktop does.
 case "${XDG_DATA_HOME:-}" in
     /*) DATADIR=${XDG_DATA_HOME%/} ;;
@@ -102,7 +109,7 @@ remove_listed() {
     SCRATCH=""
     # What Python compiled beside the modules goes with them; a private environment is not searched.
     for _entry in "$LIBDIR"/*; do
-        [ -d "$_entry" ] && [ "$_entry" != "$VENV" ] || continue
+        [ -d "$_entry" ] && [ "$_entry" != "$VENV" ] && [ "$_entry" != "$OWN" ] || continue
         find "$_entry" -depth -type d -name __pycache__ -exec rm -rf {} \;
     done
 }
@@ -156,7 +163,7 @@ if [ "$UNINSTALL" = 1 ]; then
     [ -r "$_manifest" ] || _manifest="$SRC/packaging/manifest"
     remove_listed "$_manifest"
     rm -f "$LIBDIR/.winsteam-install"
-    rm -rf "$VENV"
+    rm -rf "$VENV" "$OWN" "$OWN.new" "$OWN.old"
     remove_empty "$LIBDIR"
     for _size in "$DATADIR"/icons/hicolor/*/apps; do
         rmdir "$_size" "${_size%/apps}" 2>/dev/null || :
@@ -175,43 +182,84 @@ if [ "$UNINSTALL" = 1 ]; then
     exit 0
 fi
 
-command -v python3 >/dev/null 2>&1 || die "python3 was not found; WinSteam needs Python 3.10 or newer"
-_version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || _version=""
-case "$_version" in
-    [0-9]*.[0-9]*) ;;
-    *) die "python3 does not run; WinSteam needs Python 3.10 or newer" ;;
-esac
-if [ "${_version%%.*}" -lt 3 ] || { [ "${_version%%.*}" -eq 3 ] && [ "${_version#*.}" -lt 10 ]; }; then
-    die "WinSteam needs Python 3.10 or newer; python3 here is Python $_version"
-fi
-
 imports_all() { "$1" -c "import $NEEDS" >/dev/null 2>&1; }
 
-if [ -x "$VENV/bin/python3" ] && imports_all "$VENV/bin/python3"; then
-    PYTHON_NOTE="the Python environment kept in $VENV"
-elif imports_all python3; then
-    if [ -e "$VENV" ]; then
-        say "Removing a Python environment that no longer works: $VENV"
-        rm -rf "$VENV"
+# The scripts take venv/ before python/ before the system's, so one that does not work must not stay.
+drop() {
+    [ -e "$2" ] || return 0
+    say "Removing $1: $2"
+    rm -rf "$2"
+}
+
+# The same builds of Python and the modules, by the list the image's build left in the folder.
+same_pins() {
+    [ -r "$1/pins" ] && [ -r "$2/pins" ] && [ "$(cat "$1/pins")" = "$(cat "$2/pins")" ]
+}
+
+if [ -n "$GIVEN" ]; then
+    KIND=appimage
+    [ -x "$GIVEN/bin/python3" ] || die "there is no Python at $GIVEN/bin/python3; nothing was changed"
+    if [ -x "$OWN/bin/python3" ] && same_pins "$GIVEN" "$OWN" && imports_all "$OWN/bin/python3"; then
+        PYTHON_NOTE="the Python kept in $OWN"
+    else
+        _said=$("$GIVEN/bin/python3" -c "import $NEEDS" 2>&1) \
+            || die "the Python in $GIVEN does not import $NEEDS ($(printf '%s\n' "$_said" | sed -n '$p')); nothing was changed"
+        say "Copying the Python of this release to $OWN ..."
+        rm -rf "$OWN.new"
+        mkdir -p "$LIBDIR"
+        if ! cp -RP "$GIVEN" "$OWN.new" || ! imports_all "$OWN.new/bin/python3"; then
+            rm -rf "$OWN.new"
+            remove_empty "$LIBDIR"
+            die "could not copy the Python of this release to $OWN; nothing was changed"
+        fi
+        # The one in use is moved aside and removed only once the new one is in its place.
+        rm -rf "$OWN.old"
+        [ ! -e "$OWN" ] || mv "$OWN" "$OWN.old"
+        mv "$OWN.new" "$OWN"
+        rm -rf "$OWN.old"
+        PYTHON_NOTE="its own Python in $OWN"
     fi
-    PYTHON_NOTE="the system's python3 ($_version)"
+    drop "the Python environment an earlier install made" "$VENV"
 else
-    say "The system's python3 lacks one of: $NEEDS."
-    say "Making a Python environment in $VENV ..."
-    rm -rf "$VENV"
-    if ! python3 -m venv "$VENV"; then
-        rm -rf "$VENV"
-        remove_empty "$LIBDIR"
-        die "python3 -m venv failed. Install your distribution's venv package (python3-venv on Debian and Ubuntu) or the modules themselves (python3-pyqt6 with its QtSvg part, and python3-pefile), then run this again."
+    KIND=installer
+    command -v python3 >/dev/null 2>&1 || die "python3 was not found; WinSteam needs Python 3.10 or newer"
+    _version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || _version=""
+    case "$_version" in
+        [0-9]*.[0-9]*) ;;
+        *) die "python3 does not run; WinSteam needs Python 3.10 or newer" ;;
+    esac
+    if [ "${_version%%.*}" -lt 3 ] || { [ "${_version%%.*}" -eq 3 ] && [ "${_version#*.}" -lt 10 ]; }; then
+        die "WinSteam needs Python 3.10 or newer; python3 here is Python $_version"
     fi
-    # shellcheck disable=SC2086
-    if ! "$VENV/bin/python3" -m pip install --disable-pip-version-check --no-input $PINS \
-       || ! imports_all "$VENV/bin/python3"; then
+
+    if [ -x "$VENV/bin/python3" ] && imports_all "$VENV/bin/python3"; then
+        PYTHON_NOTE="the Python environment kept in $VENV"
+    elif [ -x "$OWN/bin/python3" ] && imports_all "$OWN/bin/python3"; then
+        drop "a Python environment that no longer works" "$VENV"
+        PYTHON_NOTE="the Python kept in $OWN"
+    elif imports_all python3; then
+        drop "a Python environment that no longer works" "$VENV"
+        drop "a Python that no longer works" "$OWN"
+        PYTHON_NOTE="the system's python3 ($_version)"
+    else
+        say "The system's python3 lacks one of: $NEEDS."
+        say "Making a Python environment in $VENV ..."
         rm -rf "$VENV"
-        remove_empty "$LIBDIR"
-        die "could not install $PINS into $VENV; downloading them needs a network connection to the Python package index."
+        if ! python3 -m venv "$VENV"; then
+            rm -rf "$VENV"
+            remove_empty "$LIBDIR"
+            die "python3 -m venv failed. Install your distribution's venv package (python3-venv on Debian and Ubuntu) or the modules themselves (python3-pyqt6 with its QtSvg part, and python3-pefile), then run this again."
+        fi
+        # shellcheck disable=SC2086
+        if ! "$VENV/bin/python3" -m pip install --disable-pip-version-check --no-input $PINS \
+           || ! imports_all "$VENV/bin/python3"; then
+            rm -rf "$VENV"
+            remove_empty "$LIBDIR"
+            die "could not install $PINS into $VENV; downloading them needs a network connection to the Python package index."
+        fi
+        drop "a Python that no longer works" "$OWN"
+        PYTHON_NOTE="a Python environment of its own in $VENV"
     fi
-    PYTHON_NOTE="a Python environment of its own in $VENV"
 fi
 
 # Asked while nothing of this install is in the menu yet, or its own entry would be the answer.
@@ -222,7 +270,7 @@ BEFORE_STEAMLINK=$(handler_now steamlink)
 if [ -r "$LIBDIR/packaging/manifest" ]; then
     remove_listed "$LIBDIR/packaging/manifest"
 fi
-sh "$STAGE" --kind installer "" "$LIBDIR" "$BINDIR" "$DATADIR"
+sh "$STAGE" --kind "$KIND" "" "$LIBDIR" "$BINDIR" "$DATADIR"
 refresh_menu
 keep_handler steam "$BEFORE_STEAM"
 keep_handler steamlink "$BEFORE_STEAMLINK"
@@ -235,8 +283,14 @@ case ":${PATH:-}:" in
     *":$BINDIR:"*) ;;
     *) say "$BINDIR is not on your PATH; the menu entry works without it." ;;
 esac
-if [ "$PREFIX" = "$HOME/.local" ]; then
-    say "To remove it: sh $SRC/install.sh --uninstall"
+# An image is gone from where it was mounted once it has run, so its own option is named.
+if [ -n "$GIVEN" ]; then
+    _remove="run the AppImage with --uninstall"
 else
-    say "To remove it: sh $SRC/install.sh --uninstall --prefix $PREFIX"
+    _remove="sh $SRC/install.sh --uninstall"
+fi
+if [ "$PREFIX" = "$HOME/.local" ]; then
+    say "To remove it: $_remove"
+else
+    say "To remove it: $_remove --prefix $PREFIX"
 fi
