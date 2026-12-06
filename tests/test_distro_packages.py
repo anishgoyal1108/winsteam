@@ -1,4 +1,5 @@
 """The RPM spec, the DEB control file, the image's entry script and the script that builds release files."""
+import hashlib
 import http.server
 import os
 import re
@@ -370,7 +371,7 @@ class RpmBuildTests(BuildFixture):
 
 
 class BuildRefusalTests(BuildFixture):
-    USAGE = "usage: build.sh rpm|deb|appimage|archive OUTDIR\n"
+    USAGE = "usage: build.sh rpm|deb|appimage|archive|sums OUTDIR\n"
 
     def refused(self, code, message, *arguments, box=None):
         box = box or self.box
@@ -387,7 +388,7 @@ class BuildRefusalTests(BuildFixture):
         self.refused(2, self.USAGE, "rpm", str(self.out), "more")
 
     def test_a_word_that_is_no_format_is_usage(self):
-        for word in ("pacman", "AppImage", "", "RPM", "tar.gz", "archives"):
+        for word in ("pacman", "AppImage", "", "RPM", "tar.gz", "archives", "sum", "SHA256SUMS"):
             with self.subTest(word):
                 self.refused(2, self.USAGE, word, str(self.out))
 
@@ -544,6 +545,139 @@ class ArchiveBuildTests(ReleaseFixture):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertEqual(result.stderr, "stage.sh: the manifest names a file that is not there: not/there.txt\n")
         self.assertEqual(list(self.out.iterdir()), [])
+
+
+class SumsTests(BuildFixture):
+    """The list of checksums over the files of one release, laid out in a folder as the jobs leave them."""
+
+    FILES_OF_A_RELEASE = {"winsteam-7.8.9-1-x86_64.pkg.tar.zst": b"the pacman package\n",
+                          "winsteam-7.8.9-1.x86_64.rpm": b"the rpm\n",
+                          "winsteam_7.8.9-1_amd64.deb": b"the deb\n",
+                          "WinSteam-7.8.9-x86_64.AppImage": b"the image\n",
+                          "winsteam-7.8.9.tar.gz": b"the archive\n"}
+
+    def setUp(self):
+        super().setUp()
+        self.out.mkdir()
+        for name, data in self.FILES_OF_A_RELEASE.items():
+            (self.out / name).write_bytes(data)
+        self.sums = self.out / "SHA256SUMS"
+
+    def lines(self):
+        return [f"{hashlib.sha256(data).hexdigest()}  {name}" for name, data in self.FILES_OF_A_RELEASE.items()]
+
+    def refused(self, message):
+        result = self.box.run("sums", str(self.out))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", message))
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+    def test_every_file_of_the_release_is_listed_by_its_bare_name_after_two_spaces(self):
+        result = self.built("sums")
+
+        self.assertEqual((result.stdout, result.stderr), (f"{self.sums}\n", ""))
+        self.assertEqual(self.sums.read_text().splitlines(), self.lines())
+        self.assertEqual(self.sums.stat().st_mode & 0o777, 0o644)
+
+    def test_the_updater_finds_each_files_checksum_in_it_with_its_own_line_of_awk(self):
+        program = re.search(r"""awk -v file="\$_file" '(.*?)' "\$TMP/SHA256SUMS["]""",
+                            (ROOT / "winsteam-selfupdate.sh").read_text(), re.S)
+        self.assertIsNotNone(program)
+        self.built("sums")
+
+        for name, data in self.FILES_OF_A_RELEASE.items():
+            with self.subTest(name):
+                found = subprocess.run(["awk", "-v", f"file={name}", program.group(1), str(self.sums)],
+                                       capture_output=True, text=True, timeout=30)
+                self.assertEqual(found.stdout, hashlib.sha256(data).hexdigest() + "\n")
+
+    def test_the_tool_that_checks_a_download_accepts_the_list(self):
+        self.built("sums")
+
+        checked = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=self.out, capture_output=True, text=True)
+
+        self.assertEqual((checked.returncode, checked.stdout.splitlines()),
+                         (0, [f"{name}: OK" for name in self.FILES_OF_A_RELEASE]))
+
+    def test_anything_else_in_the_folder_is_not_listed_and_an_older_list_is_replaced(self):
+        (self.out / "PKGBUILD").write_text("pkgrel=1\n")
+        (self.out / "notes.rpm.txt").write_text("not a package\n")
+        (self.out / "folder.deb.d").mkdir()
+        self.sums.write_text("an older list\n")
+
+        self.built("sums")
+
+        self.assertEqual(self.sums.read_text().splitlines(), self.lines())
+
+    def test_a_release_that_lacks_a_kind_of_file_gets_no_list(self):
+        for name in self.FILES_OF_A_RELEASE:
+            ending = re.search(r"\.(pkg\.tar\.zst|rpm|deb|AppImage|tar\.gz)$", name).group(0)
+            with self.subTest(ending):
+                kept = (self.out / name).read_bytes()
+                (self.out / name).unlink()
+
+                self.refused(f"build.sh: {self.out} holds no {ending} file\n")
+                self.assertFalse(self.sums.exists())
+                (self.out / name).write_bytes(kept)
+
+    def test_a_folder_named_like_a_package_is_not_one(self):
+        (self.out / "winsteam-7.8.9-1.x86_64.rpm").unlink()
+        (self.out / "unpacked.rpm").mkdir()
+
+        self.refused(f"build.sh: {self.out} holds no .rpm file\n")
+
+    def test_two_files_of_one_kind_are_refused_whichever_kind_it_is(self):
+        for name in self.FILES_OF_A_RELEASE:
+            ending = re.search(r"\.(pkg\.tar\.zst|rpm|deb|AppImage|tar\.gz)$", name).group(0)
+            with self.subTest(ending):
+                (self.out / f"another{ending}").write_text("of an earlier build\n")
+
+                self.refused(f"build.sh: {self.out} holds more than one {ending} file\n")
+                self.assertFalse(self.sums.exists())
+                (self.out / f"another{ending}").unlink()
+
+    def test_a_refusal_leaves_an_older_list_as_it_was(self):
+        self.sums.write_text("an older list\n")
+        (self.out / "winsteam_7.8.9-1_amd64.deb").unlink()
+
+        self.refused(f"build.sh: {self.out} holds no .deb file\n")
+        self.assertEqual(self.sums.read_text(), "an older list\n")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file without permissions")
+    def test_a_file_that_cannot_be_read_leaves_an_older_list_as_it_was(self):
+        self.sums.write_text("an older list\n")
+        (self.out / "winsteam-7.8.9.tar.gz").chmod(0)
+
+        result = self.box.run("sums", str(self.out))
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("winsteam-7.8.9.tar.gz", result.stderr)
+        self.assertEqual(self.sums.read_text(), "an older list\n")
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
+
+    def test_a_folder_that_is_not_there_is_refused_and_not_made(self):
+        missing = self.base / "nowhere"
+        result = self.box.run("sums", str(missing))
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "", f"build.sh: there is no folder {missing}\n"))
+        self.assertFalse(missing.exists())
+
+    def test_only_the_tool_that_sums_is_needed(self):
+        self.box = self.boxed("bare", rsvg=False, tools=(), without=("tar", "gzip", "curl", "du", "ln"))
+
+        self.assertEqual(self.built("sums").stdout, f"{self.sums}\n")
+
+    def test_without_the_tool_that_sums_it_says_so(self):
+        self.box = self.boxed("none", without=("sha256sum",))
+
+        self.refused("build.sh: sha256sum is not installed\n")
+        self.assertFalse(self.sums.exists())
+
+    def test_a_private_umask_does_not_reach_the_list(self):
+        self.built("sums", umask=0o077)
+
+        self.assertEqual(self.sums.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(list(self.box.scratch.iterdir()), [])
 
 
 class ImageFixture(ReleaseFixture):

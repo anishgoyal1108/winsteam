@@ -511,13 +511,18 @@ class InstallTests(InstalledCase):
         self.assertFalse((self.cache / "selfupdate").exists())
         self.assertEqual(self.update("check").returncode, 0)
 
-    def test_the_archive_the_build_script_makes_is_one_the_updater_installs(self):
+    def test_the_archive_and_the_checksums_the_build_script_makes_are_what_the_updater_installs_from(self):
         tree = packages.tree_at_version(self.outside / "tree", "1.2.0")
         build = packages.BuildBox(self.outside / "build", script=tree / "packaging/build.sh", rsvg=False)
         built = build.run("archive", str(build.out))
         self.assertEqual((built.returncode, built.stderr), (0, ""))
+        for name in release_names("1.2.0")[1:5]:
+            (build.out / name).write_text("another file of the release\n")
+        summed = build.run("sums", str(build.out))
+        self.assertEqual((summed.returncode, summed.stderr), (0, ""))
         self.install()
-        self.release("v1.2.0", (build.out / "winsteam-1.2.0.tar.gz").read_bytes())
+        self.release("v1.2.0", (build.out / "winsteam-1.2.0.tar.gz").read_bytes(),
+                     sums=(build.out / "SHA256SUMS").read_text())
 
         result = self.update()
 

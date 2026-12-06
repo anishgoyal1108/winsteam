@@ -1,11 +1,11 @@
 #!/bin/sh
-# Build the RPM, the DEB, the AppImage or the release archive from this tree into a folder and print its path.
+# Build one file of a release from this tree into a folder, or the checksums of all, and print its path.
 
 set -eu
 umask 022
 
 usage() {
-    echo "usage: build.sh rpm|deb|appimage|archive OUTDIR" >&2
+    echo "usage: build.sh rpm|deb|appimage|archive|sums OUTDIR" >&2
     exit 2
 }
 
@@ -18,6 +18,7 @@ case "$KIND" in
     deb) TOOLS=dpkg-deb ;;
     appimage) TOOLS="mksquashfs curl sha256sum tar" ;;
     archive) TOOLS="tar gzip" ;;
+    sums) TOOLS=sha256sum ;;
     *) usage ;;
 esac
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -25,12 +26,16 @@ VERSION=$(sed -n 1p "$SRC/VERSION")
 [ -n "$VERSION" ] || die "no version in $SRC/VERSION"
 
 # Staging leaves the PNG sizes out without the converter and still ends well; an archive holds none.
-[ "$KIND" = archive ] || command -v rsvg-convert >/dev/null 2>&1 \
-    || die "rsvg-convert is not installed, so the package would lack the icon's PNG sizes"
+case "$KIND" in
+    archive|sums) ;;
+    *) command -v rsvg-convert >/dev/null 2>&1 \
+        || die "rsvg-convert is not installed, so the package would lack the icon's PNG sizes" ;;
+esac
 for _tool in $TOOLS; do
     command -v "$_tool" >/dev/null 2>&1 || die "$_tool is not installed"
 done
 
+[ "$KIND" != sums ] || [ -d "$2" ] || die "there is no folder $2"
 mkdir -p "$2"
 OUT=$(CDPATH= cd -- "$2" && pwd -P)
 WORK=$(mktemp -d)
@@ -122,5 +127,21 @@ EOF
         tar -czf "$WORK/packed" --owner=0 --group=0 -C "$WORK" "winsteam-$VERSION" >&2
         BUILT="$OUT/winsteam-$VERSION.tar.gz"
         mv "$WORK/packed" "$BUILT" ;;
+    sums)
+        # An update asks this list for the file of its kind, so a release has one of each.
+        set --
+        for _end in .pkg.tar.zst .rpm .deb .AppImage .tar.gz; do
+            _one=""
+            for _file in "$OUT"/*"$_end"; do
+                [ -f "$_file" ] || continue
+                [ -z "$_one" ] || die "$OUT holds more than one $_end file"
+                _one=$(basename -- "$_file")
+            done
+            [ -n "$_one" ] || die "$OUT holds no $_end file"
+            set -- "$@" "$_one"
+        done
+        (cd "$OUT" && sha256sum -- "$@") > "$WORK/sums"
+        BUILT="$OUT/SHA256SUMS"
+        mv "$WORK/sums" "$BUILT" ;;
 esac
 printf '%s\n' "$BUILT"
