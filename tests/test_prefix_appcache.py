@@ -202,7 +202,7 @@ class LaunchTests(AppcacheTestCase):
         tool.mkdir(parents=True)
         (tool / "proton").write_text(
             "#!/bin/sh\n# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub\n"
-            'echo "STARTED $*"\n')
+            'printf \'STARTED %s\\n\' "$*"\n')
         (tool / "proton").chmod(0o755)
         runtime = self.steam / "winsteam-runtime" / "SteamLinuxRuntime_4"
         (runtime / "_v2-entry-point").write_text(
@@ -246,7 +246,7 @@ if [ -L "$a" ]; then rm -f "$a"; ln -s "$linux" "$a"
 elif [ ! -e "$a" ]; then ln -s "$linux" "$a"
 fi
 echo "the Windows client's" > "$a/appinfo.vdf"
-echo "STARTED $*"
+printf 'STARTED %s\n' "$*"
 """
 
 

@@ -44,9 +44,12 @@ class EnvironmentTextEditTests(unittest.TestCase):
 
     def test_paste_without_text_leaves_the_document_untouched(self):
         self.editor.setPlainText("DXVK_HDR=1")
+        held = QMimeData()
+        held.setData("application/x-winsteam-test", b"not text")
+        QApplication.clipboard().setMimeData(held)
 
-        # A drop or paste with no text falls through to the base editor.
-        self.editor.insertFromMimeData(QMimeData())
+        # A paste with no text falls through to the base editor, which Qt itself must call.
+        self.editor.paste()
 
         self.assertEqual(self.editor.toPlainText(), "DXVK_HDR=1")
 

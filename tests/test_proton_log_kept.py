@@ -191,7 +191,7 @@ class RunInPrefixTests(BesideAClientCase):
         executable = self.steam / "compatibilitytools.d" / "a-build" / "proton"
         executable.write_text(
             "#!/bin/sh\n# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub\n"
-            'echo "STARTED $*"\n')
+            'printf \'STARTED %s\\n\' "$*"\n')
 
         output = self.script("winsteam-run-in-prefix.sh", r"C:\tool.exe",
                              "/S", "two words")

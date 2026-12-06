@@ -11,7 +11,7 @@ SCRIPTS = ("run-winsteam-safe.sh", "winsteam-run-in-prefix.sh",
 # A patched proton script stand-in that says which copy of itself was started, and with what.
 PROTON = ('#!/bin/sh\n'
           '# PROTON_NATIVE_STEAM: bypassing builtin steam.exe stub\n'
-          'echo "STARTED {where} $*"\n')
+          'printf \'STARTED {where} %s\\n\' "$*"\n')
 
 
 class LaunchUsesTheConfiguredToolDirectoryTests(unittest.TestCase):

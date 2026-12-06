@@ -17,6 +17,10 @@ class OpenDirectoryTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name)
         self.calls = []
+        # Which openers this machine has is not read: every one is there.
+        found = patch("winsteam.files.shutil.which", lambda program: f"/usr/bin/{program}")
+        found.start()
+        self.addCleanup(found.stop)
 
     def _spawn(self, command):
         self.calls.append(command)

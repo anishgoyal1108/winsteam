@@ -350,7 +350,7 @@ class WrapperPidFileTests(LaunchTests):
         self.assertEqual(seen.read_text(), f"{pid}\n{self.pidfile}\n")
 
     def test_it_is_taken_away_when_the_wrapper_ends(self):
-        self.proton('echo "STARTED $*"')
+        self.proton('printf \'STARTED %s\\n\' "$*"')
 
         self.start()
 

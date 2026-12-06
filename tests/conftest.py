@@ -4,6 +4,7 @@ import atexit
 import os
 import shutil
 import tempfile
+import unittest
 
 import pytest
 
@@ -48,6 +49,17 @@ os.environ["FLATPAK_USER_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-user")
 os.environ["FLATPAK_SYSTEM_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-system")
 # Whether this machine's AppArmor restricts user namespaces is not read either: the root has no switch.
 os.environ["WINSTEAM_BWRAP_ROOT"] = os.path.join(SUITE_ROOTS, "no-switch")
+
+
+def _enter_context(case, manager):
+    """Enter a context for the length of one test, as unittest itself does from Python 3.11."""
+    entered = type(manager).__enter__(manager)
+    case.addCleanup(type(manager).__exit__, manager, None, None, None)
+    return entered
+
+
+if not hasattr(unittest.TestCase, "enterContext"):
+    unittest.TestCase.enterContext = _enter_context
 
 
 @pytest.fixture(autouse=True)

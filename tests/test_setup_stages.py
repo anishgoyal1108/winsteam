@@ -1123,7 +1123,7 @@ class PreflightToolTests(SetupStagesTestCase):
         """Every program on PATH but the named ones, as links in one folder."""
         directory = self.base / "all-but"
         directory.mkdir()
-        for folder in reversed(os.environ["PATH"].split(os.pathsep)):
+        for folder in os.environ["PATH"].split(os.pathsep):
             for program in (Path(folder).iterdir() if Path(folder).is_dir() else ()):
                 if program.name not in names and not (directory / program.name).is_symlink():
                     os.symlink(program, directory / program.name)

@@ -85,6 +85,16 @@ def build_env(home, **variables):
         return resolved
 
 
+def steam_flatpak(home):
+    """The variables of a machine whose Flatpak has the Steam app and its command, under a home."""
+    (home / "flatpak/app/com.valvesoftware.Steam/current").mkdir(parents=True)
+    (home / "bin").mkdir()
+    (home / "bin/flatpak").write_text("#!/bin/sh\n")
+    (home / "bin/flatpak").chmod(0o755)
+    return {"PATH": str(home / "bin"), "FLATPAK_USER_DIR": str(home / "flatpak"),
+            "FLATPAK_SYSTEM_DIR": str(home / "none")}
+
+
 def make_steam_root(home, relative, games=0):
     apps = Path(home) / relative / "steamapps"
     apps.mkdir(parents=True)
@@ -243,7 +253,7 @@ class SteamRootSelectionTests(unittest.TestCase):
             flatpak = make_steam_root(home, FLATPAK_ROOT, games=3)
             make_steam_root(home, NATIVE_ROOT, games=3)
 
-            self.assertEqual(build_env(home).steam_root, flatpak)
+            self.assertEqual(build_env(home, **steam_flatpak(home)).steam_root, flatpak)
 
     def test_a_candidate_without_steamapps_is_not_an_installation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1264,7 +1274,7 @@ class ProposedSteamRootTests(unittest.TestCase):
             home = Path(directory)
             named = make_steam_root(home, NATIVE_ROOT)
             chosen = make_steam_root(home, FLATPAK_ROOT)
-            live, other = self.proposed(home, chosen, WINSTEAM_STEAM_ROOT=str(named))
+            live, other = self.proposed(home, chosen, WINSTEAM_STEAM_ROOT=str(named), **steam_flatpak(home))
             self.assertEqual(other.steam_root, chosen)
             self.assertTrue(other.flatpak)
             self.assertFalse(live.flatpak)
@@ -1544,7 +1554,8 @@ class NoSteamRootPathTests(unittest.TestCase):
         platform.mkdir(parents=True)
         (platform.parent / "usr-mtree.txt.gz").write_bytes(b"")
         (platform / "usr").mkdir()
-        self.enterContext(contextlib.chdir(self.cwd))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.cwd)
 
     def test_a_proton_build_in_the_working_directory_is_not_the_tool(self):
         import winsteam.perms as perms
