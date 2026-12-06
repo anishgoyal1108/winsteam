@@ -176,7 +176,12 @@ cmd_install() {
     fi
     _from="$RELEASES_URL/download/$_new"
     echo "downloading $_from/$_file"
-    curl -fL -m 300 -o "$TMP/$_file" "$_from/$_file" || die "download failed; nothing was changed"
+    if ! curl -fL -m 300 -o "$TMP/$_file" "$_from/$_file"; then
+        # An image is large for a slow line; fetched by any other means and run, it does the same update.
+        [ "$WINSTEAM_INSTALL_KIND" != appimage ] \
+            || echo "The image can be downloaded another way and run, which updates this copy: $_from/$_file" >&2
+        die "download failed; nothing was changed"
+    fi
     curl -fsSL -m 60 -o "$TMP/SHA256SUMS" "$_from/SHA256SUMS" \
         || die "could not download the release's SHA256SUMS; nothing was changed"
     _want=$(awk -v file="$_file" '{ name = $2; sub(/^\*/, "", name) }

@@ -651,6 +651,7 @@ class DownloadTests(InstalledCase):
         self.publish("v1.2.0")
 
         self.assert_refused("ERROR: download failed; nothing was changed\n")
+        self.assertNotIn("another way", self.update().stderr)
 
     def test_an_archive_that_does_not_have_its_checksum(self):
         self.release("v1.2.0", self.archive, sums=f"{'0' * 64}  winsteam-1.2.0.tar.gz\n")
@@ -990,8 +991,9 @@ class ImageInstallTests(ImageCase):
 
     def test_an_image_that_is_not_there_or_does_not_have_its_checksum_is_never_run(self):
         before = self.snapshot()
-        self.publish("v1.2.0")
-        self.assert_refused(before, "ERROR: download failed; nothing was changed\n")
+        folder = self.publish("v1.2.0")
+        self.assert_refused(before, "The image can be downloaded another way and run, which updates this copy: "
+                                    f"file://{folder}/{self.NAME}\nERROR: download failed; nothing was changed\n")
         self.offer(sums=f"{'0' * 64}  {self.NAME}\n")
         self.assert_refused(before, f"ERROR: {self.NAME} does not have the checksum SHA256SUMS "
                                     "gives for it; nothing was changed\n")
