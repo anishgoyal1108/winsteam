@@ -1,6 +1,7 @@
 """Where AppArmor refuses user namespaces to the runtime's own bubblewrap, the distribution's is used."""
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -55,10 +56,23 @@ cat "{pid}" 2>/dev/null || exit 1
 """
 
 
-def restrict(system, value="1"):
+def restrict(system, value="1", end="\n"):
     """A system whose AppArmor switch for unprivileged user namespaces reads value."""
     (system / SWITCH).parent.mkdir(parents=True, exist_ok=True)
-    (system / SWITCH).write_text(value + "\n")
+    (system / SWITCH).write_text(value + end)
+
+
+def shells():
+    """Every shell of this system a script of the tree may be run by."""
+    return [shell for shell in ("sh", "bash", "dash") if shutil.which(shell)]
+
+
+def reads_one(path):
+    """Whether the kernel serves the single digit 1 there."""
+    try:
+        return path.is_file() and path.read_bytes() == b"1\n"
+    except OSError:
+        return False
 
 
 def give_bwrap(system, mode=0o755):
@@ -126,6 +140,66 @@ class RuntimeShellTests(BwrapTestCase):
             capture_output=True, text=True, timeout=30, env=self.environment(**extra))
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         return result.stdout
+
+    def answers(self, shell, asks="winsteam_userns_restricted; printf %s $?"):
+        """What a shell that refuses unset names prints after asking whether the system restricts."""
+        result = subprocess.run(
+            [shell, "-u", "-c", f'. "$1"; {asks}', "_", str(ROOT / "winsteam-env.sh"),
+             str(self.system / SWITCH)],
+            capture_output=True, text=True, timeout=30, env=self.environment())
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return result.stdout
+
+    def test_a_switch_that_ends_without_a_newline_restricts_all_the_same(self):
+        restrict(self.system, end="")
+        bwrap = give_bwrap(self.system)
+
+        for start in self.STARTS:
+            with self.subTest(start=start):
+                self.assertEqual(self.told(start), bwrap)
+
+    def test_every_shell_reads_a_switch_without_a_newline(self):
+        restrict(self.system, end="")
+
+        for shell in shells():
+            with self.subTest(shell=shell):
+                self.assertEqual(self.answers(shell), "0")
+
+    def test_a_value_the_kernel_serves_is_read_like_one_in_a_file(self):
+        served = next((path for folder in ("kernel", "fs")
+                       for path in sorted(Path("/proc/sys", folder).glob("*"))
+                       if reads_one(path)), None)
+        if served is None:
+            self.skipTest("no kernel setting here reads 1")
+        (self.system / SWITCH).parent.mkdir(parents=True)
+        (self.system / SWITCH).symlink_to(served)
+
+        for shell in shells():
+            with self.subTest(shell=shell, served=str(served)):
+                self.assertEqual(self.answers(shell), "0")
+
+    def test_a_switch_without_a_newline_that_reads_anything_else_is_left_alone(self):
+        give_bwrap(self.system)
+
+        for value in ("0", "10", "11", ""):
+            restrict(self.system, value, end="")
+            for start in self.STARTS:
+                with self.subTest(switch=value, start=start):
+                    self.assertEqual(self.told(start), UNSET)
+
+    def test_no_switch_is_no_restriction_in_any_shell(self):
+        for shell in shells():
+            with self.subTest(shell=shell):
+                self.assertEqual(self.answers(shell), "1")
+
+    def test_a_switch_that_goes_away_restricts_no_longer(self):
+        twice = ('winsteam_userns_restricted; printf %s $?; rm "$2"; '
+                 "winsteam_userns_restricted; printf %s $?")
+
+        for shell in shells():
+            with self.subTest(shell=shell):
+                restrict(self.system)
+                self.assertEqual(self.answers(shell, twice), "01")
 
     def test_a_restricted_system_with_the_distributions_bubblewrap_uses_it(self):
         restrict(self.system)
@@ -225,6 +299,9 @@ class RuntimeShellTests(BwrapTestCase):
 class EntryPointTests(BwrapTestCase):
     """Each script that starts the runtime, as it is, over a runtime and a build that only take notes."""
 
+    CALLS = (("run-winsteam-safe.sh",), ("winsteam-url-handler.sh", "steam://open/games"),
+             ("winsteam-run-in-prefix.sh", "notepad.exe"), ("install-prefix-graphics.sh",))
+
     def setUp(self):
         super().setUp()
         steam = self.base / "steam"
@@ -298,12 +375,22 @@ class EntryPointTests(BwrapTestCase):
         self.assertIn("overrides set: 9", result.stdout)
         self.assertEqual(self.starts(), [f"runinprefix {self.bwrap}"] * 9)
 
+    def test_each_of_them_names_it_where_the_switch_ends_without_a_newline(self):
+        restrict(self.system, end="")
+        self.a_client()
+
+        for name, *args in self.CALLS:
+            with self.subTest(script=name):
+                self.record.unlink(missing_ok=True)
+
+                self.script(name, *args)
+
+                self.assertEqual({line.split(" ", 1)[1] for line in self.starts()}, {self.bwrap})
+
     def test_none_of_them_names_it_to_the_steam_flatpak(self):
         self.a_client()
-        calls = (("run-winsteam-safe.sh",), ("winsteam-url-handler.sh", "steam://open/games"),
-                 ("winsteam-run-in-prefix.sh", "notepad.exe"), ("install-prefix-graphics.sh",))
 
-        for name, *args in calls:
+        for name, *args in self.CALLS:
             with self.subTest(script=name):
                 self.record.unlink(missing_ok=True)
                 self.calls.unlink(missing_ok=True)
@@ -357,6 +444,24 @@ class PreflightTests(SetupStagesTestCase):
         self.assertEqual(self.about(result), [
             f"  bubblewrap    : {bwrap} (AppArmor restricts user namespaces here)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_switch_that_ends_without_a_newline_is_read_all_the_same(self):
+        restrict(self.root, end="")
+        bwrap = give_bwrap(self.root)
+
+        result = self.preflight()
+
+        self.assertEqual(self.about(result), [
+            f"  bubblewrap    : {bwrap} (AppArmor restricts user namespaces here)"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_and_names_the_package_where_it_is_missing(self):
+        restrict(self.root, end="")
+
+        result = self.preflight()
+
+        self.assertEqual(len(self.about(result)), 2, result.stdout)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_a_system_that_does_not_restrict_is_told_nothing(self):
         for value in (None, "0"):

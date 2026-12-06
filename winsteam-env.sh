@@ -339,8 +339,10 @@ winsteam_flatpak_run() {
 # Reads 1 where Ubuntu's AppArmor refuses user namespaces to every program it has no profile for.
 WINSTEAM_USERNS_SWITCH="${WINSTEAM_BWRAP_ROOT:-}/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 winsteam_userns_restricted() {
-    [ -r "$WINSTEAM_USERNS_SWITCH" ] && read -r _ws_restricts < "$WINSTEAM_USERNS_SWITCH" \
-        && [ "$_ws_restricts" = 1 ]
+    _ws_restricts=""
+    # The value decides, not what read returns: dash meets the end of this file before a newline.
+    [ -r "$WINSTEAM_USERNS_SWITCH" ] && read -r _ws_restricts < "$WINSTEAM_USERNS_SWITCH"
+    [ "$_ws_restricts" = 1 ]
 }
 # The distribution's bubblewrap, which has a profile there; the runtime's own copy has none.
 WINSTEAM_HOST_BWRAP="${WINSTEAM_BWRAP_ROOT:-}/usr/bin/bwrap"
