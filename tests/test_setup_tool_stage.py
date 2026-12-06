@@ -65,6 +65,7 @@ class ToolStageTests(unittest.TestCase):
             "WINSTEAM_CACHE": str(self.base / "cache"),
             "WINSTEAM_STEAM_ROOT": str(self.steam),
             "WINSTEAM_APPID": "7777777",
+            "WINSTEAM_BWRAP_ROOT": str(self.base / "no-switch"),
             "WINSTEAM_COMPAT_INDEX_URL": "off",
         })
         return subprocess.run(

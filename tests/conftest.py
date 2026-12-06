@@ -46,6 +46,8 @@ os.environ["PATH"] = SUITE_BIN + os.pathsep + os.environ.get("PATH", "")
 # Which Flatpak apps the machine has is not read: both installations are folders that do not exist.
 os.environ["FLATPAK_USER_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-user")
 os.environ["FLATPAK_SYSTEM_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-system")
+# Whether this machine's AppArmor restricts user namespaces is not read either: the root has no switch.
+os.environ["WINSTEAM_BWRAP_ROOT"] = os.path.join(SUITE_ROOTS, "no-switch")
 
 
 @pytest.fixture(autouse=True)

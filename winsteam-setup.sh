@@ -140,6 +140,7 @@ pefile_from() {
 
 preflight() {
     MISSING=""
+    BWRAP_USED=""
     for c in curl tar "$WINSTEAM_PYTHON"; do
         have "$c" || need "the command $c"
     done
@@ -152,6 +153,12 @@ preflight() {
         have flatpak || need "the command flatpak"
         flatpak info "$WINSTEAM_FLATPAK_APP" >/dev/null 2>&1 \
             || need "the Steam Flatpak ($WINSTEAM_FLATPAK_APP is not installed)"
+    elif winsteam_userns_restricted; then
+        # On the host the runtime makes its own container, which takes a bubblewrap AppArmor allows.
+        BWRAP_USED=${PRESSURE_VESSEL_BWRAP:-$WINSTEAM_HOST_BWRAP}
+        _why="AppArmor on this system refuses user namespaces to the Steam Linux Runtime's own copy"
+        [ -n "${PRESSURE_VESSEL_BWRAP:-}" ] || [ -x "$WINSTEAM_HOST_BWRAP" ] \
+            || need "the package bubblewrap ($WINSTEAM_HOST_BWRAP is not there, and $_why)"
     fi
 
     if [ -n "$MISSING" ]; then
@@ -165,6 +172,8 @@ preflight() {
     say "  library to use: $ADOPT_LIB"
     say "  compat tools  : $WINSTEAM_COMPAT_DIR"
     say "  prefix        : $WINSTEAM_PREFIX_ROOT"
+    [ -z "$BWRAP_USED" ] \
+        || say "  bubblewrap    : $BWRAP_USED (AppArmor restricts user namespaces here)"
     printf '@@DONE ok preflight passed\n'
     return 0
 }

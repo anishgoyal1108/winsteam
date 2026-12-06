@@ -54,6 +54,7 @@ class AppcacheTestCase(unittest.TestCase):
             "WINSTEAM_STEAM_ROOT": str(self.steam),
             "WINSTEAM_FLATPAK": "0",
             "WINSTEAM_APPID": "7777777",
+            "WINSTEAM_BWRAP_ROOT": str(self.base / "no-switch"),
             "WINSTEAM_COMPAT_INDEX_URL": "off",
         })
         environment.update(extra)

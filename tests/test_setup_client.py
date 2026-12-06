@@ -69,6 +69,7 @@ class ClientInstallerTestCase(unittest.TestCase):
             "WINSTEAM_CACHE": str(self.cache),
             "WINSTEAM_STEAM_ROOT": str(self.steam),
             "WINSTEAM_APPID": "7777777",
+            "WINSTEAM_BWRAP_ROOT": str(self.base / "no-switch"),
             "WINSTEAM_STEAMSETUP_URL": f"file://{self.feed / 'SteamSetup.exe'}",
         })
         environment.update(extra)

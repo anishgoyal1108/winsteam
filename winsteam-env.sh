@@ -336,11 +336,29 @@ winsteam_flatpak_run() {
     fi
 }
 
+# Reads 1 where Ubuntu's AppArmor refuses user namespaces to every program it has no profile for.
+WINSTEAM_USERNS_SWITCH="${WINSTEAM_BWRAP_ROOT:-}/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+winsteam_userns_restricted() {
+    [ -r "$WINSTEAM_USERNS_SWITCH" ] && read -r _ws_restricts < "$WINSTEAM_USERNS_SWITCH" \
+        && [ "$_ws_restricts" = 1 ]
+}
+# The distribution's bubblewrap, which has a profile there; the runtime's own copy has none.
+WINSTEAM_HOST_BWRAP="${WINSTEAM_BWRAP_ROOT:-}/usr/bin/bwrap"
+
+# A runtime started on the host is told to use it there, unless the user named one.
+winsteam_runtime_bwrap() {
+    [ -z "${PRESSURE_VESSEL_BWRAP:-}" ] || return 0
+    winsteam_userns_restricted || return 0
+    [ -x "$WINSTEAM_HOST_BWRAP" ] || return 0
+    export PRESSURE_VESSEL_BWRAP="$WINSTEAM_HOST_BWRAP"
+}
+
 winsteam_run_shell() {
     _ws_script=$1; shift
     if [ "${WINSTEAM_FLATPAK:-0}" = 1 ]; then
         winsteam_flatpak_run -c "$_ws_script" _ "$@"
     else
+        winsteam_runtime_bwrap
         sh -c "$_ws_script" _ "$@"
     fi
 }
@@ -357,6 +375,7 @@ winsteam_exec_shell() {
                 -c "$_ws_script" _ "$@"
         fi
     else
+        winsteam_runtime_bwrap
         exec sh -c "$_ws_script" _ "$@"
     fi
 }

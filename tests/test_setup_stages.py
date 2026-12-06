@@ -142,6 +142,7 @@ exit 0""")
             "WINSTEAM_FLATPAK": "0",
             "WINSTEAM_TOOL": "build-1",
             "WINSTEAM_APPID": "7777777",
+            "WINSTEAM_BWRAP_ROOT": str(self.base / "no-switch"),
             "STUB_HANDLER": str(self.handler),
         })
         for key, value in extra.items():
