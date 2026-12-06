@@ -121,7 +121,7 @@ while time.monotonic() < ends:
         sys.stdout.write(text[:half])
         sys.stdout.flush()
         if half < len(text):
-            time.sleep(0.4)
+            time.sleep(0.25)
             sys.stdout.write(text[half:])
             sys.stdout.flush()
     seen = len(lines)
@@ -277,6 +277,7 @@ class Asking(Session):
 
         self.assertEqual(harness.kwin_active_window(), GAME)
         self.assertEqual(harness.kwin_cursor_pos(), (2880, 540))
+        self.assertEqual(self.asked("start"), 2, "a line that came in two parts was asked for again")
 
     def test_a_listener_that_attaches_late_hears_the_second_run(self):
         self.say("listener-misses", "1")
