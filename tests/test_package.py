@@ -90,6 +90,20 @@ class PackageFieldTests(unittest.TestCase):
 
         self.assertIn(name, (ROOT / "README.md").read_text())
 
+    def test_the_readme_installs_each_release_file_of_this_version(self):
+        version = (ROOT / "VERSION").read_text().strip()
+        readme = (ROOT / "README.md").read_text()
+
+        for command in (f"tar -xf winsteam-{version}.tar.gz && sh winsteam-{version}/install.sh",
+                        f"chmod +x WinSteam-{version}-x86_64.AppImage",
+                        f"./WinSteam-{version}-x86_64.AppImage --uninstall",
+                        f"sudo dnf install ./winsteam-{version}-1.x86_64.rpm",
+                        f"sudo apt install ./winsteam_{version}-1_amd64.deb",
+                        f"sudo pacman -U ./winsteam-{version}-1-x86_64.pkg.tar.zst",
+                        "sha256sum -c --ignore-missing SHA256SUMS"):
+            with self.subTest(command):
+                self.assertEqual(readme.count(f"`{command}`"), 1)
+
 
 def stage(*arguments, path=None, script=STAGE, **extra):
     """Run a stage.sh; one that is not there answers like a missing command."""
