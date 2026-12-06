@@ -248,6 +248,12 @@ class BuildJobTests(unittest.TestCase):
     def test_the_jobs_are_the_test_one_per_file_and_the_one_that_gathers(self):
         self.assertEqual(list(self.JOBS), ["test", *self.BUILDS, "release"])
 
+    def test_no_job_is_switched_off_and_only_the_release_number_step_has_a_condition(self):
+        self.assertEqual({name: job["if"] for name, job in self.JOBS.items() if "if" in job}, {})
+        self.assertEqual({step.get("name"): step["if"] for job in self.JOBS.values()
+                          for step in job.get("steps", []) if "if" in step},
+                         {"Set pkgrel": "${{ inputs.pkgrel != '' }}"})
+
     def test_each_file_is_built_in_a_container_of_its_own_distribution(self):
         self.assertEqual({job: self.JOBS.get(job, {}).get("container", {}).get("image") for job in self.BUILDS},
                          {"pacman": "archlinux:base-devel", "rpm": "fedora:latest", "deb": "debian:13",
@@ -320,8 +326,8 @@ class BuildJobTests(unittest.TestCase):
                 given = self.uploaded(job)
                 self.assertEqual((given.get("name"), given.get("if-no-files-found")), (name, "error"))
                 self.assertTrue(fnmatch.fnmatchcase(built, given.get("path", "")), given.get("path"))
-                self.assertEqual([other for other in ("x.rpm", "dist/x.deb", "PKGBUILD", "dist/SHA256SUMS")
-                                  if other != built and fnmatch.fnmatchcase(other, given.get("path", ""))
+                others = [*os.listdir(ROOT), "dist/x.rpm", "dist/x.deb", "dist/x.AppImage", "dist/SHA256SUMS"]
+                self.assertEqual([other for other in others if fnmatch.fnmatchcase(other, given.get("path", ""))
                                   and not other.endswith(built.rsplit(".", 1)[1])], [])
 
     def test_the_last_job_waits_for_every_build_and_takes_all_their_files(self):
