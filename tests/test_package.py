@@ -81,6 +81,9 @@ class PackageFieldTests(unittest.TestCase):
 
         self.assertEqual(assigned - declared, set())
 
+    def test_the_package_carries_the_version_of_the_release(self):
+        self.assertEqual(field("pkgver"), (ROOT / "VERSION").read_text().strip())
+
     def test_the_readme_names_the_file_makepkg_writes(self):
         name = "winsteam-{}-{}-{}.pkg.tar.zst".format(
             field("pkgver"), field("pkgrel"), array("arch")[0])

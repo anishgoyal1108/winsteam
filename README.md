@@ -15,7 +15,7 @@ It is also one launcher for the Wine compatibility layers and tools a game needs
 - **Migration.** Launch options, saves, controller layouts and non-Steam games come across from Linux Steam.
 
 ## Install
-- From a release: `sudo pacman -U winsteam-0.2.0-1-x86_64.pkg.tar.zst`. From source: `git clone https://github.com/anishgoyal1108/winsteam && cd winsteam && makepkg -si`.
+- From a release: `sudo pacman -U winsteam-0.3.0-1-x86_64.pkg.tar.zst`. From source: `git clone https://github.com/anishgoyal1108/winsteam && cd winsteam && makepkg -si`.
 - Run `winsteam`, or open **WinSteam** from the application menu. The wizard does the rest.
 - It needs a Wayland desktop and Steam for Linux (Flatpak or native) installed once. HDR switching supports KDE Plasma, Hyprland and Sway; on GNOME, turn HDR on in Settings > Displays before a launch.
 - Nothing has to be configured. Per-game settings are in the launcher; global ones are in Settings and in `~/.config/winsteam/config`.
