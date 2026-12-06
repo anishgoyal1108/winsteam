@@ -167,6 +167,25 @@ printf '%s\\n' "$*" >> {box}/menu-calls
 """
 
 
+SESSION_BUS = "unix:path=/nonexistent/a-bus-of-the-tests"
+
+ICON_SIGNAL = """#!/bin/sh
+# A dbus-send that records its arguments, the bus it was pointed at and what of the install was in place.
+box={box}
+icon=missing; [ -f "$XDG_DATA_HOME/icons/hicolor/scalable/apps/winsteam.svg" ] && icon=staged
+entry=missing; [ -f "$XDG_DATA_HOME/applications/winsteam-launcher.desktop" ] && entry=staged
+[ ! -e "$box/bus-slow" ] || sleep 1
+printf '%s\\n' "$* | bus ${{DBUS_SESSION_BUS_ADDRESS-none}} | icon $icon | entry $entry" >> "$box/bus-calls"
+[ ! -e "$box/bus-refuses" ] || {{ echo "no reply"; echo "Failed to open connection to the bus" >&2; exit 1; }}
+"""
+
+
+def icon_signal(bus=SESSION_BUS):
+    """The stand-in's record of the signal KDE's icon loaders hear, sent once the install is in place."""
+    return ("--session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0"
+            f" | bus {bus} | icon staged | entry staged")
+
+
 def quoted(path):
     return "'" + str(path).replace("'", "'\\''") + "'"
 
@@ -213,7 +232,7 @@ class InstallerBox:
         record = self.box / f"{name}-calls"
         return record.read_text().splitlines() if record.is_file() else []
 
-    def run(self, *arguments, prefix=True, cwd=None, umask=0o022, **environment):
+    def run(self, *arguments, prefix=True, cwd=None, umask=0o022, unread=False, **environment):
         """Run the installer in the box; one that is not there answers like a missing command."""
         if not self.script.is_file():
             return subprocess.CompletedProcess([], 127, "", "no install.sh")
@@ -224,8 +243,10 @@ class InstallerBox:
                "TMPDIR": str(self.scratch)}
         env.update(environment)
         env = {name: value for name, value in env.items() if value is not None}
-        return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60,
-                              umask=umask)
+        # With its output unread the call ends when the script does, whatever it left running.
+        streams = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if unread \
+            else {"capture_output": True}
+        return subprocess.run(argv, text=True, env=env, cwd=cwd, timeout=60, umask=umask, **streams)
 
     def expected(self, **folders):
         """What the manifest puts in the box, as paths from its top."""

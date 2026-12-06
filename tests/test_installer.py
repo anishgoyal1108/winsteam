@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -965,6 +966,13 @@ class GivenPythonTests(InstallerCase):
         files = dict.fromkeys((own + name for name in ("/calls", "/imports", "/pins", *more)), 0o644)
         return dict(self.box.expected(), **files, **{own + "/bin/python3": 0o755})
 
+    def test_a_running_kde_desktop_is_told_of_the_icon_once_this_way_too(self):
+        self.box.tool("dbus-send", manifest.ICON_SIGNAL)
+
+        self.given_install(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+
     def mark(self):
         (self.own / "left-from-before").write_text("old\n")
         return self.own / "left-from-before"
@@ -1265,6 +1273,107 @@ class GivenPythonTests(InstallerCase):
 
         self.assertIn("default steam.desktop x-scheme-handler/steam", self.box.calls("mime"))
         self.assertIn("steam:// links stay with steam.desktop", result.stdout)
+
+
+class IconSignalTests(InstallerCase):
+    """A running KDE desktop is told that icons changed: once per install, after the icon is in place."""
+
+    def setUp(self):
+        super().setUp()
+        self.box.tool("dbus-send", manifest.ICON_SIGNAL)
+        self.runtime = self.box.box / "run"
+        self.runtime.mkdir()
+
+    def listening(self):
+        """A socket where a session bus has one when no address is given."""
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.runtime / "bus"))
+        return f"unix:path={self.runtime}/bus"
+
+    def test_an_install_sends_the_signal_once_to_the_bus_of_the_session(self):
+        told = self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+        self.assertEqual(self.box.files(), self.box.expected())
+        self.installed("--uninstall")
+        self.assertEqual(told.stdout, self.installed().stdout)
+
+    def test_every_install_sends_it_and_an_uninstall_does_not(self):
+        self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+        self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()] * 2)
+
+        self.installed("--uninstall", DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()] * 2)
+        self.assertEqual(self.box.files(), {})
+
+    def test_without_an_address_the_bus_socket_of_the_runtime_folder_is_named(self):
+        address = self.listening()
+        for given in ({}, {"DBUS_SESSION_BUS_ADDRESS": ""}):
+            with self.subTest(given=given):
+                (self.box.box / "bus-calls").unlink(missing_ok=True)
+
+                self.installed(XDG_RUNTIME_DIR=str(self.runtime), **given)
+
+                self.assertEqual(self.box.calls("bus"), [manifest.icon_signal(address)])
+
+    def test_an_address_that_is_given_is_used_whatever_the_runtime_folder_holds(self):
+        self.listening()
+
+        self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS, XDG_RUNTIME_DIR=str(self.runtime))
+
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+
+    def test_with_no_session_bus_nothing_is_sent_and_the_install_is_the_same(self):
+        plain = self.installed().stdout
+        self.assertEqual(self.box.calls("bus"), [])
+        empty = self.box.box / "empty"
+        empty.mkdir()
+        (self.runtime / "bus").write_text("a file, not a socket\n")
+        folder = self.box.box / "folder"
+        (folder / "bus").mkdir(parents=True)
+        cases = {"an empty address": {"DBUS_SESSION_BUS_ADDRESS": ""},
+                 "an empty runtime folder name": {"XDG_RUNTIME_DIR": ""},
+                 "a runtime folder without a bus": {"XDG_RUNTIME_DIR": str(empty)},
+                 "a file named bus": {"XDG_RUNTIME_DIR": str(self.runtime)},
+                 "a folder named bus": {"XDG_RUNTIME_DIR": str(folder)},
+                 "a runtime folder that is not there": {"XDG_RUNTIME_DIR": str(self.box.box / "none")}}
+        for name, given in cases.items():
+            with self.subTest(name):
+                result = self.installed(**given)
+
+                self.assertEqual(self.box.calls("bus"), [])
+                self.assertEqual(result.stdout, plain)
+
+    def test_the_install_ends_only_once_the_signal_is_sent(self):
+        os.symlink(shutil.which("sleep"), self.box.base / "tools/sleep")
+        (self.box.box / "bus-slow").touch()
+
+        ended = self.box.run(unread=True, DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(ended.returncode, 0)
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+
+    def test_a_bus_that_refuses_changes_nothing_of_the_install(self):
+        plain = self.installed().stdout
+        (self.box.box / "bus-refuses").touch()
+
+        result = self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+        self.assertEqual(result.stdout, plain)
+        self.assertEqual(self.box.files(), self.box.expected())
+
+    def test_a_system_without_the_tool_installs_the_same(self):
+        plain = self.installed().stdout
+        (self.box.base / "tools/dbus-send").unlink()
+
+        result = self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(result.stdout, plain)
+        self.assertEqual(self.box.files(), self.box.expected())
 
 
 if __name__ == "__main__":

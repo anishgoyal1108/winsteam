@@ -37,6 +37,14 @@ class SuiteDesktopTests(unittest.TestCase):
         self.assertEqual(said.stdout.strip(),
                          str(Path(conftest.SUITE_ROOTS) / "bin/kscreen-doctor"))
 
+    def test_the_session_bus_a_test_finds_is_an_address_with_no_socket(self):
+        nowhere = Path(conftest.SUITE_ROOTS) / "no-bus"
+        self.assertEqual(os.environ.get("DBUS_SESSION_BUS_ADDRESS"), f"unix:path={nowhere}")
+        self.assertFalse(nowhere.exists())
+        said = subprocess.run(["sh", "-c", 'printf %s "$DBUS_SESSION_BUS_ADDRESS"'],
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(said.stdout, f"unix:path={nowhere}")
+
 
 class SuiteWidgetTests(unittest.TestCase):
     """What becomes of the widgets a test asks to be deleted; the tests run in the order of their names."""

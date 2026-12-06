@@ -51,6 +51,9 @@ os.environ["FLATPAK_SYSTEM_DIR"] = os.path.join(SUITE_ROOTS, "flatpak-system")
 # Whether this machine's AppArmor restricts user namespaces is not read either: the root has no switch.
 os.environ["WINSTEAM_BWRAP_ROOT"] = os.path.join(SUITE_ROOTS, "no-switch")
 
+# The session bus of whoever runs the suite is not asked or told anything: no socket is at this address.
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + os.path.join(SUITE_ROOTS, "no-bus")
+
 
 def _enter_context(case, manager):
     """Enter a context for the length of one test, as unittest itself does from Python 3.11."""

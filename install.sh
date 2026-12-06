@@ -126,6 +126,17 @@ refresh_menu() {
     fi
 }
 
+# A running KDE desktop looks into an icon folder made after it started only once it hears this signal.
+refresh_icons() {
+    _bus=${DBUS_SESSION_BUS_ADDRESS:-}
+    if [ -z "$_bus" ] && [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
+        _bus="unix:path=${XDG_RUNTIME_DIR:-}/bus"
+    fi
+    [ -n "$_bus" ] || return 0
+    DBUS_SESSION_BUS_ADDRESS=$_bus dbus-send --session --type=signal \
+        /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || :
+}
+
 # The desktop entry that opens SCHEME:// links now; nothing where xdg-mime is missing or names none.
 handler_now() {
     xdg-mime query default "x-scheme-handler/$1" 2>/dev/null || :
@@ -277,6 +288,7 @@ if [ -r "$LIBDIR/packaging/manifest" ]; then
 fi
 sh "$STAGE" --kind "$KIND" "" "$LIBDIR" "$BINDIR" "$DATADIR"
 refresh_menu
+refresh_icons
 keep_handler steam "$BEFORE_STEAM"
 keep_handler steamlink "$BEFORE_STEAMLINK"
 

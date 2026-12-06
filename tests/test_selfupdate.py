@@ -511,6 +511,18 @@ class InstallTests(InstalledCase):
         self.assertFalse((self.cache / "selfupdate").exists())
         self.assertEqual(self.update("check").returncode, 0)
 
+    def test_a_running_kde_desktop_is_told_once_that_icons_changed(self):
+        self.install()
+        self.box.tool("dbus-send", manifest.ICON_SIGNAL)
+        self.assertEqual(self.box.calls("bus"), [])
+        self.release("v1.2.0", full_release("1.2.0"))
+
+        result = self.update(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+        self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
+
     def test_the_archive_and_the_checksums_the_build_script_makes_are_what_the_updater_installs_from(self):
         tree = packages.tree_at_version(self.outside / "tree", "1.2.0")
         build = packages.BuildBox(self.outside / "build", script=tree / "packaging/build.sh", rsvg=False)
