@@ -100,6 +100,11 @@ def recording_run(calls, pgrep_rc=1, tool_rc=0, tool_stderr=""):
     return run
 
 
+def runs(calls, program):
+    """True when a recorded call names the program, as what is run or as a whole argument."""
+    return any(os.path.basename(part) == program for call in calls for part in call)
+
+
 class Fixture:
     """A throwaway Steam layout: a Linux install to migrate from, a wine prefix to migrate into."""
 
@@ -1537,10 +1542,18 @@ class SafetyTests(MigrateTestCase):
         for call in self.calls:
             self.assertIn(call[0], ("pgrep", sys.executable))
         for forbidden in ("sudo", "pkexec", "flatpak", "sh", "bash"):
-            self.assertFalse(
-                any(forbidden in part for call in self.calls for part in call),
-                forbidden,
-            )
+            self.assertFalse(runs(self.calls, forbidden), forbidden)
+
+    def test_a_program_is_recognised_by_its_name_and_not_by_letters_inside_a_path(self):
+        python = [sys.executable, "/tmp/fresh-dir/bash-it/sudoku/tool.py", "set", "570", "-push -shadows"]
+        self.assertEqual([name for name in ("sudo", "pkexec", "flatpak", "sh", "bash")
+                          if runs([["pgrep", "-x", "steam.exe"], python], name)], [])
+        for call in (["sh", "-c", "true"], ["/usr/bin/sh", "-c", "true"],
+                     [sys.executable, "tool.py", "sh"], ["env", "/bin/sh"]):
+            with self.subTest(call=call):
+                self.assertTrue(runs([python, call], "sh"))
+        self.assertTrue(runs([["/usr/bin/sudo", "true"]], "sudo"))
+        self.assertFalse(runs([], "sh"))
 
     def test_the_skip_list_covers_the_usual_regenerable_directories(self):
         for name in ("Temp", "Cache", "Caches", "GPUCache", "ShaderCache",
