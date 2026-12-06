@@ -189,10 +189,13 @@ class LaunchCase(unittest.TestCase):
         return environment
 
     def in_session(self, session):
-        """A session's processes, each with its whole command line however narrow the terminal."""
-        return subprocess.run(
-            ["ps", "-ww", "-o", "pid=,args=", "-s", str(session)],
+        """A session's processes that have not ended, each with its state and its whole command line."""
+        listed = subprocess.run(
+            ["ps", "-ww", "-o", "state=,pid=,args=", "-s", str(session)],
             capture_output=True, text=True).stdout
+        # A process that has ended stays listed, in state Z, until its parent collects it, and some never do.
+        return "".join(line for line in listed.splitlines(keepends=True)
+                       if line.split()[0] != "Z")
 
     def left_in(self, session):
         """What still runs in a session once it has had the time to empty by itself."""
@@ -255,6 +258,14 @@ class LeftoverTests(LaunchCase):
               "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(%s)', *sys.argv[2:]],\n"
               "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
 
+    # Says "up" once it holds a child that has ended, which it never collects, and one that runs.
+    FAMILY = ("import os, subprocess, sys, time; "
+              "ended = subprocess.Popen([sys.executable, '-c', '']); "
+              "os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT); "
+              "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'the-child']); "
+              "print('up', flush=True); "
+              "time.sleep(60)")
+
     def linger(self, seconds, *words):
         """Run the command that leaves a process behind; the words end that process's command line."""
         return self.run_tree(
@@ -286,6 +297,31 @@ class LeftoverTests(LaunchCase):
             self.linger(60, "x" * 150, "the-last-word")
 
         self.assertIn("x" * 150 + " the-last-word\n", str(refused.exception))
+
+    def test_a_session_lists_what_runs_a_line_each_and_not_what_has_ended(self):
+        family = subprocess.Popen([sys.executable, "-c", self.FAMILY, "the-parent"],
+                                  stdout=subprocess.PIPE, text=True, start_new_session=True)
+
+        def end():
+            os.killpg(family.pid, signal.SIGKILL)
+            family.communicate()
+        self.addCleanup(end)
+        self.assertEqual(family.stdout.readline(), "up\n")
+        states = subprocess.run(["ps", "-o", "state=", "-s", str(family.pid)],
+                                capture_output=True, text=True).stdout.split()
+
+        listed = self.in_session(family.pid)
+
+        self.assertEqual((len(states), states.count("Z")), (3, 1))
+        self.assertEqual(sorted(line.split()[-1] for line in listed.splitlines()),
+                         ["the-child", "the-parent"])
+
+    def test_a_leftover_that_runs_is_said_whatever_its_command_line_holds(self):
+        self.PATIENCE = 0.3
+        with self.assertRaises(AssertionError) as refused:
+            self.linger(60, "Z", "<defunct>")
+
+        self.assertIn("time.sleep(60) Z <defunct>\n", str(refused.exception))
 
 
 class PreloadTests(LaunchCase):
