@@ -1,24 +1,72 @@
 name: Tests
 
-# Runs on every push and pull request, and before every package build.
+# Runs on every push and pull request, and before every package build, which a release branch starts itself.
 on:
   push:
+    branches-ignore:
+      - 'rc-*'
   pull_request:
   workflow_call:
 
 jobs:
   unit:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    # Arch, the package's target: the python and PyQt6 its users get.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Arch, the first target: every optional tool, the type check and the coverage figure.
+          - name: arch
+            image: archlinux:base-devel
+            sh: bash
+            mypy: true
+            cover: --cov=. --cov=patches --cov-report=
+            install: |
+              pacman -Syu --noconfirm --needed \
+                git python python-pyqt6 qt6-svg python-pefile python-yaml \
+                python-pytest python-pytest-cov mypy desktop-file-utils xdg-utils
+          # Programs the bare image lacks, and the tools that build the RPM and the image.
+          - name: fedora
+            image: fedora:latest
+            sh: bash
+            install: |
+              dnf -y install git-core util-linux python3-pytest python3-pyqt6 qt6-qtsvg python3-pefile \
+                diffutils procps-ng xz bzip2 patch rpm-build librsvg2-tools squashfs-tools
+          # dash is sh on Debian and Ubuntu; the tool that builds and reads back the DEB is part of both.
+          - name: debian
+            image: debian:13
+            sh: dash
+            install: |
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                git ca-certificates curl procps xz-utils bzip2 patch python3-pytest python3-pytest-subtests \
+                python3-pyqt6 python3-pyqt6.qtsvg qt6-svg-plugins python3-pefile librsvg2-bin squashfs-tools
+          - name: ubuntu
+            image: ubuntu:24.04
+            sh: dash
+            install: |
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                git ca-certificates curl procps xz-utils bzip2 patch python3-pytest python3-pytest-subtests \
+                python3-pyqt6 python3-pyqt6.qtsvg python3-pefile librsvg2-bin
+          # The oldest Python an install accepts, with the modules the installer puts in a venv.
+          - name: python-3.10
+            image: python:3.10
+            sh: dash
+            install: |
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+              pip install --no-cache-dir PyQt6==6.12.1 PyQt6-Qt6==6.12.1 PyQt6-sip==13.13.1 \
+                pefile==2024.8.26 pytest
+              python3 -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
     container:
-      image: archlinux:base-devel
+      image: ${{ matrix.image }}
 
     steps:
       - name: Install the runtime and test dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            git python python-pyqt6 qt6-svg python-pefile \
-            python-pytest python-pytest-cov mypy
+        run: ${{ matrix.install }}
 
       - uses: actions/checkout@v5
 
@@ -28,6 +76,13 @@ jobs:
           useradd -m tester
           chown -R tester "$GITHUB_WORKSPACE"
 
+      # The steps and every script the suite starts with sh run under this shell.
+      - name: Show which shell sh is
+        run: |
+          is=$(readlink -f "$(command -v sh)")
+          echo "sh is $is; python3 is $(python3 --version)"
+          [ "${is##*/}" = "${{ matrix.sh }}" ]
+
       - name: Check the sources parse
         run: |
           for f in *.py winsteam/*.py winsteam/*/*.py patches/data/*.py \
@@ -35,9 +90,10 @@ jobs:
             [ -e "$f" ] || continue
             python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f"
           done
-          for f in *.sh patches/*.sh; do sh -n "$f"; done
+          for f in *.sh patches/*.sh packaging/*.sh; do sh -n "$f"; done
 
       - name: Type-check the modules mypy.ini lists
+        if: matrix.mypy
         run: mypy
 
       # A runner that ignores a failing subTest would pass this job with assertions unchecked.
@@ -62,10 +118,11 @@ jobs:
       # Widget tests drive Qt through the offscreen platform, so no display is needed.
       - name: Run the unit suite
         run: |
-          runuser -u tester -- env QT_QPA_PLATFORM=offscreen python3 -m pytest tests -q --cov=. --cov=patches --cov-report=
+          runuser -u tester -- env QT_QPA_PLATFORM=offscreen python3 -m pytest tests -q -rs ${{ matrix.cover }}
 
       # The tests are left out of the figure: counted, they would hide a drop in shipped code.
       - name: Check how much of the shipped code is covered
+        if: matrix.cover
         run: |
           runuser -u tester -- python3 -m coverage report --omit='tests/*' --show-missing \
             --fail-under=90
