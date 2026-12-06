@@ -1161,6 +1161,29 @@ class PreflightToolTests(SetupStagesTestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
+class PreflightRootTests(SetupStagesTestCase):
+    """What the preflight takes for a Steam installation when no setting names one."""
+
+    def preflight(self):
+        result = self.setup("preflight", WINSTEAM_STEAM_ROOT=None,
+                            FLATPAK_USER_DIR=str(self.base / "no-flatpak-user"),
+                            FLATPAK_SYSTEM_DIR=str(self.base / "no-flatpak-system"))
+        return result.stdout + result.stderr
+
+    def test_a_client_that_never_signed_in_is_a_steam_installation(self):
+        root = self.user / ".local" / "share" / "Steam"
+        (root / "config").mkdir(parents=True)
+        (root / "steam.sh").write_text("")
+
+        self.assertNotIn("a Steam installation", self.preflight())
+
+    def test_a_home_without_a_client_is_told_that_one_is_missing(self):
+        (self.user / ".local" / "share" / "Steam" / "ubuntu12_32").mkdir(parents=True)
+
+        self.assertIn("a Steam installation (none was found; WINSTEAM_STEAM_ROOT names one)",
+                      self.preflight())
+
+
 class PreflightModuleTests(SetupStagesTestCase):
     """What a copy whose Python lacks pefile is told, by the route the copy came."""
 

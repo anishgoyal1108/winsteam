@@ -114,7 +114,7 @@ winsteam_flatpak_installed() {
 
 # The Steam root is chosen by installed-game count, as _pick_steam_root() in winsteam/env.py does.
 if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
-    _ws_best=""; _ws_best_n=-1
+    _ws_best=""; _ws_best_n=-2
     _ws_fp=0; winsteam_flatpak_installed && _ws_fp=1
     for _c in \
         ".var/app/com.valvesoftware.Steam/.local/share/Steam" \
@@ -127,8 +127,16 @@ if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
     do
         # What an uninstalled Flatpak app left behind is not an installation.
         case "$_ws_fp:$_c" in 0:.var/app/*) continue ;; esac
-        [ -d "$HOME/$_c/steamapps" ] || continue
-        _ws_n=$(ls -1 "$HOME/$_c/steamapps"/*.acf 2>/dev/null | wc -l)
+        # Any one of these makes it an installation, as STEAM_ROOT_MARKERS in winsteam/env.py says.
+        _ws_is=0
+        for _ws_m in steamapps userdata config steam.sh; do
+            [ -e "$HOME/$_c/$_ws_m" ] && _ws_is=1
+        done
+        [ "$_ws_is" = 1 ] || continue
+        # An installation without a library counts below every one that has a library.
+        _ws_n=-1
+        [ -d "$HOME/$_c/steamapps" ] \
+            && _ws_n=$(ls -1 "$HOME/$_c/steamapps"/*.acf 2>/dev/null | wc -l)
         if [ "$_ws_n" -gt "$_ws_best_n" ]; then
             _ws_best=$_c; _ws_best_n=$_ws_n
         fi
@@ -143,7 +151,7 @@ if [ -z "${WINSTEAM_STEAM_ROOT:-}" ]; then
             *) WINSTEAM_STEAM_ROOT=$_ws_real ;;
         esac
     fi
-    unset _ws_best _ws_best_n _ws_n _ws_real _ws_fp
+    unset _ws_best _ws_best_n _ws_n _ws_real _ws_fp _ws_m _ws_is
 fi
 export WINSTEAM_STEAM_ROOT
 

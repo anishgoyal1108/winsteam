@@ -5,12 +5,12 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from winsteam.env import STEAM_ROOT_CANDIDATES, in_flatpak_data, root_path
+from winsteam.env import STEAM_ROOT_CANDIDATES, STEAM_ROOT_MARKERS, in_flatpak_data, root_path
 
 from winsteam.steamfiles import vdf_unescape
 
 # One marker per piece of evidence; the check is scored because no single marker is required.
-MARKERS = ("steamapps", "userdata", "config", "steam.sh")
+MARKERS = STEAM_ROOT_MARKERS
 
 HINT = (
     "A Steam folder contains a 'steamapps' directory (your games), and usually "

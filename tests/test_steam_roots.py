@@ -19,6 +19,8 @@ NATIVE = ".local/share/Steam"
 OLDER = ".steam/steam"
 DEBIAN = ".steam/debian-installation"
 SNAP = "snap/steam/common/.local/share/Steam"
+# What a Steam folder may hold; a client that never signed in has the last two alone.
+SIGNS = ("steamapps", "userdata", "config", "steam.sh")
 # What winsteam-env.sh runs, for a PATH that holds these and no flatpak.
 SHELL_TOOLS = ("sh", "ls", "wc", "dirname", "sed", "awk", "head", "grep", "tr", "cat")
 # The sh of the machine that runs the tests, which a PATH made for a test does not change.
@@ -37,6 +39,14 @@ def shell_candidates():
             break
         found.append(line.strip().rstrip("\\").strip().strip('"'))
     return found
+
+
+def shell_markers():
+    """The names winsteam-env.sh takes for the sign of an installation."""
+    start = "for _ws_m in "
+    line = next((line.strip() for line in (ROOT / "winsteam-env.sh").read_text().splitlines()
+                 if line.strip().startswith(start)), start)
+    return line[len(start):].split(";")[0].split()
 
 
 class RootCase(unittest.TestCase):
@@ -197,6 +207,93 @@ class EveryFolderTests(RootCase):
         typed = str(self.home / OLDER)
 
         self.assertEqual(self.both(WINSTEAM_STEAM_ROOT=typed), (typed, "0"))
+
+
+class NeverSignedInTests(RootCase):
+    """A client that was started and never signed in has no library yet, and is an installation."""
+
+    def bare(self, relative, *signs, home=None):
+        """A Steam folder that holds only the named things, each as the client makes it."""
+        root = (home or self.home) / relative
+        root.mkdir(parents=True)
+        for sign in signs:
+            if sign == "steam.sh":
+                (root / sign).write_text("")
+            else:
+                (root / sign).mkdir()
+        return root
+
+    def test_the_shell_and_the_wizard_know_the_signs_python_knows(self):
+        self.assertEqual(getattr(winsteam.env, "STEAM_ROOT_MARKERS", None), SIGNS)
+        self.assertEqual(shell_markers(), list(SIGNS))
+        self.assertIs(detect.MARKERS, winsteam.env.STEAM_ROOT_MARKERS)
+
+    def test_a_client_with_its_settings_and_no_library_is_the_root(self):
+        root = self.bare(NATIVE, "config", "steam.sh")
+
+        self.assertEqual(self.both(), (str(root), "0"))
+        self.assertEqual(self.detected(), [str(root)])
+        self.assertEqual(self.libraries(), [str(root)])
+
+    def test_any_one_sign_is_enough(self):
+        for sign in SIGNS:
+            with self.subTest(sign=sign), tempfile.TemporaryDirectory() as directory:
+                home = Path(os.path.realpath(directory))
+                root = self.bare(DEBIAN, sign, home=home)
+
+                self.assertEqual(self.both(home), (str(root), "0"))
+                self.assertEqual(self.detected(home), [str(root)])
+
+    def test_a_folder_with_none_of_the_signs_is_no_installation(self):
+        root = self.bare(NATIVE)
+        (root / "ubuntu12_32").mkdir()
+        (root / "steamapps.old").mkdir()
+        (root / "steam.sh.txt").write_text("")
+
+        self.assertEqual(self.both(), ("", "0"))
+        self.assertEqual(self.detected(), [])
+
+    def test_a_library_without_a_game_beats_an_earlier_client_that_never_signed_in(self):
+        self.bare(NATIVE, "userdata", "config", "steam.sh")
+        later = self.steam(DEBIAN)
+
+        self.assertEqual(self.both(), (str(later), "0"))
+
+    def test_a_file_named_like_the_library_folder_is_no_library(self):
+        earlier = self.bare(NATIVE)
+        (earlier / "steamapps").write_text("")
+        later = self.steam(DEBIAN)
+
+        self.assertEqual(self.both(), (str(later), "0"))
+        shutil.rmtree(later)
+        self.assertEqual(self.both(), (str(earlier), "0"))
+
+    def test_of_two_that_never_signed_in_the_earlier_folder_wins(self):
+        earlier = self.bare(OLDER, "config")
+        self.bare(SNAP, "userdata", "config", "steam.sh")
+
+        self.assertEqual(self.both(), (str(earlier), "0"))
+
+    def test_its_links_lead_to_its_one_folder(self):
+        root = self.bare(NATIVE, "config", "steam.sh")
+        self.link(OLDER, root)
+        self.link(".steam/root", root)
+
+        self.assertEqual(self.both(), (str(root), "0"))
+        self.assertEqual(self.detected(), [str(root)])
+
+    def test_what_an_uninstalled_flatpak_left_is_still_no_installation(self):
+        self.flatpak_command()
+        self.bare(FLATPAK, "userdata", "config", "steam.sh")
+
+        self.assertEqual(self.both(), ("", "0"))
+
+    def test_an_installed_flatpak_that_never_signed_in_is_the_flatpak_root(self):
+        self.flatpak_command()
+        self.flatpak_has(self.flatpak_user)
+        root = self.bare(FLATPAK, "config")
+
+        self.assertEqual(self.both(), (str(root), "1"))
 
 
 class LinkedRootTests(RootCase):

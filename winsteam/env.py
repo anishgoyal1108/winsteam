@@ -137,6 +137,8 @@ STEAM_ROOT_CANDIDATES = (
     ".steam/debian-installation",
     "snap/steam/common/.local/share/Steam",
 )
+# Any one of these makes a folder a Steam installation: a client that never signed in has no library.
+STEAM_ROOT_MARKERS = ("steamapps", "userdata", "config", "steam.sh")
 
 
 def in_flatpak_data(path: str | Path) -> bool:
@@ -165,18 +167,21 @@ def flatpak_app_installed(app: str, home: Path) -> bool:
 
 def _pick_steam_root(home: Path, sandboxed: bool) -> str | None:
     """Pick the Steam installation with the most installed games, as winsteam-env.sh does."""
-    best, best_n = None, -1
+    best, best_n = None, -2
     for rel in STEAM_ROOT_CANDIDATES:
         # What an uninstalled Flatpak app left behind is not an installation.
         if in_flatpak_data(rel) and not sandboxed:
             continue
         c = home / rel
-        if not (c / "steamapps").is_dir():
+        if not any(os.path.exists(c / marker) for marker in STEAM_ROOT_MARKERS):
             continue
-        try:
-            n = len(list((c / "steamapps").glob("*.acf")))
-        except OSError:
-            n = 0
+        # An installation without a library counts below every one that has a library.
+        n = -1
+        if (c / "steamapps").is_dir():
+            try:
+                n = len(list((c / "steamapps").glob("*.acf")))
+            except OSError:
+                n = 0
         if n > best_n:
             best, best_n = str(c), n
     return root_path(best) if best is not None else None
