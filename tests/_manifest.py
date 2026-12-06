@@ -135,8 +135,8 @@ OWN_PYTHON = """#!/bin/sh
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 printf '%s\\n' "$*" >> "$here/calls"
 case "$1 $2" in
-    "-c import "*) [ -e "$here/imports" ] || { echo "ImportError: no module here" >&2; exit 1; } ;;
-    "-m pip") [ ! -e "$here/pip-fails" ] || exit 1; : > "$here/imports" ;;
+    "-c import "*) [ -e "$here/imports" ] || { printf '%s\\n' "Traceback:" "no module of that name here" >&2; exit 1; } ;;
+    "-m pip") echo "pip: installing"; [ ! -e "$here/pip-fails" ] || exit 1; : > "$here/imports" ;;
     *) exit 64 ;;
 esac
 """

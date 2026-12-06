@@ -1067,6 +1067,7 @@ class ImageInstallTests(ImageCase):
         self.assertEqual(self.update().returncode, 1)
 
         self.assertIn("the Python of the image", (self.python / "bin/python3").read_text())
+        self.assertEqual([path.name for path in self.python.iterdir()], ["bin"])
         self.assertFalse((self.box.lib / "python.old").exists())
 
 

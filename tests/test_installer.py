@@ -1002,7 +1002,7 @@ class GivenPythonTests(InstallerCase):
         (self.given / "imports").unlink()
 
         self.refused(f"install.sh: the Python in {self.given} does not import PyQt6.QtWidgets, "
-                     "PyQt6.QtSvg, pefile (ImportError: no module here); nothing was changed\n",
+                     "PyQt6.QtSvg, pefile (no module of that name here); nothing was changed\n",
                      "--python", str(self.given))
 
         self.assertEqual(self.box.files(), {})
@@ -1021,6 +1021,13 @@ class GivenPythonTests(InstallerCase):
 
         self.assertEqual(self.box.files(), {})
         self.assertFalse(self.box.lib.exists())
+
+    def test_a_copy_that_ends_badly_is_not_used_though_what_it_left_imports(self):
+        self.failing_copy(f'{shutil.which("cp")} -R "$2" "$3"; exit 1')
+
+        self.refused("install.sh: could not copy the Python of this release", "--python", str(self.given))
+
+        self.assertEqual(self.box.files(), {})
 
     def test_a_copy_that_does_not_import_is_not_put_in_place_of_the_one_that_is_there(self):
         self.given_install()
@@ -1070,12 +1077,13 @@ class GivenPythonTests(InstallerCase):
         self.assertEqual(self.box.files(), self.with_python())
 
     def test_without_pins_on_either_side_the_python_is_copied_again(self):
-        for missing in ("given", "own"):
+        for missing in (("given",), ("own",), ("given", "own")):
             with self.subTest(missing):
                 (self.given / "pins").write_text("the builds of one image\n")
                 self.given_install()
                 mark = self.mark()
-                (getattr(self, missing) / "pins").unlink()
+                for side in missing:
+                    (getattr(self, side) / "pins").unlink()
 
                 self.given_install()
 
@@ -1086,6 +1094,16 @@ class GivenPythonTests(InstallerCase):
         for name in ("python.new", "python.old"):
             (self.box.lib / name / "bin").mkdir(parents=True)
             (self.box.lib / name / "stale").write_text("stale\n")
+        (self.given / "pins").write_text("other builds\n")
+
+        self.given_install()
+
+        self.assertEqual(self.box.files(), self.with_python())
+
+    def test_a_plain_file_where_a_stopped_run_would_leave_a_folder_is_cleared_too(self):
+        self.given_install()
+        for name in ("python.new", "python.old"):
+            (self.box.lib / name).write_text("not a folder\n")
         (self.given / "pins").write_text("other builds\n")
 
         self.given_install()

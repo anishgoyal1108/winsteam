@@ -1,9 +1,11 @@
 """The RPM spec, the DEB control file, the image's entry script and the script that builds all three."""
+import http.server
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -520,7 +522,7 @@ class ImageBuildTests(ImageFixture):
         self.assertEqual(Path(arguments[0]).name, "image")
         self.assertEqual(Path(arguments[0]).parent.parent, self.box.scratch)
         self.assertEqual(Path(arguments[1]).parent, Path(arguments[0]).parent)
-        self.assertEqual(result.stderr, "mksquashfs: packing\n")
+        self.assertEqual(result.stderr, "pip: installing\nmksquashfs: packing\n")
 
     def test_the_image_is_the_runtime_with_the_packed_folder_behind_it_and_can_be_run(self):
         result = self.built("appimage")
@@ -557,6 +559,25 @@ class ImageBuildTests(ImageFixture):
 
     def test_a_download_that_fails_ends_the_build(self):
         (self.base / "served/runtime-x86_64").unlink()
+
+        self.refused("build.sh: could not download runtime-x86_64\n")
+
+    def test_an_address_that_answers_with_an_error_is_a_failed_download_not_a_wrong_file(self):
+        class NotThere(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(404)
+
+            def log_message(self, *_words):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), NotThere)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        self.offer(packages.downloads()[:3],
+                   more=f"runtime {'0' * 64} runtime-x86_64 http://127.0.0.1:{port}/not/there/runtime-x86_64\n")
 
         self.refused("build.sh: could not download runtime-x86_64\n")
 
