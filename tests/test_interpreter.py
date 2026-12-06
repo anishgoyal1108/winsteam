@@ -330,7 +330,7 @@ class NoBarePythonTests(unittest.TestCase):
                 self.assertEqual(self.CALL.findall((ROOT / name).read_text()), [])
 
     def test_the_scripts_that_need_python_run_the_chosen_one(self):
-        expected = {"run-winsteam-safe.sh": 4, "winsteam-cef.sh": 1, "winsteam-game.sh": 14,
+        expected = {"run-winsteam-safe.sh": 4, "winsteam-cef.sh": 1, "winsteam-game.sh": 15,
                     "winsteam-setup.sh": 15, "winsteam-update.sh": 8}
 
         for name, count in expected.items():
