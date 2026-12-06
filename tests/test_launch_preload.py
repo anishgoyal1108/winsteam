@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.test_renderer_cli import PE32, PE64, write_pe
 
@@ -187,13 +188,17 @@ class LaunchCase(unittest.TestCase):
         environment.update(extra)
         return environment
 
+    def in_session(self, session):
+        """A session's processes, each with its whole command line however narrow the terminal."""
+        return subprocess.run(
+            ["ps", "-ww", "-o", "pid=,args=", "-s", str(session)],
+            capture_output=True, text=True).stdout
+
     def left_in(self, session):
         """What still runs in a session once it has had the time to empty by itself."""
         deadline = time.monotonic() + self.PATIENCE
         while True:
-            left = subprocess.run(
-                ["ps", "-o", "pid=,args=", "-s", str(session)],
-                capture_output=True, text=True).stdout
+            left = self.in_session(session)
             if not left or time.monotonic() >= deadline:
                 return left
             time.sleep(0.05)
@@ -247,11 +252,13 @@ class LeftoverTests(LaunchCase):
     # Writes its pid down, then starts a process that outlives it and holds no pipe of the test.
     LINGER = ("import os, subprocess, sys\n"
               "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
-              "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(%s)'],\n"
+              "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(%s)', *sys.argv[2:]],\n"
               "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
 
-    def linger(self, seconds):
-        return self.run_tree([sys.executable, "-c", self.LINGER % seconds, str(self.base / "pid")])
+    def linger(self, seconds, *words):
+        """Run the command that leaves a process behind; the words end that process's command line."""
+        return self.run_tree(
+            [sys.executable, "-c", self.LINGER % seconds, str(self.base / "pid"), *words])
 
     def test_a_process_that_ends_a_moment_after_the_command_is_not_a_leftover(self):
         code, _output = self.linger(0.6)
@@ -267,13 +274,18 @@ class LeftoverTests(LaunchCase):
         self.assertIn("time.sleep(60)", str(refused.exception))
         session = (self.base / "pid").read_text()
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            still = subprocess.run(["ps", "-o", "args=", "-s", session],
-                                   capture_output=True, text=True).stdout
-            if "time.sleep(60)" not in still:
-                break
+        while self.in_session(session) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertNotIn("time.sleep(60)", still)
+        self.assertEqual(self.in_session(session), "")
+
+    def test_a_leftover_is_named_by_its_whole_command_line_in_a_narrow_terminal(self):
+        self.PATIENCE = 0.3
+        # A listing is cut at the width the environment names, and at 132 columns with one "w".
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "24"}), \
+                self.assertRaises(AssertionError) as refused:
+            self.linger(60, "x" * 150, "the-last-word")
+
+        self.assertIn("x" * 150 + " the-last-word\n", str(refused.exception))
 
 
 class PreloadTests(LaunchCase):
