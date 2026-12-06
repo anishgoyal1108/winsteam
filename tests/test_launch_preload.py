@@ -11,6 +11,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.test_renderer_cli import PE32, PE64, write_pe
+
 ROOT = Path(__file__).resolve().parents[1]
 APPID = "220"
 LIBRARY = "libgamemodeauto.so.0"
@@ -456,6 +458,129 @@ class ClientLibraryTests(LaunchCase):
         self.assertEqual(self.preloads(CLIENT), {PRELOAD})
         self.assertNotIn("was not found", output)
         self.assertEqual(self.preloads("flatpak"), {""})
+
+
+class WordSizeTests(LaunchCase):
+    """A 32-bit game registers only where a 32-bit library is installed, and the launch says which it is."""
+
+    PROMISE = "  gamemode: game will register itself (libgamemodeauto and libgamemode preloaded)\n"
+    ALONE = ("  gamemode: this game is 32-bit and the 32-bit GameMode library is not installed, so only "
+             "the client registers, not the game itself (the package: gamemode.i686 on Fedora, "
+             "libgamemodeauto0:i386 on Debian and Ubuntu, lib32-gamemode on Arch)\n")
+    NOTED = "gamemode: 32-bit game without a 32-bit libgamemodeauto.so.0, the game itself will not register\n"
+
+    def system(self, *folders, link=None):
+        """A system whose GameMode libraries are in these folders; /usr/lib64 is a link where one is named."""
+        shutil.rmtree(self.base / "root", ignore_errors=True)
+        self.record.unlink(missing_ok=True)
+        for folder in folders:
+            (self.base / "root" / folder).mkdir(parents=True, exist_ok=True)
+            for name in (LIBRARY, CLIENT_LIBRARY):
+                (self.base / "root" / folder / name).write_text("")
+        if link:
+            (self.base / "root" / "usr" / "lib64").symlink_to(link)
+
+    def game_for(self, machine):
+        """The game installed, its one executable built for this machine."""
+        apps = self.steam / "steamapps"
+        write_pe(apps / "common" / "Fixture Game" / "game.exe", machine)
+        (apps / f"appmanifest_{APPID}.acf").write_text(
+            '"AppState"\n{\n'
+            f'\t"appid"\t\t"{APPID}"\n\t"name"\t\t"Fixture Game"\n'
+            '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Fixture Game"\n}\n')
+
+    def said(self, output):
+        """The lines of a launch about GameMode."""
+        return "".join(line for line in output.splitlines(keepends=True) if "gamemode:" in line)
+
+    def log(self):
+        return (self.base / "state" / "logs" / "winsteam-game.log").read_text()
+
+    def test_beside_the_64_bit_library_alone_a_32_bit_game_is_told_it_will_not_register(self):
+        for folder in ("usr/lib64", "usr/lib/x86_64-linux-gnu"):
+            with self.subTest(folder=folder):
+                self.system(folder)
+                self.game_for(PE32)
+
+                output = self.launch()
+
+                self.assertEqual(self.said(output), self.ALONE)
+                self.assertIn(self.NOTED, self.log())
+
+    def test_the_client_is_started_with_the_preload_all_the_same(self):
+        self.system("usr/lib64")
+        self.game_for(PE32)
+
+        self.launch()
+
+        self.assertEqual(self.preloads(CLIENT), {PRELOAD})
+        self.assertIn(f"gamemode via LD_PRELOAD={PRELOAD}\n", self.log())
+
+    def test_a_usr_lib_that_holds_the_64_bit_libraries_is_not_a_32_bit_folder(self):
+        for name, link in (("a /usr/lib64 that is a link to it", "lib"), ("no /usr/lib64", None)):
+            with self.subTest(system=name):
+                self.system("usr/lib", link=link)
+                self.game_for(PE32)
+
+                self.assertEqual(self.said(self.launch()), self.ALONE)
+
+    def test_a_64_bit_game_keeps_the_promise(self):
+        self.system("usr/lib64")
+        self.game_for(PE64)
+
+        output = self.launch()
+
+        self.assertEqual(self.said(output), self.PROMISE)
+        self.assertNotIn("32-bit", self.log())
+
+    def test_a_game_whose_word_size_is_not_known_keeps_the_promise(self):
+        self.system("usr/lib64")
+
+        self.assertEqual(self.said(self.launch()), self.PROMISE)
+
+    def test_a_32_bit_game_keeps_the_promise_wherever_the_32_bit_library_is_installed(self):
+        for folders, link in ((("usr/lib64", "usr/lib"), None),
+                              (("usr/lib/x86_64-linux-gnu", "usr/lib/i386-linux-gnu"), None),
+                              (("usr/lib", "usr/lib32"), "lib")):
+            with self.subTest(folders=folders):
+                self.system(*folders, link=link)
+                self.game_for(PE32)
+
+                output = self.launch()
+
+                self.assertEqual(self.said(output), self.PROMISE)
+                self.assertNotIn("32-bit", self.log())
+
+    def test_only_the_library_that_registers_the_game_counts_as_the_32_bit_one(self):
+        for folder in ("usr/lib32", "usr/lib/i386-linux-gnu", "usr/lib"):
+            for other in (CLIENT_LIBRARY, "libgamemodeauto.so.9"):
+                with self.subTest(folder=folder, other=other):
+                    self.system("usr/lib64")
+                    (self.base / "root" / folder).mkdir(parents=True, exist_ok=True)
+                    (self.base / "root" / folder / other).write_text("")
+                    self.game_for(PE32)
+
+                    self.assertEqual(self.said(self.launch()), self.ALONE)
+
+    def test_a_system_without_the_client_library_is_told_that_and_nothing_more(self):
+        self.system()
+        (self.base / "root" / "usr" / "lib64").mkdir(parents=True)
+        (self.base / "root" / "usr" / "lib64" / LIBRARY).write_text("")
+        self.game_for(PE32)
+
+        said = self.said(self.launch())
+
+        self.assertIn("libgamemode.so.0 was not found", said)
+        self.assertEqual(said.count("gamemode:"), 1)
+
+    def test_under_flatpak_the_hosts_folders_are_not_asked(self):
+        self.system("usr/lib64")
+        self.game_for(PE32)
+
+        output = self.launch(WINSTEAM_FLATPAK="1")
+
+        self.assertEqual(self.said(output), self.PROMISE)
+        self.assertNotIn("32-bit", self.log())
 
 
 class FlatpakPreloadTests(LaunchCase):

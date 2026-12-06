@@ -257,6 +257,14 @@ gamemode_library() {
     done
     return 1
 }
+# Whether a library is where a distribution keeps its 32-bit ones: /usr/lib only beside its own /usr/lib64.
+gamemode_library32() {
+    for _gl in /usr/lib32 /usr/lib/i386-linux-gnu; do
+        [ -e "${WINSTEAM_GAMEMODE_ROOT:-}$_gl/$1" ] && return 0
+    done
+    [ -d "${WINSTEAM_GAMEMODE_ROOT:-}/usr/lib64" ] && [ ! -L "${WINSTEAM_GAMEMODE_ROOT:-}/usr/lib64" ] \
+        && [ -e "${WINSTEAM_GAMEMODE_ROOT:-}/usr/lib/$1" ]
+}
 if [ "$GAME_GAMEMODE" = "1" ]; then
     if command -v gamemoderun >/dev/null 2>&1 || gamemode_library libgamemodeauto.so.0; then
         # Not a variable of the game: the wrapper preloads it into the client alone.
@@ -264,7 +272,14 @@ if [ "$GAME_GAMEMODE" = "1" ]; then
         # Inside the runtime the first library cannot open the second, so it goes in already loaded.
         if [ "${WINSTEAM_FLATPAK:-0}" = 1 ] || gamemode_library libgamemode.so.0; then
             GAME_PRELOAD=libgamemodeauto.so.0:libgamemode.so.0
-            echo "  gamemode: game will register itself (libgamemodeauto and libgamemode preloaded)"
+            # A 32-bit game loads only a 32-bit library; what a Steam Flatpak holds is not looked at.
+            if [ "${WINSTEAM_FLATPAK:-0}" != 1 ] && ! gamemode_library32 libgamemodeauto.so.0 \
+               && [ "$("$WINSTEAM_PYTHON" "$DIR/winsteam_renderer.py" bitness "$APPID" 2>>"$LOG")" = 32 ]; then
+                echo "  gamemode: this game is 32-bit and the 32-bit GameMode library is not installed, so only the client registers, not the game itself (the package: gamemode.i686 on Fedora, libgamemodeauto0:i386 on Debian and Ubuntu, lib32-gamemode on Arch)"
+                log "gamemode: 32-bit game without a 32-bit libgamemodeauto.so.0, the game itself will not register"
+            else
+                echo "  gamemode: game will register itself (libgamemodeauto and libgamemode preloaded)"
+            fi
         else
             echo "  gamemode: libgamemode.so.0 was not found, so only libgamemodeauto is preloaded; inside the Steam Linux Runtime the game may not register"
         fi
