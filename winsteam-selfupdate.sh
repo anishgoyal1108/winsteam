@@ -211,7 +211,7 @@ cmd_install() {
     # The previous tree is kept for rollback; nothing is replaced unless that copy is complete.
     _bk="$WINSTEAM_STATE/winsteam-previous-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$_bk/lib" || die "cannot create $_bk"
-    # A Python of the copy's own stays where it is: the installer keeps one that works or swaps in a whole one.
+    # A Python of the copy's own stays: the installer keeps one that works or swaps in a whole one.
     for _e in "$WINSTEAM_HOME"/* "$WINSTEAM_HOME"/.[!.]*; do
         [ -e "$_e" ] || [ -L "$_e" ] || continue
         case "$_e" in "$WINSTEAM_HOME/venv"|"$WINSTEAM_HOME/python") continue ;; esac
