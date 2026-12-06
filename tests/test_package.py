@@ -179,6 +179,14 @@ class ManifestTests(unittest.TestCase):
             "patches/data/wine-cross-gpu-cef/win32u.so": "755",
             "patches/data/wine-cross-gpu-cef/winewayland.so": "755"})
 
+    def test_only_a_file_installed_to_be_run_starts_with_an_interpreter_line(self):
+        plain = [words[0] for words in manifest.of_kind("data") if len(words) == 1]
+
+        self.assertGreaterEqual(len(plain), 80)
+        self.assertEqual([name for name in plain if (ROOT / name).read_bytes()[:2] == b"#!"], [])
+        self.assertEqual([name for name in manifest.modules()
+                          if (ROOT / name).read_bytes()[:2] != b"#!"], [])
+
     def test_the_interface_icons_the_marks_the_version_the_licence_and_the_list_are_data(self):
         data = self.listed("data")
         icons = {f"icons/{path.name}" for path in (ROOT / "icons").glob("*.svg")}

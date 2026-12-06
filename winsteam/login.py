@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tell whether an account is signed in to the Windows Steam client."""
 import json
 import re

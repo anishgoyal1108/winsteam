@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Find existing Linux Steam installs and describe their contents so setup can offer migration."""
 import json
 import re
