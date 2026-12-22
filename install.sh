@@ -137,6 +137,15 @@ refresh_icons() {
         /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || :
 }
 
+# GTK looks for icons in this cache, not in the folder, unless the folder is newer by a whole second.
+outdate_icon_cache() {
+    _theme="$DATADIR/icons/hicolor"
+    [ -e "$_theme/icon-theme.cache" ] || return 0
+    touch -t 200001010000 "$_theme/icon-theme.cache" 2>/dev/null || :
+    # A program that runs looks again once the folder has changed.
+    touch "$_theme" 2>/dev/null || :
+}
+
 # The desktop entry that opens SCHEME:// links now; nothing where xdg-mime is missing or names none.
 handler_now() {
     xdg-mime query default "x-scheme-handler/$1" 2>/dev/null || :
@@ -288,6 +297,7 @@ if [ -r "$LIBDIR/packaging/manifest" ]; then
 fi
 sh "$STAGE" --kind "$KIND" "" "$LIBDIR" "$BINDIR" "$DATADIR"
 refresh_menu
+outdate_icon_cache
 refresh_icons
 keep_handler steam "$BEFORE_STEAM"
 keep_handler steamlink "$BEFORE_STEAMLINK"

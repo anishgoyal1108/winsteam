@@ -19,7 +19,7 @@ STAGING_TOOLS = (
 )
 
 # What the installer calls beyond them.
-INSTALLER_TOOLS = ("mv",)
+INSTALLER_TOOLS = ("mv", "touch")
 
 RSVG_STAND_IN = (
     "#!/bin/sh\n"
@@ -193,6 +193,22 @@ def icon_signal(bus=SESSION_BUS):
     """The stand-in's record of the signal KDE's icon loaders hear, sent once the install is in place."""
     return ("--session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0"
             f" | bus {bus} | icon staged | entry staged")
+
+
+def icon_cache(data, at):
+    """The icon cache of a data folder, and the folder it is in, both last changed at that time."""
+    theme = Path(data) / "icons/hicolor"
+    theme.mkdir(parents=True, exist_ok=True)
+    cache = theme / "icon-theme.cache"
+    cache.write_bytes(b"icons that were here once")
+    for path in (cache, theme):
+        os.utime(path, (at, at))
+    return cache
+
+
+def gtk_trusts(cache):
+    """Whether GTK takes its icons from the cache: it does unless the folder is newer by a whole second."""
+    return int(cache.stat().st_mtime) >= int(cache.parent.stat().st_mtime)
 
 
 def quoted(path):

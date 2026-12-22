@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -973,6 +974,14 @@ class GivenPythonTests(InstallerCase):
 
         self.assertEqual(self.box.calls("bus"), [manifest.icon_signal()])
 
+    def test_an_icon_cache_from_before_is_not_trusted_after_this_way_in_either(self):
+        self.given_install()
+        cache = manifest.icon_cache(self.box.data, time.time())
+
+        self.given_install()
+
+        self.assertFalse(manifest.gtk_trusts(cache))
+
     def mark(self):
         (self.own / "left-from-before").write_text("old\n")
         return self.own / "left-from-before"
@@ -1374,6 +1383,134 @@ class IconSignalTests(InstallerCase):
 
         self.assertEqual(result.stdout, plain)
         self.assertEqual(self.box.files(), self.box.expected())
+
+
+TOUCH = """#!/bin/sh
+# A touch that records its last argument and whether the icon was in place, and fails where it is told to.
+box={box}
+for last; do :; done
+icon=missing; [ -f "$XDG_DATA_HOME/icons/hicolor/scalable/apps/winsteam.svg" ] && icon=staged
+printf '%s\\n' "${{last##*/}} | icon $icon" >> "$box/touch-calls"
+[ ! -e "$box/touch-refuses-${{last##*/}}" ] || {{ echo "touch: Permission denied" >&2; exit 1; }}
+exec {real} "$@"
+"""
+
+LATE_SIGNAL = """#!/bin/sh
+# A dbus-send that records whether the icon cache was outdated when the desktop was told.
+theme="$XDG_DATA_HOME/icons/hicolor"
+if [ "$theme/icon-theme.cache" -ot "$theme" ]; then echo outdated; else echo trusted; fi >> {box}/bus-calls
+"""
+
+
+class IconCacheTests(InstallerCase):
+    """GTK reads icons from a cache in the folder, so one from before an install is not trusted after it."""
+
+    def recording(self):
+        self.box.tool("touch", TOUCH.replace("{real}", shutil.which("touch")))
+
+    def test_whatever_its_date_the_cache_from_before_an_update_is_not_trusted_after_it(self):
+        self.installed()
+        for name, seconds in {"an hour old": -3600, "of this second": 0, "of an hour from now": 3600}.items():
+            with self.subTest(name):
+                cache = manifest.icon_cache(self.box.data, time.time() + seconds)
+                self.assertTrue(manifest.gtk_trusts(cache))
+
+                self.installed()
+
+                self.assertFalse(manifest.gtk_trusts(cache))
+
+    def test_the_cache_another_program_made_is_not_trusted_after_the_first_install(self):
+        cache = manifest.icon_cache(self.box.data, time.time() + 3600)
+
+        self.installed()
+
+        self.assertFalse(manifest.gtk_trusts(cache))
+
+    def test_what_the_cache_holds_is_kept(self):
+        cache = manifest.icon_cache(self.box.data, time.time())
+        before = cache.read_bytes()
+
+        self.installed()
+
+        self.assertTrue(cache.is_file())
+        self.assertEqual(cache.read_bytes(), before)
+
+    def test_the_folder_is_seen_to_change_by_a_program_that_runs(self):
+        self.installed()
+        cache = manifest.icon_cache(self.box.data, time.time() - 3600)
+
+        self.installed()
+
+        self.assertGreater(cache.parent.stat().st_mtime, time.time() - 1800)
+
+    def test_the_icon_is_in_place_before_and_the_desktop_is_told_after(self):
+        self.installed()
+        self.recording()
+        self.box.tool("dbus-send", LATE_SIGNAL)
+        manifest.icon_cache(self.box.data, time.time())
+        (self.box.data / "icons/hicolor/scalable/apps/winsteam.svg").unlink()
+
+        self.installed(DBUS_SESSION_BUS_ADDRESS=manifest.SESSION_BUS)
+
+        self.assertEqual(self.box.calls("touch"), ["icon-theme.cache | icon staged", "hicolor | icon staged"])
+        self.assertEqual(self.box.calls("bus"), ["outdated"])
+
+    def test_without_a_cache_none_is_made_and_the_folder_keeps_its_time(self):
+        self.installed()
+        theme = self.box.data / "icons/hicolor"
+        os.utime(theme, (1_000_000_000, 1_000_000_000))
+        self.recording()
+
+        self.installed()
+
+        self.assertEqual(self.box.calls("touch"), [])
+        self.assertEqual(theme.stat().st_mtime, 1_000_000_000)
+        self.assertEqual(self.box.files(), self.box.expected())
+
+    def test_where_one_of_the_two_dates_cannot_be_set_the_other_is_and_nothing_is_said(self):
+        plain = self.installed().stdout
+        self.recording()
+        for refused in ("icon-theme.cache", "hicolor"):
+            with self.subTest(refused):
+                flag = self.box.box / f"touch-refuses-{refused}"
+                flag.touch()
+                cache = manifest.icon_cache(self.box.data, time.time() - 3600)
+
+                result = self.installed()
+
+                flag.unlink()
+                self.assertFalse(manifest.gtk_trusts(cache))
+                self.assertEqual(result.stdout, plain)
+
+    def test_a_system_without_the_tool_installs_the_same(self):
+        plain = self.installed().stdout
+        manifest.icon_cache(self.box.data, time.time())
+        (self.box.base / "tools/touch").unlink()
+
+        self.assertEqual(self.installed().stdout, plain)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_a_folder_that_takes_no_new_file_does_not_stop_the_install(self):
+        plain = self.installed().stdout
+        cache = manifest.icon_cache(self.box.data, time.time())
+        cache.chmod(0o400)
+        cache.parent.chmod(0o500)
+        self.addCleanup(cache.parent.chmod, 0o700)
+
+        result = self.installed()
+
+        self.assertEqual(result.stdout, plain)
+        self.assertFalse(manifest.gtk_trusts(cache))
+
+    def test_an_uninstall_leaves_the_cache_as_it_is(self):
+        self.installed()
+        cache = manifest.icon_cache(self.box.data, 1_000_000_000)
+        self.recording()
+
+        self.installed("--uninstall")
+
+        self.assertEqual(self.box.calls("touch"), [])
+        self.assertEqual(cache.stat().st_mtime, 1_000_000_000)
 
 
 if __name__ == "__main__":

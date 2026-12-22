@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -526,6 +527,17 @@ class InstallTests(InstalledCase):
         self.assertTrue(asked)
         told = [call for call in self.box.calls("bus") if call not in asked]
         self.assertEqual(told, [manifest.icon_signal()])
+
+    def test_an_icon_cache_from_before_is_not_trusted_after_the_update(self):
+        self.install()
+        cache = manifest.icon_cache(self.box.data, time.time())
+        self.release("v1.2.0", full_release("1.2.0"))
+
+        result = self.update()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.box.lib / "VERSION").read_text(), "1.2.0\n")
+        self.assertFalse(manifest.gtk_trusts(cache))
 
     def test_the_archive_and_the_checksums_the_build_script_makes_are_what_the_updater_installs_from(self):
         tree = packages.tree_at_version(self.outside / "tree", "1.2.0")
