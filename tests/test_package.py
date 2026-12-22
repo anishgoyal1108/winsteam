@@ -788,13 +788,25 @@ class PatchSourceTests(unittest.TestCase):
         self.assertEqual(carrying, [])
 
 
-class ReadmePictureTests(unittest.TestCase):
-    def test_every_local_picture_exists_and_is_no_theme_template(self):
-        readme = (ROOT / "README.md").read_text()
-        local = [src for src in re.findall(r'(?:src|srcset)="([^"]+)"', readme) if "://" not in src]
+def local_pictures(page):
+    """The files of this repository a page shows, by HTML src and srcset or by a markdown image."""
+    named = re.findall(r'(?:src|srcset)="([^"]+)"|!\[[^\]]*\]\(([^)\s]+)', page)
+    return [html or image for html, image in named if "://" not in html + image]
 
-        self.assertGreaterEqual(len(local), 4)
-        for src in local:
+
+class ReadmePictureTests(unittest.TestCase):
+    def test_a_page_names_its_local_pictures_in_html_and_in_markdown(self):
+        page = ('<source srcset="a/dark.svg"><img src="a/light.svg" width="9">\n'
+                '<img src="https://example.org/far.png"> ![Far](https://example.org/far.jpg)\n'
+                '[![A window](a/window.png)](https://example.org) ![](a/plain.png "A title") [a page](a/page.md)\n')
+
+        self.assertEqual(local_pictures(page), ["a/dark.svg", "a/light.svg", "a/window.png", "a/plain.png"])
+
+    def test_every_local_picture_exists_and_is_no_theme_template(self):
+        pictures = local_pictures((ROOT / "README.md").read_text())
+
+        self.assertLessEqual({"assets/logo-dark.svg", "assets/logo-light.svg"}, set(pictures))
+        for src in pictures:
             with self.subTest(picture=src):
                 self.assertTrue((ROOT / src).is_file())
                 if src.endswith(".svg"):
