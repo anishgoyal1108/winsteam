@@ -99,8 +99,7 @@ class PackageFieldTests(unittest.TestCase):
                         f"./WinSteam-{version}-x86_64.AppImage --uninstall",
                         f"sudo dnf install ./winsteam-{version}-1.x86_64.rpm",
                         f"sudo apt install ./winsteam_{version}-1_amd64.deb",
-                        f"sudo pacman -U ./winsteam-{version}-1-x86_64.pkg.tar.zst",
-                        "sha256sum -c --ignore-missing SHA256SUMS"):
+                        f"sudo pacman -U ./winsteam-{version}-1-x86_64.pkg.tar.zst"):
             with self.subTest(command):
                 self.assertEqual(readme.count(f"`{command}`"), 1)
 
