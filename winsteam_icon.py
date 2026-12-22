@@ -167,9 +167,7 @@ def install(verbose=True) -> tuple[bool, int, list[str]]:
     if verbose and made:
         print(f"  rendered {made} PNG size(s) under {theme}")
 
-    # Tell the desktop the theme changed; best-effort, as the icon is already on disk.
-    if shutil.which("gtk-update-icon-cache"):
-        _run(["gtk-update-icon-cache", "-f", "-t", str(theme)], REFRESH_TIMEOUT)
+    # Tell the desktop the theme changed, but make no GTK cache: it would hide icons added later.
     if shutil.which("xdg-icon-resource"):
         _run(["xdg-icon-resource", "forceupdate"], REFRESH_TIMEOUT)
     try:

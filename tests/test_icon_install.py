@@ -399,24 +399,28 @@ class InstallTests(unittest.TestCase):
             )
             self.assertEqual(list(home.iterdir()), [])
 
-    def test_the_theme_caches_are_refreshed_when_the_tools_exist(self):
+    def test_the_desktop_is_told_and_no_cache_is_asked_for(self):
         with sandbox(
             which=_tools(**{
                 "gtk-update-icon-cache": "/usr/bin/gtk-update-icon-cache",
                 "xdg-icon-resource": "/usr/bin/xdg-icon-resource",
             }),
             run=lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0),
-        ) as (home, runner):
+        ) as (_home, runner):
             icon.install(verbose=False)
 
-            started = [call.args[0][0] for call in runner.call_args_list]
-            self.assertIn("gtk-update-icon-cache", started)
-            self.assertIn("xdg-icon-resource", started)
-            cache_call = next(
-                call for call in runner.call_args_list
-                if call.args[0][0] == "gtk-update-icon-cache"
-            )
-            self.assertIn(str(self._theme(home)), cache_call.args[0])
+            started = [call.args[0] for call in runner.call_args_list]
+            self.assertEqual(started, [["xdg-icon-resource", "forceupdate"]])
+
+    def test_the_theme_folder_is_seen_to_change(self):
+        with sandbox() as (home, _runner):
+            icon.install(verbose=False)
+            theme = self._theme(home)
+            os.utime(theme, (1_000_000_000, 1_000_000_000))
+
+            icon.install(verbose=False)
+
+            self.assertGreater(theme.stat().st_mtime, 1_000_000_000)
 
     def test_verbose_output_names_what_was_installed(self):
         with sandbox() as (home, _runner):
@@ -566,7 +570,6 @@ class ConverterTimeoutTests(unittest.TestCase):
 
         with sandbox(which=_tools(**{
             "rsvg-convert": "/usr/bin/rsvg-convert",
-            "gtk-update-icon-cache": "/usr/bin/gtk-update-icon-cache",
             "xdg-icon-resource": "/usr/bin/xdg-icon-resource",
         }), run=record):
             icon.install(verbose=False)
