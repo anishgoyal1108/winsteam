@@ -1205,7 +1205,7 @@ class SetupWizard(QDialog):
 
     def _launcher_window(self):
         """The launcher this wizard was opened from, when it is on screen."""
-        owner = self.parent()
+        owner = self.parentWidget()
         if (owner is not None and callable(getattr(owner, "launch_client", None))
                 and owner.isVisible()):
             return owner

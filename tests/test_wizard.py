@@ -63,7 +63,7 @@ class Wizard:
 
     accept = None
 
-    def parent(self):
+    def parentWidget(self):
         """QDialog's answer for a dialog nothing opened."""
         return None
 
@@ -2026,7 +2026,7 @@ class DonePageTests(WizardCase):
         """The wizard as the launcher opens it: the launcher is its parent."""
         owner = MagicMock()
         owner.isVisible.return_value = visible
-        self.wiz.parent = lambda: owner
+        self.wiz.parentWidget = lambda: owner
         return owner
 
     def test_from_the_launcher_the_launcher_is_brought_forward_not_started(self):
@@ -2066,12 +2066,23 @@ class DonePageTests(WizardCase):
         self.addCleanup(widget.deleteLater)
         widget.show()
         self.assertTrue(widget.isVisible())
-        self.wiz.parent = lambda: widget
+        self.wiz.parentWidget = lambda: widget
 
         self.assertIsNone(self.wiz._launcher_window())
 
     def test_without_a_parent_there_is_no_launcher_window(self):
         self.assertIsNone(self.wiz._launcher_window())
+
+    def test_a_real_dialog_finds_the_window_it_was_opened_from(self):
+        for launcher, shown in ((True, True), (True, False), (False, True)):
+            with self.subTest(launcher=launcher, shown=shown):
+                owner = QWidget()
+                self.addCleanup(owner.deleteLater)
+                if launcher:
+                    owner.launch_client = MagicMock()
+                owner.setVisible(shown)
+                found = wizard.SetupWizard(owner)._launcher_window()
+                self.assertIs(found, owner if launcher and shown else None)
 
     def test_a_launcher_that_will_not_start_keeps_the_wizard_open(self):
         with patch.object(wizard.subprocess, "Popen",
