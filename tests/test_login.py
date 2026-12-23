@@ -22,6 +22,33 @@ def steamid_for(account_id):
     return str(STEAMID_BASE + account_id)
 
 
+# State changes as the client writes them, one start each: (state before, new state, result).
+ACCEPTED_START = [("None", "WaitingForNetwork", "OK"),
+                  ("WaitingForNetwork", "WaitingForServerResponse", "OK"),
+                  ("WaitingForServerResponse", "WaitingForLibraryReady", "OK"),
+                  ("WaitingForLibraryReady", "Success", "OK")]
+REFUSED_START = [("None", "WaitingForNetwork", "OK"),
+                 ("WaitingForNetwork", "WaitingForServerResponse", "OK"),
+                 ("WaitingForServerResponse", "WaitingForCredentials", "Access Denied")]
+FIRST_START = [("None", "WaitingForCredentials", "OK")]
+SIGN_IN_AT_THE_PAGE = [("WaitingForCredentials", "WaitingForServerResponse", "OK"),
+                       ("WaitingForServerResponse", "WaitingForLibraryReady", "OK"),
+                       ("WaitingForLibraryReady", "Success", "OK")]
+STAMP = "[2026-01-02 03:04:05] "
+
+
+def login_log(*starts):
+    """The text of the client's login log after these starts, in its own line endings."""
+    lines = []
+    for changes in starts:
+        lines += ["", STAMP + "Client version: 1796257707"]
+        for before, state, result in changes:
+            if before == "None":
+                lines.append(STAMP + "[ None ] Starting login")
+            lines.append(f"{STAMP}[ {before} ] SetLoginState: {state} - {result}")
+    return "".join(line + "\r\n" for line in lines)
+
+
 class LoginCase(unittest.TestCase):
     """A throwaway prefix, so nothing here reads the real one."""
 
@@ -68,6 +95,10 @@ class LoginCase(unittest.TestCase):
             "[Software\\\\Valve\\\\Steam] 1700000000\n"
             f'"{key}"=dword:{active_user:08x}\n'
         )
+
+    def write_login_log(self, text):
+        (self.steam_dir / "logs").mkdir(exist_ok=True)
+        (self.steam_dir / "logs" / "steamui_login.txt").write_text(text, newline="")
 
     def signed_in_setup(self, account_id=1234567, account="player",
                         persona="Player One", active=True):
@@ -248,7 +279,111 @@ class AccountIdsWithConfigTests(LoginCase):
         self.assertEqual(login.account_ids_with_config(), [])
 
 
+class ClientLoginStateTests(LoginCase):
+    def test_a_client_that_wrote_no_log_says_nothing(self):
+        self.assertIsNone(login.client_login_state())
+
+    def test_an_accepted_login_ends_in_success(self):
+        self.write_login_log(login_log(ACCEPTED_START))
+
+        self.assertEqual(login.client_login_state(), "Success")
+
+    def test_a_saved_login_the_client_refuses_ends_at_the_sign_in_page(self):
+        self.write_login_log(login_log(REFUSED_START))
+
+        self.assertEqual(login.client_login_state(), "WaitingForCredentials")
+
+    def test_a_client_nobody_has_signed_in_to_starts_at_the_sign_in_page(self):
+        self.write_login_log(login_log(FIRST_START))
+
+        self.assertEqual(login.client_login_state(), "WaitingForCredentials")
+
+    def test_the_newest_change_is_the_one_that_counts(self):
+        for starts, state in (
+                ((ACCEPTED_START, REFUSED_START), "WaitingForCredentials"),
+                ((REFUSED_START, ACCEPTED_START), "Success"),
+                ((REFUSED_START + SIGN_IN_AT_THE_PAGE,), "Success"),
+                ((ACCEPTED_START, REFUSED_START[:2]), "WaitingForServerResponse")):
+            with self.subTest(state=state, starts=len(starts)):
+                self.write_login_log(login_log(*starts))
+                self.assertEqual(login.client_login_state(), state)
+
+    def test_a_line_that_only_names_a_state_is_not_a_change_to_it(self):
+        self.write_login_log(
+            login_log(ACCEPTED_START)
+            + STAMP + "[ Success ] Received post-logon callback: L=0,P=0\r\n"
+            + STAMP + "[ WaitingForCredentials ] UI Request: connect\r\n")
+
+        self.assertEqual(login.client_login_state(), "Success")
+
+    def test_a_log_without_a_state_change_says_nothing(self):
+        for text in ("", "\r\n" + STAMP + "Client version: 1796257707\r\n",
+                     STAMP + "[ None ] Starting login\r\n"):
+            with self.subTest(text=text):
+                self.write_login_log(text)
+                self.assertIsNone(login.client_login_state())
+
+    def test_undecodable_bytes_do_not_stop_the_log_being_read(self):
+        self.write_login_log(login_log(REFUSED_START))
+        path = self.steam_dir / "logs" / "steamui_login.txt"
+        path.write_bytes(b"\xff\xfe junk\r\n" + path.read_bytes())
+
+        self.assertEqual(login.client_login_state(), "WaitingForCredentials")
+
+    def test_a_log_that_cannot_be_read_says_nothing(self):
+        (self.steam_dir / "logs" / "steamui_login.txt").mkdir(parents=True)
+
+        self.assertIsNone(login.client_login_state())
+
+
 class StatusTests(LoginCase):
+    def test_a_saved_login_the_client_refuses_is_not_signed_in(self):
+        # The files of an earlier login stay behind when the client stops accepting it.
+        account_id = self.signed_in_setup()
+        self.write_login_log(login_log(ACCEPTED_START, REFUSED_START))
+        state = login.status()
+
+        self.assertFalse(state["signed_in"])
+        self.assertEqual(state["client_state"], "WaitingForCredentials")
+        self.assertEqual(state["matched"][0]["steamid"], steamid_for(account_id))
+        self.assertEqual(state["active_user"], account_id)
+
+    def test_an_account_that_signed_out_is_not_signed_in(self):
+        self.signed_in_setup()
+        self.write_login_log(login_log(ACCEPTED_START, FIRST_START))
+
+        self.assertFalse(login.status()["signed_in"])
+
+    def test_a_login_the_client_accepted_is_signed_in(self):
+        self.signed_in_setup()
+        for starts in ((ACCEPTED_START,), (REFUSED_START + SIGN_IN_AT_THE_PAGE,)):
+            with self.subTest(starts=starts):
+                self.write_login_log(login_log(*starts))
+                state = login.status()
+                self.assertTrue(state["signed_in"])
+                self.assertEqual(state["client_state"], "Success")
+
+    def test_without_the_clients_word_the_files_decide(self):
+        self.signed_in_setup()
+        for text, said in ((None, None), ("", None),
+                           (login_log(ACCEPTED_START[:2]), "WaitingForServerResponse")):
+            with self.subTest(said=said, text=text):
+                if text is not None:
+                    self.write_login_log(text)
+                state = login.status()
+                self.assertTrue(state["signed_in"])
+                self.assertEqual(state["client_state"], said)
+
+    def test_the_clients_word_alone_is_not_a_login(self):
+        # A log copied in with a prefix says nothing about whose config is here.
+        self.install_client()
+        self.write_loginusers([(steamid_for(42), "player", "Player")])
+        self.write_login_log(login_log(ACCEPTED_START))
+        state = login.status()
+
+        self.assertFalse(state["signed_in"])
+        self.assertEqual(state["client_state"], "Success")
+
     def test_a_logged_in_account_with_its_config_written_is_signed_in(self):
         account_id = self.signed_in_setup()
         state = login.status()
@@ -336,7 +471,7 @@ class StatusTests(LoginCase):
 
     def test_the_answer_always_carries_every_field_the_wizard_reads(self):
         keys = {"signed_in", "accounts", "configured_ids", "active_user",
-                "matched", "client_installed"}
+                "matched", "client_installed", "client_state"}
         for prepare in (lambda: None, self.signed_in_setup):
             with self.subTest(prepare=prepare):
                 prepare()
@@ -428,6 +563,28 @@ class MainTests(LoginCase):
 
         self.assertEqual(code, 2)
         self.assertIn("not installed", output)
+
+    def test_a_saved_login_the_client_refuses_fails_and_says_why(self):
+        self.signed_in_setup(account="player", persona="Player One")
+        self.write_login_log(login_log(REFUSED_START))
+        code, output = self.run_main()
+
+        self.assertEqual(code, 1)
+        self.assertIn("Player One", output)
+        self.assertIn("asking for a sign-in", output)
+        self.assertNotIn("signed in as", output)
+        self.assertNotIn("has not written", output)
+
+    def test_the_json_form_fails_for_a_login_the_client_refuses(self):
+        self.signed_in_setup()
+        self.write_login_log(login_log(REFUSED_START))
+        code, output = self.run_main(["--json"])
+        result = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertFalse(result["signed_in"])
+        self.assertEqual(result["client_state"], "WaitingForCredentials")
+        self.assertEqual(len(result["matched"]), 1)
 
     def test_a_login_whose_config_is_not_written_yet_says_to_wait(self):
         self.install_client()

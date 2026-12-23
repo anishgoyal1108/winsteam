@@ -22,6 +22,11 @@ class LoginStatus(TypedDict):
     active_user: int | None
     matched: list[LoginAccount]
     client_installed: bool
+    client_state: str | None
+
+
+# The state the client's login log names while its sign-in page is up.
+ASKING_FOR_ACCOUNT = "WaitingForCredentials"
 
 
 def login_accounts() -> list[LoginAccount]:
@@ -87,6 +92,20 @@ def account_ids_with_config() -> list[str]:
     return out
 
 
+def client_login_state() -> str | None:
+    """The login state the client last wrote to its own log, or None when it wrote none."""
+    log = env.steam_dir / "logs" / "steamui_login.txt"
+    try:
+        text = log.read_text(errors="replace")
+    except OSError:
+        return None
+    for line in reversed(text.splitlines()):
+        m = re.search(r"SetLoginState: (\w+)", line)
+        if m:
+            return m.group(1)
+    return None
+
+
 def status() -> LoginStatus:
     accounts = login_accounts()
     configured = account_ids_with_config()
@@ -97,7 +116,9 @@ def status() -> LoginStatus:
         return str(int(steamid) - 76561197960265728)
 
     matched = [a for a in accounts if acct_id(a["steamid"]) in configured]
-    signed_in = bool(matched)
+    said = client_login_state()
+    # The files of a login outlive it, so a client back at its sign-in page overrules them.
+    signed_in = bool(matched) and said != ASKING_FOR_ACCOUNT
 
     return {
         "signed_in": signed_in,
@@ -106,6 +127,7 @@ def status() -> LoginStatus:
         "active_user": act,
         "matched": matched,
         "client_installed": steam_client_in(env.steam_dir),
+        "client_state": said,
     }
 
 
@@ -129,6 +151,11 @@ def main(argv: list[str]) -> int:
             print("note: ActiveUser is 0: the account may have signed out "
                   "since its config was written")
         return 0
+    if st["matched"]:
+        a = st["matched"][0]
+        print(f"{a['persona'] or a['account']} has signed in here before, but "
+              "the client is asking for a sign-in again")
+        return 1
     if st["accounts"]:
         print("an account has logged in before, but the client has not written "
               "its config yet, give it a moment after signing in")
