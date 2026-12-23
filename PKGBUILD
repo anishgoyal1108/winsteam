@@ -1,6 +1,6 @@
 # Maintainer: WinSteam
 pkgname=winsteam
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Windows Steam client under patched Proton: overlay and Steam Input on Wayland"
 arch=('x86_64')
